@@ -2,7 +2,7 @@ import { useEffect, useRef } from "react";
 import { decodeSprite, type RGB, type Sprite, type SpriteFile } from "../codecs/sprite";
 import type { SalSection } from "../codecs/sal";
 import type { GradTable } from "../codecs/globdata";
-import { blitSprite, drawLine, fillPolygon, type PixelSink } from "../game/roomRender";
+import { blitSprite, drawBackdrop, drawLine, fillPolygon, type PixelSink } from "../game/roomRender";
 
 /** Decode every sprite of a furniture sheet (null where one doesn't decode). */
 export function buildSpriteCanvases(sf: SpriteFile): (Sprite | null)[] {
@@ -30,6 +30,8 @@ export function RoomCanvas(props: {
   section: SalSection;
   sprites: (Sprite | null)[] | null;
   palette: Map<number, RGB> | null;
+  /** full-screen 8-bit backdrop under the room (a location's outside view) */
+  backdrop?: Sprite | null;
   gradTables: GradTable[] | null;
   scale: number;
   show: { sprites: boolean; polys: boolean; rects: boolean };
@@ -76,6 +78,7 @@ export function RoomCanvas(props: {
       data[o + 3] = 255;
     };
 
+    if (props.backdrop) drawBackdrop(props.backdrop, put);
     for (const cmd of props.section.commands) {
       if (cmd.type === "polygon" && props.show.polys) {
         fillPolygon(cmd, put);
@@ -94,7 +97,7 @@ export function RoomCanvas(props: {
       }
     }
     ctx.putImageData(img, 0, 0);
-  }, [props.section, props.sprites, props.palette, props.show, props.bg, props.rev]);
+  }, [props.section, props.sprites, props.palette, props.backdrop, props.show, props.bg, props.rev]);
 
   return (
     <canvas

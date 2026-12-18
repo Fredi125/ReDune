@@ -201,3 +201,21 @@ tr.clickable:hover { background: #ffffff08; cursor: pointer; }
 .btn.big { font-size: 15px; padding: 10px 22px; }
 .meter { display: inline-block; width: 70px; height: 6px; border-radius: 3px; background: var(--panel-hi); border: 1px solid var(--border); overflow: hidden; }
 .meter > span { display: block; height: 100%; background: var(--green); transition: width .2s; }
+
+/* Rooms tab mini map */
+.minimap { display: block; margin: 0 auto; }
+.minimap-door { stroke: var(--muted); stroke-width: 1.5; }
+.minimap-door.locked { stroke: var(--amber); stroke-dasharray: 2.5 2.5; opacity: 0.8; }
+.minimap-out line { stroke: var(--blue); stroke-width: 1.2; opacity: 0.7; }
+.minimap-out circle { fill: var(--blue); opacity: 0.7; }
+.minimap-room { cursor: pointer; outline: none; }
+.minimap-bg { fill: var(--panel-hi); }
+.minimap-frame { fill: none; stroke: var(--border-hi); stroke-width: 1; }
+.minimap-room:hover .minimap-frame, .minimap-room:focus-visible .minimap-frame { stroke: var(--text); }
+.minimap-room.sel .minimap-frame { stroke: var(--amber); stroke-width: 2; }
+.minimap-badge { fill: #000000b0; }
+.minimap-room.sel .minimap-badge { fill: var(--amber); }
+.minimap-num { fill: var(--text); font-size: 7px; font-weight: 700; text-anchor: middle; font-family: inherit; pointer-events: none; }
+.minimap-room.sel .minimap-num { fill: #000; }
+.dpad { display: inline-grid; grid-template-columns: repeat(3, 22px); grid-template-rows: repeat(2, 18px); gap: 2px; vertical-align: middle; }
+.dpad .btn { padding: 0; min-width: 0; height: 18px; font-size: 11px; line-height: 1; }

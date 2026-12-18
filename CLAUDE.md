@@ -103,7 +103,8 @@ dune1992-re/
      web now **skips it**, which removes the "duplicated full-scene" artifact).
      Indices 1+ are furniture from a **context sheet chosen at runtime by the
      engine section number's high nibble**: `draw_SAL` opens resource
-     `0x13+nibble` = GENERIC / PROGUE / COMM / EQUI / BALCON / CORR / POR / SIET1.
+     `0x13+nibble` (nibble = (section-1)>>4): 1 PROUGE / 2 COMM / 3 EQUI / 4 BALCON /
+     5 CORR / 6 POR / 7 SIET1 / 10 BUNK / 12 SERRE / 13 BOTA; nibble 0 opens nothing.
      So the SAL geometry (low nibble = subchunk) is **reused across room contexts
      with different furniture sheets** — there is no single per-SAL furniture
      sheet. **SIET rooms = `SIET1.HSQ`** (66 sprites + own 113-colour palette,
@@ -136,12 +137,20 @@ dune1992-re/
   sheet; the two guards are furniture, only Leto is an NPC slot. Our render
   matches the game except the upper back wall colour (that palette range comes
   from outside POR; to be read from a 320×200 game capture).
+- **✓ Room graph decoded** (exit table DS:0x1225, layout pointers DS:0x13C4,
+  one per appearance byte 0x00–0x30): records `[section, up, right, down,
+  left]`, section byte → SAL section `(b-1)&0xF` + sheet `0x13+((b-1)>>4)`,
+  exit 0x80|n = door opened later by the story, 0xFC–0xFF = out to the desert.
+  Room 1 = outside view (DS*/DP*/DV*/DF*/DH* backdrop + SKYDN.HSQ sky palette).
+  `web/src/codecs/roomGraph.ts` + `sky.ts`; Rooms tab location map
+  (`ui/RoomMiniMap.tsx`), sheets found via `game/assetSource.ts` (profile →
+  Game tab cache → DUNE.DAT → repo gamedata). Details: docs/file_formats.md.
 - **4 SAL files** define all interior rooms: SIET(14sec), PALACE(15sec), VILG(11sec), HARK(8sec)
 - **Appearance byte** (+0x09) selects SAL file via `calc_SAL_index` (CS1:0x5E4F):
   - `0x00-0x1F` → SIET.SAL, `0x20` → PALACE.SAL, `0x21-0x27` → VILG.SAL
   - `0x28-0x2F` → HARK.SAL, `0x30+` → HARK.SAL (clamped)
 - **Sprite decoration HSQ** also selected: SIET→MAP2, PALACE→MIRROR, VILG→DS0, HARK→DS1
-- **Section within SAL** selected by room navigation, NOT by appearance byte
+- **Section within SAL** selected by room navigation (the room graph above), NOT directly by the appearance byte
 - **SIET.SAL overlay sections**: 12=windtrap (status 0x20), 13=vegetation (status 0x01)
 
 ### DIALOGUE.HSQ (Dialogue Script Table)

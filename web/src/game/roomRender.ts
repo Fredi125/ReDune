@@ -146,6 +146,15 @@ export function blitSprite(sp: Sprite, x0: number, y0: number, flags: number, pa
 export const ROOM_W = 320;
 export const ROOM_H = 200;
 
+/**
+ * A full-screen backdrop under the room (the outside views DS0-4, DP0-3,
+ * VIL6, DV1-4, DF1-4, DH0-3: one 320×152 8-bit image each), drawn opaque
+ * from the top-left.
+ */
+export function drawBackdrop(sp: Sprite, put: PixelSink) {
+  for (let y = 0; y < sp.height; y++) for (let x = 0; x < sp.width; x++) put(x, y, sp.pixels[y * sp.width + x]);
+}
+
 export interface RoomRender {
   /** Palette index per pixel (320×200). */
   index: Uint8Array;
@@ -162,6 +171,7 @@ export function renderRoomIndexed(
   section: SalSection,
   sprites: (Sprite | null)[] | null,
   show: { sprites: boolean; polys: boolean; rects: boolean } = { sprites: true, polys: true, rects: true },
+  backdrop?: Sprite | null,
 ): RoomRender {
   const index = new Uint8Array(ROOM_W * ROOM_H);
   const drawn = new Uint8Array(ROOM_W * ROOM_H);
@@ -170,6 +180,7 @@ export function renderRoomIndexed(
     index[y * ROOM_W + x] = idx & 0xff;
     drawn[y * ROOM_W + x] = 1;
   };
+  if (backdrop) drawBackdrop(backdrop, put);
   for (const cmd of section.commands) {
     if (cmd.type === "polygon" && show.polys) fillPolygon(cmd, put);
     else if (cmd.type === "rect_fill" && show.rects) drawLine(cmd.x1, cmd.y1, cmd.x2, cmd.y2, cmd.header & 0xff, put);

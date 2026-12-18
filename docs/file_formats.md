@@ -190,6 +190,38 @@ Per section:
 Source: OpenRakis `dunesal.c`
 Reference: `tools/sal_decoder.py`
 
+### Room graph (how the sections connect)
+
+SAL files hold no links between rooms. The game keeps them in its data
+segment (DNCDPRG.EXE CD v3.7; `web/src/codecs/roomGraph.ts`):
+
+- `DS:0x13C4`: 49 words, one per location type 0x00–0x30 (the location
+  record's appearance byte, save +0x09), each pointing at that location's
+  room list. 24 distinct lists: 17 sietch layouts (0x11–0x1F reuse
+  0x01–0x0F), the palace (0x20, 12 rooms), one village list (0x21–0x27, one
+  room), 4 fortress layouts (0x28–0x2B, reused by 0x2C–0x2F) and 0x30.
+- `DS:0x1225–0x13C3`: 5-byte room records `[section, up, right, down, left]`,
+  rooms numbered from 1 (`loc_03efe` @0x3EFE, called by
+  `ui_click_room_up/right/down/left` @0x3F15).
+- **Section byte** (`draw_SAL` @0x3B59): `(b - 1) & 0x0F` = section in the SAL
+  file, `(b - 1) >> 4` = furniture sheet, resource `0x13 + n`: 1 PROUGE,
+  2 COMM, 3 EQUI, 4 BALCON, 5 CORR, 6 POR, 7 SIET1, 10 BUNK, 12 SERRE,
+  13 BOTA; 0 opens nothing (the sprites come from the outside backdrop).
+- **Exit byte**: 0 none, 1–0x7F a room, `0x80 | room` a door the story opens
+  later (the intro clears the bit, e.g. `and byte [1259h], 7Fh` @0x1188 opens
+  the greenhouse), 0xFC–0xFF out into the desert. Every door leads back the
+  opposite way (checked for all 24 lists).
+- **Room 1** of every location is the view from outside: a full-screen 8-bit
+  backdrop chosen by arrival direction (`loc_0380c` @0x380C; SIET DS0–DS4,
+  PALACE DP1/DP0/DP2/DP3, VILG VIL6/DV1–DV4, HARK DF1–DF4, 0x30 DH0–DH3),
+  coloured by a sky palette from `SKYDN.HSQ` (sub-resource
+  `table[hour] + 4·(day & 7)`, table @DS:0x2280; colours 73–223 and 240–255;
+  `web/src/codecs/sky.ts`). The palace balcony (room 5) uses it too.
+- **Later looks**: the story rewrites some section bytes: the equipment room
+  0x3A → 0x39 (`dec byte [122Ah]` @0x1011) and the communications room
+  0x26 → 0x27/0x28 (`mov [1248h], ch` @0x2F83). With these, the palace uses
+  all 15 PALACE.SAL sections; room 10 (section 0, POR) is the throne room.
+
 ---
 
 ## BIN Files

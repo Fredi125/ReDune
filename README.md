@@ -162,7 +162,10 @@ npm run build      # production bundle in web/dist/
 - **Sprites** — decode any sprite `*.HSQ` (palette + RLE/raw bipixels) to canvas, export PNG.
 - **Rooms** — decode `*.SAL` room layouts, composite them with their decoration sprites and
   GLOBDATA gradient-shaded polygons on a canvas, edit/add/move sprite placements, and re-export a
-  **byte-identical** `.SAL`.
+  **byte-identical** `.SAL`. A **location map** (from the game's own exit table) shows every room
+  of the palace, a sietch or a fortress with a thumbnail; click a room or use the arrow keys to
+  walk to the next one. Each room opens with its own furniture sheet, found in the files you gave
+  the Game tab, and outside views get the real sky palette for the hour you pick.
 - **Archive** — open `DUNE.DAT`, extract/decompress files, replace them with your edited assets,
   and rebuild a working `DUNE.DAT` — the full mod loop, in-browser.
 - **Map** — render `MAP.HSQ` world terrain as a heatmap.

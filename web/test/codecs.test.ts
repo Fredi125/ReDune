@@ -46,6 +46,9 @@ import {
   uniqueName,
   upsertFiles,
 } from "../src/game/profiles";
+import { decodeExit, DIRS, LAYOUTS, layoutsFor, mapLayout, OPPOSITE, roomForSection, roomLooks, roomName, roomView } from "../src/codecs/roomGraph";
+import { DAT_RESOURCES } from "../src/game/resources";
+import { skyPalette, skyPaletteId } from "../src/codecs/sky";
 import { deflateRawSync, crc32 } from "node:zlib";
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -1408,6 +1411,57 @@ console.log("\nRoom rendering (draw_SAL sprite placement):");
       `${centres.length} pairs, centre x ${Math.min(...centres)}–${Math.max(...centres)}`,
     );
   } else skip("throne room render", "needs gamedata");
+}
+
+console.log("\nRoom graph (exit table DS:0x1225, layouts DS:0x13C4):");
+{
+  ok("exit bytes decode", decodeExit(0).kind === "none" && decodeExit(0xfe).kind === "outside" && JSON.stringify(decodeExit(0x8b)) === JSON.stringify({ kind: "room", room: 11, locked: true }));
+  ok("section byte → SAL section + sheet (draw_SAL)", JSON.stringify(roomView(0x61)) === JSON.stringify({ salSection: 0, sheet: "POR.HSQ" }) && roomView(0x01).sheet === null && roomView(0xcf).sheet === "SERRE.HSQ");
+  const types = LAYOUTS.flatMap((l) => l.types).sort((a, b) => a - b);
+  ok("49 location types 0x00–0x30, 24 distinct layouts", types.length === 49 && types[48] === 0x30 && LAYOUTS.length === 24);
+  let asym = 0;
+  let bad = 0;
+  const salSections: Record<string, number> = { "SIET.SAL": 14, "PALACE.SAL": 15, "VILG.SAL": 11, "HARK.SAL": 8 };
+  for (const l of LAYOUTS)
+    for (const r of l.rooms) {
+      for (const b of roomLooks(r)) {
+        const v = roomView(b);
+        if (v.salSection >= salSections[l.salFile] || (v.sheet && !DAT_RESOURCES.includes(v.sheet))) bad++;
+      }
+      for (const d of DIRS) {
+        const e = r.exits[d];
+        if (e.kind !== "room") continue;
+        const back = l.rooms[e.room - 1]?.exits[OPPOSITE[d]];
+        if (!back || back.kind !== "room" || back.room !== r.room) asym++;
+      }
+    }
+  ok("every door leads back the opposite way", asym === 0, `${asym} one-way exits`);
+  ok("every room's section exists in its SAL file and its sheet in DUNE.DAT", bad === 0, `${bad} bad`);
+  const palace = layoutsFor("PALACE.SAL")[0];
+  const throne = roomForSection(palace, 0);
+  ok("palace: 12 rooms, room 10 is the throne room (section 0, POR.HSQ)", palace.rooms.length === 12 && throne?.room.room === 10 && throne.room.sheet === "POR.HSQ" && roomName(palace, throne.room) === "Throne room");
+  const used = new Set(palace.rooms.flatMap((r) => roomLooks(r).map((b) => roomView(b).salSection)));
+  ok("palace rooms and their later looks use all 15 PALACE.SAL sections", used.size === 15);
+  const locked = palace.rooms.flatMap((r) => DIRS.map((d) => r.exits[d])).filter((e) => e.kind === "room" && e.locked).length;
+  // 2→12, 7→11, 7↔8 and 11→3 (the greenhouse): the intro clears these bits one by one.
+  ok("palace: 5 door sides open later in the story", locked === 5, `${locked}`);
+  let overlaps = 0;
+  for (const l of LAYOUTS) {
+    const cells = [...mapLayout(l.rooms).values()].map((p) => p.join(","));
+    if (cells.length !== l.rooms.length || new Set(cells).size !== cells.length) overlaps++;
+  }
+  const pp = [...mapLayout(palace.rooms).values()];
+  const span = (k: 0 | 1) => Math.max(...pp.map((p) => p[k])) - Math.min(...pp.map((p) => p[k])) + 1;
+  ok("mini map places every room in its own cell (palace on a 4×6 grid)", overlaps === 0 && span(0) === 4 && span(1) === 6);
+  ok("sky palette id = table[hour] + 4·(day & 7) (DS:0x2280)", skyPaletteId(0, 0) === 8 && skyPaletteId(4, 0) === 9 && skyPaletteId(15, 7) === 39);
+  if (HAS_GD) {
+    const sky = loadSpriteFile(new Uint8Array(readFileSync(join(GD, "SKYDN.HSQ"))));
+    const pal = skyPalette(sky, skyPaletteId(4, 0));
+    const ds0 = decodeSprite(loadSpriteFile(new Uint8Array(readFileSync(join(GD, "DS0.HSQ")))).data, 0);
+    const covered = ds0.pixels.filter((v) => v === 0 || pal?.has(v)).length;
+    ok("SKYDN palette 9 fills colours 73–223 and 240–255", pal?.size === 151 + 16 && pal.has(73) && pal.has(223) && pal.has(255) && !pal.has(224));
+    ok("the sietch outside view (DS0) only uses sky colours", covered === ds0.pixels.length, `${covered}/${ds0.pixels.length}`);
+  } else skip("sky palette", "needs gamedata");
 }
 // ---------------------------------------------------------------------------
 console.log(`\n${passed} passed, ${failed} failed, ${skipped} skipped`);
