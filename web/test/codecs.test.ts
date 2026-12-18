@@ -15,7 +15,7 @@ import { loadCondit, conditEntries, compileExpr, bytesToHex } from "../src/codec
 import { DuneSave } from "../src/codecs/save";
 import { loadSpriteFile, decodeSprite, looksLikeSprite, encodeSpriteFile, spriteBody, detectAnimations } from "../src/codecs/sprite";
 import { loadSal, encodeSal } from "../src/codecs/sal";
-import { blitSprite, renderRoomIndexed, OWNER_NONE, OWNER_BACKDROP } from "../src/game/roomRender";
+import { blitSprite, fillPolygon, renderRoomIndexed, OWNER_NONE, OWNER_BACKDROP } from "../src/game/roomRender";
 import { loadTextTable, encodeTextTable, exportTextHsq, bytesToEditable, editableToBytes } from "../src/codecs/text";
 import { loadDialogue, encodeDialogue } from "../src/codecs/dialogue";
 import { decodeDnchar, encodeDnchar } from "../src/codecs/font";
@@ -1382,6 +1382,17 @@ console.log("\nRoom rendering (draw_SAL sprite placement):");
   blitSprite(big, 0, 0, 6, 0, put); // ÷2
   ok("scale level 6 halves the sprite (table @DS:0x2774)", got.size === 20 * 10 && got.has("19,9") && !got.has("20,0"));
 
+  // The polygon dither (DN386 span loop @0x38FD, seeded by SAL_polygon @0x3C91).
+  const square = (polyType: number) => ({ polyType, polySubtype: 0x90, xOffset: 0, yOffset: 0, initX: 0, initY: 0, verticesPass1: [[20, 0], [20, 20]] as [number, number][], verticesPass2: [[0, 0], [0, 20]] as [number, number][] });
+  const seen = (polyType: number) => {
+    const s = new Set<number>();
+    fillPolygon(square(polyType), (_x, _y, c) => s.add(c));
+    return [...s].sort((a, b) => a - b);
+  };
+  ok("flat polygon (polyType & 0x3E = 0) fills with colour − 1 only", JSON.stringify(seen(0x80)) === JSON.stringify([0x8f]), seen(0x80).map((c) => c.toString(16)).join(","));
+  const dith = seen(0x82);
+  ok("dithered polygon stipples over colour − 1 … + 2", dith.length >= 2 && dith.every((c) => c >= 0x8f && c <= 0x92), dith.map((c) => c.toString(16)).join(","));
+
   if (HAS_GD) {
     // The first scene: the throne room = PALACE.SAL section 0 with the POR furniture sheet.
     const sal = loadSal(new Uint8Array(readFileSync(join(GD, "PALACE.SAL"))));
@@ -1396,6 +1407,11 @@ console.log("\nRoom rendering (draw_SAL sprite placement):");
     const r = renderRoomIndexed(sal.sections[0], sprites);
     const filled = r.drawn.slice(0, 320 * 152).reduce((n, v) => n + v, 0) / (320 * 152);
     ok("the throne room (PALACE.SAL section 0 + POR.HSQ) fills the room area", filled > 0.99, `${(100 * filled).toFixed(1)}% drawn`);
+    // In-game 320×200 frame: the flat upper-wall polygons (subtypes 0x82, 0x83)
+    // show as indices 0x81 / 0x82 (LFSR seeded 0 → every pixel gets −1).
+    const wall = [new Set<number>(), new Set<number>()];
+    r.owner.forEach((o, i) => o === 0 || o === 1 ? wall[o].add(r.index[i]) : 0);
+    ok("flat wall polygons draw their colour − 1, as in the game frame", [...wall[0]].join() === "129" && [...wall[1]].join() === "130", `${[...wall[0]].map((c) => c.toString(16))} / ${[...wall[1]].map((c) => c.toString(16))}`);
     // Each sprite placed twice, plainly and with flag 0x10, mirrors around one centre line.
     const placed = sal.sections[0].commands.filter((c) => c.type === "sprite" && c.spriteIndex > 0) as {
       spriteIndex: number; x: number; y: number; flags: number;

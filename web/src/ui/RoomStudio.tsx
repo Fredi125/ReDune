@@ -747,7 +747,7 @@ export function RoomStudio(props: { active?: boolean } = {}) {
                       ) : (
                         <span className="muted">{have > 0 ? `All ${spriteCmds.length} room sprites in range (${decoName} has ${have}).` : sheetName ? `Waiting for ${sheetName} (idx 0 = NPC slot, drawn from PERS in-game).` : "Index 0 placements are NPC slots (drawn from PERS in-game), so the room shows empty."}</span>
                       )}{" "}
-                      <span className="muted">Polygons fill with the engine's planar gradient (+LFSR dither where polyType&0x3E).</span>
+                      <span className="muted">Polygons fill with the engine's planar gradient and LFSR dither (flat ones draw their colour − 1, as the game does).</span>
                     </div>
                   );
                 })()}

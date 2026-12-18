@@ -23,11 +23,14 @@ type PolyCmd = {
  * The real DNCDPRG `SAL_polygon` fill (ground-truthed from the disasm): a planar
  * 8.8 fixed-point gradient — colour = `(polySubtype<<8 + Δx·xOffset + Δy·yOffset) >> 8`
  * where xOffset/yOffset are the already-×16 slopes (per pixel / per scanline),
- * seeded at each scanline's left edge — plus an optional 2-bit Galois-LFSR
- * ordered-dither stipple over 4 adjacent indices, applied ONLY when
- * `polyType & 0x3E` (PALACE polys are flat; SIET dithers). Colours are raw
- * palette indices (the room scene palette, mostly the 0x80–0xBF cycling band) —
- * NOT a GLOBDATA gradient table (that's the globe renderer).
+ * seeded at each scanline's left edge — plus a 2-bit Galois-LFSR dither
+ * `(lfsr & 3) − 1` that the driver's span loop (DN386 @0x38FD) adds to EVERY
+ * pixel. The register is seeded 1 when `polyType & 0x3E` (a stipple over
+ * colour−1..+2), else 0 (SAL_polygon @0x3C91), where it stays 0, so a flat
+ * polygon draws its colour − 1: the throne room's upper wall, subtype 0x82,
+ * is index 0x81 on screen (checked against an in-game 320×200 frame).
+ * Colours are raw palette indices (the room scene palette, mostly the
+ * 0x80–0xBF cycling band), NOT a GLOBDATA gradient table (that's the globe).
  */
 export function fillPolygon(cmd: PolyCmd, put: PixelSink) {
   const pts: [number, number][] = [[cmd.initX, cmd.initY], ...cmd.verticesPass1, ...[...cmd.verticesPass2].reverse()];
@@ -39,9 +42,8 @@ export function fillPolygon(cmd: PolyCmd, put: PixelSink) {
     if (p[1] > bot) bot = p[1];
   }
   const yTop = Math.floor(top);
-  const dither = (cmd.polyType & 0x3e) !== 0;
   const tap = ((cmd.polyType & 0x3e) << 8) | 2;
-  let lfsr = 1;
+  let lfsr = cmd.polyType & 0x3e ? 1 : 0; // the LFSR runs on across scanlines
   const base = (cmd.polySubtype & 0xff) << 8;
   const yStart = Math.max(0, yTop);
   const yEnd = Math.min(199, Math.ceil(bot));
@@ -64,14 +66,10 @@ export function fillPolygon(cmd: PolyCmd, put: PixelSink) {
       const rx = Math.min(319, Math.floor(xs[k + 1]));
       let phase = scanPhase;
       for (let x = lx; x <= rx; x++) {
-        let color = (phase >> 8) & 0xff;
-        if (dither) {
-          const carry = lfsr & 1;
-          lfsr >>= 1;
-          if (carry) lfsr ^= tap;
-          color = (color + ((lfsr & 3) - 1)) & 0xff;
-        }
-        put(x, y, color);
+        const carry = lfsr & 1;
+        lfsr >>= 1;
+        if (carry) lfsr ^= tap;
+        put(x, y, (((phase >> 8) & 0xff) + (lfsr & 3) - 1) & 0xff);
         phase += cmd.xOffset;
       }
     }

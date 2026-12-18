@@ -117,9 +117,11 @@ dune1992-re/
   the ×16 slopes, reseeded at each scanline's left edge), drawn as raw palette
   indices (room scene palette, mostly the 0x80–0xBF cycle band) — **NOT** a
   GLOBDATA gradient-table lookup (that's the globe). A 2-bit Galois-LFSR
-  ordered-dither (tap `((polyType&0x3E)<<8)|2`, delta `(lfsr&3)-1`) is added
-  **only when `polyType & 0x3E`** (PALACE walls are flat gradients; SIET + some
-  floors dither). The SAL "rect_fill" command is actually a **Bresenham line**
+  dither (tap `((polyType&0x3E)<<8)|2`, delta `(lfsr&3)-1`) is added to **every**
+  pixel by the span loop (DN386 @0x38FD); `SAL_polygon` @0x3C91 seeds the LFSR
+  with **1 when `polyType & 0x3E`, else 0**. Seeded 0 it stays 0, so a flat
+  polygon draws **colour − 1** (throne-room wall subtype 0x82 → index 0x81 on
+  screen; confirmed against an in-game 320×200 frame). The SAL "rect_fill" command is actually a **Bresenham line**
   (x1,y1)→(x2,y2) in `header&0xFF`, not a filled rect. `web/src/ui/RoomCanvas.tsx`
   now renders all this per-pixel into an ImageData (was: wrong GLOBDATA lookup +
   unconditional hsl/dither, the "hashed" artifacts) → clean gradient rooms.
@@ -134,9 +136,10 @@ dune1992-re/
   `web/src/game/roomRender.ts` (`blitSprite`, `renderRoomIndexed`), used by the
   Rooms + Play tabs.
 - **First scene (throne room) = PALACE.SAL section 0 + POR.HSQ** furniture
-  sheet; the two guards are furniture, only Leto is an NPC slot. Our render
-  matches the game except the upper back wall colour (that palette range comes
-  from outside POR; to be read from a 320×200 game capture).
+  sheet; the two guards are furniture, only Leto is an NPC slot. **✓ Our render
+  matches an in-game 320×200 frame exactly** (all 45,932 room pixels outside
+  Leto, the cursor and the menu panel's centre ornament, which rises to y≈137;
+  compare at 6-bit DAC levels: DOSBox expands `v<<2|v>>4`, we `floor(v·255/63)`).
 - **✓ Room graph decoded** (exit table DS:0x1225, layout pointers DS:0x13C4,
   one per appearance byte 0x00–0x30): records `[section, up, right, down,
   left]`, section byte → SAL section `(b-1)&0xF` + sheet `0x13+((b-1)>>4)`,
@@ -269,8 +272,7 @@ python3 tools/condit_decompiler.py samples/CONDIT.HSQ --chains
   selections, blink, "▶ Use <sheet> in game". Sprites + Rooms tabs stay mounted once opened so
   unsaved edits survive tab switches; Rooms re-reads its sheets when reopened. ⚠ A sheet palette
   is global VGA DAC entries: recolouring POR changes rooms 4/9/10/11 and their walls/floors too.
-  Throne room upper wall = POR index 0x82 (52,8,4) — matches our render; still unchecked against
-  a real in-game frame (the capture sent so far came from the Rooms tab).
+  Throne room upper wall = polygon subtype 0x82 drawn as index 0x81 (see the polygon fill note).
 - [x] Resilience pass → FileReader error/empty guards (shared LoadBar + App), try/catch in `useIncoming` (always clears), GLOBDATA.bin → Map routing
 
 ## Pending Work
