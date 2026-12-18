@@ -188,3 +188,15 @@ tr.clickable:hover { background: #ffffff08; cursor: pointer; }
 .knob-n:disabled { color: var(--muted); }
 .knob-n::-webkit-outer-spin-button, .knob-n::-webkit-inner-spin-button { -webkit-appearance: none; margin: 0; }
 .knob-u { font-size: 9px; color: var(--muted); min-width: 20px; letter-spacing: 0.04em; }
+
+/* Game tab */
+.game-stage { position: relative; width: 100%; aspect-ratio: 4 / 3; max-height: 78vh; background: #000; border: 1px solid var(--border); border-radius: 6px; overflow: hidden; outline: none; }
+.game-stage.focused { border-color: var(--amber); box-shadow: 0 0 0 1px #e8a83855; }
+.game-stage:fullscreen { aspect-ratio: auto; max-height: none; width: 100vw; height: 100vh; border: 0; border-radius: 0; }
+.game-canvas { display: block; width: 100%; height: 100%; touch-action: none; }
+.game-canvas.live { cursor: none; }
+.game-overlay { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; background: #000000b0; font-size: 13px; }
+.game-hint { position: absolute; left: 50%; bottom: 10px; transform: translateX(-50%); padding: 4px 12px; border-radius: 999px; background: #000000cc; border: 1px solid var(--border-hi); font-size: 11px; color: var(--amber); pointer-events: none; }
+.btn.big { font-size: 15px; padding: 10px 22px; }
+.meter { display: inline-block; width: 70px; height: 6px; border-radius: 3px; background: var(--panel-hi); border: 1px solid var(--border); overflow: hidden; }
+.meter > span { display: block; height: 100%; background: var(--green); transition: width .2s; }

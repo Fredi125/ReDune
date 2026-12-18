@@ -3,9 +3,12 @@
 **Requirement (from the project owner):** the browser version of Dune must let
 any original image be swapped for a newer, higher-resolution one, such as a
 repainted palace hall with its characters and an HD interface bar. This page
-sets out what the engine has to provide for that to work. Nothing here is built
-yet. It constrains the browser-port stages (js-dos shell → own emulator core
-with replacement drivers → HD presentation → gradual logic port).
+sets out what the engine has to provide for that to work. Stage 1 (the Game tab:
+the original game in DOSBox with upscaling filters, from DUNE.DAT or from the
+extracted files) is built, and it already swaps whole *original-format* files
+without rebuilding DUNE.DAT; nothing else on this page is built yet. It
+constrains the browser-port stages (js-dos shell → own emulator core with
+replacement drivers → HD presentation → gradual logic port).
 
 ## 1. Stable asset IDs
 

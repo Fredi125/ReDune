@@ -23,7 +23,8 @@ export type TabId =
   | "play"
   | "save"
   | "condit"
-  | "archive";
+  | "archive"
+  | "game";
 
 /** The 10 HERAD music stems (×3 variants: .HSQ/.AGD/.M32). */
 const MUSIC_NAMES = new Set([
@@ -59,6 +60,7 @@ export function detectAssetType(name: string, bytes: Uint8Array): TabId | null {
   if (e === "VOC") return "audio";
   if (e === "HNM") return "video";
   if (e === "DAT") return "archive";
+  if (e === "EXE" || e === "ZIP") return "game";
   if (e === "AGD" || e === "M32" || e === "MID") return "music";
   if (e === "BIN") {
     if (s.startsWith("TABLAT") || s.startsWith("GLOBDATA")) return "map";
@@ -111,4 +113,5 @@ export const TAB_LABELS: Record<TabId, string> = {
   save: "Save editor",
   condit: "CONDIT studio",
   archive: "Archive",
+  game: "Game",
 };

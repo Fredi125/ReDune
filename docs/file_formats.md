@@ -851,8 +851,32 @@ Reference: `tools/herad_decoder.py` (analysis + MIDI export via `--midi DIR`)
 ## DUNE.DAT (Archive)
 
 Main game archive containing all resources. 2549 files including subdirectory
-paths for voice files. Files can be overridden by placing loose files in the
-game directory.
+paths for voice files (2284 voices + 265 other entries, 263 distinct names).
+
+### How the game finds a resource (DNCDPRG.EXE)
+
+- `open_dune_dat` @0xE675 opens `DUNE.DAT` and simply returns if it is absent.
+  The index is read by the loop @0xE6CF: each 25-byte entry's name is resolved
+  against the EXE's own name table (247 names @DS:0x31FF,
+  `get_res_index_in_ax_by_name_dssi` @0xF314). Names with `\P` at offset 2 are
+  voices (`PA\PA190I.VOC`) and get a computed index. **Entries whose name
+  doesn't resolve are skipped** (`jb loc_0E702`).
+- `open_res_or_file_with_name_in_dx_size_ax` @0xF1FB looks the name up in the
+  archive first (`seek_dune_dat_to_res_dsdx` @0xF2A7) and only on a miss opens
+  a loose file of that name in the current directory (`strcpy_to_filename_buf`
+  @0xF2FC). `open_res_or_file_or_die` @0xF229 then stops the game with a
+  "file not found" message; voices use the non-fatal open (`open_pcm_voice_file`
+  @0xA90B), so a missing voice is just silence.
+
+Two consequences:
+
+1. **The game runs without `DUNE.DAT`** from the extracted files (each name as
+   stored in the archive, voices in their `PA\`..`PZ\` folders).
+2. **A loose file does *not* override an archive copy**: the archive wins.
+   To override without rebuilding, rename the entry in the 64 KB index so it
+   no longer resolves (the web Game tab sets byte 0 to `~`, or byte 3 for a
+   voice name, whose lookup depends on `\P`), then the loose file is used.
+   The data area is untouched and the archive keeps its size.
 
 ### Header (64KB = 0x10000)
 ```

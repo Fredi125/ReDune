@@ -45,7 +45,8 @@ dune1992-re/
 │   └── save_explorer.jsx   ← React save file explorer
 ├── web/                ← Web Asset Studio (Vite + React + TypeScript)
 │   ├── src/codecs/         ← TS ports: compression, sprite, sal, text, voc, map, font, dialogue, condit, conditVM, save, globdata, dat, hnm, herad, tablat, palette, lop (validated vs Python)
-│   ├── src/ui/             ← Sprites, Rooms, Map, Font, Text, Audio, Music, Video, Story, Play, SaveEditor, ConditStudio, Archive
+│   ├── src/ui/             ← Game, Sprites, Rooms, Map, Font, Text, Audio, Music, Video, Story, Play, SaveEditor, ConditStudio, Archive
+│   ├── src/game/           ← Game tab: DOSBox boot (emulators pkg), WebGL filters, audio, input, file loading
 │   └── test/codecs.test.ts ← Byte-for-byte cross-check against lib/ using gamedata (83 checks)
 ├── docs/               ← Technical documentation
 │   ├── save_format.md      ← Complete save file map
@@ -239,10 +240,29 @@ python3 tools/condit_decompiler.py samples/CONDIT.HSQ --chains
 
 ## Pending Work
 
-### Browser game (planned)
-- [ ] Staged port: js-dos shell on the player's own files → own emulator core
-  with replacement gfx/music/sound drivers + a harness that diffs against the
-  original → HD presentation → gradual logic port.
+### Browser game
+- [x] **Stage 1: Game tab** (`web/src/ui/GameStudio.tsx`, `web/src/game/`). Runs
+  the player's own `DNCDPRG.EXE` + `DUNE.DAT` in DOSBox/WebAssembly (`emulators`
+  8.5.3 = js-dos core, GPL-2.0; served from `emulators/` by a Vite plugin, never
+  from a CDN) in a worker. Autoexec runs `DNCDPRG.EXE ADP330 SBP2227` (the line
+  Cryogenic uses; SB 220/IRQ 7). Own WebGL2 renderer: sharp / pixels / smooth /
+  Scale2x / Scale4x (EPX passes) / CRT, 4:3 or square, integer scaling; own
+  AudioWorklet ring buffer; keyboard (GLFW codes) + absolute mouse (0..1).
+  Folder / files / zip / drag-drop loading, optional IndexedDB cache, saves
+  copied out on Stop; Archive → "▶ Play in Game tab", Save editor ↔ Game.
+  Verified with a self-made DOS test COM (mode 13h, int 33h, int 16h, OPL tone,
+  file write) in headless Chromium, dev + production build, 300 MB DUNE.DAT boots
+  in ~1.2 s. **Not yet verified with the real DNCDPRG.EXE** (not in gamedata/).
+- [x] **Runs without DUNE.DAT** from the extracted files (all 263 in gamedata/ +
+  the EXE boot in ~0.9 s; voices optional, missing = silent). The loader reads
+  the archive index first and only opens a loose file on a miss (@0xF1FB), and
+  skips index names that don't resolve (@0xE6CF), so loose files next to a
+  DUNE.DAT are made to win by renaming their index entries (`hideDatEntries`,
+  `web/src/game/files.ts`): no archive rebuild, same size. Archive tab "▶ Play"
+  sends only the replaced files. Details: `docs/file_formats.md` (DUNE.DAT).
+- [ ] Stage 2: own emulator core with replacement gfx/music/sound drivers + a
+  harness that diffs against the original. Stage 3: HD presentation. Stage 4:
+  gradual logic port.
 - [ ] **Hard requirement: HD image overrides.** Any original image (room, scene,
   sprite, character, UI chrome, font, video frame) must be swappable for a newer
   HD image, e.g. a repainted palace hall. Design in `docs/hd_asset_overrides.md`:

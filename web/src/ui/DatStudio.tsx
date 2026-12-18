@@ -2,7 +2,7 @@ import { useMemo, useRef, useState } from "react";
 import { entryIsHsq, extractFile, parseDat, rebuildDat, type DatFile } from "../codecs/dat";
 import { hsqDecompress } from "../codecs/compression";
 import { downloadBytes, hex, LoadBar, Panel, Tag } from "./shared";
-import { useIncoming, useOpen } from "./routing";
+import { useIncoming, useOpen, useOpenIn } from "./routing";
 
 export function DatStudio() {
   const [dat, setDat] = useState<DatFile | null>(null);
@@ -29,6 +29,7 @@ export function DatStudio() {
 
   useIncoming("archive", load);
   const openInTab = useOpen();
+  const sendTo = useOpenIn();
 
   /** Send an archive entry to the studio tab that can decode it. */
   const openEntry = (name: string) => {
@@ -102,6 +103,21 @@ export function DatStudio() {
               </button>
               <button className="btn primary" onClick={() => downloadBytes("DUNE.DAT", rebuildDat(dat, repl))}>
                 ⤓ Rebuild &amp; download DUNE.DAT
+              </button>
+              <button
+                className="btn"
+                disabled={repl.size === 0}
+                title={
+                  repl.size === 0
+                    ? "Replace a file first"
+                    : "Send just the replaced files to the Game tab. The game loads them instead of their DUNE.DAT copies; the archive isn't rebuilt."
+                }
+                onClick={() => {
+                  const list = [...repl.entries()].map(([name, bytes]) => ({ name, bytes }));
+                  if (list.length) sendTo("game", list[0].name, list[0].bytes, list.slice(1));
+                }}
+              >
+                ▶ Play in Game tab
               </button>
             </div>
           }

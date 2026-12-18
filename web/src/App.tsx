@@ -12,13 +12,15 @@ import { FontViewer } from "./ui/FontViewer";
 import { DatStudio } from "./ui/DatStudio";
 import { HnmPlayer } from "./ui/HnmPlayer";
 import { HeradStudio } from "./ui/HeradStudio";
+import { GameStudio } from "./ui/GameStudio";
 import { ErrorBoundary, Panel } from "./ui/shared";
 import { RoutedProvider, type IncomingFile } from "./ui/routing";
-import { detectAssetType, TAB_LABELS } from "./ui/detect";
+import { detectAssetType, TAB_LABELS, type TabId } from "./ui/detect";
 
-type Tab = "sprites" | "rooms" | "map" | "font" | "text" | "audio" | "music" | "video" | "story" | "play" | "save" | "condit" | "archive" | "about";
+type Tab = "game" | "sprites" | "rooms" | "map" | "font" | "text" | "audio" | "music" | "video" | "story" | "play" | "save" | "condit" | "archive" | "about";
 
 const TABS: { id: Tab; label: string }[] = [
+  { id: "game", label: "🕹 Game" },
   { id: "sprites", label: "◳ Sprites" },
   { id: "rooms", label: "▦ Rooms" },
   { id: "map", label: "🌍 Map" },
@@ -36,6 +38,7 @@ const TABS: { id: Tab; label: string }[] = [
 ];
 
 const FEATURES: { ico: string; name: string; desc: ReactNode }[] = [
+  { ico: "🕹", name: "Game", desc: <>Run <i>your own</i> Dune CD in the browser (DOSBox WebAssembly) with upscaling filters, fullscreen, and your Studio mods and edited saves.</> },
   { ico: "◳", name: "Sprites", desc: <>Decode any sprite <code>.HSQ</code> to canvas, export PNG, swap frames with your own art and re-export a working sheet.</> },
   { ico: "▦", name: "Rooms", desc: <>Composite <code>.SAL</code> rooms — gradient walls + furniture tiles — edit placements, export a byte-perfect <code>.SAL</code>.</> },
   { ico: "🌍", name: "Map", desc: <>Paint <code>MAP.HSQ</code> terrain, or spin Arrakis as a globe wrapped with the real world map.</> },
@@ -63,7 +66,7 @@ function About() {
           <i>your own</i> legal game files; nothing is ever uploaded.
         </p>
         <div className="chips">
-          <span className="chip"><b>13</b> studios</span>
+          <span className="chip"><b>14</b> studios</span>
           <span className="chip"><b>262</b> game files decoded</span>
           <span className="chip blue"><b>713</b> CONDIT entries</span>
           <span className="chip green"><b>byte-identical</b> round-trips</span>
@@ -123,6 +126,13 @@ export function App() {
     setNotice(`Opened ${name} → ${TAB_LABELS[dest]}`);
   };
 
+  /** Deliver a file to a specific tab (Studio → Game, Game → Save editor, …). */
+  const openFileIn = (dest: TabId, name: string, bytes: Uint8Array, more?: { name: string; bytes: Uint8Array }[]) => {
+    setPending({ tab: dest, name, bytes, more });
+    setTab(dest);
+    setNotice(`Sent ${more?.length ? `${more.length + 1} files` : name} → ${TAB_LABELS[dest]}`);
+  };
+
   const readAndOpen = (f: File) => {
     const r = new FileReader();
     r.onerror = () => setNotice(`Couldn't read ${f.name} (${r.error?.message || "read error"})`);
@@ -140,7 +150,7 @@ export function App() {
   const hasFiles = (dt: DataTransfer | null) => !!dt && Array.from(dt.types || []).includes("Files");
 
   return (
-    <RoutedProvider value={{ pending, clear: () => setPending(null), open: openFile }}>
+    <RoutedProvider value={{ pending, clear: () => setPending(null), open: openFile, openIn: openFileIn }}>
       <div
         className="app"
         onDragEnter={(e) => {
@@ -191,6 +201,12 @@ export function App() {
               {t.label}
             </button>
           ))}
+        </div>
+        {/* The Game tab stays mounted so loaded files (and a paused game) survive tab switches. */}
+        <div className="tab-keepalive" style={{ display: tab === "game" ? undefined : "none" }}>
+          <ErrorBoundary>
+            <GameStudio active={tab === "game"} />
+          </ErrorBoundary>
         </div>
         <ErrorBoundary key={tab}>
           {tab === "sprites" && <SpriteViewer />}

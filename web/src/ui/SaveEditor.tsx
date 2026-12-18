@@ -2,7 +2,7 @@ import { useRef, useState } from "react";
 import { DuneSave } from "../codecs/save";
 import { EQUIPMENT_FLAGS, GAME_STAGES, NPC_SPRITES, SIETCH_STATUS_FLAGS, TROOP_JOBS } from "../codecs/constants";
 import { downloadBytes, hex, LoadBar, NumberField, Panel, Tag } from "./shared";
-import { useIncoming } from "./routing";
+import { useIncoming, useOpenIn } from "./routing";
 
 export function SaveEditor() {
   const savRef = useRef<DuneSave | null>(null);
@@ -16,6 +16,7 @@ export function SaveEditor() {
   const [showAllTroops, setShowAllTroops] = useState(false);
 
   const sav = savRef.current;
+  const sendTo = useOpenIn();
   const edit = (fn: (s: DuneSave) => void) => {
     if (savRef.current) {
       fn(savRef.current);
@@ -56,6 +57,13 @@ export function SaveEditor() {
             </div>
             <button className="btn primary" onClick={() => downloadBytes(name || "DUNE.SAV", sav.serialize())}>
               ⤓ Export .SAV
+            </button>
+            <button
+              className="btn"
+              title="Put this save into your game files in the Game tab, then load it from the game's own menu"
+              onClick={() => sendTo("game", /\.SAV$/i.test(name) ? name : "DUNE37S1.SAV", sav.serialize())}
+            >
+              ▶ Play this save
             </button>
           </div>
 

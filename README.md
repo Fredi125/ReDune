@@ -144,6 +144,16 @@ npm test           # validate TS codecs vs the Python reference
 npm run build      # production bundle in web/dist/
 ```
 
+- **Game** — run **your own** Dune CD (v3.7) in the browser. Pick your game folder (or a `.zip`)
+  containing `DNCDPRG.EXE` and either `DUNE.DAT` **or the extracted game files** (the game
+  reads loose files natively; voices go in their `PA\`..`PZ\` folders, missing voices are just
+  silent). Edited files added next to a `DUNE.DAT` are used instead of the archive copies
+  without rebuilding the archive. Press ▶ Start. It runs in DOSBox compiled to
+  WebAssembly (the `emulators` package from js-dos, GPL-2.0) with upscaling filters (sharp
+  pixels, smooth, Scale2x/Scale4x, CRT), 4:3 or square pixels, fullscreen, and screenshots at
+  320×200. The game's saves are copied out when you stop, and can be sent to the Save editor;
+  the Archive tab's "▶ Play in Game tab" and the Save editor's "▶ Play this save" run your mods
+  and edited saves. Files can optionally be kept in browser storage for next time.
 - **Sprites** — decode any sprite `*.HSQ` (palette + RLE/raw bipixels) to canvas, export PNG.
 - **Rooms** — decode `*.SAL` room layouts, composite them with their decoration sprites and
   GLOBDATA gradient-shaded polygons on a canvas, edit/add/move sprite placements, and re-export a
@@ -155,7 +165,8 @@ npm run build      # production bundle in web/dist/
 - **Text** — view/edit `PHRASE*.HSQ` dialogue and `COMMAND*.HSQ` UI strings (translations/mods),
   re-export a working `.HSQ`.
 - **Audio** — decode and play sound effects (`SN*.HSQ/.VOC`) in-browser; export WAV.
-- **Music** — decode HERAD music (`*.HSQ/.AGD/.M32`) and export a Standard MIDI file.
+- **Music** — play HERAD songs (`*.HSQ`) through a port of the game's own AdLib driver at the real
+  tempo, tune them live, and export MIDI for all three variants (`.HSQ/.AGD/.M32`).
 - **Video** — decode and play `*.HNM` cutscenes on canvas (frame stepper + soundtrack); export WAV.
 - **Story** — cross-reference `DIALOGUE.HSQ` × `CONDIT.HSQ` × `PHRASE*.HSQ`: every dialogue option,
   the condition that gates it, and the line spoken.

@@ -33,6 +33,9 @@ import { detectAssetType } from "../src/ui/detect";
 import { detectCycleRanges, rotatePalette, ENGINE_CYCLE_RANGE, engineCycleRange } from "../src/codecs/palette";
 import type { RGB } from "../src/codecs/sprite";
 import { evalExpr, evalCondit, type VarStore } from "../src/codecs/conditVM";
+import { buildDosboxConf, checkArgs, fitRect, KEY_CODES, mouseButton, pointerToDos } from "../src/game/config";
+import { checkGameFiles, collectGameFiles, hideDatEntries, readZip } from "../src/game/files";
+import { deflateRawSync, crc32 } from "node:zlib";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const ROOT = resolve(here, "..", "..");
@@ -1174,6 +1177,130 @@ console.log("\nCONDIT VM evaluator:");
   }
 }
 
+
+// ---------------------------------------------------------------------------
+console.log("\nGame tab (DOSBox config, input, file loading):");
+{
+  const conf = buildDosboxConf({ args: "ADP330 SBP2227", cycles: 20000 });
+  ok("autoexec runs the game with the sound arguments", /\[autoexec\][\s\S]*mount c \.\nc:\nDNCDPRG\.EXE ADP330 SBP2227\n/.test(conf));
+  ok("fixed cycles + SB16 at 220/IRQ 7", conf.includes("cycles=fixed 20000") && conf.includes("sbbase=220") && conf.includes("irq=7"));
+  ok("max/auto cycles pass through", buildDosboxConf({ args: "", cycles: "max" }).includes("cycles=max\n"));
+  ok("unsafe arguments are rejected", checkArgs("ADP330 & DEL *.*") !== null && checkArgs("ADP330 SBP2227") === null);
+  ok("unsafe arguments never reach autoexec", !buildDosboxConf({ args: "X\r\nDEL *.*", cycles: 1 }).includes("DEL"));
+  ok(
+    "key codes follow the js-dos (GLFW) numbering",
+    KEY_CODES.KeyA === 65 && KEY_CODES.Digit0 === 48 && KEY_CODES.Escape === 256 && KEY_CODES.Enter === 257 &&
+      KEY_CODES.ArrowLeft === 263 && KEY_CODES.F1 === 290 && KEY_CODES.F12 === 301 && KEY_CODES.Numpad0 === 320 &&
+      KEY_CODES.ShiftLeft === 340,
+  );
+  ok("mouse buttons map left/right/middle", mouseButton(0) === 0 && mouseButton(2) === 1 && mouseButton(1) === 2);
+  const r = fitRect(320, 200, 1000, 600, "4:3");
+  ok("4:3 picture fills the height and is centred", r.h === 600 && r.w === 800 && r.x === 100 && r.y === 0, JSON.stringify(r));
+  const sq = fitRect(320, 200, 1000, 1000, "square");
+  ok("square pixels keep 16:10", sq.w === 1000 && sq.h === 625, JSON.stringify(sq));
+  ok("whole-number scaling snaps down", fitRect(320, 200, 1000, 700, "4:3", true).h === 600);
+  const m = pointerToDos(500, 300, r);
+  ok("pointer maps to normalized mouse coords", Math.abs(m.x - 0.5) < 1e-9 && Math.abs(m.y - 0.5) < 1e-9 && pointerToDos(0, 0, r).x === 0);
+
+  const blob = (s: string) => new Blob([s]);
+  const set = collectGameFiles([
+    { path: "Games/Dune/DNCDPRG.EXE", blob: blob("exe") },
+    { path: "Games/Dune/DUNE.DAT", blob: blob("dat") },
+    { path: "Games/Dune/dune37s1.sav", blob: blob("sav") },
+    { path: "Games/other.txt", blob: blob("x") },
+  ]);
+  const c = checkGameFiles(set);
+  ok("game folder found inside a parent folder", c.ready && set.size === 3 && !set.has("OTHER.TXT"), [...set.keys()].join(","));
+  ok("saves are recognised", c.saves.length === 1 && c.saves[0].path === "dune37s1.sav");
+  ok("missing files are reported", checkGameFiles(collectGameFiles([{ path: "DUNE.DAT", blob: blob("d") }])).missing.join() === "DNCDPRG.EXE");
+
+  // A zip with one stored and one deflated entry under a top-level folder.
+  const enc = new TextEncoder();
+  const entries = [
+    { name: "Dune/DNCDPRG.EXE", data: enc.encode("MZ fake exe"), method: 0 },
+    { name: "Dune/DUNE.DAT", data: enc.encode("dat ".repeat(500)), method: 8 },
+  ];
+  const parts: Uint8Array[] = [];
+  const central: Uint8Array[] = [];
+  let off = 0;
+  for (const e of entries) {
+    const body = e.method === 8 ? new Uint8Array(deflateRawSync(e.data)) : e.data;
+    const name = enc.encode(e.name);
+    const crc = crc32(e.data);
+    const lh = new DataView(new ArrayBuffer(30));
+    lh.setUint32(0, 0x04034b50, true); lh.setUint16(8, e.method, true); lh.setUint32(14, crc, true);
+    lh.setUint32(18, body.length, true); lh.setUint32(22, e.data.length, true); lh.setUint16(26, name.length, true);
+    const ch = new DataView(new ArrayBuffer(46));
+    ch.setUint32(0, 0x02014b50, true); ch.setUint16(10, e.method, true); ch.setUint32(16, crc, true);
+    ch.setUint32(20, body.length, true); ch.setUint32(24, e.data.length, true); ch.setUint16(28, name.length, true);
+    ch.setUint32(42, off, true);
+    parts.push(new Uint8Array(lh.buffer), name, body);
+    central.push(new Uint8Array(ch.buffer), name);
+    off += 30 + name.length + body.length;
+  }
+  const cdSize = central.reduce((n, p) => n + p.length, 0);
+  const eocd = new DataView(new ArrayBuffer(22));
+  eocd.setUint32(0, 0x06054b50, true); eocd.setUint16(8, entries.length, true); eocd.setUint16(10, entries.length, true);
+  eocd.setUint32(12, cdSize, true); eocd.setUint32(16, off, true);
+  const zipped = await readZip(new Blob([...parts, ...central, new Uint8Array(eocd.buffer)] as BlobPart[]));
+  const zset = collectGameFiles(zipped);
+  const datText = await zset.get("DUNE.DAT")?.blob.text();
+  ok("zip: stored + deflated entries read back", checkGameFiles(zset).ready && datText === "dat ".repeat(500), `${zipped.length} entries`);
+  let zipErr = "";
+  try {
+    await readZip(new Blob(["not a zip at all"]));
+  } catch (e) {
+    zipErr = String(e);
+  }
+  ok("zip: non-zip input gives a clear error", zipErr.includes("Not a zip"));
+
+  // Extracted files instead of DUNE.DAT (the game opens loose files itself).
+  const loose = checkGameFiles(
+    collectGameFiles([
+      { path: "Dune/DNCDPRG.EXE", blob: blob("exe") },
+      { path: "Dune/ARRAKIS.HSQ", blob: blob("a") },
+      { path: "Dune/PA/PA190I.VOC", blob: blob("v") },
+      { path: "Dune/readme.txt", blob: blob("r") },
+    ]),
+  );
+  ok(
+    "extracted files boot without DUNE.DAT",
+    loose.ready && loose.mode === "loose" && loose.resources === 1 && loose.voices === 1 &&
+      loose.missingResources.length === loose.resourcesTotal - 1 && !loose.missingResources.includes("ARRAKIS.HSQ"),
+    `${loose.resources}/${loose.resourcesTotal}, ${loose.voices} voices`,
+  );
+  const both = checkGameFiles(
+    collectGameFiles([
+      { path: "DNCDPRG.EXE", blob: blob("exe") },
+      { path: "DUNE.DAT", blob: blob("d") },
+      { path: "PHRASE11.HSQ", blob: blob("p") },
+    ]),
+  );
+  ok("loose files next to DUNE.DAT are overrides", both.mode === "archive" && both.loose.length === 1 && both.missingResources.length === 0);
+  ok("an EXE alone is not ready", !checkGameFiles(collectGameFiles([{ path: "DNCDPRG.EXE", blob: blob("e") }])).ready);
+
+  // A DUNE.DAT index with three entries, then a data area that must pass through untouched.
+  const datIndex = new Uint8Array(0x10000);
+  new DataView(datIndex.buffer).setUint16(0, 0x0a3d, true);
+  ["ARRAKIS.HSQ", "PA\\PA190I.VOC", "CONDIT.HSQ"].forEach((n, i) => {
+    for (let k = 0; k < n.length; k++) datIndex[2 + i * 25 + k] = n.charCodeAt(k);
+  });
+  const datBody = enc.encode("payload ".repeat(64));
+  const datBlob = new Blob([datIndex, datBody] as BlobPart[]);
+  const hid = await hideDatEntries(datBlob, ["arrakis.hsq", "PA/PA190I.VOC", "NOTTHERE.HSQ"]);
+  const hb = new Uint8Array(await hid.blob.arrayBuffer());
+  const nameAt = (i: number) => String.fromCharCode(...hb.slice(2 + i * 25, 2 + i * 25 + 16)).replace(/\0.*$/, "");
+  ok(
+    "hiding DUNE.DAT entries renames only those index names",
+    hid.hidden.length === 2 && nameAt(0) === "~RRAKIS.HSQ" && nameAt(1) === "PA\\~A190I.VOC" && nameAt(2) === "CONDIT.HSQ",
+    [0, 1, 2].map(nameAt).join(","),
+  );
+  ok(
+    "the archive data is passed through, same size",
+    hb.length === datBlob.size && new TextDecoder().decode(hb.slice(0x10000)) === "payload ".repeat(64),
+  );
+  ok("nothing to hide returns the archive as is", (await hideDatEntries(datBlob, ["NOTTHERE.HSQ"])).blob === datBlob);
+}
 // ---------------------------------------------------------------------------
 console.log(`\n${passed} passed, ${failed} failed, ${skipped} skipped`);
 assert.equal(failed, 0, `${failed} codec test(s) failed`);
