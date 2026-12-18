@@ -158,7 +158,35 @@ effects rather than character animation:
 
 - **Wipe/transition @0x2C42** (counter `cs:0x24FA`): `incw` per call, count ×6
   scanlines/frame, paired with the **double-buffer page-flip @0x2447**
-  (`xchg cs:0x24F4, cs:0x24F6`).
+  (`xchg cs:0x24F4, cs:0x24F6`). It scrolls: the old page moves by one or two
+  rows a step while the new one comes in behind it.
+
+### Screen transitions (the game's `transition`, DNCDPRG @0xC108)
+
+The game draws the next screen into the back buffer, then calls
+`transition` with an effect number in AL; it reaches the driver through a far
+entry that jumps to **@0x24A6**. That stores the source (back buffer) and
+target segments at `cs:0x24F4/24F6/24F8`, sets CX = 0x98 (152 rows, the room
+area), takes `AX & 0xFE` modulo 0x3E and jumps through the **31-entry effect
+table @0x2468** (code offsets there are file offset + 0x100, like every
+`cs:` data reference in this file).
+
+| Effect (AL) | Routine | What it does |
+|-------------|---------|--------------|
+| 0x10 | 0x2CB4 | **room change**: the dissolve below, over the room's 152 rows |
+| 0x34 | 0x2CB1 | the same dissolve over all 200 rows |
+| 0x02, 0x04, 0x06, 0x08, 0x0E, 0x18, 0x22, 0x36, 0x38, 0x3A, 0x3C, 0x3E8 | 0x294A, 0x3025, 0x2E44, 0x28F7, 0x29B3, 0x2BAA, 0x2C35, 0x24E7, 0x256F, 0x25ED, 0x28F2, 0x2E62 | not decoded yet (0x02 is `ui_transition_to_map_interface`) |
+
+**The dissolve (@0x2CB1).** 16 passes write colour 0 to one pixel of every
+4×4 square (every 4th byte of every 4th row, `add di,3` / `add di,0x500`),
+in the order of the table **@0x2EC8**: offsets
+`321, 960, 643, 2, 320, 962, 0, 641, 3, 961, 322, 963, 642, 1, 323, 640`
+(= `y·320 + x` within the square), waiting 3 timer ticks a pass (@0x2431).
+Then @0x2CE8 applies the pending palette (@0xA00: the DAC entries marked
+changed since the last write) and runs the same 16 passes copying from the
+back buffer. A variant @0x2D1D copies straight over the old picture and
+applies the palette after pass 8. The HD overlay recognises a room part-way
+through these (`transitionMatch`, `web/src/game/hdOverlay.ts`).
 - **Looping scroll @0x3408** (counter `cs:0x3501`): increments and wraps at a
   caller-supplied limit; runs a short RET-terminated row micro-program — a cyclic
   background-scroll effect.

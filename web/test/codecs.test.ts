@@ -35,7 +35,7 @@ import { detectCycleRanges, rotatePalette, ENGINE_CYCLE_RANGE, engineCycleRange,
 import type { RGB } from "../src/codecs/sprite";
 import { evalExpr, evalCondit, type VarStore } from "../src/codecs/conditVM";
 import { buildDosboxConf, checkArgs, fitRect, KEY_CODES, mouseButton, pointerToDos } from "../src/game/config";
-import { buildPlate, buildMask, findRoom, matchFrame, hdRoomId, hdRoomPath, parseHdRoomPath, isHdPath, ROOM_W, ROOM_H, SCREEN_H } from "../src/game/hdOverlay";
+import { buildPlate, buildMask, findRoom, matchFrame, ENTER, hdRoomId, hdRoomPath, parseHdRoomPath, isHdPath, ROOM_W, ROOM_H, SCREEN_H, type Plate } from "../src/game/hdOverlay";
 import { checkGameFiles, collectGameFiles, hideDatEntries, readZip, writeZip } from "../src/game/files";
 import {
   MANIFEST,
@@ -1604,7 +1604,7 @@ console.log("\nHD room pictures (Game tab overlay):");
     const found = findRoom(frame, 4, ROOM_W, SCREEN_H, [other, throne], null);
     ok("the throne room is recognised with a character and the cursor on it", found?.plate === throne && found.match.gain === 1 && found.match.score > 0.95, `${found?.plate.id} ${found?.match.score.toFixed(3)}`);
     ok("another room's empty picture doesn't match it", matchFrame(frame, 4, ROOM_W, SCREEN_H, other).score < 0.5);
-    const mask = buildMask(frame, 4, throne, 1);
+    const mask = buildMask(frame, 4, throne, found!.match);
     const at = (x: number, y: number) => mask[y * ROOM_W + x];
     let bgShown = 0;
     let bgTotal = 0;
@@ -1621,15 +1621,161 @@ console.log("\nHD room pictures (Game tab overlay):");
     const holed = frame.slice();
     const hole = (120 * 0 + 80) * ROOM_W + 198;
     holed.set([(throne.rgb6[hole * 3] << 2) | (throne.rgb6[hole * 3] >> 4), (throne.rgb6[hole * 3 + 1] << 2) | (throne.rgb6[hole * 3 + 1] >> 4), (throne.rgb6[hole * 3 + 2] << 2) | (throne.rgb6[hole * 3 + 2] >> 4)], hole * 4);
-    const hm = buildMask(holed, 4, throne, 1);
+    const hm = buildMask(holed, 4, throne, { score: 1, gain: 1, mode: "exact" });
     ok("mask: a pixel inside a character that matches the room stays the game's", hm[hole] === 255 && hm[80 * ROOM_W + 185] === 0);
     const faded = frameOf(0.5);
     const ff = findRoom(faded, 4, ROOM_W, SCREEN_H, [throne], null);
-    const fm = ff ? buildMask(faded, 4, throne, ff.match.gain) : null;
+    const fm = ff ? buildMask(faded, 4, throne, ff.match) : null;
     let fadedShown = 0;
     if (fm) for (let i = 0; i < ROOM_W * ROOM_H; i++) if (throne.valid[i] && fm[i] === 0) fadedShown++;
     ok("a room fading in is recognised with its brightness", !!ff && Math.abs(ff.match.gain - 0.5) < 0.03 && fadedShown > 0.9 * bgTotal, `gain ${ff?.match.gain.toFixed(3)}, ${fadedShown}`);
     ok("a black screen matches nothing", findRoom(new Uint8Array(ROOM_W * SCREEN_H * 4), 4, ROOM_W, SCREEN_H, [throne], null) === null);
+    // The game's own palette fade (DN386 @0x09D1): each DAC component steps
+    // towards the room's palette, cur += trunc((target − cur) / stepsLeft).
+    const pal6 = (m: Map<number, RGB>) => {
+      const p = new Int32Array(768);
+      m.forEach((c, i) => {
+        for (let k = 0; k < 3; k++) p[i * 3 + k] = Math.round((c[k] * 63) / 255);
+      });
+      return p;
+    };
+    const target = pal6(por.palette);
+    const idxImg = renderRoomIndexed(sal.sections[0], sprites).index;
+    const frameOfPal = (p: Int32Array, img = idxImg) => {
+      const f = new Uint8Array(ROOM_W * SCREEN_H * 4);
+      for (let i = 0; i < ROOM_W * SCREEN_H; i++) {
+        const ix = i < ROOM_W * ROOM_H ? img[i] : 0x40;
+        for (let k = 0; k < 3; k++) f[i * 4 + k] = (p[ix * 3 + k] << 2) | (p[ix * 3 + k] >> 4);
+        f[i * 4 + 3] = 255;
+      }
+      paint(f, 186, 53, 25, 67, [200, 30, 30]);
+      return f;
+    };
+    const fadeTo = (from: Int32Array, steps: number) => {
+      const cur = Int32Array.from(from);
+      const out: Int32Array[] = [];
+      for (let k = steps; k >= 1; k--) {
+        for (let j = 0; j < 768; j++) cur[j] += Math.trunc((target[j] - cur[j]) / k);
+        out.push(Int32Array.from(cur));
+      }
+      return out;
+    };
+    const fromBlack = fadeTo(new Int32Array(768), 16).map((p) => matchFrame(frameOfPal(p), 4, ROOM_W, SCREEN_H, throne));
+    const first = fromBlack.findIndex((m) => m.score >= ENTER);
+    ok(
+      "recognised during the game's fade in from black (once the room is ~15% bright)",
+      first >= 0 && first <= 4 && fromBlack.slice(first).every((m) => m.score >= ENTER) && fromBlack[first].gain < 0.3,
+      fromBlack.map((m) => m.score.toFixed(2)).join(" "),
+    );
+    const corrPal = pal6(loadSpriteFile(new Uint8Array(readFileSync(join(GD, "CORR.HSQ")))).palette);
+    const fromCorr = fadeTo(corrPal, 16).map((p) => matchFrame(frameOfPal(p), 4, ROOM_W, SCREEN_H, throne));
+    ok("recognised from the first step of a fade from another room's colours", fromCorr.every((m) => m.score >= ENTER));
+    const midFade = frameOfPal(fadeTo(corrPal, 16)[3]);
+    const mm = buildMask(midFade, 4, throne, matchFrame(midFade, 4, ROOM_W, SCREEN_H, throne));
+    let mmShown = 0;
+    let mmWant = 0;
+    for (let i = 0; i < ROOM_W * ROOM_H; i++) {
+      const x = i % ROOM_W;
+      const y = (i / ROOM_W) | 0;
+      if (!throne.valid[i] || (x >= 186 && x <= 210 && y >= 53 && y <= 119)) continue;
+      mmWant++;
+      if (!mm[i]) mmShown++;
+    }
+    ok("mid-fade the mask still keeps the character and shows the picture elsewhere", mm[80 * ROOM_W + 198] === 255 && mmShown === mmWant, `${mmShown}/${mmWant}`);
+    // The game's room change (effect 0x10/0x34 → DN386 @0x2CB1): dissolve the
+    // old picture to colour 0, then the new one in, one pixel of every 4×4
+    // square per pass in the order at @0x2EC8.
+    const ORDER = [321, 960, 643, 2, 320, 962, 0, 641, 3, 961, 322, 963, 642, 1, 323, 640];
+    const pass = new Uint8Array(ROOM_W * SCREEN_H);
+    for (let i = 0; i < pass.length; i++) pass[i] = ORDER.indexOf((((i / ROOM_W) | 0) & 3) * 320 + ((i % ROOM_W) & 3));
+    const dissolve = (from: Uint8Array, to: Uint8Array) =>
+      Array.from({ length: 16 }, (_, k) => {
+        const f = from.slice();
+        for (let i = 0; i < pass.length; i++) if (pass[i] <= k) f.set(to.subarray(i * 4, i * 4 + 4), i * 4);
+        return f;
+      });
+    const wipe = (from: Uint8Array, to: Uint8Array) =>
+      Array.from({ length: Math.ceil(SCREEN_H / 6) }, (_, k) => {
+        const f = from.slice();
+        f.set(to.subarray(0, Math.min((k + 1) * 6, SCREEN_H) * ROOM_W * 4));
+        return f;
+      });
+    const blackFrame = new Uint8Array(ROOM_W * SCREEN_H * 4);
+    // Frames through findRoom with `last` and the previous frame carried over, as in the Game tab.
+    const play = (frames: Uint8Array[], plates: Plate[], start: Plate | null = null) => {
+      let last = start;
+      let prev: Uint8Array | null = null;
+      return frames.map((f) => {
+        const r = findRoom(f, 4, ROOM_W, SCREEN_H, plates, last, { prev });
+        last = r?.plate ?? null;
+        prev = f;
+        return r;
+      });
+    };
+    const throneFrame = frameOfPal(target);
+    const dIn = dissolve(blackFrame, throneFrame);
+    const rIn = play(dIn, [throne]);
+    let wrongPx = 0;
+    rIn.forEach((r, k) => {
+      if (!r || k === 15) return;
+      const m = buildMask(dIn[k], 4, throne, r.match);
+      for (let i = 0; i < ROOM_W * ROOM_H; i++) {
+        const x = i % ROOM_W;
+        const y = (i / ROOM_W) | 0;
+        if (!throne.valid[i] || (x >= 186 && x <= 210 && y >= 53 && y <= 119)) continue;
+        if (m[i] !== (pass[i] <= k ? 0 : 255)) wrongPx++;
+      }
+    });
+    ok(
+      "the game's dissolve in: recognised from the first pass, the picture follows the drawn pixels exactly",
+      rIn.every((r) => r?.plate === throne) && wrongPx === 0,
+      `${rIn.map((r) => (r ? r.match.mode[0] : "-")).join("")}, ${wrongPx} wrong pixels`,
+    );
+    const rOut = play(dissolve(throneFrame, blackFrame), [throne], throne);
+    ok("the game's dissolve out: the picture stays on the pixels not yet cleared", rOut.slice(0, 15).every((r) => r?.plate === throne) && rOut[15] === null, rOut.map((r) => (r ? r.match.mode[0] : "-")).join(""));
+    const corrSheet = loadSpriteFile(new Uint8Array(readFileSync(join(GD, "CORR.HSQ"))));
+    const corrSprites = Array.from({ length: corrSheet.count }, (_, i) => {
+      try {
+        const sp = decodeSprite(corrSheet.data, i);
+        return sp.width && sp.height ? sp : null;
+      } catch {
+        return null;
+      }
+    });
+    const corrRoom = frameOfPal(target, renderRoomIndexed(sal.sections[1], corrSprites).index);
+    const rCross = play(dissolve(corrRoom, throneFrame), [throne]);
+    ok("a dissolve straight from another picture: recognised from the second pass", rCross.slice(1).every((r) => r?.plate === throne), rCross.map((r) => (r ? r.match.mode[0] : "-")).join(""));
+    const rWipe = play(wipe(blackFrame, throneFrame), [throne]);
+    const firstWipe = rWipe.findIndex(Boolean);
+    ok("a wipe from black: recognised once ~1/8 of the room is drawn", firstWipe >= 0 && firstWipe <= 3 && rWipe.slice(firstWipe).every((r) => r?.plate === throne), rWipe.map((r) => (r ? r.match.mode[0] : "-")).join(""));
+    let worst = 0;
+    let lookalike = 0;
+    let sequences = 0;
+    for (const sheet of ["POR.HSQ", "PROUGE.HSQ", "CORR.HSQ", "EQUI.HSQ"]) {
+      const sf = loadSpriteFile(new Uint8Array(readFileSync(join(GD, sheet))));
+      const sps = Array.from({ length: sf.count }, (_, i) => {
+        try {
+          const sp = decodeSprite(sf.data, i);
+          return sp.width && sp.height ? sp : null;
+        } catch {
+          return null;
+        }
+      });
+      sal.sections.forEach((sec, k) => {
+        if (k === 0 && sheet === "POR.HSQ") return;
+        const img = renderRoomIndexed(sec, sps).index;
+        for (const p of [pal6(sf.palette), target]) {
+          const f = frameOfPal(p, img);
+          worst = Math.max(worst, matchFrame(f, 4, ROOM_W, SCREEN_H, throne).score);
+          for (const seq of [[f, f.slice()], dissolve(blackFrame, f), dissolve(f, blackFrame), dissolve(corrRoom, f), wipe(blackFrame, f)]) {
+            sequences++;
+            if (play(seq, [throne]).some(Boolean)) lookalike++;
+          }
+        }
+      });
+    }
+    ok("no other palace room matches the throne room (any sheet, any palette)", worst < 0.4, worst.toFixed(3));
+    ok("no other palace room is taken for it while still, dissolving or wiping", lookalike === 0, `${lookalike} of ${sequences} sequences`);
   } else skip("HD overlay on the throne room", "needs gamedata");
 }
 // ---------------------------------------------------------------------------

@@ -13,6 +13,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import type { CommandInterface } from "emulators";
 import { Panel, Tag, downloadBytes } from "./shared";
 import { useIncoming, useOpenIn } from "./routing";
+import { useProfiles } from "./ProfileContext";
 import { detectAssetType, TAB_LABELS, type TabId } from "./detect";
 import {
   KEY_CODES,
@@ -46,29 +47,8 @@ import { buildMask, findRoom, isHdPath, ROOM_H, ROOM_W, SCREEN_H, type Plate } f
 import { loadHdRooms, type HdRoomsLoaded } from "../game/hdRooms";
 import { assetSourceOver } from "../game/assetSource";
 import { DosAudio } from "../game/audio";
-import {
-  clearGameFiles,
-  deleteGameFile,
-  deleteProfile,
-  loadGameFiles,
-  loadProfiles,
-  putGameFiles,
-  putProfile,
-  saveGameFiles,
-} from "../game/store";
-import {
-  MANIFEST,
-  ORIGINAL,
-  exportProfileZip,
-  importProfileZip,
-  newProfile,
-  profileOverrides,
-  revertFile,
-  safeFileName,
-  uniqueName,
-  upsertFiles,
-  type Profile,
-} from "../game/profiles";
+import { clearGameFiles, deleteGameFile, loadGameFiles, putGameFiles, saveGameFiles } from "../game/store";
+import { MANIFEST, ORIGINAL, profileOverrides } from "../game/profiles";
 
 type RunState = "idle" | "booting" | "running" | "paused";
 
@@ -96,7 +76,6 @@ const DEFAULTS: Settings = {
 };
 const SETTINGS_KEY = "redune.game.settings";
 const REMEMBER_KEY = "redune.game.remember";
-const PROFILE_KEY = "redune.game.profile";
 const CYCLE_OPTIONS: { v: CyclesSetting; label: string }[] = [
   { v: 10000, label: "10 000 (slow PC)" },
   { v: 20000, label: "20 000 (recommended)" },
@@ -122,6 +101,9 @@ function writeLocal(key: string, value: unknown) {
 }
 
 const NO_ROOMS: HdRoomsLoaded["rooms"] = [];
+/** The key that switches HD pictures on and off while playing (the one left of 1). */
+const HD_KEY = "Backquote";
+const HD_KEY_LABEL = "`";
 const isSave = (p: string) => /\.SAV$/i.test(p) && !p.includes("/");
 const baseName = (p: string) => p.replace(/\\/g, "/").split("/").pop() || p;
 
@@ -129,9 +111,12 @@ export function GameStudio(props: { active?: boolean }) {
   const active = props.active ?? true;
   const openIn = useOpenIn();
   const [files, setFiles] = useState<GameFileSet>(new Map());
-  const [profiles, setProfiles] = useState<Profile[]>([]);
-  const [profileId, setProfileId] = useState<string>(() => readLocal(PROFILE_KEY, { id: ORIGINAL }).id);
-  const [profileNote, setProfileNote] = useState("");
+  // Profiles are shared with the profile bar at the top of the app.
+  const pf = useProfiles();
+  const profiles = pf.profiles;
+  const profileId = pf.activeId;
+  const profileNote = pf.note;
+  const setProfileNote = pf.setNote;
   const [nameDraft, setNameDraft] = useState("");
   const [confirmDelete, setConfirmDelete] = useState(false);
   // On unless the player turned it off: the files only ever live in this browser.
@@ -156,12 +141,23 @@ export function GameStudio(props: { active?: boolean }) {
   const keysDown = useRef<Set<number>>(new Set());
   const frames = useRef(0);
   // HD pictures, read by the frame callback (it outlives renders).
-  const hdRef = useRef<{ on: boolean; rooms: HdRoomsLoaded["rooms"]; plates: Plate[]; last: Plate | null; mask: Uint8Array }>({
+  const hdRef = useRef<{
+    on: boolean;
+    rooms: HdRoomsLoaded["rooms"];
+    plates: Plate[];
+    last: Plate | null;
+    mask: Uint8Array;
+    /** The previous frame (to follow a dissolve over the old picture), and its layout. */
+    prev: Uint8Array | null;
+    prevStride: number;
+  }>({
     on: true,
     rooms: [],
     plates: [],
     last: null,
     mask: new Uint8Array(ROOM_W * SCREEN_H),
+    prev: null,
+    prevStride: 0,
   });
   const lastFrame = useRef<{ w: number; h: number; rgb: Uint8Array | null; rgba: Uint8Array | null } | null>(null);
   const folderInput = useRef<HTMLInputElement>(null);
@@ -169,7 +165,7 @@ export function GameStudio(props: { active?: boolean }) {
   const zipInput = useRef<HTMLInputElement>(null);
   const profileZipInput = useRef<HTMLInputElement>(null);
 
-  const profile = profiles.find((p) => p.id === profileId) || null;
+  const profile = pf.active;
   const overrides = useMemo(() => profileOverrides(profile), [profile]);
   const merged = useMemo(() => new Map([...files, ...overrides]), [files, overrides]);
   const baseCheck = useMemo(() => checkGameFiles(files), [files]);
@@ -285,71 +281,34 @@ export function GameStudio(props: { active?: boolean }) {
   };
 
   // ---- profiles -------------------------------------------------------------
-  // Named sets of changed files over your own (never-changed) game files.
-  // Saved in IndexedDB whatever the "keep my files" box says: they are your work.
-  const profilesRef = useRef(profiles);
-  profilesRef.current = profiles;
-  const profileIdRef = useRef(profileId);
-  profileIdRef.current = profileId;
-  const profilesReady = useRef<Promise<void> | null>(null);
-  const saveChain = useRef<Promise<unknown>>(Promise.resolve());
+  // Named sets of changed files over your own (never-changed) game files; the
+  // store is shared with the profile bar (ProfileContext.tsx).
   const inbox = useRef<{ files: GameFile[]; from?: TabId } | null>(null);
-
-  const commitProfiles = (all: Profile[]) => {
-    profilesRef.current = all;
-    setProfiles(all);
-  };
-  const selectProfile = (id: string) => {
-    profileIdRef.current = id;
-    setProfileId(id);
-    writeLocal(PROFILE_KEY, { id });
-    setConfirmDelete(false);
-  };
-  /** Writes go one after another, so a later version can't be overtaken. */
-  const persistProfile = (p: Profile) => {
-    saveChain.current = saveChain.current
-      .then(() => putProfile(p))
-      .then((ok) => {
-        if (!ok) setProfileNote("This browser couldn't store the profile (storage full or private mode); it lasts until you close the page.");
-      });
-  };
-  const forgetProfile = (id: string) => {
-    saveChain.current = saveChain.current.then(() => deleteProfile(id));
-  };
-
+  const selectProfile = (id: string) => pf.select(id);
+  useEffect(() => setConfirmDelete(false), [profileId]);
+  // Switching profiles mid-game would leave the running game on the old files.
   useEffect(() => {
-    profilesReady.current = loadProfiles().then((list) => {
-      const known = new Set(list.map((p) => p.id));
-      commitProfiles([...list, ...profilesRef.current.filter((p) => !known.has(p.id))]);
-      if (profileIdRef.current !== ORIGINAL && !profilesRef.current.some((p) => p.id === profileIdRef.current)) selectProfile(ORIGINAL);
-    });
+    pf.setLocked(run === "idle" ? null : "Stop the game to switch profiles");
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [run]);
 
   useEffect(() => {
     setNameDraft(profile?.name || "");
   }, [profile?.id, profile?.name]);
 
-  const takenNames = () => profilesRef.current.map((p) => p.name);
-
   /** Store changed files in the active profile (a new one when on "Original game"). */
   const addToProfile = async (list: GameFile[], from?: TabId) => {
-    if (!list.length) return;
-    await profilesReady.current;
-    const now = Date.now();
-    let p = profilesRef.current.find((x) => x.id === profileIdRef.current) || null;
-    const created = !p;
-    if (!p) p = newProfile(uniqueName(takenNames(), "My changes"), [], now);
-    const next = upsertFiles(p, list.map((f) => ({ path: f.path.replace(/\\/g, "/").toUpperCase(), blob: f.blob, from, updated: now })), now);
-    commitProfiles(created ? [...profilesRef.current, next] : profilesRef.current.map((x) => (x.id === next.id ? next : x)));
-    if (created) selectProfile(next.id);
-    persistProfile(next);
+    const r = await pf.addFiles(list, from);
+    if (!r) return;
     const names = list.map((f) => f.path).join(", ");
+    const hdOnly = list.every((f) => isHdPath(f.path));
     setProfileNote(
-      `${names} saved in “${next.name}”${created ? ", a new profile, so “Original game” stays untouched" : ""}. ` +
-        (runRef.current !== "idle"
-          ? "Stop and start the game to use it."
-          : "The game uses it every time it starts, until you pick another profile."),
+      `${names} saved in “${r.profile.name}”${r.created ? ", a new profile, so “Original game” stays untouched" : ""}. ` +
+        (hdOnly
+          ? "HD pictures show right away."
+          : runRef.current !== "idle"
+            ? "Stop and start the game to use it."
+            : "The game uses it every time it starts, until you pick another profile."),
     );
   };
 
@@ -357,21 +316,8 @@ export function GameStudio(props: { active?: boolean }) {
   const isChange = (path: string) =>
     isGameResource(path) && (filesRef.current.has(keyOf(path)) || filesRef.current.has("DUNE.DAT"));
 
-  const createProfile = () => {
-    const p = newProfile(uniqueName(takenNames(), "My profile"));
-    commitProfiles([...profilesRef.current, p]);
-    selectProfile(p.id);
-    persistProfile(p);
-    setProfileNote(`Created “${p.name}”. Files you send with “▶ Use in game” go into it.`);
-  };
-  const duplicateProfile = () => {
-    if (!profile) return;
-    const p = newProfile(uniqueName(takenNames(), `${profile.name} copy`), profile.files);
-    commitProfiles([...profilesRef.current, p]);
-    selectProfile(p.id);
-    persistProfile(p);
-    setProfileNote(`“${p.name}” is a copy of “${profile.name}”; change it without touching the original profile.`);
-  };
+  const createProfile = () => pf.create();
+  const duplicateProfile = () => pf.duplicate();
   const renameProfile = () => {
     if (!profile) return;
     const name = nameDraft.trim().slice(0, 60);
@@ -379,9 +325,7 @@ export function GameStudio(props: { active?: boolean }) {
       setNameDraft(profile.name);
       return;
     }
-    const p = { ...profile, name: uniqueName(takenNames().filter((n) => n !== profile.name), name), updated: Date.now() };
-    commitProfiles(profilesRef.current.map((x) => (x.id === p.id ? p : x)));
-    persistProfile(p);
+    pf.rename(name);
   };
   const deleteCurrentProfile = () => {
     if (!profile) return;
@@ -389,48 +333,17 @@ export function GameStudio(props: { active?: boolean }) {
       setConfirmDelete(true);
       return;
     }
-    commitProfiles(profilesRef.current.filter((x) => x.id !== profile.id));
-    forgetProfile(profile.id);
-    selectProfile(ORIGINAL);
-    setProfileNote(`Deleted “${profile.name}”. You're on the original game.`);
+    pf.removeActive();
   };
-  const revertProfileFile = (key: string) => {
-    if (!profile) return;
-    const f = profile.files.find((x) => keyOf(x.path) === key);
-    const p = revertFile(profile, key);
-    commitProfiles(profilesRef.current.map((x) => (x.id === p.id ? p : x)));
-    persistProfile(p);
-    setProfileNote(`${f?.path || key} is back to the original in “${p.name}”.`);
-  };
+  const revertProfileFile = (key: string) => pf.revert(key);
   const editProfileFile = async (f: { path: string; blob: Blob; from?: string }) => {
     const bytes = new Uint8Array(await f.blob.arrayBuffer());
     const tab = detectAssetType(f.path, bytes) || (f.from as TabId | undefined);
     if (tab && tab !== "game") openIn(tab, f.path, bytes);
     else setProfileNote(`No Studio tab edits ${f.path}.`);
   };
-  const shareProfile = async () => {
-    if (!profile) return;
-    const zip = await exportProfileZip(profile);
-    downloadBytes(`${safeFileName(profile.name)}.zip`, new Uint8Array(await zip.arrayBuffer()));
-  };
-  const importProfile = async (zip: Blob, fileName: string) => {
-    try {
-      await profilesReady.current;
-      const imp = await importProfileZip(zip, fileName.replace(/\.zip$/i, ""));
-      const skipped = imp.skipped.length ? ` (${imp.skipped.length} file${imp.skipped.length === 1 ? "" : "s"} that aren't game files skipped)` : "";
-      if (!imp.files.length) {
-        setProfileNote(`${fileName} has no game files in it${skipped}.`);
-        return;
-      }
-      const p = newProfile(uniqueName(takenNames(), imp.name), imp.files);
-      commitProfiles([...profilesRef.current, p]);
-      selectProfile(p.id);
-      persistProfile(p);
-      setProfileNote(`Imported “${p.name}”: ${p.files.length} changed file${p.files.length === 1 ? "" : "s"}${skipped}.`);
-    } catch (e) {
-      setProfileNote(`Couldn't read ${fileName}: ${e instanceof Error ? e.message : e}`);
-    }
-  };
+  const shareProfile = () => pf.share();
+  const importProfile = (zip: Blob, fileName: string) => pf.importZip(zip, fileName);
 
   /** Add or replace single files (and keep the on-device copy in step). */
   const addFiles = (list: GameFile[]) => {
@@ -602,8 +515,16 @@ export function GameStudio(props: { active?: boolean }) {
   /** The HD picture for this frame, if it shows a room that has one. */
   const hdOverlayFor = (frame: Uint8Array | null, stride: number, w: number, h: number): FrameOverlay | null => {
     const hd = hdRef.current;
-    if (!hd.on || !hd.rooms.length || !frame || w !== ROOM_W || h !== SCREEN_H) return null;
-    const found = findRoom(frame, stride, w, h, hd.plates, hd.last);
+    if (!hd.on || !hd.rooms.length || !frame || w !== ROOM_W || h !== SCREEN_H) {
+      hd.prev = null;
+      return null;
+    }
+    const prev = hd.prev && hd.prevStride === stride && hd.prev.length === frame.length ? hd.prev : null;
+    const found = findRoom(frame, stride, w, h, hd.plates, hd.last, { prev });
+    // Keep a copy: the emulator may reuse its frame buffer.
+    if (!hd.prev || hd.prev.length !== frame.length) hd.prev = new Uint8Array(frame.length);
+    hd.prev.set(frame);
+    hd.prevStride = stride;
     if (!found) {
       hd.last = null;
       return null;
@@ -614,10 +535,15 @@ export function GameStudio(props: { active?: boolean }) {
       key: room.id,
       image: room.image,
       rect: { x: 0, y: 0, w: ROOM_W, h: ROOM_H },
-      mask: buildMask(frame, stride, found.plate, found.match.gain, hd.mask),
+      mask: buildMask(frame, stride, found.plate, found.match, hd.mask),
       gain: found.match.gain,
     };
   };
+
+  // Upload the pictures to the GPU as soon as they're loaded, not on first sight.
+  useEffect(() => {
+    rendererRef.current?.preloadOverlays((hdRooms?.rooms || []).map((r) => ({ key: r.id, image: r.image })));
+  }, [hdRooms]);
 
   // A picture added, or the box ticked, shows at once: the game only sends a
   // frame when its screen changes, so redo the last one.
@@ -824,7 +750,14 @@ export function GameStudio(props: { active?: boolean }) {
 
   // ---- input ------------------------------------------------------------
   const live = run === "running";
+  const toggleHd = () => update({ hd: !hdRef.current.on });
   const onKey = (e: React.KeyboardEvent, pressed: boolean) => {
+    // Our own key: switch between the HD pictures and the original graphics (never sent to the game).
+    if (e.code === HD_KEY) {
+      e.preventDefault();
+      if (pressed && !e.repeat) toggleHd();
+      return;
+    }
     const ci = ciRef.current;
     const code = KEY_CODES[e.code];
     if (!ci || !live || code === undefined) return;
@@ -873,10 +806,14 @@ export function GameStudio(props: { active?: boolean }) {
             <span className="small muted" title="The profile the game starts with (see Profile below)">
               {profile ? <Tag color="var(--purple)">{profile.name}</Tag> : <Tag color="var(--dim)">original game</Tag>}
             </span>
-            {run !== "idle" && stats.hd && settings.hd && (
-              <span title={`Your HD picture for ${stats.hd} is shown`}>
-                <Tag color="var(--green)">HD picture on</Tag>
-              </span>
+            {hdList.length > 0 && (
+              <button
+                className={"btn hd-switch" + (settings.hd ? " on" : "")}
+                onClick={toggleHd}
+                title={`Switch between your HD pictures and the original graphics (key ${HD_KEY_LABEL} while playing)${stats.hd && settings.hd ? `. Showing: ${stats.hd}` : ""}`}
+              >
+                {settings.hd ? (run !== "idle" && stats.hd ? "🖼 HD · on screen" : "🖼 HD") : "🖼 Original"}
+              </button>
             )}
             {run === "idle" || run === "booting" ? (
               <button className="btn primary" disabled={!check.ready || run === "booting" || !!argsError} onClick={start}>
@@ -960,6 +897,19 @@ export function GameStudio(props: { active?: boolean }) {
             </div>
           )}
           {live && !focused && <div className="game-hint">Click the game to use the keyboard</div>}
+          {run !== "idle" && hdList.length > 0 && (
+            <button
+              className={"game-hd-toggle" + (settings.hd ? " on" : "")}
+              onClick={(e) => {
+                e.stopPropagation();
+                toggleHd();
+                stageRef.current?.focus();
+              }}
+              title={`HD pictures ⇄ original graphics (key ${HD_KEY_LABEL})`}
+            >
+              {settings.hd ? "HD" : "Original"}
+            </button>
+          )}
         </div>
 
         <div className="row small muted" style={{ marginTop: 8 }}>
@@ -1075,6 +1025,7 @@ export function GameStudio(props: { active?: boolean }) {
         </div>
       </Panel>
 
+      <div id="game-profile" />
       <Panel
         title="Profile"
         accent="var(--purple)"

@@ -156,14 +156,20 @@ npm run build      # production bundle in web/dist/
   - **Profiles** — every studio tab's export has a "▶ Use in game" button (Text, Story, CONDIT,
     Sprites, Rooms, Map, Music, Font, Audio, Archive). It stores the edited file in a named profile
     that the game uses on every start; "Original game" always plays your own files unchanged, so
-    switching back is the revert. Profiles can be duplicated, renamed, shared and imported as a
-    `.zip`, and each file can be reverted on its own. Your own files are never overwritten, and
+    switching back is the revert. The **profile bar** at the top of every tab picks the active
+    profile, starts a new one and loads one (⤒ Load: a pack from the repo's `packs/` folder, a
+    pack folder, or a shared `.zip`); "N changes →" opens its file list in the Game tab, where
+    profiles can be duplicated, renamed, shared and deleted, and each file reverted on its own.
+    `packs/remastered` is a ready-made profile with a repainted throne room. Your own files are never overwritten, and
     DUNE.DAT is never rebuilt (its index entries for changed files are renamed instead).
   - **HD room pictures** — a repainted room (PNG, JPG or WebP, any size; 1920×1094 fits a 4:3
     screen) added from the Rooms tab replaces that room's walls, floor and furniture on screen.
-    Characters, the cursor and the menu stay drawn by the game on top, fades dim the picture too,
-    and the "HD pictures" box turns them off. The Game tab recognises the room by comparing each
-    frame with its own render of the empty room (exact to the game's colours). Outside views,
+    Characters, the cursor and the menu stay drawn by the game on top. The picture follows the
+    game's room-change dissolve and palette fades from their first step, so the original doesn't
+    flash up first. **🖼 HD / Original** (top right of the Game tab, the button on the game screen,
+    or the `` ` `` key while playing) switches between the picture and the original at any time.
+    The Game tab recognises the room by comparing each frame with its own render of the empty room
+    (exact to the game's colours). Outside views,
     whose colours follow the time of day, aren't supported yet.
 - **Sprites** — decode any sprite `*.HSQ` (palette + RLE/raw bipixels) to canvas, export PNG,
   replace a sprite with a PNG, and **change its colours**: click a pixel (or 🎨) to pick colours,

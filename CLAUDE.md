@@ -302,7 +302,12 @@ python3 tools/condit_decompiler.py samples/CONDIT.HSQ --chains
   start; "Original game" = no profile. Every studio export has "▶ Use in game"
   (`web/src/ui/UseInGame.tsx`) → active profile (a new one if on Original).
   Share/import as `.zip` (stored zip + `REDUNE-PROFILE.JSON` manifest), per-file
-  revert, duplicate, rename. Planned: HD image overrides live in profiles too.
+  revert, duplicate, rename. HD pictures live in profiles too (`HD/...` paths).
+  App-wide **profile bar** (`web/src/ui/ProfileContext.tsx` provider +
+  `ProfileBar.tsx` in the header): select / ＋ New / ⤒ Load (repo `packs/`
+  via the dev server's `/packs/__index.json`, a pack folder, a shared .zip);
+  locked while the game runs. Repo packs: `packs/<name>/REDUNE-PROFILE.JSON` +
+  files (`packs/remastered` = the user's repainted throne room).
 - [ ] Stage 2: own emulator core with replacement gfx/music/sound drivers + a
   harness that diffs against the original. Stage 3: HD presentation. Stage 4:
   gradual logic port.
@@ -315,10 +320,18 @@ python3 tools/condit_decompiler.py samples/CONDIT.HSQ --chains
   conditional variants, fallback to upscaled originals, user-supplied packs only.
   **Rooms work now, at the js-dos stage** (`web/src/game/hdOverlay.ts`,
   `hdRooms.ts`, renderer `FrameOverlay`): frames are matched against our exact
-  empty-room render at 6-bit levels (~1,400 samples, score ≥ 0.8, median-ratio
-  fade gain), a per-pixel mask keeps the game's own pixels where they differ
+  empty-room render at 6-bit levels (~1,400 samples; enter ≥ 0.7, stay ≥ 0.5),
+  a per-pixel mask keeps the game's own pixels where they differ
   (Leto, cursor, panel ornament; 3×3 closing fills gaps without growing outlines), and the shader mixes the picture into
-  the 320×152 room area. Pictures are profile files `HD/ROOM/<SAL>/0X<NN>.PNG`
+  the 320×152 room area. **Room changes are followed from their first step**:
+  palette fades (DN386 @0x09D1, per-index majority vote) and the game's
+  room-change **dissolve** (effect 0x10/0x34 → DN386 @0x2CB1: 16 passes to
+  colour 0, palette @0xA00, 16 passes in, 4×4 order table @0x2EC8; effect table
+  @0x2468, see `docs/vga_overlays.md`) or wipes (`transitionMatch`: samples are
+  room or fill/unchanged, grouped by dissolve phase or 40×19 block; needs
+  movement when leaning on the previous frame). Pictures are pre-uploaded to
+  the GPU per profile. HD ⇄ Original switch: Game-tab header button, on-screen
+  button, `` ` `` key. Pictures are profile files `HD/ROOM/<SAL>/0X<NN>.PNG`
   (kept off the DOS drive), added via the Rooms tab's 🖼 HD picture (template +
   preview). Verified end-to-end in headless Chromium with a DOS program showing
   the real in-game capture (match, fade, HD off). Outside views and everything

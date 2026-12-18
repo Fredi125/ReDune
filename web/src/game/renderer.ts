@@ -143,8 +143,8 @@ export class GameRenderer {
   private raf = 0;
   private pending: { w: number; h: number; rgb: Uint8Array | null; rgba: Uint8Array | null; overlay: FrameOverlay | null } | null = null;
   private overlay: FrameOverlay | null = null;
-  private hdTex: WebGLTexture | null = null;
-  private hdKey = "";
+  /** One texture per HD picture, uploaded ahead of time (see preloadOverlays). */
+  private hdTexs = new Map<string, { tex: WebGLTexture; image: TexImageSource }>();
   private maskTex: WebGLTexture | null = null;
   private scratch: ImageData | null = null;
 
@@ -182,9 +182,6 @@ export class GameRenderer {
     gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
     this.src = this.makeTex();
     this.maskTex = this.makeTex();
-    this.hdTex = this.makeTex();
-    gl.bindTexture(gl.TEXTURE_2D, this.hdTex);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
     gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
   }
 
@@ -246,14 +243,41 @@ export class GameRenderer {
     const gl = this.gl;
     this.overlay = gl && o && o.mask.length >= w * h ? o : null;
     if (!gl || !this.overlay) return;
-    if (o!.key !== this.hdKey) {
-      gl.bindTexture(gl.TEXTURE_2D, this.hdTex);
-      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, o!.image);
-      gl.generateMipmap(gl.TEXTURE_2D);
-      this.hdKey = o!.key;
-    }
+    const have = this.hdTexs.get(o!.key);
+    if (!have || have.image !== o!.image) this.uploadHd(o!.key, o!.image);
     gl.bindTexture(gl.TEXTURE_2D, this.maskTex);
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.R8, w, h, 0, gl.RED, gl.UNSIGNED_BYTE, o!.mask);
+  }
+
+  private uploadHd(key: string, image: TexImageSource) {
+    const gl = this.gl!;
+    let t = this.hdTexs.get(key);
+    if (!t) {
+      t = { tex: this.makeTex(), image };
+      this.hdTexs.set(key, t);
+    }
+    t.image = image;
+    gl.bindTexture(gl.TEXTURE_2D, t.tex);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, image);
+    gl.generateMipmap(gl.TEXTURE_2D);
+  }
+
+  /**
+   * Upload the HD pictures now, so the first frame of a room already has its
+   * picture (uploading and mipmapping a 2K image takes a frame or two), and
+   * drop the ones no longer in the profile.
+   */
+  preloadOverlays(pictures: { key: string; image: TexImageSource }[]) {
+    const gl = this.gl;
+    if (!gl) return;
+    const keep = new Set(pictures.map((p) => p.key));
+    for (const [k, t] of this.hdTexs)
+      if (!keep.has(k)) {
+        gl.deleteTexture(t.tex);
+        this.hdTexs.delete(k);
+      }
+    for (const p of pictures) if (this.hdTexs.get(p.key)?.image !== p.image) this.uploadHd(p.key, p.image);
   }
 
   /** Is an HD picture showing in the current frame? Its key, or "". */
@@ -365,7 +389,7 @@ export class GameRenderer {
     gl.uniform1i(u("uMask"), 2);
     if (o) {
       gl.activeTexture(gl.TEXTURE1);
-      gl.bindTexture(gl.TEXTURE_2D, this.hdTex);
+      gl.bindTexture(gl.TEXTURE_2D, this.hdTexs.get(o.key)?.tex ?? null);
       gl.activeTexture(gl.TEXTURE2);
       gl.bindTexture(gl.TEXTURE_2D, this.maskTex);
       gl.activeTexture(gl.TEXTURE0);

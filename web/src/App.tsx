@@ -1,3 +1,5 @@
+import { ProfileProvider } from "./ui/ProfileContext";
+import { ProfileBar } from "./ui/ProfileBar";
 import { useRef, useState, type ReactNode } from "react";
 import { SpriteViewer } from "./ui/SpriteViewer";
 import { SaveEditor } from "./ui/SaveEditor";
@@ -171,6 +173,7 @@ export function App() {
   const hasFiles = (dt: DataTransfer | null) => !!dt && Array.from(dt.types || []).includes("Files");
 
   return (
+    <ProfileProvider>
     <RoutedProvider value={{ pending, clear: () => setPending(null), open: openFile, openIn: openFileIn }}>
       <div
         className="app"
@@ -198,6 +201,7 @@ export function App() {
           <h1 className="h1">REDUNE</h1>
           <span className="sub">Dune 1992 — Asset Studio · viewer · editor · recompiler</span>
           <span className="grow" />
+          <ProfileBar onShowProfile={() => { setTab("game"); setTimeout(() => document.getElementById("game-profile")?.scrollIntoView({ behavior: "smooth", block: "start" }), 50); }} />
           <button className="btn primary" onClick={() => openInput.current?.click()} title="Open any game file; the right tab is chosen automatically">
             ₕ Open file…
           </button>
@@ -268,5 +272,6 @@ export function App() {
         )}
       </div>
     </RoutedProvider>
+    </ProfileProvider>
   );
 }

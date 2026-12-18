@@ -56,6 +56,58 @@ function serveGamedata() {
   };
 }
 
+// The repo's profile packs (packs/<name>/: REDUNE-PROFILE.JSON + files), listed
+// at /packs/__index.json and served at /packs/<name>/<path> during `vite dev`,
+// so the profile bar can load them in one click.
+const packsDir = resolve(here, "..", "packs");
+
+function listPackFiles(dir: string, prefix = "", depth = 0): { path: string; size: number }[] {
+  const out: { path: string; size: number }[] = [];
+  for (const n of readdirSync(dir)) {
+    if (n.startsWith(".")) continue;
+    const full = resolve(dir, n);
+    const st = statSync(full);
+    if (st.isFile()) out.push({ path: prefix + n, size: st.size });
+    else if (st.isDirectory() && depth < 4) out.push(...listPackFiles(full, `${prefix}${n}/`, depth + 1));
+  }
+  return out;
+}
+
+function servePacks() {
+  return {
+    name: "redune-serve-packs",
+    configureServer(server: { middlewares: { use: (fn: (req: any, res: any, next: () => void) => void) => void } }) {
+      server.middlewares.use((req, res, next) => {
+        const url: string = (req.url || "").split("?")[0];
+        if (!url.startsWith("/packs/")) return next();
+        if (url === "/packs/__index.json") {
+          const packs: { name: string; files: { path: string; size: number }[] }[] = [];
+          if (existsSync(packsDir))
+            for (const n of readdirSync(packsDir)) {
+              const d = resolve(packsDir, n);
+              if (/^[\w.-]+$/.test(n) && statSync(d).isDirectory()) packs.push({ name: n, files: listPackFiles(d) });
+            }
+          res.statusCode = 200;
+          res.setHeader("Content-Type", "application/json");
+          res.end(JSON.stringify(packs));
+          return;
+        }
+        const rel = decodeURIComponent(url.slice("/packs/".length));
+        const file = resolve(packsDir, rel);
+        if (!/^[\w.-]+(\/[\w.-]+)+$/.test(rel) || !file.startsWith(packsDir + sep) || !existsSync(file) || !statSync(file).isFile()) {
+          res.statusCode = 404;
+          res.setHeader("Content-Type", "text/plain");
+          res.end("not found");
+          return;
+        }
+        res.statusCode = 200;
+        res.setHeader("Content-Type", "application/octet-stream");
+        createReadStream(file).pipe(res);
+      });
+    },
+  };
+}
+
 // The Game tab runs DOSBox (WebAssembly) from the `emulators` package (js-dos
 // core, GPL-2.0). Its loader script, worker and wasm must be plain files next
 // to the page, so serve them from node_modules in dev and copy them into the
@@ -87,5 +139,5 @@ function serveEmulators() {
 // Relative base so the built app can be served from any sub-path.
 export default defineConfig({
   base: "./",
-  plugins: [react(), serveGamedata(), serveEmulators()],
+  plugins: [react(), serveGamedata(), servePacks(), serveEmulators()],
 });

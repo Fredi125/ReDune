@@ -29,6 +29,7 @@ import { RoomMiniMap } from "./RoomMiniMap";
 import { useTint } from "./tint";
 import { UseInGame } from "./UseInGame";
 import { HdPictureControls, useHdPicture } from "./HdPicture";
+import { useProfiles } from "./ProfileContext";
 
 /** A decoded sprite sheet, kept by file name. */
 interface Sheet {
@@ -229,21 +230,31 @@ export function RoomStudio(props: { active?: boolean } = {}) {
   // have changed (another profile, a sheet saved from the Sprites tab), so
   // sheets are looked up again (except ones loaded here). Unsaved colour
   // changes are kept and laid over the new copy.
+  // Re-read the sheets (from the active profile) when the tab is opened again
+  // or another profile is picked in the profile bar.
+  const refreshSources = () => {
+    const keep = new Map<string, SheetState>();
+    sheets.forEach((st, k) => {
+      if (typeof st === "object" && st.source === "loaded here") keep.set(k, st);
+    });
+    requested.current = new Set(keep.keys());
+    setSheets(keep);
+    setSky(null);
+    setSrcGen((g) => g + 1);
+  };
   const wasActive = useRef(active);
   useEffect(() => {
-    if (active && !wasActive.current) {
-      const keep = new Map<string, SheetState>();
-      sheets.forEach((st, k) => {
-        if (typeof st === "object" && st.source === "loaded here") keep.set(k, st);
-      });
-      requested.current = new Set(keep.keys());
-      setSheets(keep);
-      setSky(null);
-      setSrcGen((g) => g + 1);
-    }
+    if (active && !wasActive.current) refreshSources();
     wasActive.current = active;
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [active]);
+  const pf = useProfiles();
+  const lastProfile = useRef(pf.activeId);
+  useEffect(() => {
+    if (lastProfile.current !== pf.activeId) refreshSources();
+    lastProfile.current = pf.activeId;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pf.activeId]);
 
   // The sky palettes, for the views from outside.
   useEffect(() => {

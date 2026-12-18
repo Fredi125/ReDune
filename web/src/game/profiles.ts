@@ -92,7 +92,11 @@ export interface ImportedProfile {
  * taken (a top-level folder is fine), anything else is skipped.
  */
 export async function importProfileZip(zip: Blob, fallbackName: string, now = Date.now()): Promise<ImportedProfile> {
-  const entries = await readZip(zip);
+  return importProfileEntries(await readZip(zip), fallbackName, now);
+}
+
+/** The same for files already unpacked (a pack folder picked in the browser, or the repo's packs/). */
+export async function importProfileEntries(entries: { path: string; blob: Blob }[], fallbackName: string, now = Date.now()): Promise<ImportedProfile> {
   const man = entries.find((e) => e.path.replace(/\\/g, "/").split("/").pop()!.toUpperCase() === MANIFEST);
   let meta: { name?: string; files?: { path?: string; from?: string }[] } = {};
   if (man) {

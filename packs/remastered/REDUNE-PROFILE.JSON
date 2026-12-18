@@ -1,0 +1,13 @@
+{
+  "format": "redune-profile",
+  "version": 1,
+  "name": "Remastered",
+  "files": [
+    {
+      "path": "HD/ROOM/PALACE/0X61.WEBP",
+      "from": "rooms",
+      "updated": "2026-12-18T19:30:00.000Z",
+      "note": "Throne room (PALACE.SAL section 0, POR.HSQ furniture), repainted at 1662x946 (the room's 4:3 on-screen shape)."
+    }
+  ]
+}

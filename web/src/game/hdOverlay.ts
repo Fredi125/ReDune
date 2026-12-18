@@ -74,9 +74,20 @@ export interface Plate {
   rgb6: Uint8Array;
   /** 1 where the empty room's colour is known (drawn, and in the palette). */
   valid: Uint8Array;
+  /** The palette index of each room pixel (where valid). */
+  index: Uint8Array;
   /** Room pixel indices used for the quick per-frame check. */
   samples: Int32Array;
+  /** How many different colours the samples show in the room's own palette. */
+  sampleColours: number;
+  /** Each sample's 4×4 dissolve phase, `(y & 3) * 4 + (x & 3)` (see transitionMatch). */
+  samplePhase: Uint8Array;
+  /** Each sample's 40×19-pixel block (8×8 blocks over the room). */
+  sampleBlock: Uint8Array;
 }
+
+const BLOCK_W = ROOM_W / 8;
+const BLOCK_H = ROOM_H / 8;
 
 const to6 = (v: number) => Math.max(0, Math.min(63, Math.round((v * 63) / 255)));
 
@@ -107,7 +118,11 @@ export function buildPlate(
   const s: number[] = [];
   for (let y = 2; y < ROOM_H; y += 5)
     for (let x = 3; x < ROOM_W; x += 7) if (valid[y * ROOM_W + x]) s.push(y * ROOM_W + x);
-  return { id, rgb6, valid, samples: Int32Array.from(s) };
+  const index = r.index.slice(0, n);
+  const colours = new Set(s.map((i) => (rgb6[i * 3] << 12) | (rgb6[i * 3 + 1] << 6) | rgb6[i * 3 + 2]));
+  const samplePhase = Uint8Array.from(s, (i) => (((i / ROOM_W) | 0) & 3) * 4 + ((i % ROOM_W) & 3));
+  const sampleBlock = Uint8Array.from(s, (i) => ((((i / ROOM_W) | 0) / BLOCK_H) | 0) * 8 + (((i % ROOM_W) / BLOCK_W) | 0));
+  return { id, rgb6, valid, index, samples: Int32Array.from(s), sampleColours: colours.size, samplePhase, sampleBlock };
 }
 
 export interface FrameMatch {
@@ -115,27 +130,45 @@ export interface FrameMatch {
   score: number;
   /** Brightness of the frame relative to the room (1 = fully shown, <1 = fading). */
   gain: number;
+  /**
+   * "exact": the room in its own colours. "mapped": the room's pixels under
+   * another palette (a fade between palettes, colour cycling), recognised
+   * because every pixel of one palette index shows one colour. "reveal": a
+   * screen transition is drawing the room in, or wiping it out (see
+   * transitionMatch); only the pixels already drawn get the picture.
+   */
+  mode: "exact" | "mapped" | "reveal";
 }
 
-/** Gains this close to 1 count as "not fading": colours must then match exactly. */
-const FULL = 0.97;
 /** Share of exactly matching samples that rules out a fade. */
 const EXACT_ENOUGH = 0.5;
-const ratioBuf: number[] = [];
+/** A mapped frame must show at least this share of the room's distinct colours (not a near-black screen). */
+const MIN_DISTINCT = 0.5;
+
+/** A 6-bit DAC colour packed in 18 bits. */
+const px6 = (f: Uint8Array, o: number) => ((f[o] >> 2) << 12) | ((f[o + 1] >> 2) << 6) | (f[o + 2] >> 2);
+const lum6 = (c: number) => (c >> 12) + ((c >> 6) & 63) + (c & 63);
+
+// Per-index majority vote (Boyer–Moore), reused between frames.
+const voteColour = new Int32Array(256);
+const voteCount = new Int32Array(256);
 
 /**
  * How well a 320×200 frame (RGB or RGBA, `stride` 3 or 4) shows this room.
  * A score of about 0.8 or more means it's the room (characters, the cursor and
  * open menus cover the rest).
  *
- * The room shown as-is must match exactly. Only when it doesn't is the frame
- * tried as a fade: its brightness relative to the room is the median ratio
- * over the sample points (a median, so a bright character or menu doesn't
- * skew it), and colours may then be one DAC level off.
+ * The room in its own colours must match exactly. Otherwise the frame may be
+ * the room while the game changes its palette: DN386 fades step every DAC
+ * component towards the new palette (`cur += (target − cur) / stepsLeft`,
+ * @0x09D1), from black or from the last room's colours, and cycles 0x80–0xBF.
+ * Then each palette index still shows one colour everywhere, so the samples
+ * are grouped by their index and must agree within each group.
  */
 export function matchFrame(frame: Uint8Array, stride: number, width: number, height: number, plate: Plate): FrameMatch {
-  if (width !== ROOM_W || height < ROOM_H || plate.samples.length === 0) return { score: 0, gain: 0 };
-  const { samples, rgb6 } = plate;
+  const none: FrameMatch = { score: 0, gain: 0, mode: "exact" };
+  if (width !== ROOM_W || height < ROOM_H || plate.samples.length === 0) return none;
+  const { samples, rgb6, index } = plate;
   const n = samples.length;
   let exact = 0;
   for (let k = 0; k < n; k++) {
@@ -144,34 +177,137 @@ export function matchFrame(frame: Uint8Array, stride: number, width: number, hei
     const p = i * 3;
     if (frame[o] >> 2 === rgb6[p] && frame[o + 1] >> 2 === rgb6[p + 1] && frame[o + 2] >> 2 === rgb6[p + 2]) exact++;
   }
-  if (exact >= n * EXACT_ENOUGH) return { score: exact / n, gain: 1 };
+  if (exact >= n * EXACT_ENOUGH) return { score: exact / n, gain: 1, mode: "exact" };
 
-  ratioBuf.length = 0;
+  voteCount.fill(0);
   for (let k = 0; k < n; k++) {
     const i = samples[k];
-    const p = i * 3;
-    const ps = rgb6[p] + rgb6[p + 1] + rgb6[p + 2];
-    if (ps < 12) continue; // too dark to say
-    const o = i * stride;
-    ratioBuf.push(((frame[o] >> 2) + (frame[o + 1] >> 2) + (frame[o + 2] >> 2)) / ps);
+    const ix = index[i];
+    const c = px6(frame, i * stride);
+    if (voteCount[ix] === 0) {
+      voteColour[ix] = c;
+      voteCount[ix] = 1;
+    } else voteCount[ix] += voteColour[ix] === c ? 1 : -1;
   }
-  if (ratioBuf.length < n / 4) return { score: exact / n, gain: 1 };
-  ratioBuf.sort((a, b) => a - b);
-  const gain = ratioBuf[ratioBuf.length >> 1];
-  if (gain < 0.08 || (gain > FULL && gain < 1 / FULL)) return { score: exact / n, gain: gain < 0.08 ? gain : 1 };
-  let ok = 0;
+  let agree = 0;
+  let lumFrame = 0;
+  let lumRoom = 0;
+  const shown = new Set<number>();
+  for (let k = 0; k < n; k++) {
+    const i = samples[k];
+    const c = px6(frame, i * stride);
+    if (voteCount[index[i]] <= 0 || voteColour[index[i]] !== c) continue;
+    agree++;
+    shown.add(c);
+    lumFrame += lum6(c);
+    lumRoom += rgb6[i * 3] + rgb6[i * 3 + 1] + rgb6[i * 3 + 2];
+  }
+  if (shown.size < plate.sampleColours * MIN_DISTINCT) return { score: Math.max(exact / n, 0), gain: 1, mode: "exact" };
+  let gain = lumRoom ? lumFrame / lumRoom : 1;
+  if (Math.abs(gain - 1) < 0.06) gain = 1;
+  return { score: agree / n, gain: Math.min(gain, 1.25), mode: "mapped" };
+}
+
+/** Per-sample state for transitionMatch: 1 = the room, 2 = the other picture, 0 = neither, 3 = can't tell. */
+let tState = new Uint8Array(0);
+const groupTot = new Int32Array(64);
+const groupRoom = new Int32Array(64);
+const groupOther = new Int32Array(64);
+
+/**
+ * Is the room part-way through a screen transition? DN386 changes the picture
+ * with effects from a table (@0x2484): e.g. a dissolve that copies the new
+ * picture in 16 passes, one pixel of every 4×4 square per pass in the order at
+ * @0x2EC8, after one that dissolved the old picture to black the same way
+ * (@0x2CB1 / @0x2CE8, 3 timer ticks a pass); others wipe or scroll. Until most
+ * of the room is drawn the plain match fails, and the original picture would
+ * show through, so the HD picture follows the game's pixels as they're drawn.
+ *
+ * Every sample is either the room, or "the other picture": one fill colour, or
+ * what the previous frame showed there (a dissolve over the old room). Grouped
+ * by dissolve phase (16 groups) or by block (64, for wipes), each group must be
+ * nearly all room or nearly all other, with at most an eighth of the groups
+ * mixed (the wipe's edge, a character). A different room that happens to share
+ * walls with this one is mixed in every group, so it isn't taken for it.
+ */
+export function transitionMatch(frame: Uint8Array, stride: number, plate: Plate, prev: Uint8Array | null = null): FrameMatch | null {
+  const { samples, rgb6, samplePhase, sampleBlock } = plate;
+  const n = samples.length;
+  if (!n) return null;
+  if (tState.length < n) tState = new Uint8Array(n);
+  let room = 0;
+  let fill = -1;
+  let votes = 0;
   for (let k = 0; k < n; k++) {
     const i = samples[k];
     const o = i * stride;
-    const p = i * 3;
-    if (
-      Math.abs((frame[o] >> 2) - Math.round(rgb6[p] * gain)) <= 1 &&
-      Math.abs((frame[o + 1] >> 2) - Math.round(rgb6[p + 1] * gain)) <= 1 &&
-      Math.abs((frame[o + 2] >> 2) - Math.round(rgb6[p + 2] * gain)) <= 1
-    )
-      ok++;
+    const c = px6(frame, o);
+    if (c === ((rgb6[i * 3] << 12) | (rgb6[i * 3 + 1] << 6) | rgb6[i * 3 + 2])) {
+      tState[k] = 1;
+      room++;
+    } else {
+      tState[k] = 0;
+      if (votes === 0) {
+        fill = c;
+        votes = 1;
+      } else votes += fill === c ? 1 : -1;
+    }
   }
-  return { score: ok / n, gain };
+  if (room < n * 0.04 || room > n * 0.97) return null;
+  let viaPrev = 0; // "other" only because the previous frame showed it there
+  let moved = 0; // room pixels drawn, or wiped out, since the previous frame
+  for (let k = 0; k < n; k++) {
+    const i = samples[k];
+    const own = (rgb6[i * 3] << 12) | (rgb6[i * 3 + 1] << 6) | rgb6[i * 3 + 2];
+    if (own === fill) {
+      tState[k] = 3; // the room has the fill colour here: no evidence either way
+      continue;
+    }
+    const o = i * stride;
+    if (tState[k] === 1) {
+      if (prev && px6(prev, o) !== own) moved++;
+      continue;
+    }
+    const c = px6(frame, o);
+    if (prev && px6(prev, o) === own) moved++;
+    if (c === fill) tState[k] = 2;
+    else if (prev && px6(prev, o) === c) {
+      tState[k] = 2;
+      viaPrev++;
+    }
+  }
+  // Leaning on the previous frame needs the transition to be moving: a still
+  // frame of a look-alike room is "unchanged" everywhere.
+  if (viaPrev > n * 0.02 && moved < n * 0.01) return null;
+  const groupsOk = (groupOf: Uint8Array, groups: number): boolean => {
+    groupTot.fill(0, 0, groups);
+    groupRoom.fill(0, 0, groups);
+    groupOther.fill(0, 0, groups);
+    for (let k = 0; k < n; k++) {
+      const st = tState[k];
+      if (st === 3) continue;
+      const g = groupOf[k];
+      groupTot[g]++;
+      if (st === 1) groupRoom[g]++;
+      else if (st === 2) groupOther[g]++;
+    }
+    let shown = 0;
+    let other = 0;
+    let mixed = 0;
+    for (let g = 0; g < groups; g++) {
+      const t = groupTot[g];
+      if (t < 4) continue;
+      if (groupRoom[g] >= t * 0.85) shown++;
+      else if (groupOther[g] >= t * 0.85) other++;
+      else mixed++;
+    }
+    return shown > 0 && other > 0 && mixed <= groups / 8;
+  };
+  // A wipe needs more of the room drawn first: rooms built on the same walls
+  // share their top rows exactly.
+  const dissolving = groupsOk(samplePhase, 16);
+  if (!dissolving && !(room >= n * 0.1 && groupsOk(sampleBlock, 64))) return null;
+  return { score: room / n, gain: 1, mode: "reveal" };
 }
 
 /**
@@ -180,22 +316,33 @@ export function matchFrame(frame: Uint8Array, stride: number, width: number, hei
  * always 255. Gaps of up to two pixels inside a character are closed, so the
  * picture never peeks through it, and its outline stays exact.
  */
-export function buildMask(frame: Uint8Array, stride: number, plate: Plate, gain: number, out: Uint8Array = new Uint8Array(ROOM_W * SCREEN_H)): Uint8Array {
+export function buildMask(frame: Uint8Array, stride: number, plate: Plate, match: FrameMatch, out: Uint8Array = new Uint8Array(ROOM_W * SCREEN_H)): Uint8Array {
   const n = ROOM_W * ROOM_H;
   const fg = scratch(n, 0);
-  const { rgb6, valid } = plate;
-  if (gain === 1) {
-    for (let i = 0, o = 0, p = 0; i < n; i++, o += stride, p += 3)
-      fg[i] = valid[i] && frame[o] >> 2 === rgb6[p] && frame[o + 1] >> 2 === rgb6[p + 1] && frame[o + 2] >> 2 === rgb6[p + 2] ? 0 : 1;
+  const { rgb6, valid, index } = plate;
+  if (match.mode === "mapped") {
+    // The colour each palette index shows now: the majority over the whole room.
+    voteCount.fill(0);
+    for (let i = 0, o = 0; i < n; i++, o += stride) {
+      if (!valid[i]) continue;
+      const ix = index[i];
+      const c = px6(frame, o);
+      if (voteCount[ix] === 0) {
+        voteColour[ix] = c;
+        voteCount[ix] = 1;
+      } else voteCount[ix] += voteColour[ix] === c ? 1 : -1;
+    }
+    for (let i = 0, o = 0; i < n; i++, o += stride) fg[i] = valid[i] && voteCount[index[i]] > 0 && voteColour[index[i]] === px6(frame, o) ? 0 : 1;
   } else {
     for (let i = 0, o = 0, p = 0; i < n; i++, o += stride, p += 3)
-      fg[i] =
-        valid[i] &&
-        Math.abs((frame[o] >> 2) - Math.round(rgb6[p] * gain)) <= 1 &&
-        Math.abs((frame[o + 1] >> 2) - Math.round(rgb6[p + 1] * gain)) <= 1 &&
-        Math.abs((frame[o + 2] >> 2) - Math.round(rgb6[p + 2] * gain)) <= 1
-          ? 0
-          : 1;
+      fg[i] = valid[i] && frame[o] >> 2 === rgb6[p] && frame[o + 1] >> 2 === rgb6[p + 1] && frame[o + 2] >> 2 === rgb6[p + 2] ? 0 : 1;
+  }
+  if (match.mode === "reveal") {
+    // Mid-transition: exactly the pixels drawn so far (closing gaps would
+    // fill in a dissolve's not-yet-drawn pixels).
+    for (let i = 0; i < n; i++) out[i] = fg[i] ? 255 : 0;
+    out.fill(255, n);
+    return out;
   }
   // Close small gaps (a 3×3 dilation, then a 3×3 erosion): a character's
   // pixels that happen to match the room behind them stay the game's, but the
@@ -252,7 +399,15 @@ function scratch(n: number, k: number): Uint8Array {
   return scratchBufs[k];
 }
 
-/** Pick the room a frame shows, trying `last` first (frames rarely change room). */
+/** Score to recognise a room; the room already on screen keeps it from `KEEP` up (menus, animations). */
+export const ENTER = 0.7;
+export const KEEP = 0.5;
+
+/**
+ * Pick the room a frame shows, trying `last` first (frames rarely change room).
+ * `prev` is the previous frame (same layout), to follow a transition drawn over
+ * the old picture.
+ */
 export function findRoom(
   frame: Uint8Array,
   stride: number,
@@ -260,17 +415,26 @@ export function findRoom(
   height: number,
   plates: Plate[],
   last: Plate | null,
-  threshold = 0.8,
+  opts: { prev?: Uint8Array | null; threshold?: number; keep?: number } = {},
 ): { plate: Plate; match: FrameMatch } | null {
+  const { prev = null, threshold = ENTER, keep = KEEP } = opts;
+  if (width !== ROOM_W || height < ROOM_H) return null;
+  // A screen transition (the room being drawn in, or wiped out) wins over the
+  // plain match: its mask must follow the drawn pixels exactly.
+  const judge = (p: Plate, min: number): FrameMatch | null => {
+    const m = matchFrame(frame, stride, width, height, p);
+    const t = m.score < 0.97 ? transitionMatch(frame, stride, p, prev) : null;
+    return t ?? (m.score >= min ? m : null);
+  };
   if (last) {
-    const m = matchFrame(frame, stride, width, height, last);
-    if (m.score >= threshold) return { plate: last, match: m };
+    const m = judge(last, keep);
+    if (m) return { plate: last, match: m };
   }
   let best: { plate: Plate; match: FrameMatch } | null = null;
   for (const p of plates) {
     if (p === last) continue;
-    const m = matchFrame(frame, stride, width, height, p);
-    if (m.score >= threshold && (!best || m.score > best.match.score)) best = { plate: p, match: m };
+    const m = judge(p, threshold);
+    if (m && (!best || m.score > best.match.score)) best = { plate: p, match: m };
   }
   return best;
 }

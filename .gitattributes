@@ -30,3 +30,10 @@ gamedata/** binary
 *.css  text eol=lf
 *.html text eol=lf
 *.md   text eol=lf
+
+# Profile packs (HD pictures, changed game files).
+packs/**/*.WEBP binary
+packs/**/*.PNG binary
+packs/**/*.JPG binary
+*.webp binary
+*.jpg binary
