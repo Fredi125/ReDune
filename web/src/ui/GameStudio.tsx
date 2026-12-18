@@ -163,6 +163,7 @@ export function GameStudio(props: { active?: boolean }) {
     last: null,
     mask: new Uint8Array(ROOM_W * SCREEN_H),
   });
+  const lastFrame = useRef<{ w: number; h: number; rgb: Uint8Array | null; rgba: Uint8Array | null } | null>(null);
   const folderInput = useRef<HTMLInputElement>(null);
   const filesInput = useRef<HTMLInputElement>(null);
   const zipInput = useRef<HTMLInputElement>(null);
@@ -618,6 +619,15 @@ export function GameStudio(props: { active?: boolean }) {
     };
   };
 
+  // A picture added, or the box ticked, shows at once: the game only sends a
+  // frame when its screen changes, so redo the last one.
+  useEffect(() => {
+    const f = lastFrame.current;
+    const r = rendererRef.current;
+    if (!f || !r || runRef.current === "idle") return;
+    r.pushFrame(f.w, f.h, f.rgb, f.rgba, hdOverlayFor(f.rgba ?? f.rgb, f.rgba ? 4 : 3, f.w, f.h));
+  }, [hdRooms, settings.hd]); // eslint-disable-line react-hooks/exhaustive-deps
+
   const start = async () => {
     if (!check.ready || run !== "idle" || argsError) return;
     // Create the audio context inside the click so browsers allow sound.
@@ -650,6 +660,7 @@ export function GameStudio(props: { active?: boolean }) {
         frames.current++;
         const w = ci.width();
         const h = ci.height();
+        lastFrame.current = { w, h, rgb, rgba };
         r.pushFrame(w, h, rgb, rgba, hdOverlayFor(rgba ?? rgb, rgba ? 4 : 3, w, h));
       });
       ci.events().onSoundPush((s) => audioRef.current?.push(s));
@@ -862,6 +873,11 @@ export function GameStudio(props: { active?: boolean }) {
             <span className="small muted" title="The profile the game starts with (see Profile below)">
               {profile ? <Tag color="var(--purple)">{profile.name}</Tag> : <Tag color="var(--dim)">original game</Tag>}
             </span>
+            {run !== "idle" && stats.hd && settings.hd && (
+              <span title={`Your HD picture for ${stats.hd} is shown`}>
+                <Tag color="var(--green)">HD picture on</Tag>
+              </span>
+            )}
             {run === "idle" || run === "booting" ? (
               <button className="btn primary" disabled={!check.ready || run === "booting" || !!argsError} onClick={start}>
                 {run === "booting" ? "Starting…" : "▶ Start Dune"}
@@ -953,9 +969,19 @@ export function GameStudio(props: { active?: boolean }) {
                 {stats.w}×{stats.h}
               </span>
               <span title="The emulator only sends a picture when the screen changes">{stats.fps} screen updates/s</span>
-              {hdList.length > 0 && settings.hd && (
-                <span title="Rooms with an HD picture in this profile are recognised on screen">
-                  {stats.hd ? <Tag color="var(--green)">HD {stats.hd}</Tag> : <span>HD: no matching room on screen</span>}
+              {settings.hd && (
+                <span title="Rooms with an HD picture in the active profile are recognised on screen">
+                  {stats.hd ? (
+                    <Tag color="var(--green)">HD {stats.hd}</Tag>
+                  ) : !profile ? (
+                    <span className="warn">HD: you're on “Original game”, which has no HD pictures</span>
+                  ) : !hdFiles.length ? (
+                    <span>HD: no pictures in “{profile.name}” yet (Rooms tab → 🖼 add HD picture…)</span>
+                  ) : !hdList.length ? (
+                    <span className="warn">HD: this profile's picture can't be used (see Profile below)</span>
+                  ) : (
+                    <span>HD: this screen isn't a room with a picture</span>
+                  )}
                 </span>
               )}
               <span className="row" style={{ gap: 4 }}>
@@ -1036,7 +1062,7 @@ export function GameStudio(props: { active?: boolean }) {
             title="Rooms with an HD picture in the active profile show it; characters, the cursor and the menu stay drawn by the game"
           >
             <input type="checkbox" checked={settings.hd} onChange={(e) => update({ hd: e.target.checked })} />
-            HD pictures{hdFiles.length ? ` (${hdList.length} in this profile)` : ""}
+            HD pictures{hdFiles.length ? ` (${hdList.length} in this profile)` : profile ? " (none in this profile)" : " (none: “Original game” has no changes)"}
           </label>
         </div>
 
