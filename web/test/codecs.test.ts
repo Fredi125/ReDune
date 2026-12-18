@@ -15,6 +15,7 @@ import { loadCondit, conditEntries, compileExpr, bytesToHex } from "../src/codec
 import { DuneSave } from "../src/codecs/save";
 import { loadSpriteFile, decodeSprite, looksLikeSprite, encodeSpriteFile, spriteBody, detectAnimations } from "../src/codecs/sprite";
 import { loadSal, encodeSal } from "../src/codecs/sal";
+import { blitSprite, renderRoomIndexed } from "../src/game/roomRender";
 import { loadTextTable, encodeTextTable, exportTextHsq, bytesToEditable, editableToBytes } from "../src/codecs/text";
 import { loadDialogue, encodeDialogue } from "../src/codecs/dialogue";
 import { decodeDnchar, encodeDnchar } from "../src/codecs/font";
@@ -1358,6 +1359,55 @@ console.log("\nGame tab (DOSBox config, input, file loading):");
       plainZip.skipped.length === 1,
   );
   ok("the manifest name is reserved", MANIFEST === "REDUNE-PROFILE.JSON");
+}
+console.log("\nRoom rendering (draw_SAL sprite placement):");
+{
+  // A 3×2 4-bit sprite with palette offset 0x40: nibble 0 must stay transparent.
+  const sp = { width: 3, height: 2, paletteOffset: 0x40, compressed: false, pixels: new Uint8Array([0x41, 0x40, 0x42, 0x43, 0x44, 0x40]) };
+  const got = new Map<string, number>();
+  const put = (x: number, y: number, v: number) => got.set(`${x},${y}`, v);
+  blitSprite(sp, 10, 5, 0, 0, put);
+  ok("nibble 0 of a 4-bit sprite is transparent", got.size === 4 && !got.has("11,5") && got.get("10,5") === 0x41);
+  got.clear();
+  blitSprite(sp, 10, 5, 0x10, 0, put);
+  ok("flag 0x10 mirrors left-right", got.get("10,5") === 0x42 && got.get("12,5") === 0x41 && got.get("12,6") === 0x43);
+  got.clear();
+  blitSprite(sp, 0, 0, 0, 0x80, put);
+  ok("a placement palette byte replaces the sprite's offset", got.get("0,0") === 0x81 && got.get("2,0") === 0x82);
+  const big = { width: 40, height: 20, paletteOffset: 0, compressed: false, pixels: new Uint8Array(800).fill(1) };
+  got.clear();
+  blitSprite(big, 0, 0, 6, 0, put); // ÷2
+  ok("scale level 6 halves the sprite (table @DS:0x2774)", got.size === 20 * 10 && got.has("19,9") && !got.has("20,0"));
+
+  if (HAS_GD) {
+    // The first scene: the throne room = PALACE.SAL section 0 with the POR furniture sheet.
+    const sal = loadSal(new Uint8Array(readFileSync(join(GD, "PALACE.SAL"))));
+    const por = loadSpriteFile(new Uint8Array(readFileSync(join(GD, "POR.HSQ"))));
+    const sprites = Array.from({ length: por.count }, (_, i) => {
+      try {
+        return decodeSprite(por.data, i);
+      } catch {
+        return null;
+      }
+    });
+    const r = renderRoomIndexed(sal.sections[0], sprites);
+    const filled = r.drawn.slice(0, 320 * 152).reduce((n, v) => n + v, 0) / (320 * 152);
+    ok("the throne room (PALACE.SAL section 0 + POR.HSQ) fills the room area", filled > 0.99, `${(100 * filled).toFixed(1)}% drawn`);
+    // Each sprite placed twice, plainly and with flag 0x10, mirrors around one centre line.
+    const placed = sal.sections[0].commands.filter((c) => c.type === "sprite" && c.spriteIndex > 0) as {
+      spriteIndex: number; x: number; y: number; flags: number;
+    }[];
+    const centres: number[] = [];
+    for (const p of placed)
+      for (const q of placed)
+        if (p.spriteIndex === q.spriteIndex && p.y === q.y && !(p.flags & 0x10) && q.flags & 0x10)
+          centres.push((p.x + q.x + (sprites[p.spriteIndex]?.width || 0)) / 2);
+    ok(
+      "mirrored placements share one centre line (flag 0x10 = mirror)",
+      centres.length >= 8 && Math.max(...centres) - Math.min(...centres) <= 1,
+      `${centres.length} pairs, centre x ${Math.min(...centres)}–${Math.max(...centres)}`,
+    );
+  } else skip("throne room render", "needs gamedata");
 }
 // ---------------------------------------------------------------------------
 console.log(`\n${passed} passed, ${failed} failed, ${skipped} skipped`);

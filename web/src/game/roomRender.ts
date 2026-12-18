@@ -1,0 +1,185 @@
+/**
+ * Room rendering in palette indices (no DOM): the SAL polygons, line fills
+ * and furniture sprites of one room section, drawn the way draw_SAL does.
+ * Used by the Rooms tab's canvas and for comparing against the game's own
+ * frames (the empty-room plate behind HD room overrides).
+ */
+import type { SalSection } from "../codecs/sal";
+import type { Sprite } from "../codecs/sprite";
+
+export type PixelSink = (x: number, y: number, idx: number) => void;
+type PolyCmd = {
+  polyType: number;
+  polySubtype: number;
+  xOffset: number;
+  yOffset: number;
+  initX: number;
+  initY: number;
+  verticesPass1: [number, number][];
+  verticesPass2: [number, number][];
+};
+
+/**
+ * The real DNCDPRG `SAL_polygon` fill (ground-truthed from the disasm): a planar
+ * 8.8 fixed-point gradient — colour = `(polySubtype<<8 + Δx·xOffset + Δy·yOffset) >> 8`
+ * where xOffset/yOffset are the already-×16 slopes (per pixel / per scanline),
+ * seeded at each scanline's left edge — plus an optional 2-bit Galois-LFSR
+ * ordered-dither stipple over 4 adjacent indices, applied ONLY when
+ * `polyType & 0x3E` (PALACE polys are flat; SIET dithers). Colours are raw
+ * palette indices (the room scene palette, mostly the 0x80–0xBF cycling band) —
+ * NOT a GLOBDATA gradient table (that's the globe renderer).
+ */
+export function fillPolygon(cmd: PolyCmd, put: PixelSink) {
+  const pts: [number, number][] = [[cmd.initX, cmd.initY], ...cmd.verticesPass1, ...[...cmd.verticesPass2].reverse()];
+  if (pts.length < 3) return;
+  let top = Infinity;
+  let bot = -Infinity;
+  for (const p of pts) {
+    if (p[1] < top) top = p[1];
+    if (p[1] > bot) bot = p[1];
+  }
+  const yTop = Math.floor(top);
+  const dither = (cmd.polyType & 0x3e) !== 0;
+  const tap = ((cmd.polyType & 0x3e) << 8) | 2;
+  let lfsr = 1;
+  const base = (cmd.polySubtype & 0xff) << 8;
+  const yStart = Math.max(0, yTop);
+  const yEnd = Math.min(199, Math.ceil(bot));
+  for (let y = yStart; y <= yEnd; y++) {
+    const xs: number[] = [];
+    for (let i = 0; i < pts.length; i++) {
+      const a = pts[i];
+      const b = pts[(i + 1) % pts.length];
+      const ya = a[1];
+      const yb = b[1];
+      if ((ya <= y && yb > y) || (yb <= y && ya > y)) {
+        xs.push(a[0] + ((y - ya) / (yb - ya)) * (b[0] - a[0]));
+      }
+    }
+    if (xs.length < 2) continue;
+    xs.sort((p, q) => p - q);
+    const scanPhase = base + (y - yTop) * cmd.yOffset; // phase reseeds at each scanline's left edge
+    for (let k = 0; k + 1 < xs.length; k += 2) {
+      const lx = Math.max(0, Math.ceil(xs[k]));
+      const rx = Math.min(319, Math.floor(xs[k + 1]));
+      let phase = scanPhase;
+      for (let x = lx; x <= rx; x++) {
+        let color = (phase >> 8) & 0xff;
+        if (dither) {
+          const carry = lfsr & 1;
+          lfsr >>= 1;
+          if (carry) lfsr ^= tap;
+          color = (color + ((lfsr & 3) - 1)) & 0xff;
+        }
+        put(x, y, color);
+        phase += cmd.xOffset;
+      }
+    }
+  }
+}
+
+/** Bresenham line (the SAL "rect_fill" command is actually a solid line). */
+export function drawLine(x0: number, y0: number, x1: number, y1: number, color: number, put: PixelSink) {
+  x0 |= 0;
+  y0 |= 0;
+  x1 |= 0;
+  y1 |= 0;
+  const dx = Math.abs(x1 - x0);
+  const dy = Math.abs(y1 - y0);
+  const sx = x0 < x1 ? 1 : -1;
+  const sy = y0 < y1 ? 1 : -1;
+  let err = dx - dy;
+  for (;;) {
+    put(x0, y0, color);
+    if (x0 === x1 && y0 === y1) break;
+    const e2 = 2 * err;
+    if (e2 > -dy) {
+      err -= dy;
+      x0 += sx;
+    }
+    if (e2 < dx) {
+      err += dx;
+      y0 += sy;
+    }
+  }
+}
+
+
+/**
+ * Shrink divisors (8.8 fixed point) for the scale bits of a sprite placement,
+ * from the table at DS:0x2774 used by draw_sprite (DNCDPRG @0xC26B).
+ */
+export const SPRITE_SCALE_DIV = [0x100, 0x120, 0x140, 0x160, 0x180, 0x1c0, 0x200, 0x280];
+
+/**
+ * Draw one sprite the way draw_sprite does for a SAL placement (@0xC22F):
+ * - flag bits 0-2 (word bits 10-12): shrink by SPRITE_SCALE_DIV;
+ * - flag bit 4 (word bit 14): mirrored left-right; bit 3 (word bit 13): upside down;
+ * - a non-zero placement palette byte replaces the sprite's own palette offset;
+ * - nibble 0 of a 4-bit sprite is transparent (decoded pixels are offset + nibble).
+ */
+export function blitSprite(sp: Sprite, x0: number, y0: number, flags: number, palOverride: number, put: PixelSink) {
+  const eight = sp.depth === 8;
+  const div = SPRITE_SCALE_DIV[flags & 7];
+  const w = flags & 7 ? Math.floor((sp.width << 8) / div) : sp.width;
+  const h = flags & 7 ? Math.floor(((sp.height & 0xff) << 8) / div) : sp.height;
+  const flipX = (flags & 0x10) !== 0;
+  const flipY = (flags & 0x08) !== 0;
+  const base = eight ? 0 : sp.paletteOffset;
+  const offset = !eight && palOverride ? palOverride : base;
+  for (let dy = 0; dy < h; dy++) {
+    let sy = flags & 7 ? Math.floor((dy * div) >> 8) : dy;
+    if (flipY) sy = sp.height - 1 - sy;
+    if (sy < 0 || sy >= sp.height) continue;
+    for (let dx = 0; dx < w; dx++) {
+      let sx = flags & 7 ? Math.floor((dx * div) >> 8) : dx;
+      if (flipX) sx = sp.width - 1 - sx;
+      if (sx < 0 || sx >= sp.width) continue;
+      const v = sp.pixels[sy * sp.width + sx];
+      const nib = v - base;
+      if (eight ? v === 0 : nib === 0) continue;
+      put(x0 + dx, y0 + dy, eight ? v : offset + nib);
+    }
+  }
+}
+
+export const ROOM_W = 320;
+export const ROOM_H = 200;
+
+export interface RoomRender {
+  /** Palette index per pixel (320×200). */
+  index: Uint8Array;
+  /** 1 where something was drawn. */
+  drawn: Uint8Array;
+}
+
+/**
+ * Draw one room section in palette indices. Sprite placements with index
+ * < 1 are NPC slots (drawn from PERS by the engine) and are left out, so this
+ * is the room without its characters.
+ */
+export function renderRoomIndexed(
+  section: SalSection,
+  sprites: (Sprite | null)[] | null,
+  show: { sprites: boolean; polys: boolean; rects: boolean } = { sprites: true, polys: true, rects: true },
+): RoomRender {
+  const index = new Uint8Array(ROOM_W * ROOM_H);
+  const drawn = new Uint8Array(ROOM_W * ROOM_H);
+  const put: PixelSink = (x, y, idx) => {
+    if (x < 0 || x >= ROOM_W || y < 0 || y >= ROOM_H) return;
+    index[y * ROOM_W + x] = idx & 0xff;
+    drawn[y * ROOM_W + x] = 1;
+  };
+  for (const cmd of section.commands) {
+    if (cmd.type === "polygon" && show.polys) fillPolygon(cmd, put);
+    else if (cmd.type === "rect_fill" && show.rects) drawLine(cmd.x1, cmd.y1, cmd.x2, cmd.y2, cmd.header & 0xff, put);
+  }
+  if (show.sprites && sprites) {
+    for (const cmd of section.commands) {
+      if (cmd.type !== "sprite" || cmd.spriteIndex <= 0) continue;
+      const sp = sprites[cmd.spriteIndex];
+      if (sp) blitSprite(sp, cmd.x, cmd.y, cmd.flags, cmd.paletteOffset, put);
+    }
+  }
+  return { index, drawn };
+}

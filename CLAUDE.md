@@ -122,6 +122,20 @@ dune1992-re/
   (x1,y1)→(x2,y2) in `header&0xFF`, not a filled rect. `web/src/ui/RoomCanvas.tsx`
   now renders all this per-pixel into an ImageData (was: wrong GLOBDATA lookup +
   unconditional hsl/dither, the "hashed" artifacts) → clean gradient rooms.
+- **✓ Sprite placement flags ground-truthed** (`draw_SAL`@0x3B59 →
+  `draw_sprite_clobbering_bx_dx`@0xC22F). Flag `0x10` = mirror left-right
+  (all 11 mirrored pairs in the throne room share one centre line), `0x08` =
+  flip vertically (assumed, same width-word bit pair), `flags & 7` = shrink
+  level via the divisor table DS:0x2774 `[0x100,0x120,0x140,0x160,0x180,0x1C0,
+  0x200,0x280]` (8.8: size = size·256/div). A non-zero placement palette byte
+  replaces the sprite's own palette offset. Nibble 0 of a 4-bit sprite is
+  transparent (our decoder stores it as `paletteOffset + 0`). Shared renderer:
+  `web/src/game/roomRender.ts` (`blitSprite`, `renderRoomIndexed`), used by the
+  Rooms + Play tabs.
+- **First scene (throne room) = PALACE.SAL section 0 + POR.HSQ** furniture
+  sheet; the two guards are furniture, only Leto is an NPC slot. Our render
+  matches the game except the upper back wall colour (that palette range comes
+  from outside POR; to be read from a 320×200 game capture).
 - **4 SAL files** define all interior rooms: SIET(14sec), PALACE(15sec), VILG(11sec), HARK(8sec)
 - **Appearance byte** (+0x09) selects SAL file via `calc_SAL_index` (CS1:0x5E4F):
   - `0x00-0x1F` → SIET.SAL, `0x20` → PALACE.SAL, `0x21-0x27` → VILG.SAL

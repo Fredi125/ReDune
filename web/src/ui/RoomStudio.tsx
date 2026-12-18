@@ -1,6 +1,6 @@
 import { useRef, useState } from "react";
 import { encodeSal, loadSal, sectionCounts, type SalFile } from "../codecs/sal";
-import { loadSpriteFile, type RGB, type SpriteFile } from "../codecs/sprite";
+import { loadSpriteFile, type RGB, type Sprite, type SpriteFile } from "../codecs/sprite";
 import { loadGradientTables, type GradTable } from "../codecs/globdata";
 import { recommendedDecoration, SAL_FURNITURE_SHEETS } from "../codecs/constants";
 import { downloadBytes, hex, LoadBar, NumberField, Panel, Tag } from "./shared";
@@ -23,7 +23,7 @@ export function RoomStudio() {
 
   const [decoName, setDecoName] = useState("");
   const [sheetOverride, setSheetOverride] = useState("");
-  const [sprites, setSprites] = useState<(HTMLCanvasElement | null)[] | null>(null);
+  const [sprites, setSprites] = useState<(Sprite | null)[] | null>(null);
   const [palette, setPalette] = useState<Map<number, RGB> | null>(null);
   const [spriteCount, setSpriteCount] = useState(0);
   const [gradTables, setGradTables] = useState<GradTable[] | null>(null);

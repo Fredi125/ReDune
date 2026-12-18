@@ -5,7 +5,7 @@ import { evalCondit, type VarStore } from "../codecs/conditVM";
 import { displayText, loadTextTable, type TextTable } from "../codecs/text";
 import { DuneSave, type NPC } from "../codecs/save";
 import { loadSal, type SalFile } from "../codecs/sal";
-import { loadSpriteFile, type RGB } from "../codecs/sprite";
+import { loadSpriteFile, type RGB, type Sprite } from "../codecs/sprite";
 import { loadGradientTables, type GradTable } from "../codecs/globdata";
 import { CONDIT_VARIABLES, GAME_STAGES, recommendedDecoration } from "../codecs/constants";
 import { hex, LoadBar, NumberField, Panel, Tag } from "./shared";
@@ -27,7 +27,7 @@ export function PlayRuntime() {
   const [sal, setSal] = useState<SalFile | null>(null);
   const [salName, setSalName] = useState("");
   const [section, setSection] = useState(0);
-  const [sprites, setSprites] = useState<(HTMLCanvasElement | null)[] | null>(null);
+  const [sprites, setSprites] = useState<(Sprite | null)[] | null>(null);
   const [palette, setPalette] = useState<Map<number, RGB> | null>(null);
   const [gradTables, setGradTables] = useState<GradTable[] | null>(null);
   const [showBackdrop, setShowBackdrop] = useState(false);
