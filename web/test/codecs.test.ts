@@ -35,6 +35,7 @@ import { detectCycleRanges, rotatePalette, ENGINE_CYCLE_RANGE, engineCycleRange,
 import type { RGB } from "../src/codecs/sprite";
 import { evalExpr, evalCondit, type VarStore } from "../src/codecs/conditVM";
 import { buildDosboxConf, checkArgs, fitRect, KEY_CODES, mouseButton, pointerToDos } from "../src/game/config";
+import { buildPlate, buildMask, findRoom, matchFrame, hdRoomId, hdRoomPath, parseHdRoomPath, isHdPath, ROOM_W, ROOM_H, SCREEN_H } from "../src/game/hdOverlay";
 import { checkGameFiles, collectGameFiles, hideDatEntries, readZip, writeZip } from "../src/game/files";
 import {
   MANIFEST,
@@ -1361,6 +1362,16 @@ console.log("\nGame tab (DOSBox config, input, file loading):");
     !plainZip.hasManifest && plainZip.name === "MyMod" && plainZip.files.length === 1 && plainZip.files[0].path === "PHRASE12.HSQ" &&
       plainZip.skipped.length === 1,
   );
+  const hdZip = await importProfileZip(
+    await exportProfileZip(upsertFiles(prof, [{ path: "HD/ROOM/PALACE/0X61.PNG", blob: blob("png"), from: "rooms", updated: 4 }], 4)),
+    "x",
+  );
+  const hdPlain = await importProfileZip(writeZip([{ path: "Pack/hd/room/palace/0x61.png", data: enc.encode("p") }]), "Pack");
+  ok(
+    "HD pictures keep their HD/ROOM/<SAL>/ folder in shared profiles",
+    hdZip.files.some((f) => f.path === "HD/ROOM/PALACE/0X61.PNG" && f.from === "rooms") && hdPlain.files.length === 1 && hdPlain.files[0].path === "HD/ROOM/PALACE/0X61.PNG",
+    [...hdZip.files, ...hdPlain.files].map((f) => f.path).join(","),
+  );
   ok("the manifest name is reserved", MANIFEST === "REDUNE-PROFILE.JSON");
 }
 console.log("\nRoom rendering (draw_SAL sprite placement):");
@@ -1550,6 +1561,70 @@ console.log("\nRoom graph (exit table DS:0x1225, layouts DS:0x13C4):");
     ok("SKYDN palette 9 fills colours 73–223 and 240–255", pal?.size === 151 + 16 && pal.has(73) && pal.has(223) && pal.has(255) && !pal.has(224));
     ok("the sietch outside view (DS0) only uses sky colours", covered === ds0.pixels.length, `${covered}/${ds0.pixels.length}`);
   } else skip("sky palette", "needs gamedata");
+}
+// ---------------------------------------------------------------------------
+console.log("\nHD room pictures (Game tab overlay):");
+{
+  ok("HD path ⇄ room ID", hdRoomPath("PALACE.SAL", 0x61) === "HD/ROOM/PALACE/0X61.PNG" && hdRoomId("palace", 0x61) === "room/PALACE/0x61");
+  const ref = parseHdRoomPath("hd/room/palace/0x61.webp");
+  ok("parse an HD path (any case, PNG/JPG/WebP only)", ref?.sal === "PALACE" && ref.sectionByte === 0x61 && parseHdRoomPath("HD/ROOM/PALACE/0X61.TXT") === null && parseHdRoomPath("POR.HSQ") === null);
+  ok("HD files are told apart from game files", isHdPath("HD/ROOM/PALACE/0X61.PNG") && !isHdPath("POR.HSQ") && !isHdPath("PA/PA190I.VOC"));
+  if (HAS_GD) {
+    const sal = loadSal(new Uint8Array(readFileSync(join(GD, "PALACE.SAL"))));
+    const por = loadSpriteFile(new Uint8Array(readFileSync(join(GD, "POR.HSQ"))));
+    const sprites = Array.from({ length: por.count }, (_, i) => {
+      try {
+        const sp = decodeSprite(por.data, i);
+        return sp.width && sp.height ? sp : null;
+      } catch {
+        return null;
+      }
+    });
+    const throne = buildPlate("room/PALACE/0x61", sal.sections[0], sprites, por.palette);
+    const other = buildPlate("room/PALACE/0x62", sal.sections[1], sprites, por.palette);
+    // A frame as DOSBox sends it: each 6-bit DAC level v expanded to v<<2 | v>>4.
+    const frameOf = (gain: number) => {
+      const f = new Uint8Array(ROOM_W * SCREEN_H * 4);
+      for (let i = 0; i < ROOM_W * SCREEN_H; i++) {
+        const p = i < ROOM_W * ROOM_H && throne.valid[i] ? i * 3 : -1;
+        for (let c = 0; c < 3; c++) {
+          const v = p < 0 ? 20 : Math.round(throne.rgb6[p + c] * gain);
+          f[i * 4 + c] = (v << 2) | (v >> 4);
+        }
+        f[i * 4 + 3] = 255;
+      }
+      return f;
+    };
+    const paint = (f: Uint8Array, x0: number, y0: number, w: number, h: number, rgb: number[]) => {
+      for (let y = y0; y < y0 + h; y++) for (let x = x0; x < x0 + w; x++) f.set(rgb, (y * ROOM_W + x) * 4);
+    };
+    const frame = frameOf(1);
+    paint(frame, 186, 53, 25, 67, [252, 0, 252]); // a character where Leto stands
+    paint(frame, 316, 0, 4, 13, [0, 0, 0]); // the cursor at the top-right edge
+    const found = findRoom(frame, 4, ROOM_W, SCREEN_H, [other, throne], null);
+    ok("the throne room is recognised with a character and the cursor on it", found?.plate === throne && found.match.gain === 1 && found.match.score > 0.95, `${found?.plate.id} ${found?.match.score.toFixed(3)}`);
+    ok("another room's empty picture doesn't match it", matchFrame(frame, 4, ROOM_W, SCREEN_H, other).score < 0.5);
+    const mask = buildMask(frame, 4, throne, 1);
+    const at = (x: number, y: number) => mask[y * ROOM_W + x];
+    let bgShown = 0;
+    let bgTotal = 0;
+    for (let y = 0; y < ROOM_H; y++)
+      for (let x = 0; x < ROOM_W; x++) {
+        const near = (x >= 184 && x <= 212 && y >= 51 && y <= 121) || (x >= 314 && y <= 14);
+        if (near || !throne.valid[y * ROOM_W + x]) continue;
+        bgTotal++;
+        if (at(x, y) === 0) bgShown++;
+      }
+    ok("mask: the character, the cursor and the panel stay the game's, the room shows the picture", at(198, 80) === 255 && at(318, 5) === 255 && at(160, 170) === 255 && bgShown === bgTotal, `${bgShown}/${bgTotal}`);
+    ok("mask grows the foreground by one pixel", at(185, 80) === 255 && at(183, 80) === 0);
+    const faded = frameOf(0.5);
+    const ff = findRoom(faded, 4, ROOM_W, SCREEN_H, [throne], null);
+    const fm = ff ? buildMask(faded, 4, throne, ff.match.gain) : null;
+    let fadedShown = 0;
+    if (fm) for (let i = 0; i < ROOM_W * ROOM_H; i++) if (throne.valid[i] && fm[i] === 0) fadedShown++;
+    ok("a room fading in is recognised with its brightness", !!ff && Math.abs(ff.match.gain - 0.5) < 0.03 && fadedShown > 0.9 * bgTotal, `gain ${ff?.match.gain.toFixed(3)}, ${fadedShown}`);
+    ok("a black screen matches nothing", findRoom(new Uint8Array(ROOM_W * SCREEN_H * 4), 4, ROOM_W, SCREEN_H, [throne], null) === null);
+  } else skip("HD overlay on the throne room", "needs gamedata");
 }
 // ---------------------------------------------------------------------------
 console.log(`\n${passed} passed, ${failed} failed, ${skipped} skipped`);

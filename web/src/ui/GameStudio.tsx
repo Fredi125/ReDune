@@ -41,7 +41,10 @@ import {
 } from "../game/files";
 import { bootDos, findFiles } from "../game/emulator";
 import { isVoicePath } from "../game/resources";
-import { FILTERS, GameRenderer, type FilterId } from "../game/renderer";
+import { FILTERS, GameRenderer, type FilterId, type FrameOverlay } from "../game/renderer";
+import { buildMask, findRoom, isHdPath, ROOM_H, ROOM_W, SCREEN_H, type Plate } from "../game/hdOverlay";
+import { loadHdRooms, type HdRoomsLoaded } from "../game/hdRooms";
+import { assetSourceOver } from "../game/assetSource";
 import { DosAudio } from "../game/audio";
 import {
   clearGameFiles,
@@ -77,6 +80,8 @@ interface Settings {
   customArgs: string;
   cycles: CyclesSetting;
   volume: number;
+  /** Show the active profile's HD room pictures. */
+  hd: boolean;
 }
 
 const DEFAULTS: Settings = {
@@ -87,6 +92,7 @@ const DEFAULTS: Settings = {
   customArgs: "ADP330 SBP2227",
   cycles: 20000,
   volume: 0.8,
+  hd: true,
 };
 const SETTINGS_KEY = "redune.game.settings";
 const REMEMBER_KEY = "redune.game.remember";
@@ -115,6 +121,7 @@ function writeLocal(key: string, value: unknown) {
   }
 }
 
+const NO_ROOMS: HdRoomsLoaded["rooms"] = [];
 const isSave = (p: string) => /\.SAV$/i.test(p) && !p.includes("/");
 const baseName = (p: string) => p.replace(/\\/g, "/").split("/").pop() || p;
 
@@ -136,7 +143,8 @@ export function GameStudio(props: { active?: boolean }) {
   const [over, setOver] = useState(false);
   const [run, setRun] = useState<RunState>("idle");
   const [progress, setProgress] = useState("");
-  const [stats, setStats] = useState({ fps: 0, w: 0, h: 0, peak: 0 });
+  const [stats, setStats] = useState({ fps: 0, w: 0, h: 0, peak: 0, hd: "" });
+  const [hdRooms, setHdRooms] = useState<HdRoomsLoaded | null>(null);
   const [focused, setFocused] = useState(false);
   const [repoData, setRepoData] = useState<{ name: string; size: number }[] | null>(null);
 
@@ -147,6 +155,14 @@ export function GameStudio(props: { active?: boolean }) {
   const audioRef = useRef<DosAudio | null>(null);
   const keysDown = useRef<Set<number>>(new Set());
   const frames = useRef(0);
+  // HD pictures, read by the frame callback (it outlives renders).
+  const hdRef = useRef<{ on: boolean; rooms: HdRoomsLoaded["rooms"]; plates: Plate[]; last: Plate | null; mask: Uint8Array }>({
+    on: true,
+    rooms: [],
+    plates: [],
+    last: null,
+    mask: new Uint8Array(ROOM_W * SCREEN_H),
+  });
   const folderInput = useRef<HTMLInputElement>(null);
   const filesInput = useRef<HTMLInputElement>(null);
   const zipInput = useRef<HTMLInputElement>(null);
@@ -166,6 +182,40 @@ export function GameStudio(props: { active?: boolean }) {
   const preset = SOUND_PRESETS.find((p) => p.id === settings.sound) || SOUND_PRESETS[0];
   const args = preset.id === "custom" ? settings.customArgs : preset.args;
   const argsError = checkArgs(args);
+
+  // HD pictures in the active profile, matched against the rooms as the game
+  // will draw them (this profile's SAL/sheet changes over your own files).
+  const hdFiles = useMemo(() => (profile?.files || []).filter((f) => isHdPath(f.path)), [profile]);
+  // Saves change every few seconds while playing; only the game's own files matter here.
+  const baseSig = useMemo(
+    () =>
+      [...files.entries()]
+        .filter(([k]) => !isSave(k))
+        .map(([k, f]) => `${k}:${f.blob.size}`)
+        .join("|"),
+    [files],
+  );
+  useEffect(() => {
+    if (!hdFiles.length) {
+      setHdRooms(null);
+      return;
+    }
+    let live = true;
+    const source = assetSourceOver(() => ({ profile: overrides, profileName: profile?.name || "", base: filesRef.current }));
+    loadHdRooms(hdFiles, source).then((r) => {
+      if (live) setHdRooms(r);
+    });
+    return () => {
+      live = false;
+    };
+  }, [hdFiles, overrides, baseSig]); // eslint-disable-line react-hooks/exhaustive-deps
+  hdRef.current.on = settings.hd;
+  const hdList = hdRooms?.rooms || NO_ROOMS;
+  if (hdRef.current.rooms !== hdList) {
+    hdRef.current.rooms = hdList;
+    hdRef.current.plates = hdList.map((x) => x.plate);
+    hdRef.current.last = null;
+  }
 
   const update = (patch: Partial<Settings>) =>
     setSettings((s) => {
@@ -448,7 +498,8 @@ export function GameStudio(props: { active?: boolean }) {
     const blob = new Blob([bytes.slice().buffer]);
     const slashed = name.replace(/\\/g, "/");
     // Voices keep their speaker folder ("PA/PA190I.VOC"); anything else goes in the game folder.
-    const path = (isVoicePath(slashed) ? slashed : baseName(name)).toUpperCase();
+    // HD pictures keep their folder too ("HD/ROOM/PALACE/0X61.PNG").
+    const path = (isVoicePath(slashed) || isHdPath(slashed) ? slashed : baseName(name)).toUpperCase();
     if (/\.ZIP$/.test(path)) {
       addEntries([{ path, blob }], path);
     } else if (isSave(path) || path === "DNCDPRG.EXE") {
@@ -536,7 +587,7 @@ export function GameStudio(props: { active?: boolean }) {
   useEffect(() => {
     const t = setInterval(() => {
       const r = rendererRef.current;
-      setStats({ fps: frames.current * 2, w: r?.frameW || 0, h: r?.frameH || 0, peak: audioRef.current?.peak || 0 });
+      setStats({ fps: frames.current * 2, w: r?.frameW || 0, h: r?.frameH || 0, peak: audioRef.current?.peak || 0, hd: r?.overlayKey || "" });
       frames.current = 0;
     }, 500);
     return () => {
@@ -547,6 +598,26 @@ export function GameStudio(props: { active?: boolean }) {
   }, []);
 
   // ---- run control ------------------------------------------------------
+  /** The HD picture for this frame, if it shows a room that has one. */
+  const hdOverlayFor = (frame: Uint8Array | null, stride: number, w: number, h: number): FrameOverlay | null => {
+    const hd = hdRef.current;
+    if (!hd.on || !hd.rooms.length || !frame || w !== ROOM_W || h !== SCREEN_H) return null;
+    const found = findRoom(frame, stride, w, h, hd.plates, hd.last);
+    if (!found) {
+      hd.last = null;
+      return null;
+    }
+    hd.last = found.plate;
+    const room = hd.rooms.find((x) => x.plate === found.plate)!;
+    return {
+      key: room.id,
+      image: room.image,
+      rect: { x: 0, y: 0, w: ROOM_W, h: ROOM_H },
+      mask: buildMask(frame, stride, found.plate, found.match.gain, hd.mask),
+      gain: found.match.gain,
+    };
+  };
+
   const start = async () => {
     if (!check.ready || run !== "idle" || argsError) return;
     // Create the audio context inside the click so browsers allow sound.
@@ -558,7 +629,8 @@ export function GameStudio(props: { active?: boolean }) {
     setStatus("");
     try {
       const conf = buildDosboxConf({ args, cycles: settings.cycles, rate: 44100 });
-      let list = [...merged.values()];
+      // HD pictures are drawn by the browser, not the game: keep them off its drive.
+      let list = [...merged.values()].filter((f) => !isHdPath(f.path));
       if (check.dat && check.loose.length) {
         // Loose game files win over their DUNE.DAT copies: hide those entries
         // in the archive index (no rebuild; the rest of the archive is as-is).
@@ -576,7 +648,9 @@ export function GameStudio(props: { active?: boolean }) {
       const r = rendererRef.current!;
       ci.events().onFrame((rgb, rgba) => {
         frames.current++;
-        r.pushFrame(ci.width(), ci.height(), rgb, rgba);
+        const w = ci.width();
+        const h = ci.height();
+        r.pushFrame(w, h, rgb, rgba, hdOverlayFor(rgba ?? rgb, rgba ? 4 : 3, w, h));
       });
       ci.events().onSoundPush((s) => audioRef.current?.push(s));
       ci.events().onExit(() => {
@@ -879,6 +953,11 @@ export function GameStudio(props: { active?: boolean }) {
                 {stats.w}×{stats.h}
               </span>
               <span title="The emulator only sends a picture when the screen changes">{stats.fps} screen updates/s</span>
+              {hdList.length > 0 && settings.hd && (
+                <span title="Rooms with an HD picture in this profile are recognised on screen">
+                  {stats.hd ? <Tag color="var(--green)">HD {stats.hd}</Tag> : <span>HD: no matching room on screen</span>}
+                </span>
+              )}
               <span className="row" style={{ gap: 4 }}>
                 sound
                 <span className="meter">
@@ -951,12 +1030,21 @@ export function GameStudio(props: { active?: boolean }) {
             <input type="checkbox" checked={settings.integer} onChange={(e) => update({ integer: e.target.checked })} />
             Whole-number scaling only (crisper, smaller)
           </label>
+          <label
+            className="row small"
+            style={{ gap: 6, alignSelf: "end", flexWrap: "nowrap" }}
+            title="Rooms with an HD picture in the active profile show it; characters, the cursor and the menu stay drawn by the game"
+          >
+            <input type="checkbox" checked={settings.hd} onChange={(e) => update({ hd: e.target.checked })} />
+            HD pictures{hdFiles.length ? ` (${hdList.length} in this profile)` : ""}
+          </label>
         </div>
 
         <div className="small muted" style={{ marginTop: 10, lineHeight: 1.6 }}>
           The mouse moves the game's own cursor; left and right click work as on a PC. Click the picture once so the
           keyboard goes to the game. The game runs in DOSBox (WebAssembly, from the GPL-2.0 js-dos project), exactly as
-          it shipped. Swapping in new HD artwork for rooms and characters is planned for the next stage; see{" "}
+          it shipped. HD room pictures added from the Rooms tab (🖼 HD picture…) replace a room's walls, floor and
+          furniture on screen, while characters, the cursor and the menu stay drawn by the game; see{" "}
           <code>docs/hd_asset_overrides.md</code>.
         </div>
       </Panel>
@@ -1049,6 +1137,9 @@ export function GameStudio(props: { active?: boolean }) {
                 <tbody>
                   {profile.files.map((f) => {
                     const k = keyOf(f.path);
+                    const hd = isHdPath(f.path);
+                    const hdRoom = hd ? hdRooms?.rooms.find((r) => r.path === f.path) : undefined;
+                    const hdProblem = hd ? hdRooms?.problems.find((r) => r.path === f.path) : undefined;
                     return (
                       <tr key={k}>
                         <td className="mono">{f.path}</td>
@@ -1056,11 +1147,28 @@ export function GameStudio(props: { active?: boolean }) {
                         <td className="muted small">
                           {f.from && f.from in TAB_LABELS ? `from ${TAB_LABELS[f.from as TabId]}` : "added by hand"} ·{" "}
                           {new Date(f.updated).toLocaleString(undefined, { dateStyle: "short", timeStyle: "short" })}
+                          {hd && (
+                            <div>
+                              {hdRoom ? (
+                                <span className="ok">
+                                  HD picture for {hdRoom.id} ({hdRoom.image.width}×{hdRoom.image.height})
+                                </span>
+                              ) : hdProblem ? (
+                                <span className="warn">HD picture not used: {hdProblem.reason}</span>
+                              ) : (
+                                <span>HD picture</span>
+                              )}
+                            </div>
+                          )}
                         </td>
                         <td style={{ textAlign: "right", whiteSpace: "nowrap" }}>
-                          <button className="btn" title="Open it in its Studio tab to change it again" onClick={() => editProfileFile(f)}>
-                            ✎ edit
-                          </button>{" "}
+                          {!hd && (
+                            <>
+                              <button className="btn" title="Open it in its Studio tab to change it again" onClick={() => editProfileFile(f)}>
+                                ✎ edit
+                              </button>{" "}
+                            </>
+                          )}
                           <button className="btn" title="Download" onClick={() => f.blob.arrayBuffer().then((ab) => downloadBytes(f.path, new Uint8Array(ab)))}>
                             ⤓
                           </button>{" "}

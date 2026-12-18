@@ -28,6 +28,7 @@ import { buildSpriteCanvases, RoomCanvas } from "./RoomCanvas";
 import { RoomMiniMap } from "./RoomMiniMap";
 import { useTint } from "./tint";
 import { UseInGame } from "./UseInGame";
+import { HdPictureControls, useHdPicture } from "./HdPicture";
 
 /** A decoded sprite sheet, kept by file name. */
 interface Sheet {
@@ -200,6 +201,8 @@ export function RoomStudio(props: { active?: boolean } = {}) {
   }, [backdropName, backdropSheet, sheets]);
   const tip = sheetName ?? undefined;
   const skyLit = inRoom && layout ? usesSkyPalette(layout, roomRec!) : false;
+  const hdPic = useHdPicture(salName ? baseName(salName).replace(/\.SAL$/, "") : "", inRoom ? look : null, srcGen);
+  const [hdPreview, setHdPreview] = useState({ on: false, opacity: 1 });
   const skyPal = useMemo(() => (sky && sky !== "missing" ? skyPalette(sky, skyPaletteId(hour, day)) : null), [sky, hour, day]);
   const sheetKey = sheetName ? baseName(sheetName) : "";
   const curEdits = colorEdits.get(sheetKey) ?? NO_EDITS;
@@ -602,6 +605,19 @@ export function RoomStudio(props: { active?: boolean } = {}) {
                       </select>
                     </div>
                   )}
+                  {inRoom && roomRec && look !== null && (
+                    <HdPictureControls
+                      sal={baseName(salName).replace(/\.SAL$/, "")}
+                      sectionByte={look}
+                      roomLabel={roomName(layout, roomRec).toLowerCase()}
+                      outside={skyLit}
+                      render={owners}
+                      palette={roomPalette}
+                      pic={hdPic}
+                      preview={hdPreview}
+                      onPreview={setHdPreview}
+                    />
+                  )}
                   <div className="small muted" style={{ marginTop: 6, lineHeight: 1.5 }}>
                     Click a room, or use the arrow keys. <span style={{ color: "var(--amber)" }}>Dashed</span>: a door the story opens later.{" "}
                     <span style={{ color: "var(--blue)" }}>Dots</span>: ways out into the desert.
@@ -699,20 +715,38 @@ export function RoomStudio(props: { active?: boolean } = {}) {
                 }
               >
                 {section && (
-                  <RoomCanvas
-                    section={section}
-                    sprites={sheet?.sprites ?? null}
-                    palette={shownPalette}
-                    onPick={onPick}
-                    onHover={setHover}
-                    backdrop={backdrop}
-                    gradTables={gradTables}
-                    scale={scale}
-                    show={show}
-                    bg={bg}
-                    rev={rev.current}
-                    filter={tint.filter}
-                  />
+                  <div style={{ position: "relative", display: "inline-block", lineHeight: 0 }}>
+                    <RoomCanvas
+                      section={section}
+                      sprites={sheet?.sprites ?? null}
+                      palette={shownPalette}
+                      onPick={onPick}
+                      onHover={setHover}
+                      backdrop={backdrop}
+                      gradTables={gradTables}
+                      scale={scale}
+                      show={show}
+                      bg={bg}
+                      rev={rev.current}
+                      filter={tint.filter}
+                    />
+                    {hdPic && hdPreview.on && !skyLit && (
+                      <img
+                        src={hdPic.url}
+                        alt="HD picture"
+                        title="Your HD picture (the room's own pixels are underneath)"
+                        style={{
+                          position: "absolute",
+                          left: 1,
+                          top: 1,
+                          width: 320 * scale - 2,
+                          height: ((200 * scale - 2) * 152) / 200,
+                          opacity: hdPreview.opacity,
+                          pointerEvents: "none",
+                        }}
+                      />
+                    )}
+                  </div>
                 )}
                 <div className="small" style={{ marginTop: 4, minHeight: 16 }}>
                   {hovered ? (

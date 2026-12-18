@@ -60,6 +60,11 @@ uniform vec2 uTexSize;
 uniform vec2 uOutSize;
 uniform float uLines;
 uniform int uMode;
+uniform sampler2D uHd;
+uniform sampler2D uMask;
+uniform int uHdOn;
+uniform vec4 uHdRect;
+uniform float uHdGain;
 in vec2 vUv;
 out vec4 o;
 vec3 sharp(vec2 uv) {
@@ -76,10 +81,18 @@ void main() {
     c = texelFetch(uTex, ivec2(min(floor(vUv * uTexSize), uTexSize - 1.0)), 0).rgb;
   } else if (uMode == 1) {
     c = texture(uTex, vUv).rgb;
-  } else if (uMode == 2) {
-    c = sharp(vUv);
   } else {
     c = sharp(vUv);
+  }
+  // HD picture behind the game's own foreground (mask: 1 = the game's pixel).
+  if (uHdOn == 1) {
+    vec2 r = (vUv - uHdRect.xy) / uHdRect.zw;
+    if (r.x >= 0.0 && r.y >= 0.0 && r.x <= 1.0 && r.y <= 1.0) {
+      float m = smoothstep(0.2, 0.8, texture(uMask, vUv).r);
+      c = mix(texture(uHd, r).rgb * uHdGain, c, m);
+    }
+  }
+  if (uMode == 3) {
     float row = fract(vUv.y * uLines);
     float scan = 0.55 + 0.45 * sin(row * 3.14159265);
     vec3 mask = vec3(0.82);
@@ -89,6 +102,19 @@ void main() {
   }
   o = vec4(c, 1.0);
 }`;
+
+/** An HD picture shown in this frame (see game/hdOverlay.ts). */
+export interface FrameOverlay {
+  /** Identifies the picture; it is uploaded once per key. */
+  key: string;
+  image: TexImageSource;
+  /** Where it goes, in frame pixels (a room: 0, 0, 320, 152). */
+  rect: { x: number; y: number; w: number; h: number };
+  /** Frame-sized, 255 = the game's own pixel, 0 = the picture. */
+  mask: Uint8Array;
+  /** Brightness while the game fades the room in or out (1 = full). */
+  gain: number;
+}
 
 interface Pass {
   tex: WebGLTexture;
@@ -115,7 +141,11 @@ export class GameRenderer {
   private out: WebGLProgram | null = null;
   private passes: Pass[] = [];
   private raf = 0;
-  private pending: { w: number; h: number; rgb: Uint8Array | null; rgba: Uint8Array | null } | null = null;
+  private pending: { w: number; h: number; rgb: Uint8Array | null; rgba: Uint8Array | null; overlay: FrameOverlay | null } | null = null;
+  private overlay: FrameOverlay | null = null;
+  private hdTex: WebGLTexture | null = null;
+  private hdKey = "";
+  private maskTex: WebGLTexture | null = null;
   private scratch: ImageData | null = null;
 
   constructor(canvas: HTMLCanvasElement) {
@@ -151,6 +181,10 @@ export class GameRenderer {
     gl.enableVertexAttribArray(0);
     gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
     this.src = this.makeTex();
+    this.maskTex = this.makeTex();
+    this.hdTex = this.makeTex();
+    gl.bindTexture(gl.TEXTURE_2D, this.hdTex);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
     gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
   }
 
@@ -165,9 +199,9 @@ export class GameRenderer {
     return t;
   }
 
-  /** Queue a frame from the emulator; drawn on the next animation frame. */
-  pushFrame(w: number, h: number, rgb: Uint8Array | null, rgba: Uint8Array | null) {
-    this.pending = { w, h, rgb, rgba };
+  /** Queue a frame from the emulator (and its HD overlay, if any); drawn on the next animation frame. */
+  pushFrame(w: number, h: number, rgb: Uint8Array | null, rgba: Uint8Array | null, overlay: FrameOverlay | null = null) {
+    this.pending = { w, h, rgb, rgba, overlay };
     if (!this.raf) this.raf = requestAnimationFrame(() => this.flush());
   }
 
@@ -179,9 +213,10 @@ export class GameRenderer {
   private flush() {
     this.raf = 0;
     if (this.pending) {
-      const { w, h, rgb, rgba } = this.pending;
+      const { w, h, rgb, rgba, overlay } = this.pending;
       this.pending = null;
       this.upload(w, h, rgb, rgba);
+      this.uploadOverlay(overlay, w, h);
     }
     this.draw();
   }
@@ -205,6 +240,25 @@ export class GameRenderer {
       d[j + 2] = rgb[i + 2];
       d[j + 3] = 255;
     }
+  }
+
+  private uploadOverlay(o: FrameOverlay | null, w: number, h: number) {
+    const gl = this.gl;
+    this.overlay = gl && o && o.mask.length >= w * h ? o : null;
+    if (!gl || !this.overlay) return;
+    if (o!.key !== this.hdKey) {
+      gl.bindTexture(gl.TEXTURE_2D, this.hdTex);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, o!.image);
+      gl.generateMipmap(gl.TEXTURE_2D);
+      this.hdKey = o!.key;
+    }
+    gl.bindTexture(gl.TEXTURE_2D, this.maskTex);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.R8, w, h, 0, gl.RED, gl.UNSIGNED_BYTE, o!.mask);
+  }
+
+  /** Is an HD picture showing in the current frame? Its key, or "". */
+  get overlayKey(): string {
+    return this.overlay?.key ?? "";
   }
 
   /** Match the canvas backing store to its CSS size. */
@@ -305,6 +359,19 @@ export class GameRenderer {
     gl.uniform2f(u("uOutSize"), ow, oh);
     gl.uniform1f(u("uLines"), fh);
     gl.uniform1i(u("uMode"), mode);
+    const o = this.overlay;
+    gl.uniform1i(u("uHdOn"), o ? 1 : 0);
+    gl.uniform1i(u("uHd"), 1);
+    gl.uniform1i(u("uMask"), 2);
+    if (o) {
+      gl.activeTexture(gl.TEXTURE1);
+      gl.bindTexture(gl.TEXTURE_2D, this.hdTex);
+      gl.activeTexture(gl.TEXTURE2);
+      gl.bindTexture(gl.TEXTURE_2D, this.maskTex);
+      gl.activeTexture(gl.TEXTURE0);
+      gl.uniform4f(u("uHdRect"), o.rect.x / fw, o.rect.y / fh, o.rect.w / fw, o.rect.h / fh);
+      gl.uniform1f(u("uHdGain"), o.gain);
+    }
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
   }
 

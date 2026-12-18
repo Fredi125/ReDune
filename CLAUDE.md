@@ -313,8 +313,16 @@ python3 tools/condit_decompiler.py samples/CONDIT.HSQ --chains
   overrides declare which layers they replace, menu text stays engine-drawn
   (translations), logic stays in original coordinates via a `frame` rect,
   conditional variants, fallback to upscaled originals, user-supplied packs only.
-  Needs the own-core stage (loader + `draw_SAL`/`draw_sprite` hooks); js-dos
-  alone can't do it.
+  **Rooms work now, at the js-dos stage** (`web/src/game/hdOverlay.ts`,
+  `hdRooms.ts`, renderer `FrameOverlay`): frames are matched against our exact
+  empty-room render at 6-bit levels (~1,400 samples, score ≥ 0.8, median-ratio
+  fade gain), a per-pixel mask keeps the game's own pixels where they differ
+  (Leto, cursor, panel ornament, +1 px), and the shader mixes the picture into
+  the 320×152 room area. Pictures are profile files `HD/ROOM/<SAL>/0X<NN>.PNG`
+  (kept off the DOS drive), added via the Rooms tab's 🖼 HD picture (template +
+  preview). Verified end-to-end in headless Chromium with a DOS program showing
+  the real in-game capture (match, fade, HD off). Outside views and everything
+  else (sprites, UI, fonts, video) still need the own-core hooks.
 
 ### Medium Priority
 - [ ] In-browser **MT-32** synthesis for true HERAD M32 playback (OPL2/AdLib is now a faithful software synth — see below; MT-32 still MIDI-export only)

@@ -42,24 +42,36 @@ export interface AssetSource {
  * the files may have changed, e.g. each time a tab opens).
  */
 export function createAssetSource(fallback?: (name: string) => Promise<Uint8Array | null>): AssetSource {
-  let ready: Promise<{ profile: GameFileSet; profileName: string; base: GameFileSet | null }> | null = null;
-  let datIndex: Promise<Map<string, { offset: number; size: number }> | null> | null = null;
-
-  const stores = () =>
-    (ready ??= (async () => {
-      const id = activeProfileId();
-      let profile: GameFileSet = new Map();
-      let profileName = "";
-      if (id !== ORIGINAL) {
-        const p = (await loadProfiles().catch(() => [])).find((x) => x.id === id);
-        if (p) {
-          profile = profileOverrides(p);
-          profileName = p.name;
-        }
+  return assetSourceOver(async () => {
+    const id = activeProfileId();
+    let profile: GameFileSet = new Map();
+    let profileName = "";
+    if (id !== ORIGINAL) {
+      const p = (await loadProfiles().catch(() => [])).find((x) => x.id === id);
+      if (p) {
+        profile = profileOverrides(p);
+        profileName = p.name;
       }
-      const base = await loadGameFiles().catch(() => null);
-      return { profile, profileName, base };
-    })());
+    }
+    const base = await loadGameFiles().catch(() => null);
+    return { profile, profileName, base };
+  }, fallback);
+}
+
+interface Stores {
+  profile: GameFileSet;
+  profileName: string;
+  base: GameFileSet | null;
+}
+
+/**
+ * The same lookup over file sets the caller already has in memory (the Game
+ * tab's own files and its active profile), read once.
+ */
+export function assetSourceOver(load: () => Promise<Stores> | Stores, fallback?: (name: string) => Promise<Uint8Array | null>): AssetSource {
+  let ready: Promise<Stores> | null = null;
+  let datIndex: Promise<Map<string, { offset: number; size: number }> | null> | null = null;
+  const stores = () => (ready ??= Promise.resolve(load()));
 
   const index = (dat: Blob) =>
     (datIndex ??= (async () => {

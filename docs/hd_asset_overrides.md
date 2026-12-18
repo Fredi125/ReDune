@@ -6,9 +6,10 @@ repainted palace hall with its characters and an HD interface bar. This page
 sets out what the engine has to provide for that to work. Stage 1 (the Game tab:
 the original game in DOSBox with upscaling filters, from DUNE.DAT or from the
 extracted files) is built, and it already swaps whole *original-format* files
-without rebuilding DUNE.DAT; nothing else on this page is built yet. It
-constrains the browser-port stages (js-dos shell → own emulator core with
-replacement drivers → HD presentation → gradual logic port).
+without rebuilding DUNE.DAT. **HD room pictures work at this stage** for rooms
+(not outside views), by matching frames; see §6. The rest of this page is not
+built yet. It constrains the browser-port stages (js-dos shell → own emulator
+core with replacement drivers → HD presentation → gradual logic port).
 
 ## 1. Stable asset IDs
 
@@ -93,17 +94,19 @@ the language, so they must **never be baked into an image**:
 
 | Stage | How an override is matched |
 |-------|-----------------------------|
-| js-dos shell | Only full-screen post-filters are possible (no IDs visible). |
+| js-dos shell | **Built for rooms** (`web/src/game/hdOverlay.ts`): the emulator only hands over finished frames, so each 320×200 frame's room area is compared with our own render of the empty room, which is exact at the VGA DAC's 6-bit levels (checked against a real in-game frame: all 45,932 room pixels outside Leto, the cursor and the panel ornament agree). ~1,400 sample points decide which room is shown (score ≥ 0.8); a frame that only matches up to a brightness factor (median ratio) is that room fading. Pixels that differ from the empty room (characters, cursor, highlights), grown by one pixel, stay the game's; the rest shows the picture, scaled to the 320×152 room area in the WebGL renderer. Cost ≈ 0.35 ms per frame. Pictures are profile files `HD/ROOM/<SAL>/0X<section byte>.PNG`, never put on the DOS drive. Limits: outside views (sky palette varies with the hour) and rooms whose palette the game changes at runtime aren't matched; a picture covers the whole room, so furniture the story adds or removes later needs a conditional variant (§4). |
 | Own emulator core | Hook the resource loader (file open + HSQ decompress) and the draw entry points named in §1 (`draw_SAL`, `draw_sprite`, HNM frame); the core then knows the ID of every layer it draws. A frame-hash fallback covers anything unhooked. |
 | Logic port | IDs are native: the rewritten renderer draws by ID and asks the pack first. |
 
-**Consequence:** the HD-image requirement can't be met by the js-dos stage
-alone. It needs our own core with hooks (stage 2) or later, which is the main
-reason that stage exists.
+**Consequence:** frame matching covers rooms already, but sprites, characters,
+UI chrome, fonts and video frames need IDs the frames don't carry. Those need
+our own core with hooks (stage 2) or later, which is the main reason that stage
+exists.
 
 ## Studio work this enables now
 
 - **Export a template pack** of every room, sprite and UI element, by ID.
-- **Preview an override** in the Rooms tab: drop an image on a room and set its
-  `frame`. Hotspots are shown in original coordinates, so alignment can be
+- **Preview an override** in the Rooms tab (built: 🖼 HD picture, with a
+  1920×1094 template and an opacity preview over the room); a per-picture
+  `frame` isn't settable yet. Hotspots are shown in original coordinates, so alignment can be
   checked before the game exists.

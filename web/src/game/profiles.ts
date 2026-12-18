@@ -6,6 +6,7 @@
  * small manifest), and imported back the same way.
  */
 import { isGameResource, keyOf, readZip, writeZip, type GameFileSet } from "./files";
+import { parseHdRoomPath } from "./hdOverlay";
 import { isVoicePath } from "./resources";
 
 export const ORIGINAL = "original";
@@ -108,8 +109,10 @@ export async function importProfileZip(zip: Blob, fallbackName: string, now = Da
     if (e === man || e.path.endsWith("/")) continue;
     const parts = e.path.replace(/\\/g, "/").split("/").filter(Boolean);
     const last2 = parts.slice(-2).join("/");
-    const rel = parts.length >= 2 && isVoicePath(last2) ? last2 : parts[parts.length - 1] || "";
-    if (!isGameResource(rel)) {
+    // HD pictures keep their HD/ROOM/<SAL>/ folders (hdOverlay.ts).
+    const hdAt = parts.findIndex((p, i) => p.toUpperCase() === "HD" && parseHdRoomPath(parts.slice(i).join("/")) !== null);
+    const rel = hdAt >= 0 ? parts.slice(hdAt).join("/") : parts.length >= 2 && isVoicePath(last2) ? last2 : parts[parts.length - 1] || "";
+    if (hdAt < 0 && !isGameResource(rel)) {
       skipped.push(e.path);
       continue;
     }

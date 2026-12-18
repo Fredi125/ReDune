@@ -159,6 +159,12 @@ npm run build      # production bundle in web/dist/
     switching back is the revert. Profiles can be duplicated, renamed, shared and imported as a
     `.zip`, and each file can be reverted on its own. Your own files are never overwritten, and
     DUNE.DAT is never rebuilt (its index entries for changed files are renamed instead).
+  - **HD room pictures** — a repainted room (PNG, JPG or WebP, any size; 1920×1094 fits a 4:3
+    screen) added from the Rooms tab replaces that room's walls, floor and furniture on screen.
+    Characters, the cursor and the menu stay drawn by the game on top, fades dim the picture too,
+    and the "HD pictures" box turns them off. The Game tab recognises the room by comparing each
+    frame with its own render of the empty room (exact to the game's colours). Outside views,
+    whose colours follow the time of day, aren't supported yet.
 - **Sprites** — decode any sprite `*.HSQ` (palette + RLE/raw bipixels) to canvas, export PNG,
   replace a sprite with a PNG, and **change its colours**: click a pixel (or 🎨) to pick colours,
   then set one exactly or shift a group's hue / saturation / lightness. Colours are the sheet's
@@ -173,7 +179,9 @@ npm run build      # production bundle in web/dist/
   room** to pick the colour under the cursor: the Colours panel shows which piece drew it (sprite,
   wall or floor shape), selects that piece's colours or the room's walls & floors in one click,
   blinks the selection to show where it is, and "▶ Use POR.HSQ in game" saves the recoloured sheet
-  in your profile. A sheet's colours show in every room that uses it.
+  in your profile. A sheet's colours show in every room that uses it. **🖼 HD picture**: download
+  the empty room as a 1920×1094 template, paint over it (or hand it to an image generator), add it
+  back, and preview it over the room; it's saved in your profile for the Game tab.
 - **Archive** — open `DUNE.DAT`, extract/decompress files, replace them with your edited assets,
   and rebuild a working `DUNE.DAT` — the full mod loop, in-browser.
 - **Map** — render `MAP.HSQ` world terrain as a heatmap.
