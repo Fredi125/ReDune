@@ -110,14 +110,14 @@ export function DatStudio() {
                 title={
                   repl.size === 0
                     ? "Replace a file first"
-                    : "Send just the replaced files to the Game tab. The game loads them instead of their DUNE.DAT copies; the archive isn't rebuilt."
+                    : "Save just the replaced files in your game profile (Game tab). The game loads them instead of their DUNE.DAT copies on every start; the archive isn't rebuilt."
                 }
                 onClick={() => {
                   const list = [...repl.entries()].map(([name, bytes]) => ({ name, bytes }));
-                  if (list.length) sendTo("game", list[0].name, list[0].bytes, list.slice(1));
+                  if (list.length) sendTo("game", list[0].name, list[0].bytes, list.slice(1), "archive");
                 }}
               >
-                ▶ Play in Game tab
+                ▶ Use in game
               </button>
             </div>
           }

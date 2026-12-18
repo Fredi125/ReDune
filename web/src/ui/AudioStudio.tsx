@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { decodeVoc, encodeVoc, encodeVocHsq, vocToWav, wavToSamples, type VocResult } from "../codecs/voc";
 import { downloadBytes, LoadBar, Panel } from "./shared";
 import { useIncoming } from "./routing";
+import { UseInGame } from "./UseInGame";
 
 function Waveform({ v }: { v: VocResult }) {
   const ref = useRef<HTMLCanvasElement>(null);
@@ -139,6 +140,7 @@ export function AudioStudio() {
               <button className="btn" onClick={() => downloadBytes(`${name}.VOC`, encodeVoc(voc.samples, voc.sampleRate))}>
                 ⤓ VOC
               </button>
+              <UseInGame name={`${name}.HSQ`} from="audio" build={() => encodeVocHsq(voc.samples, voc.sampleRate)} />
               <button className="btn" onClick={() => downloadBytes(`${name}.HSQ`, encodeVocHsq(voc.samples, voc.sampleRate))}>
                 ⤓ HSQ
               </button>

@@ -7,6 +7,7 @@ import { downloadBytes, hex, LoadBar, NumberField, Panel, Tag } from "./shared";
 import { useIncoming } from "./routing";
 import { buildSpriteCanvases, RoomCanvas } from "./RoomCanvas";
 import { useTint } from "./tint";
+import { UseInGame } from "./UseInGame";
 
 export function RoomStudio() {
   const tint = useTint();
@@ -167,6 +168,7 @@ export function RoomStudio() {
                       </label>
                     ))}
                     <input type="color" value={bg} onChange={(e) => setBg(e.target.value)} title="background" />
+                    <UseInGame name={salName || "SCENE.SAL"} from="rooms" build={() => (sal ? encodeSal(sal.sections) : null)} />
                     <button className="btn primary" onClick={() => sal && downloadBytes(salName || "SCENE.SAL", encodeSal(sal.sections))}>
                       ⤓ Export .SAL
                     </button>

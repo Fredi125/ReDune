@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { decodeDnchar, encodeDnchar, FONT_HEIGHT, glyphPixel, setGlyphPixel, type Glyph } from "../codecs/font";
 import { downloadBytes, LoadBar, NumberField, Panel } from "./shared";
 import { useIncoming } from "./routing";
+import { UseInGame } from "./UseInGame";
 
 function Atlas({ glyphs, scale, color, sel, onPick, rev }: { glyphs: Glyph[]; scale: number; color: string; sel: number; onPick: (i: number) => void; rev: number }) {
   const ref = useRef<HTMLCanvasElement>(null);
@@ -94,6 +95,8 @@ export function FontViewer() {
   const [sel, setSel] = useState(65);
 
   const glyphs = glyphsRef.current;
+  // The loaded name already ends in .BIN ("DNCHAR.BIN"); don't add a second one.
+  const fontFile = (name || "DNCHAR.BIN").replace(/\.BIN$/i, "") + ".BIN";
 
   const load = (n: string, b: Uint8Array) => {
     try {
@@ -125,7 +128,8 @@ export function FontViewer() {
               <label className="muted">scale</label>
               <input type="range" min={1} max={6} value={scale} onChange={(e) => setScale(+e.target.value)} />
               <input type="color" value={color} onChange={(e) => setColor(e.target.value)} title="ink color" />
-              <button className="btn primary" onClick={() => downloadBytes((name || "DNCHAR") + ".BIN", encodeDnchar(glyphs, rawRef.current ?? undefined))}>⤓ Export .BIN</button>
+              <UseInGame name={fontFile} from="font" build={() => encodeDnchar(glyphs, rawRef.current ?? undefined)} />
+              <button className="btn primary" onClick={() => downloadBytes(fontFile, encodeDnchar(glyphs, rawRef.current ?? undefined))}>⤓ Export .BIN</button>
             </div>
           }
         >

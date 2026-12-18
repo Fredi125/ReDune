@@ -16,6 +16,7 @@ import {
 import { detectCycleRanges, engineCycleRange, rotatePalette } from "../codecs/palette";
 import { downloadBytes, hex, LoadBar, Panel, Tag } from "./shared";
 import { useIncoming } from "./routing";
+import { UseInGame } from "./UseInGame";
 
 /** Draw an image file into a w×h RGBA buffer (scaled to fit). */
 function imageFileToRGBA(file: File, w: number, h: number): Promise<Uint8ClampedArray> {
@@ -177,8 +178,8 @@ export function SpriteViewer() {
     }
   };
 
-  const exportHsq = () => {
-    if (!file) return;
+  const buildHsq = (): Uint8Array | null => {
+    if (!file) return null;
     // Unedited sprites pass through verbatim (byte-identical); only replaced
     // sprites are re-encoded — so an untouched export equals the original.
     const sprites: EncSprite[] = spritesRef.current.map((s, i) =>
@@ -187,7 +188,11 @@ export function SpriteViewer() {
         : { width: s.width, height: s.height, paletteOffset: s.paletteOffset, pixels: s.pixels, raw: spriteBody(file, i) },
     );
     const decompressed = encodeSpriteFile({ paletteBytes: file.paletteBytes, hasExtra: file.hasExtra, sprites });
-    downloadBytes(`${name}.HSQ`, hsqCompress(decompressed));
+    return hsqCompress(decompressed);
+  };
+  const exportHsq = () => {
+    const out = buildHsq();
+    if (out) downloadBytes(`${name}.HSQ`, out);
   };
 
   useIncoming("sprites", load);
@@ -308,6 +313,7 @@ export function SpriteViewer() {
                 <input type="range" min={1} max={30} value={cycleSpeed} title="cycle speed" onChange={(e) => setCycleSpeed(+e.target.value)} />
               )}
               {editedCount > 0 && <Tag color="var(--amber)">{editedCount} edited</Tag>}
+              <UseInGame name={`${name}.HSQ`} from="sprites" build={buildHsq} />
               <button className="btn primary" onClick={exportHsq}>⤓ Export .HSQ</button>
             </div>
           }

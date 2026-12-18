@@ -2,6 +2,7 @@ import { useMemo, useRef, useState } from "react";
 import { editableToBytes, exportTextHsq, loadTextTable, type TextTable } from "../codecs/text";
 import { downloadBytes, LoadBar, Panel } from "./shared";
 import { useIncoming } from "./routing";
+import { UseInGame } from "./UseInGame";
 
 export function TextStudio() {
   const tblRef = useRef<TextTable | null>(null);
@@ -44,9 +45,12 @@ export function TextStudio() {
             <Panel
               title={`${name} — ${tbl.count} strings`}
               right={
-                <button className="btn primary" onClick={() => downloadBytes(name || "TEXT.HSQ", exportTextHsq(tbl.entries))}>
-                  ⤓ Export .HSQ
-                </button>
+                <div className="row small">
+                  <UseInGame name={name} from="text" build={() => exportTextHsq(tbl.entries)} />
+                  <button className="btn primary" onClick={() => downloadBytes(name || "TEXT.HSQ", exportTextHsq(tbl.entries))}>
+                    ⤓ Export .HSQ
+                  </button>
+                </div>
               }
             >
               <input className="grow mono" style={{ width: "100%", marginBottom: 8 }} placeholder="search text / index…" value={search} onChange={(e) => setSearch(e.target.value)} />

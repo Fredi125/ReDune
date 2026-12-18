@@ -6,6 +6,7 @@ import { parseTablat, tablatScaleCurve } from "../codecs/tablat";
 import { downloadBytes, LoadBar, Panel } from "./shared";
 import { useTint } from "./tint";
 import { useIncoming } from "./routing";
+import { UseInGame } from "./UseInGame";
 
 const GLOBE_R = 95;
 const GLOBE_SZ = 2 * GLOBE_R + 10;
@@ -233,6 +234,7 @@ export function MapViewer() {
                       <input type="range" min={0} max={255} value={brush} title={`terrain 0x${brush.toString(16)}`} onChange={(e) => setBrush(+e.target.value)} />
                     </>
                   )}
+                  {dirty && <UseInGame name={mapName || "MAP.HSQ"} from="map" build={() => (mapData ? hsqCompress(mapData) : null)} />}
                   {dirty && <button className="btn primary" onClick={exportMap}>⤓ Export .HSQ</button>}
                 </>
               )}

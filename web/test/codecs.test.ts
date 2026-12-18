@@ -34,7 +34,17 @@ import { detectCycleRanges, rotatePalette, ENGINE_CYCLE_RANGE, engineCycleRange 
 import type { RGB } from "../src/codecs/sprite";
 import { evalExpr, evalCondit, type VarStore } from "../src/codecs/conditVM";
 import { buildDosboxConf, checkArgs, fitRect, KEY_CODES, mouseButton, pointerToDos } from "../src/game/config";
-import { checkGameFiles, collectGameFiles, hideDatEntries, readZip } from "../src/game/files";
+import { checkGameFiles, collectGameFiles, hideDatEntries, readZip, writeZip } from "../src/game/files";
+import {
+  MANIFEST,
+  exportProfileZip,
+  importProfileZip,
+  newProfile,
+  profileOverrides,
+  revertFile,
+  uniqueName,
+  upsertFiles,
+} from "../src/game/profiles";
 import { deflateRawSync, crc32 } from "node:zlib";
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -1300,6 +1310,54 @@ console.log("\nGame tab (DOSBox config, input, file loading):");
     hb.length === datBlob.size && new TextDecoder().decode(hb.slice(0x10000)) === "payload ".repeat(64),
   );
   ok("nothing to hide returns the archive as is", (await hideDatEntries(datBlob, ["NOTTHERE.HSQ"])).blob === datBlob);
+
+  // Profiles: changed files layered over the player's own ones.
+  const pf = (path: string, text: string) => ({ path, blob: blob(text), updated: 1 });
+  let prof = newProfile("My changes", [pf("PHRASE11.HSQ", "p1")], 1);
+  prof = upsertFiles(prof, [pf("command1.hsq", "c1"), pf("PHRASE11.HSQ", "p2")], 2);
+  const over = profileOverrides(prof);
+  ok(
+    "a profile replaces files by name, case-insensitively",
+    prof.files.length === 2 && over.size === 2 && (await over.get("PHRASE11.HSQ")!.blob.text()) === "p2" && over.has("COMMAND1.HSQ"),
+    prof.files.map((f) => f.path).join(","),
+  );
+  ok("reverting a file drops it from the profile", revertFile(prof, "COMMAND1.HSQ").files.length === 1 && prof.files.length === 2);
+  ok("“Original game” has no overrides", profileOverrides(null).size === 0);
+  ok(
+    "profile names don't repeat",
+    uniqueName(["My changes", "my changes 2"], "My changes") === "My changes 3" && uniqueName([], "  ") === "My profile",
+  );
+
+  // Zip writer + reader round trip, and profile share/import.
+  const zw = writeZip([
+    { path: "A.TXT", data: enc.encode("hello") },
+    { path: "PA/PA190I.VOC", data: new Uint8Array([1, 2, 3]) },
+  ]);
+  const zr = await readZip(zw);
+  ok("zip writer output reads back", zr.length === 2 && (await zr[0].blob.text()) === "hello" && zr[1].path === "PA/PA190I.VOC" && zr[1].blob.size === 3);
+  const shareProf = upsertFiles(prof, [{ path: "PA/PA190I.VOC", blob: blob("voice"), from: "audio", updated: 3 }], 3);
+  const shared = await exportProfileZip(shareProf);
+  const imported = await importProfileZip(shared, "fallback", 9);
+  ok(
+    "a shared profile imports with its name, files and sources",
+    imported.hasManifest && imported.name === "My changes" && imported.files.length === 3 &&
+      imported.files.some((f) => f.path === "PA/PA190I.VOC" && f.from === "audio") &&
+      (await imported.files.find((f) => f.path === "COMMAND1.HSQ")!.blob.text()) === "c1",
+    imported.files.map((f) => f.path).join(","),
+  );
+  const plainZip = await importProfileZip(
+    writeZip([
+      { path: "MyMod/phrase12.hsq", data: enc.encode("x") },
+      { path: "MyMod/readme.txt", data: enc.encode("hi") },
+    ]),
+    "MyMod",
+  );
+  ok(
+    "a plain zip of game files imports too (folder and other files ignored)",
+    !plainZip.hasManifest && plainZip.name === "MyMod" && plainZip.files.length === 1 && plainZip.files[0].path === "PHRASE12.HSQ" &&
+      plainZip.skipped.length === 1,
+  );
+  ok("the manifest name is reserved", MANIFEST === "REDUNE-PROFILE.JSON");
 }
 // ---------------------------------------------------------------------------
 console.log(`\n${passed} passed, ${failed} failed, ${skipped} skipped`);

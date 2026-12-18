@@ -101,8 +101,26 @@ function About() {
   );
 }
 
+const TAB_KEY = "redune.tab";
+
 export function App() {
-  const [tab, setTab] = useState<Tab>("sprites");
+  // Reopen the tab you were on (a refresh shouldn't send you back to Sprites).
+  const [tab, setTabState] = useState<Tab>(() => {
+    try {
+      const t = localStorage.getItem(TAB_KEY) as Tab | null;
+      return t && TABS.some((x) => x.id === t) ? t : "sprites";
+    } catch {
+      return "sprites";
+    }
+  });
+  const setTab = (t: Tab) => {
+    setTabState(t);
+    try {
+      localStorage.setItem(TAB_KEY, t);
+    } catch {
+      /* private mode */
+    }
+  };
   const [pending, setPending] = useState<IncomingFile | null>(null);
   const [dragging, setDragging] = useState(false);
   const [notice, setNotice] = useState("");
@@ -127,8 +145,8 @@ export function App() {
   };
 
   /** Deliver a file to a specific tab (Studio → Game, Game → Save editor, …). */
-  const openFileIn = (dest: TabId, name: string, bytes: Uint8Array, more?: { name: string; bytes: Uint8Array }[]) => {
-    setPending({ tab: dest, name, bytes, more });
+  const openFileIn = (dest: TabId, name: string, bytes: Uint8Array, more?: { name: string; bytes: Uint8Array }[], from?: TabId) => {
+    setPending({ tab: dest, name, bytes, more, from });
     setTab(dest);
     setNotice(`Sent ${more?.length ? `${more.length + 1} files` : name} → ${TAB_LABELS[dest]}`);
   };

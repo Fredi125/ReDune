@@ -1,0 +1,121 @@
+/**
+ * Game profiles: named sets of changed game files layered over the player's
+ * own files when the game starts. "Original game" is no profile at all, so it
+ * always plays the files exactly as they are; switching back to it is the
+ * revert. A profile can be shared as a .zip (only its changed files plus a
+ * small manifest), and imported back the same way.
+ */
+import { isGameResource, keyOf, readZip, writeZip, type GameFileSet } from "./files";
+import { isVoicePath } from "./resources";
+
+export const ORIGINAL = "original";
+export const MANIFEST = "REDUNE-PROFILE.JSON";
+
+export interface ProfileFile {
+  path: string;
+  blob: Blob;
+  /** Studio tab it came from (for "edit again"), if known. */
+  from?: string;
+  updated: number;
+}
+
+export interface Profile {
+  id: string;
+  name: string;
+  created: number;
+  updated: number;
+  files: ProfileFile[];
+}
+
+let seq = 0;
+export function newProfile(name: string, files: ProfileFile[] = [], now = Date.now()): Profile {
+  const id = `p${now.toString(36)}${(seq++).toString(36)}${Math.random().toString(36).slice(2, 6)}`;
+  return { id, name, created: now, updated: now, files: sortFiles(files) };
+}
+
+const sortFiles = (files: ProfileFile[]) => [...files].sort((a, b) => keyOf(a.path).localeCompare(keyOf(b.path)));
+
+/** The files a profile puts over the player's own (none for Original game). */
+export function profileOverrides(p: Profile | null | undefined): GameFileSet {
+  return new Map((p?.files || []).map((f) => [keyOf(f.path), { path: f.path, blob: f.blob }]));
+}
+
+/** Add or replace files (by name, case-insensitive). Returns a new profile. */
+export function upsertFiles(p: Profile, files: ProfileFile[], now = Date.now()): Profile {
+  const byKey = new Map(p.files.map((f) => [keyOf(f.path), f]));
+  for (const f of files) byKey.set(keyOf(f.path), f);
+  return { ...p, updated: now, files: sortFiles([...byKey.values()]) };
+}
+
+/** Drop one changed file, so the original is used again. */
+export function revertFile(p: Profile, key: string, now = Date.now()): Profile {
+  return { ...p, updated: now, files: p.files.filter((f) => keyOf(f.path) !== key) };
+}
+
+/** "My changes", "My changes 2", … avoiding names already taken. */
+export function uniqueName(taken: string[], wanted: string): string {
+  const low = new Set(taken.map((n) => n.trim().toLowerCase()));
+  const base = wanted.trim() || "My profile";
+  if (!low.has(base.toLowerCase())) return base;
+  for (let i = 2; ; i++) if (!low.has(`${base} ${i}`.toLowerCase())) return `${base} ${i}`;
+}
+
+/** A file name that is safe on every OS. */
+export const safeFileName = (s: string) => s.replace(/[^\w .()-]+/g, "_").trim().slice(0, 60) || "profile";
+
+/** Pack a profile's changed files (and a manifest) into a .zip. */
+export async function exportProfileZip(p: Profile): Promise<Blob> {
+  const manifest = {
+    format: "redune-profile",
+    version: 1,
+    name: p.name,
+    files: p.files.map((f) => ({ path: f.path, from: f.from, updated: new Date(f.updated).toISOString() })),
+  };
+  const entries = [{ path: MANIFEST, data: new TextEncoder().encode(JSON.stringify(manifest, null, 2)) }];
+  for (const f of p.files) entries.push({ path: f.path.replace(/\\/g, "/"), data: new Uint8Array(await f.blob.arrayBuffer()) });
+  return writeZip(entries);
+}
+
+export interface ImportedProfile {
+  name: string;
+  files: ProfileFile[];
+  /** Entries that aren't game files (ignored). */
+  skipped: string[];
+  /** True when the zip carried a ReDune profile manifest. */
+  hasManifest: boolean;
+}
+
+/**
+ * Read a profile .zip: the manifest (if any) gives the name and where each
+ * file came from; every entry named like one of the game's own files is
+ * taken (a top-level folder is fine), anything else is skipped.
+ */
+export async function importProfileZip(zip: Blob, fallbackName: string, now = Date.now()): Promise<ImportedProfile> {
+  const entries = await readZip(zip);
+  const man = entries.find((e) => e.path.replace(/\\/g, "/").split("/").pop()!.toUpperCase() === MANIFEST);
+  let meta: { name?: string; files?: { path?: string; from?: string }[] } = {};
+  if (man) {
+    try {
+      meta = JSON.parse(await man.blob.text());
+    } catch {
+      meta = {};
+    }
+  }
+  const fromOf = new Map((meta.files || []).filter((f) => f.path).map((f) => [keyOf(f.path!), f.from]));
+  const files: ProfileFile[] = [];
+  const skipped: string[] = [];
+  for (const e of entries) {
+    if (e === man || e.path.endsWith("/")) continue;
+    const parts = e.path.replace(/\\/g, "/").split("/").filter(Boolean);
+    const last2 = parts.slice(-2).join("/");
+    const rel = parts.length >= 2 && isVoicePath(last2) ? last2 : parts[parts.length - 1] || "";
+    if (!isGameResource(rel)) {
+      skipped.push(e.path);
+      continue;
+    }
+    const path = rel.toUpperCase();
+    files.push({ path, blob: e.blob, from: fromOf.get(keyOf(path)), updated: now });
+  }
+  const name = (typeof meta.name === "string" && meta.name.trim()) || fallbackName;
+  return { name: name.slice(0, 60), files: sortFiles(files), skipped, hasManifest: !!man };
+}

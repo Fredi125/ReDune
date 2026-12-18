@@ -3,13 +3,17 @@
  *
  * DOSBox (WebAssembly, js-dos core) runs DNCDPRG.EXE in a worker; frames go
  * through our WebGL renderer (upscaling filters), audio through a small
- * WebAudio ring buffer, and keyboard/mouse back into the emulator. Files from
- * the Studio (a rebuilt DUNE.DAT, an edited save) can be dropped in as mods.
+ * WebAudio ring buffer, and keyboard/mouse back into the emulator.
+ *
+ * The player's own files are never changed. Edited files from the Studio go
+ * into a profile (profiles.ts) that is layered over them at every start;
+ * "Original game" plays the files as they are.
  */
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { CommandInterface } from "emulators";
 import { Panel, Tag, downloadBytes } from "./shared";
 import { useIncoming, useOpenIn } from "./routing";
+import { detectAssetType, TAB_LABELS, type TabId } from "./detect";
 import {
   KEY_CODES,
   SOUND_PRESETS,
@@ -39,7 +43,29 @@ import { bootDos, findFiles } from "../game/emulator";
 import { isVoicePath } from "../game/resources";
 import { FILTERS, GameRenderer, type FilterId } from "../game/renderer";
 import { DosAudio } from "../game/audio";
-import { clearGameFiles, deleteGameFile, loadGameFiles, putGameFiles, saveGameFiles } from "../game/store";
+import {
+  clearGameFiles,
+  deleteGameFile,
+  deleteProfile,
+  loadGameFiles,
+  loadProfiles,
+  putGameFiles,
+  putProfile,
+  saveGameFiles,
+} from "../game/store";
+import {
+  MANIFEST,
+  ORIGINAL,
+  exportProfileZip,
+  importProfileZip,
+  newProfile,
+  profileOverrides,
+  revertFile,
+  safeFileName,
+  uniqueName,
+  upsertFiles,
+  type Profile,
+} from "../game/profiles";
 
 type RunState = "idle" | "booting" | "running" | "paused";
 
@@ -64,6 +90,7 @@ const DEFAULTS: Settings = {
 };
 const SETTINGS_KEY = "redune.game.settings";
 const REMEMBER_KEY = "redune.game.remember";
+const PROFILE_KEY = "redune.game.profile";
 const CYCLE_OPTIONS: { v: CyclesSetting; label: string }[] = [
   { v: 10000, label: "10 000 (slow PC)" },
   { v: 20000, label: "20 000 (recommended)" },
@@ -95,7 +122,11 @@ export function GameStudio(props: { active?: boolean }) {
   const active = props.active ?? true;
   const openIn = useOpenIn();
   const [files, setFiles] = useState<GameFileSet>(new Map());
-  const [mods, setMods] = useState<GameFileSet>(new Map());
+  const [profiles, setProfiles] = useState<Profile[]>([]);
+  const [profileId, setProfileId] = useState<string>(() => readLocal(PROFILE_KEY, { id: ORIGINAL }).id);
+  const [profileNote, setProfileNote] = useState("");
+  const [nameDraft, setNameDraft] = useState("");
+  const [confirmDelete, setConfirmDelete] = useState(false);
   // On unless the player turned it off: the files only ever live in this browser.
   const [remember, setRemember] = useState<boolean>(() => readLocal(REMEMBER_KEY, { on: true }).on);
   const [settings, setSettings] = useState<Settings>(() => readLocal(SETTINGS_KEY, DEFAULTS));
@@ -119,8 +150,12 @@ export function GameStudio(props: { active?: boolean }) {
   const folderInput = useRef<HTMLInputElement>(null);
   const filesInput = useRef<HTMLInputElement>(null);
   const zipInput = useRef<HTMLInputElement>(null);
+  const profileZipInput = useRef<HTMLInputElement>(null);
 
-  const merged = useMemo(() => new Map([...files, ...mods]), [files, mods]);
+  const profile = profiles.find((p) => p.id === profileId) || null;
+  const overrides = useMemo(() => profileOverrides(profile), [profile]);
+  const merged = useMemo(() => new Map([...files, ...overrides]), [files, overrides]);
+  const baseCheck = useMemo(() => checkGameFiles(files), [files]);
   // The save sync runs on a timer, so it reads the latest files through a ref.
   const filesRef = useRef(files);
   filesRef.current = files;
@@ -198,6 +233,154 @@ export function GameStudio(props: { active?: boolean }) {
     }
   };
 
+  // ---- profiles -------------------------------------------------------------
+  // Named sets of changed files over your own (never-changed) game files.
+  // Saved in IndexedDB whatever the "keep my files" box says: they are your work.
+  const profilesRef = useRef(profiles);
+  profilesRef.current = profiles;
+  const profileIdRef = useRef(profileId);
+  profileIdRef.current = profileId;
+  const profilesReady = useRef<Promise<void> | null>(null);
+  const saveChain = useRef<Promise<unknown>>(Promise.resolve());
+  const inbox = useRef<{ files: GameFile[]; from?: TabId } | null>(null);
+
+  const commitProfiles = (all: Profile[]) => {
+    profilesRef.current = all;
+    setProfiles(all);
+  };
+  const selectProfile = (id: string) => {
+    profileIdRef.current = id;
+    setProfileId(id);
+    writeLocal(PROFILE_KEY, { id });
+    setConfirmDelete(false);
+  };
+  /** Writes go one after another, so a later version can't be overtaken. */
+  const persistProfile = (p: Profile) => {
+    saveChain.current = saveChain.current
+      .then(() => putProfile(p))
+      .then((ok) => {
+        if (!ok) setProfileNote("This browser couldn't store the profile (storage full or private mode); it lasts until you close the page.");
+      });
+  };
+  const forgetProfile = (id: string) => {
+    saveChain.current = saveChain.current.then(() => deleteProfile(id));
+  };
+
+  useEffect(() => {
+    profilesReady.current = loadProfiles().then((list) => {
+      const known = new Set(list.map((p) => p.id));
+      commitProfiles([...list, ...profilesRef.current.filter((p) => !known.has(p.id))]);
+      if (profileIdRef.current !== ORIGINAL && !profilesRef.current.some((p) => p.id === profileIdRef.current)) selectProfile(ORIGINAL);
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  useEffect(() => {
+    setNameDraft(profile?.name || "");
+  }, [profile?.id, profile?.name]);
+
+  const takenNames = () => profilesRef.current.map((p) => p.name);
+
+  /** Store changed files in the active profile (a new one when on "Original game"). */
+  const addToProfile = async (list: GameFile[], from?: TabId) => {
+    if (!list.length) return;
+    await profilesReady.current;
+    const now = Date.now();
+    let p = profilesRef.current.find((x) => x.id === profileIdRef.current) || null;
+    const created = !p;
+    if (!p) p = newProfile(uniqueName(takenNames(), "My changes"), [], now);
+    const next = upsertFiles(p, list.map((f) => ({ path: f.path.replace(/\\/g, "/").toUpperCase(), blob: f.blob, from, updated: now })), now);
+    commitProfiles(created ? [...profilesRef.current, next] : profilesRef.current.map((x) => (x.id === next.id ? next : x)));
+    if (created) selectProfile(next.id);
+    persistProfile(next);
+    const names = list.map((f) => f.path).join(", ");
+    setProfileNote(
+      `${names} saved in “${next.name}”${created ? ", a new profile, so “Original game” stays untouched" : ""}. ` +
+        (runRef.current !== "idle"
+          ? "Stop and start the game to use it."
+          : "The game uses it every time it starts, until you pick another profile."),
+    );
+  };
+
+  /** Is this picked file a change to one of the game's own files? */
+  const isChange = (path: string) =>
+    isGameResource(path) && (filesRef.current.has(keyOf(path)) || filesRef.current.has("DUNE.DAT"));
+
+  const createProfile = () => {
+    const p = newProfile(uniqueName(takenNames(), "My profile"));
+    commitProfiles([...profilesRef.current, p]);
+    selectProfile(p.id);
+    persistProfile(p);
+    setProfileNote(`Created “${p.name}”. Files you send with “▶ Use in game” go into it.`);
+  };
+  const duplicateProfile = () => {
+    if (!profile) return;
+    const p = newProfile(uniqueName(takenNames(), `${profile.name} copy`), profile.files);
+    commitProfiles([...profilesRef.current, p]);
+    selectProfile(p.id);
+    persistProfile(p);
+    setProfileNote(`“${p.name}” is a copy of “${profile.name}”; change it without touching the original profile.`);
+  };
+  const renameProfile = () => {
+    if (!profile) return;
+    const name = nameDraft.trim().slice(0, 60);
+    if (!name || name === profile.name) {
+      setNameDraft(profile.name);
+      return;
+    }
+    const p = { ...profile, name: uniqueName(takenNames().filter((n) => n !== profile.name), name), updated: Date.now() };
+    commitProfiles(profilesRef.current.map((x) => (x.id === p.id ? p : x)));
+    persistProfile(p);
+  };
+  const deleteCurrentProfile = () => {
+    if (!profile) return;
+    if (!confirmDelete) {
+      setConfirmDelete(true);
+      return;
+    }
+    commitProfiles(profilesRef.current.filter((x) => x.id !== profile.id));
+    forgetProfile(profile.id);
+    selectProfile(ORIGINAL);
+    setProfileNote(`Deleted “${profile.name}”. You're on the original game.`);
+  };
+  const revertProfileFile = (key: string) => {
+    if (!profile) return;
+    const f = profile.files.find((x) => keyOf(x.path) === key);
+    const p = revertFile(profile, key);
+    commitProfiles(profilesRef.current.map((x) => (x.id === p.id ? p : x)));
+    persistProfile(p);
+    setProfileNote(`${f?.path || key} is back to the original in “${p.name}”.`);
+  };
+  const editProfileFile = async (f: { path: string; blob: Blob; from?: string }) => {
+    const bytes = new Uint8Array(await f.blob.arrayBuffer());
+    const tab = detectAssetType(f.path, bytes) || (f.from as TabId | undefined);
+    if (tab && tab !== "game") openIn(tab, f.path, bytes);
+    else setProfileNote(`No Studio tab edits ${f.path}.`);
+  };
+  const shareProfile = async () => {
+    if (!profile) return;
+    const zip = await exportProfileZip(profile);
+    downloadBytes(`${safeFileName(profile.name)}.zip`, new Uint8Array(await zip.arrayBuffer()));
+  };
+  const importProfile = async (zip: Blob, fileName: string) => {
+    try {
+      await profilesReady.current;
+      const imp = await importProfileZip(zip, fileName.replace(/\.zip$/i, ""));
+      const skipped = imp.skipped.length ? ` (${imp.skipped.length} file${imp.skipped.length === 1 ? "" : "s"} that aren't game files skipped)` : "";
+      if (!imp.files.length) {
+        setProfileNote(`${fileName} has no game files in it${skipped}.`);
+        return;
+      }
+      const p = newProfile(uniqueName(takenNames(), imp.name), imp.files);
+      commitProfiles([...profilesRef.current, p]);
+      selectProfile(p.id);
+      persistProfile(p);
+      setProfileNote(`Imported “${p.name}”: ${p.files.length} changed file${p.files.length === 1 ? "" : "s"}${skipped}.`);
+    } catch (e) {
+      setProfileNote(`Couldn't read ${fileName}: ${e instanceof Error ? e.message : e}`);
+    }
+  };
+
   /** Add or replace single files (and keep the on-device copy in step). */
   const addFiles = (list: GameFile[]) => {
     setFiles((prev) => {
@@ -220,10 +403,24 @@ export function GameStudio(props: { active?: boolean }) {
       if (zips.length === 1 && entries.length === 1) {
         setStatus(`Reading ${baseName(zips[0].path)}…`);
         list = await readZip(zips[0].blob);
+        // A shared profile rather than a game install.
+        if (list.some((e) => baseName(e.path).toUpperCase() === MANIFEST)) {
+          setStatus("");
+          await importProfile(zips[0].blob, baseName(zips[0].path));
+          return;
+        }
       }
       const set = collectGameFiles(list);
       const fresh = checkGameFiles(set);
       let next: GameFileSet;
+      // Picked files that replace one of the game's own files are changes:
+      // they go into the profile, never over the player's originals.
+      const changes = fresh.exe && fresh.mode ? [] : [...set.values()].filter((f) => isChange(f.path));
+      if (changes.length) {
+        for (const f of changes) set.delete(keyOf(f.path));
+        addToProfile(changes, undefined);
+        if (!set.size) return;
+      }
       if (fresh.exe && fresh.mode) {
         next = set; // a whole install (EXE + DUNE.DAT or extracted files): replace
         setFiles(set);
@@ -235,7 +432,7 @@ export function GameStudio(props: { active?: boolean }) {
         next = new Map([...files, ...set]);
         addFiles([...set.values()]);
       }
-      const c = checkGameFiles(new Map([...next, ...mods]));
+      const c = checkGameFiles(new Map([...next, ...overrides]));
       setStatus(
         `${from}: ${set.size} file${set.size === 1 ? "" : "s"}.` +
           (c.ready ? " Ready to play." : ` Still missing: ${c.missing.join(", ")}.`),
@@ -247,7 +444,7 @@ export function GameStudio(props: { active?: boolean }) {
     }
   };
 
-  useIncoming("game", (name, bytes) => {
+  useIncoming("game", (name, bytes, from) => {
     const blob = new Blob([bytes.slice().buffer]);
     const slashed = name.replace(/\\/g, "/");
     // Voices keep their speaker folder ("PA/PA190I.VOC"); anything else goes in the game folder.
@@ -262,18 +459,20 @@ export function GameStudio(props: { active?: boolean }) {
           : `${path} added to your game files.`,
       );
     } else {
-      setMods((m) => new Map(m).set(keyOf(path), { path, blob }));
-      setStatus("Files from the Studio are used instead of your originals for this session (DUNE.DAT isn't rebuilt).");
+      // Several files can arrive at once (Archive tab): collect, then save together.
+      if (!inbox.current) {
+        inbox.current = { files: [], from };
+        setTimeout(() => {
+          const b = inbox.current;
+          inbox.current = null;
+          if (b) addToProfile(b.files, b.from);
+        }, 0);
+      }
+      inbox.current.files.push({ path, blob });
     }
   });
 
   const removeFile = (key: string) => {
-    if (mods.has(key)) {
-      const m = new Map(mods);
-      m.delete(key);
-      setMods(m);
-      return;
-    }
     setFiles((prev) => {
       const next = new Map(prev);
       next.delete(key);
@@ -570,11 +769,11 @@ export function GameStudio(props: { active?: boolean }) {
   };
 
   // ---- view ---------------------------------------------------------------
-  const fileRows = [...merged.entries()].sort((a, b) => {
+  const fileRows = [...files.entries()].sort((a, b) => {
     const rank = (k: string) => (k === "DNCDPRG.EXE" ? 0 : k === "DUNE.DAT" ? 1 : isSave(k) ? 3 : 2);
     return rank(a[0]) - rank(b[0]) || a[0].localeCompare(b[0]);
   });
-  const shownRows = fileRows.filter(([k]) => k === "DNCDPRG.EXE" || k === "DUNE.DAT" || isSave(k) || mods.has(k));
+  const shownRows = fileRows.filter(([k]) => k === "DNCDPRG.EXE" || k === "DUNE.DAT" || isSave(k));
   const otherCount = fileRows.length - shownRows.length;
   const voiceRows = fileRows.filter(([k]) => isVoicePath(k)).length;
 
@@ -586,6 +785,9 @@ export function GameStudio(props: { active?: boolean }) {
         accent="var(--green)"
         right={
           <div className="row">
+            <span className="small muted" title="The profile the game starts with (see Profile below)">
+              {profile ? <Tag color="var(--purple)">{profile.name}</Tag> : <Tag color="var(--dim)">original game</Tag>}
+            </span>
             {run === "idle" || run === "booting" ? (
               <button className="btn primary" disabled={!check.ready || run === "booting" || !!argsError} onClick={start}>
                 {run === "booting" ? "Starting…" : "▶ Start Dune"}
@@ -760,6 +962,137 @@ export function GameStudio(props: { active?: boolean }) {
       </Panel>
 
       <Panel
+        title="Profile"
+        accent="var(--purple)"
+        right={
+          profile ? (
+            <Tag color="var(--purple)">
+              {profile.files.length} changed file{profile.files.length === 1 ? "" : "s"}
+            </Tag>
+          ) : (
+            <Tag color="var(--dim)">original game</Tag>
+          )
+        }
+      >
+        <div className="row">
+          <select
+            value={profile ? profile.id : ORIGINAL}
+            disabled={run !== "idle"}
+            title={run !== "idle" ? "Stop the game to switch profiles" : "The changes the game starts with"}
+            onChange={(e) => selectProfile(e.target.value)}
+          >
+            <option value={ORIGINAL}>Original game (your files, unchanged)</option>
+            {profiles.map((p) => (
+              <option key={p.id} value={p.id}>
+                {p.name} ({p.files.length} changed file{p.files.length === 1 ? "" : "s"})
+              </option>
+            ))}
+          </select>
+          <button className="btn" onClick={createProfile} title="Start a new, empty profile">
+            ＋ New
+          </button>
+          {profile && (
+            <>
+              <button className="btn" onClick={duplicateProfile} title="Copy this profile to try changes without losing it">
+                ⧉ Duplicate
+              </button>
+              <button className="btn" onClick={shareProfile} title="Download this profile's changed files as a .zip to share or keep">
+                ⤓ Share .zip
+              </button>
+              <button
+                className={"btn" + (confirmDelete ? " danger" : "")}
+                onClick={deleteCurrentProfile}
+                onBlur={() => setConfirmDelete(false)}
+                title="Delete this profile (your own game files are not affected)"
+              >
+                {confirmDelete ? "Really delete?" : "🗑 Delete"}
+              </button>
+            </>
+          )}
+          <button className="btn" onClick={() => profileZipInput.current?.click()} title="Add a profile someone shared as a .zip">
+            ⤒ Import .zip
+          </button>
+          <input
+            ref={profileZipInput}
+            type="file"
+            accept=".zip"
+            style={{ display: "none" }}
+            onChange={(e) => {
+              const f = e.target.files?.[0];
+              if (f) importProfile(f, f.name);
+              e.target.value = "";
+            }}
+          />
+        </div>
+
+        {profile ? (
+          <>
+            <div className="row small" style={{ marginTop: 10 }}>
+              <span className="muted">Name</span>
+              <input
+                value={nameDraft}
+                maxLength={60}
+                onChange={(e) => setNameDraft(e.target.value)}
+                onBlur={renameProfile}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") (e.target as HTMLInputElement).blur();
+                  if (e.key === "Escape") setNameDraft(profile.name);
+                }}
+              />
+              <span className="grow" />
+              <button className="btn" disabled={run !== "idle"} onClick={() => selectProfile(ORIGINAL)} title="Play without this profile's changes (it is kept)">
+                ↺ Back to original game
+              </button>
+            </div>
+            {profile.files.length ? (
+              <table style={{ marginTop: 8 }}>
+                <tbody>
+                  {profile.files.map((f) => {
+                    const k = keyOf(f.path);
+                    return (
+                      <tr key={k}>
+                        <td className="mono">{f.path}</td>
+                        <td className="muted">{formatSize(f.blob.size)}</td>
+                        <td className="muted small">
+                          {f.from && f.from in TAB_LABELS ? `from ${TAB_LABELS[f.from as TabId]}` : "added by hand"} ·{" "}
+                          {new Date(f.updated).toLocaleString(undefined, { dateStyle: "short", timeStyle: "short" })}
+                        </td>
+                        <td style={{ textAlign: "right", whiteSpace: "nowrap" }}>
+                          <button className="btn" title="Open it in its Studio tab to change it again" onClick={() => editProfileFile(f)}>
+                            ✎ edit
+                          </button>{" "}
+                          <button className="btn" title="Download" onClick={() => f.blob.arrayBuffer().then((ab) => downloadBytes(f.path, new Uint8Array(ab)))}>
+                            ⤓
+                          </button>{" "}
+                          <button className="btn" title="Use the original file again" onClick={() => revertProfileFile(k)}>
+                            ↺ original
+                          </button>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            ) : (
+              <div className="small muted" style={{ marginTop: 8 }}>
+                No changes yet. Edit something in a Studio tab (Text, Sprites, Rooms, Music, …) and press “▶ Use in game”.
+              </div>
+            )}
+          </>
+        ) : (
+          <div className="small muted" style={{ marginTop: 8 }}>
+            The game exactly as your files are. Changes you send with “▶ Use in game” go into a profile, so this one always
+            stays original: pick it any time to play without them.
+          </div>
+        )}
+        {profileNote && (
+          <div className="small" style={{ marginTop: 8 }}>
+            {profileNote}
+          </div>
+        )}
+      </Panel>
+
+      <Panel
         title="Your game files"
         right={
           check.ready ? (
@@ -840,7 +1173,7 @@ export function GameStudio(props: { active?: boolean }) {
           </span>
         </div>
 
-        {merged.size > 0 && (
+        {files.size > 0 && (
           <table style={{ marginTop: 10 }}>
             <tbody>
               {shownRows.map(([k, f]) => (
@@ -848,7 +1181,6 @@ export function GameStudio(props: { active?: boolean }) {
                   <td className="mono">{f.path}</td>
                   <td className="muted">{formatSize(f.blob.size)}</td>
                   <td>
-                    {mods.has(k) && <Tag color="var(--purple)">from Studio</Tag>}
                     {k === "DNCDPRG.EXE" &&
                       (exeInfo ? (
                         exeInfo.version ? (
@@ -876,8 +1208,8 @@ export function GameStudio(props: { active?: boolean }) {
                         </button>{" "}
                       </>
                     )}
-                    {(mods.has(k) || isSave(k)) && (
-                      <button className="btn" disabled={run !== "idle"} title={mods.has(k) ? "Go back to your original file" : "Remove this save"} onClick={() => removeFile(k)}>
+                    {isSave(k) && (
+                      <button className="btn" disabled={run !== "idle"} title="Remove this save" onClick={() => removeFile(k)}>
                         ✕
                       </button>
                     )}
@@ -896,15 +1228,15 @@ export function GameStudio(props: { active?: boolean }) {
           </table>
         )}
 
-        {check.mode && (
+        {baseCheck.mode && (
           <div className="row small" style={{ marginTop: 8 }}>
-            {check.mode === "archive" ? (
+            {baseCheck.mode === "archive" ? (
               <>
                 <Tag color="var(--blue)">DUNE.DAT archive</Tag>
-                {check.loose.length > 0 && (
+                {baseCheck.loose.length > 0 && (
                   <span className="muted">
-                    {check.loose.length} loose game file{check.loose.length === 1 ? "" : "s"} will be used instead of
-                    {check.loose.length === 1 ? " its" : " their"} DUNE.DAT cop{check.loose.length === 1 ? "y" : "ies"} (the
+                    {baseCheck.loose.length} loose game file{baseCheck.loose.length === 1 ? "" : "s"} will be used instead of
+                    {baseCheck.loose.length === 1 ? " its" : " their"} DUNE.DAT cop{baseCheck.loose.length === 1 ? "y" : "ies"} (the
                     archive isn't rebuilt).
                   </span>
                 )}
@@ -913,15 +1245,15 @@ export function GameStudio(props: { active?: boolean }) {
               <>
                 <Tag color="var(--green)">extracted files</Tag>
                 <span className="muted">
-                  {check.resources} of {check.resourcesTotal} game files
-                  {check.missingResources.length > 0 && (
-                    <span className="warn" title={check.missingResources.join(", ")}>
+                  {baseCheck.resources} of {baseCheck.resourcesTotal} game files
+                  {baseCheck.missingResources.length > 0 && (
+                    <span className="warn" title={baseCheck.missingResources.join(", ")}>
                       {" "}
-                      ({check.missingResources.length} missing: the game stops with “file not found” if it needs one)
+                      ({baseCheck.missingResources.length} missing: the game stops with “file not found” if it needs one)
                     </span>
                   )}
-                  , voices {check.voices.toLocaleString()} of {check.voicesTotal.toLocaleString()}
-                  {check.voices === 0 ? " (speech will be silent; subtitles still show)" : ""}. No DUNE.DAT needed: the
+                  , voices {baseCheck.voices.toLocaleString()} of {baseCheck.voicesTotal.toLocaleString()}
+                  {baseCheck.voices === 0 ? " (speech will be silent; subtitles still show)" : ""}. No DUNE.DAT needed: the
                   game reads loose files directly.
                 </span>
               </>
@@ -939,9 +1271,9 @@ export function GameStudio(props: { active?: boolean }) {
           {status && <span className="small muted">{status}</span>}
         </div>
         <div className="small muted" style={{ marginTop: 6 }}>
-          To play a mod: drop the edited file here (e.g. an exported <code>PHRASE11.HSQ</code>), or replace it in the{" "}
-          <b>Archive</b> tab and press “▶ Play in Game tab”. Either way only that file changes; DUNE.DAT is never rebuilt.
-          To play an edited save: “▶ Play this save” in the <b>Save editor</b>.
+          Your own files are never changed. To change the game, edit a file in any Studio tab and press “▶ Use in game”
+          (or drop an edited file here): it goes into your profile above, and DUNE.DAT is never rebuilt. To play an edited
+          save: “▶ Play this save” in the <b>Save editor</b>.
         </div>
       </Panel>
     </div>

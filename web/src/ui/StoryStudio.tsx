@@ -4,6 +4,7 @@ import { conditionExpr, loadCondit, type ConditFile } from "../codecs/condit";
 import { displayText, exportTextHsq, loadTextTable, type TextTable } from "../codecs/text";
 import { downloadBytes, hex, LoadBar, NumberField, Panel, Tag } from "./shared";
 import { useIncoming } from "./routing";
+import { UseInGame } from "./UseInGame";
 
 export function StoryStudio() {
   const [dlg, setDlg] = useState<DialogueFile | null>(null);
@@ -100,7 +101,9 @@ export function StoryStudio() {
               accent="var(--purple)"
               right={dlg ? (
                 <div className="row small" style={{ gap: 6 }}>
+                  {phr && <UseInGame name={phrName} from="story" label="▶ PHRASE in game" build={() => exportTextHsq(phr.entries)} />}
                   {phr && <button className="btn" title={`Re-pack edited phrases into ${phrName}`} onClick={() => downloadBytes(phrName || "PHRASE.HSQ", exportTextHsq(phr.entries))}>⤓ Export PHRASE</button>}
+                  <UseInGame name="DIALOGUE.HSQ" from="story" label="▶ DIALOGUE in game" build={() => exportDialogueHsq(dlg.entries)} />
                   <button className="btn primary" onClick={() => downloadBytes("DIALOGUE.HSQ", exportDialogueHsq(dlg.entries))}>⤓ Export DIALOGUE.HSQ</button>
                 </div>
               ) : undefined}

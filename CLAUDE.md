@@ -258,8 +258,14 @@ python3 tools/condit_decompiler.py samples/CONDIT.HSQ --chains
   the archive index first and only opens a loose file on a miss (@0xF1FB), and
   skips index names that don't resolve (@0xE6CF), so loose files next to a
   DUNE.DAT are made to win by renaming their index entries (`hideDatEntries`,
-  `web/src/game/files.ts`): no archive rebuild, same size. Archive tab "▶ Play"
-  sends only the replaced files. Details: `docs/file_formats.md` (DUNE.DAT).
+  `web/src/game/files.ts`): no archive rebuild, same size. Details:
+  `docs/file_formats.md` (DUNE.DAT).
+- [x] **Profiles** (`web/src/game/profiles.ts`, IndexedDB store `profiles`):
+  named sets of changed files layered over the player's untouched files at every
+  start; "Original game" = no profile. Every studio export has "▶ Use in game"
+  (`web/src/ui/UseInGame.tsx`) → active profile (a new one if on Original).
+  Share/import as `.zip` (stored zip + `REDUNE-PROFILE.JSON` manifest), per-file
+  revert, duplicate, rename. Planned: HD image overrides live in profiles too.
 - [ ] Stage 2: own emulator core with replacement gfx/music/sound drivers + a
   harness that diffs against the original. Stage 3: HD presentation. Stage 4:
   gradual logic port.

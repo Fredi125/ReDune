@@ -147,14 +147,18 @@ npm run build      # production bundle in web/dist/
 - **Game** — run **your own** Dune CD (v3.7) in the browser. Pick your game folder (or a `.zip`)
   containing `DNCDPRG.EXE` and either `DUNE.DAT` **or the extracted game files** (the game
   reads loose files natively; voices go in their `PA\`..`PZ\` folders, missing voices are just
-  silent). Edited files added next to a `DUNE.DAT` are used instead of the archive copies
-  without rebuilding the archive. Press ▶ Start. It runs in DOSBox compiled to
+  silent). Press ▶ Start. It runs in DOSBox compiled to
   WebAssembly (the `emulators` package from js-dos, GPL-2.0) with upscaling filters (sharp
   pixels, smooth, Scale2x/Scale4x, CRT), 4:3 or square pixels, fullscreen, and screenshots at
-  320×200. The game's saves are copied out when you stop, and can be sent to the Save editor;
-  the Archive tab's "▶ Play in Game tab" and the Save editor's "▶ Play this save" run your mods
-  and edited saves. Your files and saves are kept in this browser for next time (untick the
-  box to forget them), and in-game saves are copied out every 2 s, so a refresh doesn't lose them.
+  320×200. Your files and saves are kept in this browser for next time (untick the box to forget
+  them), and in-game saves are copied out every 2 s, so a refresh doesn't lose them; "⚔ edit" opens
+  a save in the Save editor, and its "▶ Play this save" sends it back.
+  - **Profiles** — every studio tab's export has a "▶ Use in game" button (Text, Story, CONDIT,
+    Sprites, Rooms, Map, Music, Font, Audio, Archive). It stores the edited file in a named profile
+    that the game uses on every start; "Original game" always plays your own files unchanged, so
+    switching back is the revert. Profiles can be duplicated, renamed, shared and imported as a
+    `.zip`, and each file can be reverted on its own. Your own files are never overwritten, and
+    DUNE.DAT is never rebuilt (its index entries for changed files are renamed instead).
 - **Sprites** — decode any sprite `*.HSQ` (palette + RLE/raw bipixels) to canvas, export PNG.
 - **Rooms** — decode `*.SAL` room layouts, composite them with their decoration sprites and
   GLOBDATA gradient-shaded polygons on a canvas, edit/add/move sprite placements, and re-export a

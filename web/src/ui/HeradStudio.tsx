@@ -6,6 +6,7 @@ import { heradTimeline } from "../audio/heradDriver";
 import { OPL2, HeradStream, noteBaseHz, noteOff, noteOn, programChannel, heradSongSeconds, DEFAULT_SYNTH_PARAMS, type SynthParams } from "../audio/opl2";
 import { downloadBytes, hex, LoadBar, NumberField, Panel, Tag } from "./shared";
 import { useIncoming } from "./routing";
+import { UseInGame } from "./UseInGame";
 
 const FMT_LABEL: Record<string, string> = { OPL2: "OPL2 / AdLib", AGD: "Tandy / PCjr", M32: "Roland MT-32" };
 const MAX_VOICES = 6000;
@@ -125,15 +126,18 @@ export function HeradStudio() {
 
   // Re-encode (byte-identical when unedited) with the edited instrument patches,
   // re-compressing to HSQ if the source was. This closes the music mod loop.
-  const exportFile = () => {
-    if (!loaded) return;
+  const buildFile = (): Uint8Array | null => {
+    if (!loaded) return null;
     let block: Uint8Array = loaded.data.slice(loaded.info.instOffset);
     insts.forEach((ins, i) => {
       block = writeInstrument(block, i, ins);
     });
     const rebuilt = encodeHerad(loaded.data, loaded.info, { instrumentBlock: block });
-    const out = loaded.wasHsq ? hsqCompress(rebuilt) : rebuilt;
-    downloadBytes(name || "music.hsq", out);
+    return loaded.wasHsq ? hsqCompress(rebuilt) : rebuilt;
+  };
+  const exportFile = () => {
+    const out = buildFile();
+    if (out) downloadBytes(name || "music.hsq", out);
   };
 
   const songBpm = loaded ? (loaded.info.ticksPerSecond * 60 * tune.tempoScale) / HERAD_TICKS_PER_BEAT : 0;
@@ -332,6 +336,7 @@ export function HeradStudio() {
               <button className="btn primary" disabled={!synthable} title={synthable ? undefined : "Only the AdLib (.HSQ) variant carries OPL2 patches — use ⤓ MIDI for AGD/M32"} onClick={() => (playing ? stop() : begin(0))}>{playing ? "■ Stop" : "▶ Play"}</button>
               <button className="btn" title="Standard MIDI at the song's real tempo. For a General MIDI rendition, export the .M32 variant — it is the composer's MIDI arrangement." onClick={() => downloadBytes(name.replace(/\.[^.]+$/, "") + ".mid", loaded.midi)}>⤓ MIDI</button>
               {edited && <Tag color="var(--amber)">edited</Tag>}
+              <UseInGame name={name} from="music" build={buildFile} />
               <button className="btn primary" onClick={exportFile} title="Re-encode (byte-identical when unedited) and re-compress to HSQ">⤓ Export {loaded.wasHsq ? ".HSQ" : "file"}</button>
             </div>
           }

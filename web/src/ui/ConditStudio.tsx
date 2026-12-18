@@ -4,6 +4,7 @@ import { bytesToHex, compileExpr, conditEntries, loadCondit, type ConditEntry, t
 import { countSprites, looksLikeSprite } from "../codecs/sprite";
 import { downloadBytes, hex, LoadBar, Panel, Tag } from "./shared";
 import { useIncoming } from "./routing";
+import { UseInGame } from "./UseInGame";
 
 function compileSafe(expr: string): { bytes?: Uint8Array; error?: string } {
   try {
@@ -156,6 +157,12 @@ export function ConditStudio() {
                 <div className="row small">
                   {rate && <span className="muted">roundtrip {((100 * rate.pass) / rate.total).toFixed(1)}%</span>}
                   {patched.size > 0 && <Tag color="var(--amber)">{patched.size} patched</Tag>}
+                  <UseInGame
+                    name={name || "CONDIT.HSQ"}
+                    from="condit"
+                    disabled={patched.size === 0}
+                    build={() => (workRef.current ? hsqCompress(workRef.current) : null)}
+                  />
                   <button className="btn" disabled={patched.size === 0} onClick={exportCondit}>
                     ⤓ Export CONDIT.HSQ
                   </button>
