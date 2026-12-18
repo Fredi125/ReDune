@@ -12,6 +12,8 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { CommandInterface } from "emulators";
 import { Panel, Tag, downloadBytes } from "./shared";
+import { useRepoPacks } from "./repoPacks";
+import { SaveToPack } from "./SaveToPack";
 import { useIncoming, useOpenIn } from "./routing";
 import { useProfiles } from "./ProfileContext";
 import { detectAssetType, TAB_LABELS, type TabId } from "./detect";
@@ -120,6 +122,8 @@ export function GameStudio(props: { active?: boolean }) {
   const setProfileNote = pf.setNote;
   const [nameDraft, setNameDraft] = useState("");
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const [packSave, setPackSave] = useState(false);
+  const repoPacks = useRepoPacks();
   // On unless the player turned it off: the files only ever live in this browser.
   const [remember, setRemember] = useState<boolean>(() => readLocal(REMEMBER_KEY, { on: true }).on);
   const [settings, setSettings] = useState<Settings>(() => readLocal(SETTINGS_KEY, DEFAULTS));
@@ -1111,6 +1115,15 @@ export function GameStudio(props: { active?: boolean }) {
               <button className="btn" onClick={shareProfile} title="Download this profile's changed files as a .zip to share or keep">
                 ⤓ Share .zip
               </button>
+              {repoPacks.available && (
+                <button
+                  className={"btn" + (packSave ? " primary" : "")}
+                  onClick={() => setPackSave((v) => !v)}
+                  title="Write this profile into a folder of the repo's packs/, to commit with git (npm run dev only)"
+                >
+                  📦 Save to packs/…
+                </button>
+              )}
               <button
                 className={"btn" + (confirmDelete ? " danger" : "")}
                 onClick={deleteCurrentProfile}
@@ -1136,6 +1149,11 @@ export function GameStudio(props: { active?: boolean }) {
             }}
           />
         </div>
+        {profile && packSave && repoPacks.available && (
+          <div style={{ marginTop: 8 }}>
+            <SaveToPack />
+          </div>
+        )}
 
         {profile ? (
           <>

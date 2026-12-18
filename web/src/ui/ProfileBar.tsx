@@ -1,23 +1,22 @@
 /**
  * The profile bar at the top of every tab: see which profile is active, switch
  * to another (or back to the original game), make a new one, or load one from
- * a pack folder, a shared .zip or (under `npm run dev`) the repo's packs/.
- * The Game tab's Profile panel has the rest (rename, duplicate, share, delete,
+ * a pack folder, a shared .zip or (under `npm run dev`) the repo's packs/,
+ * and save it as a .zip or into packs/ (to commit).
+ * The Game tab's Profile panel has the rest (rename, duplicate, delete,
  * per-file revert).
  */
 import { useEffect, useRef, useState } from "react";
 import { ORIGINAL } from "../game/profiles";
 import { useProfiles } from "./ProfileContext";
-
-interface RepoPack {
-  name: string;
-  files: { path: string; size: number }[];
-}
+import { refreshRepoPacks, useRepoPacks, type RepoPack } from "./repoPacks";
+import { SaveToPack } from "./SaveToPack";
 
 export function ProfileBar(props: { onShowProfile?: () => void }) {
   const pf = useProfiles();
-  const [menu, setMenu] = useState(false);
-  const [packs, setPacks] = useState<RepoPack[] | null>(null);
+  const [menu, setMenu] = useState<"" | "load" | "save">("");
+  const repo = useRepoPacks();
+  const packs = repo.packs.length ? repo.packs : null;
   const [busy, setBusy] = useState("");
   const [flash, setFlash] = useState("");
   const zipInput = useRef<HTMLInputElement>(null);
@@ -28,17 +27,10 @@ export function ProfileBar(props: { onShowProfile?: () => void }) {
   useEffect(() => {
     dirInput.current?.setAttribute("webkitdirectory", "");
   }, []);
-  // Under `npm run dev` the repo's packs/ are listed by the dev server.
-  useEffect(() => {
-    fetch("packs/__index.json")
-      .then((r) => (r.ok && (r.headers.get("content-type") || "").includes("json") ? r.json() : null))
-      .then((list: RepoPack[] | null) => setPacks(list && list.length ? list : null))
-      .catch(() => setPacks(null));
-  }, []);
   useEffect(() => {
     if (!menu) return;
     const close = (e: MouseEvent) => {
-      if (box.current && !box.current.contains(e.target as Node)) setMenu(false);
+      if (box.current && !box.current.contains(e.target as Node)) setMenu("");
     };
     document.addEventListener("mousedown", close);
     return () => document.removeEventListener("mousedown", close);
@@ -51,7 +43,7 @@ export function ProfileBar(props: { onShowProfile?: () => void }) {
 
   const done = (what: string, ok: boolean) => {
     setBusy("");
-    setMenu(false);
+    setMenu("");
     if (ok) setFlash(what);
   };
 
@@ -107,10 +99,14 @@ export function ProfileBar(props: { onShowProfile?: () => void }) {
         ＋ New
       </button>
       <div className="profile-bar-menu">
-        <button className="btn" disabled={!!locked || !!busy} title={locked || "Load a profile someone shared, or one of your packs"} onClick={() => setMenu((m) => !m)}>
+        <button className="btn" disabled={!!locked || !!busy} title={locked || "Load a profile someone shared, or one of your packs"} onClick={() => {
+            // Re-read packs/: files may have been added or saved since.
+            if (menu !== "load") void refreshRepoPacks();
+            setMenu((m) => (m === "load" ? "" : "load"));
+          }}>
           {busy || "⤒ Load ▾"}
         </button>
-        {menu && (
+        {menu === "load" && (
           <div className="profile-bar-pop">
             {packs && (
               <>
@@ -132,6 +128,35 @@ export function ProfileBar(props: { onShowProfile?: () => void }) {
           </div>
         )}
       </div>
+      {pf.active && (
+        <div className="profile-bar-menu">
+          <button className="btn" title="Keep or share this profile: a .zip, or (npm run dev) a folder in the repo's packs/" onClick={() => setMenu((m) => (m === "save" ? "" : "save"))}>
+            ⤓ Save ▾
+          </button>
+          {menu === "save" && (
+            <div className="profile-bar-pop">
+              <button
+                className="btn"
+                disabled={!count}
+                title="Download its changed files as one .zip: load it back with ⤒ Load → a shared .zip"
+                onClick={async () => {
+                  await pf.share();
+                  done(`Downloaded “${pf.active!.name}” as a .zip`, true);
+                }}
+              >
+                🗜 as a .zip (to keep or share)
+              </button>
+              {repo.available && (
+                <>
+                  <hr />
+                  <div className="small muted">Into the repo's packs/ (to commit with git)</div>
+                  <SaveToPack onSaved={(m) => setFlash(m)} />
+                </>
+              )}
+            </div>
+          )}
+        </div>
+      )}
       {pf.active && (
         <button className="btn" title="Rename, duplicate, share or delete it, and see its files (Game tab)" onClick={props.onShowProfile}>
           {count} change{count === 1 ? "" : "s"} →

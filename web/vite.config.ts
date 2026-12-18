@@ -1,8 +1,9 @@
 import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
-import { createReadStream, existsSync, readdirSync, readFileSync, statSync } from "node:fs";
-import { resolve, basename, sep } from "node:path";
+import { createReadStream, existsSync, mkdirSync, readdirSync, readFileSync, rmdirSync, statSync, unlinkSync, writeFileSync } from "node:fs";
+import { resolve, basename, dirname, sep } from "node:path";
 import { fileURLToPath } from "node:url";
+import { PACK_MANIFEST, PACK_MAX_DEPTH, PACK_NAME_RE, planPackSave } from "./src/game/packFiles";
 
 // The repo's gamedata lives one level up from web/. Serve it at /game/<name>
 // during `vite dev` so the "Load sample" buttons work in any clone (no symlink).
@@ -58,7 +59,9 @@ function serveGamedata() {
 
 // The repo's profile packs (packs/<name>/: REDUNE-PROFILE.JSON + files), listed
 // at /packs/__index.json and served at /packs/<name>/<path> during `vite dev`,
-// so the profile bar can load them in one click.
+// so the profile bar can load them in one click. POST /packs/__save writes a
+// profile into packs/<folder>/ (the profile bar's "⤓ Save ▾ → packs/"), ready
+// to commit; only from this page (same origin, JSON).
 const packsDir = resolve(here, "..", "packs");
 
 function listPackFiles(dir: string, prefix = "", depth = 0): { path: string; size: number }[] {
@@ -68,9 +71,77 @@ function listPackFiles(dir: string, prefix = "", depth = 0): { path: string; siz
     const full = resolve(dir, n);
     const st = statSync(full);
     if (st.isFile()) out.push({ path: prefix + n, size: st.size });
-    else if (st.isDirectory() && depth < 4) out.push(...listPackFiles(full, `${prefix}${n}/`, depth + 1));
+    else if (st.isDirectory() && depth < PACK_MAX_DEPTH - 1) out.push(...listPackFiles(full, `${prefix}${n}/`, depth + 1));
   }
   return out;
+}
+
+function packTitleOf(dir: string): string | undefined {
+  try {
+    const m = JSON.parse(readFileSync(resolve(dir, PACK_MANIFEST), "utf8"));
+    return typeof m.name === "string" ? m.name : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+const json = (res: any, status: number, body: unknown) => {
+  res.statusCode = status;
+  res.setHeader("Content-Type", "application/json");
+  res.end(JSON.stringify(body));
+};
+
+/** Write a profile into packs/<folder>/ (see src/game/packFiles.ts for what is written and removed). */
+function savePack(req: any, res: any) {
+  const origin = req.headers.origin;
+  if (
+    req.method !== "POST" ||
+    !String(req.headers["content-type"] || "").includes("application/json") ||
+    (origin && origin !== `http://${req.headers.host}` && origin !== `https://${req.headers.host}`) ||
+    req.headers["sec-fetch-site"] === "cross-site"
+  )
+    return json(res, 403, { error: "only from the Studio page itself" });
+  const chunks: Buffer[] = [];
+  let size = 0;
+  req.on("data", (c: Buffer) => {
+    size += c.length;
+    if (size > 1 << 30) req.destroy();
+    else chunks.push(c);
+  });
+  req.on("end", () => {
+    try {
+      const body = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+      if (typeof body?.pack !== "string" || !PACK_NAME_RE.test(body.pack)) return json(res, 400, { error: "folder name: letters, digits, _ . - only" });
+      const dir = resolve(packsDir, body.pack);
+      if (!dir.startsWith(packsDir + sep)) return json(res, 400, { error: "bad folder" });
+      const existed = existsSync(dir);
+      const existing = existed ? listPackFiles(dir).map((f) => f.path) : [];
+      const manifestPath = resolve(dir, PACK_MANIFEST);
+      const plan = planPackSave(body, existsSync(manifestPath) ? readFileSync(manifestPath, "utf8") : null, existing);
+      if ("error" in plan) return json(res, 400, plan);
+      const inDir = (p: string) => {
+        const f = resolve(dir, p);
+        if (!f.startsWith(dir + sep)) throw new Error(`bad path ${p}`);
+        return f;
+      };
+      for (const w of plan.write) {
+        const f = inDir(w.path);
+        mkdirSync(dirname(f), { recursive: true });
+        writeFileSync(f, Buffer.from(w.data, "base64"));
+      }
+      for (const p of plan.remove) {
+        const f = inDir(p);
+        if (existsSync(f)) unlinkSync(f);
+        // Drop folders the removal left empty, up to the pack's own.
+        for (let d = dirname(f); d.startsWith(dir + sep) && readdirSync(d).length === 0; d = dirname(d)) rmdirSync(d);
+      }
+      mkdirSync(dir, { recursive: true });
+      writeFileSync(manifestPath, plan.manifest);
+      json(res, 200, { dir: `packs/${body.pack}`, created: !existed, written: plan.write.map((w) => w.path), removed: plan.remove, untouched: plan.untouched });
+    } catch (e) {
+      json(res, 500, { error: e instanceof Error ? e.message : String(e) });
+    }
+  });
 }
 
 function servePacks() {
@@ -80,12 +151,13 @@ function servePacks() {
       server.middlewares.use((req, res, next) => {
         const url: string = (req.url || "").split("?")[0];
         if (!url.startsWith("/packs/")) return next();
+        if (url === "/packs/__save") return savePack(req, res);
         if (url === "/packs/__index.json") {
-          const packs: { name: string; files: { path: string; size: number }[] }[] = [];
+          const packs: { name: string; title?: string; files: { path: string; size: number }[] }[] = [];
           if (existsSync(packsDir))
             for (const n of readdirSync(packsDir)) {
               const d = resolve(packsDir, n);
-              if (/^[\w.-]+$/.test(n) && statSync(d).isDirectory()) packs.push({ name: n, files: listPackFiles(d) });
+              if (PACK_NAME_RE.test(n) && statSync(d).isDirectory()) packs.push({ name: n, title: packTitleOf(d), files: listPackFiles(d) });
             }
           res.statusCode = 200;
           res.setHeader("Content-Type", "application/json");
@@ -94,7 +166,8 @@ function servePacks() {
         }
         const rel = decodeURIComponent(url.slice("/packs/".length));
         const file = resolve(packsDir, rel);
-        if (!/^[\w.-]+(\/[\w.-]+)+$/.test(rel) || !file.startsWith(packsDir + sep) || !existsSync(file) || !statSync(file).isFile()) {
+        // View pictures have an @ in their name (HD/VIEW/DS1@09.PNG).
+        if (!/^[\w.-]+(\/[\w@().-]+)+$/.test(rel) || !file.startsWith(packsDir + sep) || !existsSync(file) || !statSync(file).isFile()) {
           res.statusCode = 404;
           res.setHeader("Content-Type", "text/plain");
           res.end("not found");

@@ -311,6 +311,9 @@ python3 tools/condit_decompiler.py samples/CONDIT.HSQ --chains
   App-wide **profile bar** (`web/src/ui/ProfileContext.tsx` provider +
   `ProfileBar.tsx` in the header): select / ＋ New / ⤒ Load (repo `packs/`
   via the dev server's `/packs/__index.json`, a pack folder, a shared .zip);
+  ⤓ Save ▾ (a .zip, or under `npm run dev` straight into `packs/<folder>/`
+  via `POST /packs/__save`, same-origin JSON only: `game/packFiles.ts` plans
+  what is written/removed, `ui/SaveToPack.tsx`; also 📦 in the Game tab);
   locked while the game runs. Repo packs: `packs/<name>/REDUNE-PROFILE.JSON` +
   files (`packs/remastered` = the user's repainted throne room).
 - [ ] Stage 2: own emulator core with replacement gfx/music/sound drivers + a

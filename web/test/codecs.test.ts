@@ -47,7 +47,9 @@ import {
   revertFile,
   uniqueName,
   upsertFiles,
+  importProfileEntries,
 } from "../src/game/profiles";
+import { defaultPackFolder, packPathOk, planPackSave, PACK_MANIFEST } from "../src/game/packFiles";
 import { decodeExit, DIRS, LAYOUTS, layoutsFor, mapLayout, OPPOSITE, roomForSection, roomLooks, roomName, roomView } from "../src/codecs/roomGraph";
 import { DAT_RESOURCES } from "../src/game/resources";
 import { hdDone, hdIdsOf, placeInfo } from "../src/ui/RoomPlaces";
@@ -1381,7 +1383,71 @@ console.log("\nGame tab (DOSBox config, input, file loading):");
     hdZip.files.some((f) => f.path === "HD/ROOM/PALACE/0X61.PNG" && f.from === "rooms") && hdPlain.files.length === 1 && hdPlain.files[0].path === "HD/ROOM/PALACE/0X61.PNG",
     [...hdZip.files, ...hdPlain.files].map((f) => f.path).join(","),
   );
-  ok("the manifest name is reserved", MANIFEST === "REDUNE-PROFILE.JSON");
+  ok("the manifest name is reserved", MANIFEST === "REDUNE-PROFILE.JSON" && PACK_MANIFEST === MANIFEST);
+
+  // Saving a profile into the repo's packs/<folder>/ (dev server, vite.config.ts).
+  const b64 = (t: string) => Buffer.from(t).toString("base64");
+  ok(
+    "pack paths: plain relative paths only (view pictures' @ allowed)",
+    packPathOk("HD/VIEW/DP1@09.PNG") && packPathOk("PHRASE12.HSQ") && packPathOk("PA/PA190I.VOC") &&
+      !packPathOk("../x.png") && !packPathOk("HD/../../x") && !packPathOk("/etc/passwd") && !packPathOk("a\\b") &&
+      !packPathOk("REDUNE-PROFILE.JSON") && !packPathOk("a/b/c/d/e/f.png") && !packPathOk(""),
+  );
+  const oldMan = JSON.stringify({ name: "Remastered", files: [{ path: "HD/ROOM/PALACE/0X61.WEBP", note: "the throne room" }, { path: "HD/ROOM/PALACE/0X62.PNG" }] });
+  const plan = planPackSave(
+    {
+      pack: "remastered",
+      name: "Remastered 2",
+      files: [
+        { path: "HD/ROOM/PALACE/0X61.WEBP", from: "rooms", updated: 5, data: b64("hall") },
+        { path: "HD/VIEW/DP1@09.PNG", from: "rooms", updated: 6, data: b64("view") },
+      ],
+    },
+    oldMan,
+    ["REDUNE-PROFILE.JSON", "HD/ROOM/PALACE/0X61.WEBP", "HD/ROOM/PALACE/0X62.PNG", "HD/VIEW/DP1@09.WEBP", "README.md"],
+  );
+  const man = "error" in plan ? null : JSON.parse(plan.manifest);
+  ok(
+    "saving into a pack replaces what an earlier save put there and leaves other files alone",
+    !("error" in plan) && plan.write.length === 2 &&
+      plan.remove.join(",") === "HD/ROOM/PALACE/0X62.PNG,HD/VIEW/DP1@09.WEBP" && plan.untouched.join(",") === "README.md",
+    "error" in plan ? plan.error : `remove ${plan.remove} · untouched ${plan.untouched}`,
+  );
+  ok(
+    "the pack's manifest keeps the name (without the “ 2” of a second load) and old notes",
+    !!man && man.name === "Remastered" && man.files.length === 2 && man.files[0].note === "the throne room" && man.files[0].from === "rooms" &&
+      man.files[1].path === "HD/VIEW/DP1@09.PNG" && !man.files[1].note && man.files[1].updated === new Date(6).toISOString(),
+  );
+  ok(
+    "bad saves are refused",
+    "error" in planPackSave({ pack: "../x", name: "x", files: [{ path: "A.HSQ", data: "" }] }, null, []) &&
+      "error" in planPackSave({ pack: "x", name: "x", files: [] }, null, []) &&
+      "error" in planPackSave({ pack: "x", name: "x", files: [{ path: "../A.HSQ", data: "" }] }, null, []) &&
+      "error" in planPackSave({ pack: "x", name: "x", files: [{ path: "A.HSQ", data: "" }, { path: "a.hsq", data: "" }] }, null, []),
+  );
+  if (!("error" in plan)) {
+    const back = await importProfileEntries(
+      [
+        { path: `remastered/${PACK_MANIFEST}`, blob: new Blob([plan.manifest]) },
+        ...plan.write.map((w) => ({ path: `remastered/${w.path}`, blob: new Blob([Buffer.from(w.data, "base64")]) })),
+      ],
+      "remastered",
+    );
+    ok(
+      "a saved pack loads back as the same profile",
+      back.name === "Remastered" && back.files.map((f) => f.path).join(",") === "HD/ROOM/PALACE/0X61.WEBP,HD/VIEW/DP1@09.PNG" &&
+        back.files.every((f) => f.from === "rooms") && (await back.files[1].blob.text()) === "view",
+      back.files.map((f) => f.path).join(","),
+    );
+  }
+  ok(
+    "the folder suggested for a profile is the pack it came from, else made from its name",
+    defaultPackFolder("Remastered 2", [{ name: "remastered", title: "Remastered" }]) === "remastered" &&
+      defaultPackFolder("My changes", []) === "my-changes" && defaultPackFolder("Arrakis: night & day!", []) === "arrakis-night--day" &&
+      defaultPackFolder("Season 2", []) === "season-2",
+  );
+  const fresh = planPackSave({ pack: "season-2", name: "Season 2", files: [{ path: "A.HSQ", data: "" }] }, null, []);
+  ok("a profile's own number stays in a new pack's name", !("error" in fresh) && JSON.parse(fresh.manifest).name === "Season 2");
 }
 console.log("\nRoom rendering (draw_SAL sprite placement):");
 {
