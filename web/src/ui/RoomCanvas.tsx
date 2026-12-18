@@ -38,6 +38,10 @@ export function RoomCanvas(props: {
   bg: string;
   rev: number;
   filter?: string;
+  /** Clicked the room at (x, y) in game pixels. */
+  onPick?: (x: number, y: number, ev: React.MouseEvent) => void;
+  /** The pointer moved over (x, y), or left the room (null). */
+  onHover?: (p: { x: number; y: number } | null) => void;
 }) {
   const ref = useRef<HTMLCanvasElement>(null);
   const W = 320;
@@ -99,11 +103,35 @@ export function RoomCanvas(props: {
     ctx.putImageData(img, 0, 0);
   }, [props.section, props.sprites, props.palette, props.backdrop, props.show, props.bg, props.rev]);
 
+  const at = (e: React.MouseEvent<HTMLCanvasElement>) => {
+    const r = e.currentTarget.getBoundingClientRect();
+    const x = Math.floor(((e.clientX - r.left) / r.width) * W);
+    const y = Math.floor(((e.clientY - r.top) / r.height) * H);
+    return x >= 0 && y >= 0 && x < W && y < H ? { x, y } : null;
+  };
+  const last = useRef("");
   return (
     <canvas
       ref={ref}
-      className="pixel"
+      className={"pixel" + (props.onPick ? " pick-canvas" : "")}
       style={{ width: W * props.scale, height: H * props.scale, border: "1px solid var(--border)", background: props.bg, filter: props.filter ?? "none" }}
+      onClick={(e) => {
+        const p = at(e);
+        if (p && props.onPick) props.onPick(p.x, p.y, e);
+      }}
+      onMouseMove={(e) => {
+        if (!props.onHover) return;
+        const p = at(e);
+        const k = p ? `${p.x},${p.y}` : "";
+        if (k !== last.current) {
+          last.current = k;
+          props.onHover(p);
+        }
+      }}
+      onMouseLeave={() => {
+        last.current = "";
+        props.onHover?.(null);
+      }}
     />
   );
 }

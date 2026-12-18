@@ -13,10 +13,11 @@ import {
   type Sprite,
   type SpriteFile,
 } from "../codecs/sprite";
-import { detectCycleRanges, engineCycleRange, rotatePalette } from "../codecs/palette";
+import { applyPaletteEdits, detectCycleRanges, engineCycleRange, rotatePalette, setPaletteColors, spriteColorIndices } from "../codecs/palette";
 import { downloadBytes, hex, LoadBar, Panel, Tag } from "./shared";
 import { useIncoming } from "./routing";
 import { UseInGame } from "./UseInGame";
+import { PaletteEditor } from "./PaletteEditor";
 
 /** Draw an image file into a w×h RGBA buffer (scaled to fit). */
 function imageFileToRGBA(file: File, w: number, h: number): Promise<Uint8ClampedArray> {
@@ -48,6 +49,11 @@ function SpriteCell(props: {
   opaque: boolean;
   replaced: boolean;
   onReplace: (idx: number, file: File) => void;
+  /** Clicked a pixel: its palette index (add = keep the current selection). */
+  onPickColor?: (idx: number, sprite: number, add: boolean) => void;
+  onSelectColors?: (sprite: number) => void;
+  /** This sprite uses one of the selected colours. */
+  usesSel?: boolean;
 }) {
   const { sprite, palette, scale, opaque } = props;
   const ref = useRef<HTMLCanvasElement>(null);
@@ -77,12 +83,29 @@ function SpriteCell(props: {
     });
   };
 
+  const pick = (e: React.MouseEvent<HTMLCanvasElement>) => {
+    if (!props.onPickColor) return;
+    const r = e.currentTarget.getBoundingClientRect();
+    const x = Math.floor(((e.clientX - r.left) / r.width) * w);
+    const y = Math.floor(((e.clientY - r.top) / r.height) * h);
+    if (x < 0 || y < 0 || x >= w || y >= h) return;
+    const v = sprite.pixels[y * w + x];
+    if (sprite.depth === 8 ? v === 0 : v === sprite.paletteOffset) return; // see-through
+    props.onPickColor(v, props.idx, e.shiftKey || e.ctrlKey || e.metaKey);
+  };
+
   return (
-    <div className="sprite-cell">
+    <div className={"sprite-cell" + (props.usesSel ? " uses-sel" : "")}>
       {w === 0 || h === 0 ? (
         <div className="muted small" style={{ padding: 12 }}>(empty)</div>
       ) : (
-        <canvas ref={ref} className="pixel" style={{ width: w * scale, height: h * scale, maxWidth: 320 }} />
+        <canvas
+          ref={ref}
+          className={"pixel" + (props.onPickColor ? " pick-canvas" : "")}
+          style={{ width: w * scale, height: h * scale, maxWidth: 320 }}
+          onClick={pick}
+          title={props.onPickColor ? "Click a pixel to pick its colour (shift-click adds it)" : undefined}
+        />
       )}
       <div className="small muted">
         #{props.idx} · {w}×{h} · pal {hex(sprite.paletteOffset)}
@@ -93,6 +116,11 @@ function SpriteCell(props: {
         <div className="row small" style={{ gap: 4 }}>
           <button className="btn small" onClick={download}>PNG</button>
           <button className="btn small" onClick={() => fileRef.current?.click()}>replace…</button>
+          {props.onSelectColors && (
+            <button className="btn small" title="Select this sprite's colours in the palette editor" onClick={() => props.onSelectColors!(props.idx)}>
+              🎨
+            </button>
+          )}
           <input ref={fileRef} type="file" accept="image/*" style={{ display: "none" }} onChange={(e) => e.target.files?.[0] && props.onReplace(props.idx, e.target.files[0])} />
         </div>
       )}
@@ -117,12 +145,16 @@ export function SpriteViewer() {
   const [opaque, setOpaque] = useState(false);
   const spritesRef = useRef<Sprite[]>([]);
   const replacedRef = useRef<Set<number>>(new Set());
-  const [, setVer] = useState(0);
+  const [ver, setVer] = useState(0);
   const bump = () => setVer((v) => v + 1);
   // External scene palette (for palette-less backgrounds): borrow another file's palette.
   const [extPalette, setExtPalette] = useState<Map<number, RGB> | null>(null);
   const [extPaletteName, setExtPaletteName] = useState("");
   const extPalRef = useRef<HTMLInputElement>(null);
+  // Colour edits (palette index → colour), baked into the file on export.
+  const [palEdits, setPalEdits] = useState<Map<number, RGB>>(() => new Map());
+  const [palSel, setPalSel] = useState<Set<number>>(() => new Set());
+  const [pickedSprite, setPickedSprite] = useState<number | null>(null);
   const loadExtPalette = async (f: File) => {
     try {
       const sf = loadSpriteFile(new Uint8Array(await f.arrayBuffer()));
@@ -152,6 +184,9 @@ export function SpriteViewer() {
       }
       spritesRef.current = arr;
       replacedRef.current = new Set();
+      setPalEdits(new Map());
+      setPalSel(new Set());
+      setPickedSprite(null);
       setFile(sf);
     } catch (e) {
       setFile(null);
@@ -169,7 +204,7 @@ export function SpriteViewer() {
     }
     try {
       const rgba = await imageFileToRGBA(f, spr.width, spr.height);
-      const pixels = quantizeToSprite(rgba, spr.width, spr.height, file.palette, spr.paletteOffset);
+      const pixels = quantizeToSprite(rgba, spr.width, spr.height, ownPalette, spr.paletteOffset);
       spritesRef.current[idx] = { ...spr, pixels };
       replacedRef.current.add(idx);
       bump();
@@ -187,7 +222,8 @@ export function SpriteViewer() {
         ? { width: s.width, height: s.height, paletteOffset: s.paletteOffset, pixels: s.pixels }
         : { width: s.width, height: s.height, paletteOffset: s.paletteOffset, pixels: s.pixels, raw: spriteBody(file, i) },
     );
-    const decompressed = encodeSpriteFile({ paletteBytes: file.paletteBytes, hasExtra: file.hasExtra, sprites });
+    const paletteBytes = palEdits.size ? setPaletteColors(file.paletteBytes, palEdits) : file.paletteBytes;
+    const decompressed = encodeSpriteFile({ paletteBytes, hasExtra: file.hasExtra, sprites });
     return hsqCompress(decompressed);
   };
   const exportHsq = () => {
@@ -223,15 +259,15 @@ export function SpriteViewer() {
   // Base palette: the file's own when present (external fills any gaps, e.g.
   // VG* partial palettes); for palette-less scene backgrounds, the external
   // palette if loaded, else a grayscale fallback so the image is still visible.
+  const ownPalette = useMemo(() => applyPaletteEdits(file?.palette ?? new Map<number, RGB>(), palEdits), [file, palEdits]);
   const livePalette = useMemo(() => {
-    const own = file?.palette ?? new Map<number, RGB>();
+    const own = ownPalette;
     let base: Map<number, RGB>;
     if (own.size > 0) base = extPalette ? mergePalettes(extPalette, own) : own;
     else base = extPalette ?? GRAY256;
     return cycle ? rotatePalette(base, activeRanges, phase) : base;
-  }, [file, extPalette, cycle, activeRanges, phase]);
+  }, [ownPalette, extPalette, cycle, activeRanges, phase]);
 
-  const paletteEntries = useMemo(() => [...livePalette.entries()].sort((a, b) => a[0] - b[0]), [livePalette]);
   const inRange = useMemo(() => {
     const s = new Set<number>();
     for (const r of activeRanges) for (let i = r.start; i <= r.end; i++) s.add(i);
@@ -283,6 +319,32 @@ export function SpriteViewer() {
     ctx.putImageData(img, 0, 0);
   }, [anims, selAnim, animFrame, pingPong, livePalette, opaque, file]);
   const editedCount = replacedRef.current.size;
+  // Which colours each sprite draws with (for "used by" and the 🎨 buttons).
+  const spriteUses = useMemo(() => spritesRef.current.map((s) => (s.width ? spriteColorIndices(s) : new Set<number>())), [file, ver]); // eslint-disable-line react-hooks/exhaustive-deps
+  const usedBy = useMemo(() => {
+    const m = new Map<number, number[]>();
+    spriteUses.forEach((u, i) => u.forEach((c) => (m.get(c) ?? m.set(c, []).get(c)!).push(i)));
+    return m;
+  }, [spriteUses]);
+  const usage = (i: number) => {
+    const u = usedBy.get(i);
+    if (!u) return "not used by any sprite of this sheet (may be a wall/floor colour)";
+    return `used by sprite${u.length > 1 ? "s" : ""} ${u.slice(0, 12).map((n) => "#" + n).join(", ")}${u.length > 12 ? ` and ${u.length - 12} more` : ""}`;
+  };
+  const selectSpriteColors = (n: number) => {
+    setPickedSprite(n);
+    setPalSel(new Set(spriteUses[n]));
+  };
+  const pickColor = (idx: number, n: number, add: boolean) => {
+    setPickedSprite(n);
+    setPalSel((prev) => {
+      const s = new Set(add ? prev : []);
+      if (add && s.has(idx)) s.delete(idx);
+      else s.add(idx);
+      return s;
+    });
+  };
+  const editable = !!file && file.palette.size > 0;
 
   return (
     <div className="col">
@@ -312,7 +374,11 @@ export function SpriteViewer() {
               {cycle && ranges.length > 0 && (
                 <input type="range" min={1} max={30} value={cycleSpeed} title="cycle speed" onChange={(e) => setCycleSpeed(+e.target.value)} />
               )}
-              {editedCount > 0 && <Tag color="var(--amber)">{editedCount} edited</Tag>}
+              {(editedCount > 0 || palEdits.size > 0) && (
+                <Tag color="var(--amber)">
+                  {[editedCount > 0 && `${editedCount} sprite${editedCount > 1 ? "s" : ""}`, palEdits.size > 0 && `${palEdits.size} colour${palEdits.size > 1 ? "s" : ""}`].filter(Boolean).join(" + ")} changed
+                </Tag>
+              )}
               <UseInGame name={`${name}.HSQ`} from="sprites" build={buildHsq} />
               <button className="btn primary" onClick={exportHsq}>⤓ Export .HSQ</button>
             </div>
@@ -322,18 +388,6 @@ export function SpriteViewer() {
             <div className="small muted" style={{ marginBottom: 8 }}>
               No embedded palette — <b>8-bit scene background</b>.{" "}
               {extPaletteName ? `Coloured with the palette from ${extPaletteName}.` : "Showing grayscale; click 🎨 to borrow a scene palette (e.g. INT02 / PALAIS / VG01) and colourise it."}
-            </div>
-          )}
-          {paletteEntries.length > 0 && file.palette.size > 0 && (
-            <div className="row" style={{ gap: 2, marginBottom: 10 }}>
-              {paletteEntries.map(([idx, [r, g, b]]) => (
-                <span
-                  key={idx}
-                  className="swatch"
-                  title={`${idx}: ${r},${g},${b}${inRange.has(idx) ? " (cycling)" : ""}`}
-                  style={{ background: `rgb(${r},${g},${b})`, outline: cycle && inRange.has(idx) ? "1px solid var(--amber)" : undefined }}
-                />
-              ))}
             </div>
           )}
           {ranges.length > 0 && (
@@ -378,13 +432,49 @@ export function SpriteViewer() {
             </div>
           )}
           <div className="small muted" style={{ marginBottom: 8 }}>
-            Graphics mod loop: <b>replace…</b> a frame with a PNG (auto-mapped to that sprite's 16-colour window), then{" "}
-            <b>Export .HSQ</b> and put it back via the <b>Archive</b> tab.
+            Graphics mod loop: <b>replace…</b> a frame with a PNG (auto-mapped to that sprite's 16-colour window){editable ? <>, or change colours on the right (click a sprite's pixel to pick its colour)</> : null}, then{" "}
+            <b>▶ Use in game</b> (or <b>Export .HSQ</b>).
           </div>
-          <div className="row" style={{ alignItems: "flex-start" }}>
-            {spritesRef.current.map((s, i) => (
-              <SpriteCell key={i} name={name} idx={i} sprite={s} palette={livePalette} scale={scale} opaque={opaque} replaced={replacedRef.current.has(i)} onReplace={onReplace} />
-            ))}
+          <div className="row" style={{ alignItems: "flex-start", flexWrap: "nowrap" }}>
+            <div className="row grow" style={{ alignItems: "flex-start" }}>
+              {spritesRef.current.map((s, i) => (
+                <SpriteCell
+                  key={i}
+                  name={name}
+                  idx={i}
+                  sprite={s}
+                  palette={livePalette}
+                  scale={scale}
+                  opaque={opaque}
+                  replaced={replacedRef.current.has(i)}
+                  onReplace={onReplace}
+                  onPickColor={editable ? pickColor : undefined}
+                  onSelectColors={editable && s.depth !== 8 ? selectSpriteColors : undefined}
+                  usesSel={palSel.size > 0 && [...palSel].some((c) => spriteUses[i]?.has(c))}
+                />
+              ))}
+            </div>
+            {editable && (
+              <div className="sprite-paled">
+                <div className="small" style={{ marginBottom: 6 }}>
+                  <b>Colours</b> <span className="muted">· {file.palette.size} in this sheet</span>
+                </div>
+                <PaletteEditor
+                  palette={file.palette}
+                  edits={palEdits}
+                  onEdits={setPalEdits}
+                  selected={palSel}
+                  onSelect={setPalSel}
+                  usage={usage}
+                  groups={pickedSprite !== null && spriteUses[pickedSprite]?.size ? [{ label: `sprite #${pickedSprite}`, indices: [...spriteUses[pickedSprite]], title: `The colours sprite #${pickedSprite} draws with` }] : []}
+                  marked={cycle ? inRange : undefined}
+                  markedLabel="colour-cycling"
+                />
+                <div className="small muted" style={{ marginTop: 8, lineHeight: 1.5 }}>
+                  A colour is one entry of the VGA palette (64 levels per channel), so changing it changes every sprite that uses it, and in rooms also the walls and floors drawn with it. Dashed outlines mark the sprites using the selected colours.
+                </div>
+              </div>
+            )}
           </div>
         </Panel>
       )}

@@ -259,6 +259,18 @@ python3 tools/condit_decompiler.py samples/CONDIT.HSQ --chains
 - [x] Web Music tab → HERAD decoder + MIDI export (OPL2/AGD/M32; byte-identical MIDI vs Python)
 - [x] DIALOGUE/font/VOC re-encoders → `exportDialogueHsq`, `encodeDnchar` (byte-identical), `encodeVoc`/`wavToSamples` (WAV→VOC import); editable Story tab, font pixel editor, Audio "Replace from WAV"
 - [x] Global auto-detect "Open file…" + window drag-and-drop → `web/src/ui/detect.ts` (extension + name hints + content sniff) routes any file to the right tab (`useIncoming` in every tab); verified by routing tests
+- [x] **Colour editing** → `web/src/codecs/palette.ts` (`setPaletteColors` patches the 6-bit
+  `[start,count,rgb…]` chunks in place, same length, so only palette bytes change;
+  `recolorSpriteData`, `applyPaletteEdits`, `adjustColor` HSL shift, `spriteColorIndices`) +
+  shared `ui/PaletteEditor.tsx` (VGA 16×16 grid, range/toggle select, picker/hex, hue/sat/light
+  group shift). Sprites tab: click a pixel to pick, 🎨 selects a sprite's colours, baked into the
+  export. Rooms tab: `renderRoomIndexed` now returns a per-pixel `owner` (command index /
+  `OWNER_BACKDROP` / `OWNER_NONE`) → click-to-pick, "this piece / walls & floors / furniture"
+  selections, blink, "▶ Use <sheet> in game". Sprites + Rooms tabs stay mounted once opened so
+  unsaved edits survive tab switches; Rooms re-reads its sheets when reopened. ⚠ A sheet palette
+  is global VGA DAC entries: recolouring POR changes rooms 4/9/10/11 and their walls/floors too.
+  Throne room upper wall = POR index 0x82 (52,8,4) — matches our render; still unchecked against
+  a real in-game frame (the capture sent so far came from the Rooms tab).
 - [x] Resilience pass → FileReader error/empty guards (shared LoadBar + App), try/catch in `useIncoming` (always clears), GLOBDATA.bin → Map routing
 
 ## Pending Work

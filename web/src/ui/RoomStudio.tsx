@@ -18,9 +18,12 @@ import {
   type Layout,
 } from "../codecs/roomGraph";
 import { createAssetSource } from "../game/assetSource";
-import { renderRoomIndexed } from "../game/roomRender";
+import { OWNER_BACKDROP, OWNER_NONE, renderRoomIndexed } from "../game/roomRender";
+import { applyPaletteEdits, recolorSpriteData, rgbHex, spriteColorIndices } from "../codecs/palette";
+import { hsqCompress } from "../codecs/compression";
 import { downloadBytes, fetchGame, hex, LoadBar, NumberField, Panel, Tag } from "./shared";
-import { useIncoming } from "./routing";
+import { useIncoming, useOpenIn } from "./routing";
+import { PaletteEditor, type ColorGroup } from "./PaletteEditor";
 import { buildSpriteCanvases, RoomCanvas } from "./RoomCanvas";
 import { RoomMiniMap } from "./RoomMiniMap";
 import { useTint } from "./tint";
@@ -32,6 +35,22 @@ interface Sheet {
   palette: Map<number, RGB>;
   count: number;
   source: string;
+  /** The file as found (sent on unchanged) and decoded (to recolour). */
+  bytes: Uint8Array;
+  file: SpriteFile;
+}
+
+const NO_EDITS: Map<number, RGB> = new Map();
+const MAGENTA: RGB = [255, 0, 255];
+
+/** `value`, but only after it stopped changing for `ms` (for slow redraws). */
+function useDebounced<T>(value: T, ms: number): T {
+  const [v, setV] = useState(value);
+  useEffect(() => {
+    const t = setTimeout(() => setV(value), ms);
+    return () => clearTimeout(t);
+  }, [value, ms]);
+  return v;
 }
 type SheetState = Sheet | "loading" | "missing";
 
@@ -68,7 +87,8 @@ function thumbUrl(section: Parameters<typeof renderRoomIndexed>[0], sprites: (Sp
   return c.toDataURL();
 }
 
-export function RoomStudio() {
+export function RoomStudio(props: { active?: boolean } = {}) {
+  const active = props.active ?? true;
   const tint = useTint();
   const [sal, setSal] = useState<SalFile | null>(null);
   const [salName, setSalName] = useState("");
@@ -83,7 +103,8 @@ export function RoomStudio() {
   const [sheetOverride, setSheetOverride] = useState("");
   const [sheets, setSheets] = useState<Map<string, SheetState>>(() => new Map());
   const requested = useRef(new Set<string>());
-  const source = useMemo(() => createAssetSource(fetchGame), []);
+  const [srcGen, setSrcGen] = useState(0);
+  const source = useMemo(() => createAssetSource(fetchGame), [srcGen]); // eslint-disable-line react-hooks/exhaustive-deps
   const [layoutIdx, setLayoutIdx] = useState(0);
   const [room, setRoom] = useState<number | null>(null);
   const [outsideIdx, setOutsideIdx] = useState(0);
@@ -96,6 +117,13 @@ export function RoomStudio() {
   const [scale, setScale] = useState(2);
   const [show, setShow] = useState({ sprites: true, polys: true, rects: true });
   const [bg, setBg] = useState("#101018");
+  // Colour edits per sheet (file name → palette index → colour).
+  const [colorEdits, setColorEdits] = useState<Map<string, Map<number, RGB>>>(() => new Map());
+  const [colorSel, setColorSel] = useState<Set<number>>(() => new Set());
+  const [pick, setPick] = useState<{ x: number; y: number } | null>(null);
+  const [hover, setHover] = useState<{ x: number; y: number } | null>(null);
+  const [flashOn, setFlashOn] = useState(false);
+  const openIn = useOpenIn();
 
   const loadSalFile = (n: string, bytes: Uint8Array) => {
     try {
@@ -115,7 +143,7 @@ export function RoomStudio() {
 
   const toSheet = (bytes: Uint8Array, from: string): Sheet => {
     const sf = loadSpriteFile(bytes);
-    return { sprites: buildSpriteCanvases(sf), palette: sf.palette, count: sf.count, source: from };
+    return { sprites: buildSpriteCanvases(sf), palette: sf.palette, count: sf.count, source: from, bytes, file: sf };
   };
 
   /** Ask for a sheet by name: from the files you gave the Game tab, or the repo. */
@@ -173,7 +201,46 @@ export function RoomStudio() {
   const tip = sheetName ?? undefined;
   const skyLit = inRoom && layout ? usesSkyPalette(layout, roomRec!) : false;
   const skyPal = useMemo(() => (sky && sky !== "missing" ? skyPalette(sky, skyPaletteId(hour, day)) : null), [sky, hour, day]);
-  const roomPalette = useMemo(() => mergePalettes(skyLit ? skyPal : null, sheet?.palette), [skyLit, skyPal, sheet]);
+  const sheetKey = sheetName ? baseName(sheetName) : "";
+  const curEdits = colorEdits.get(sheetKey) ?? NO_EDITS;
+  const sheetPal = useMemo(() => (sheet ? applyPaletteEdits(sheet.palette, curEdits) : null), [sheet, curEdits]);
+  const roomPalette = useMemo(() => mergePalettes(skyLit ? skyPal : null, sheetPal), [skyLit, skyPal, sheetPal]);
+  // "Show where": blink the selected colours in magenta.
+  const shownPalette = useMemo(() => {
+    if (!flashOn || !roomPalette) return roomPalette;
+    const m = new Map(roomPalette);
+    colorSel.forEach((i) => m.has(i) && m.set(i, MAGENTA));
+    return m;
+  }, [flashOn, roomPalette, colorSel]);
+  const flash = () => {
+    let n = 0;
+    const t = setInterval(() => {
+      n++;
+      setFlashOn(n % 2 === 1);
+      if (n >= 6) clearInterval(t);
+    }, 220);
+  };
+  const thumbEdits = useDebounced(colorEdits, 300);
+
+  // The tab stays open in the background: when you come back, the files may
+  // have changed (another profile, a sheet saved from the Sprites tab), so
+  // sheets are looked up again (except ones loaded here). Unsaved colour
+  // changes are kept and laid over the new copy.
+  const wasActive = useRef(active);
+  useEffect(() => {
+    if (active && !wasActive.current) {
+      const keep = new Map<string, SheetState>();
+      sheets.forEach((st, k) => {
+        if (typeof st === "object" && st.source === "loaded here") keep.set(k, st);
+      });
+      requested.current = new Set(keep.keys());
+      setSheets(keep);
+      setSky(null);
+      setSrcGen((g) => g + 1);
+    }
+    wasActive.current = active;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [active]);
 
   // The sky palettes, for the views from outside.
   useEffect(() => {
@@ -197,7 +264,7 @@ export function RoomStudio() {
         need(outsideBackdrops(layout, r)[0]);
       }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [sheetName, backdropName, layout]);
+  }, [sheetName, backdropName, layout, source]);
 
   const sheetOf = (name: string | null | undefined): Sheet | null => {
     const st = name ? sheets.get(baseName(name)) : undefined;
@@ -217,12 +284,13 @@ export function RoomStudio() {
       const bdName = outsideBackdrops(layout, r)[r.room === room ? Math.min(outsideIdx, 9) : 0];
       const bd = sheetOf(bdName)?.sprites[0] ?? null;
       if (v.sheet && !sh) continue; // not loaded yet
-      const pal = mergePalettes(usesSkyPalette(layout, r) ? skyPal : null, sh?.palette);
+      const shKey = baseName((r.room === room && sheetOverride) || v.sheet || "");
+      const pal = mergePalettes(usesSkyPalette(layout, r) ? skyPal : null, sh ? applyPaletteEdits(sh.palette, thumbEdits.get(shKey)) : null);
       out.set(r.room, thumbUrl(sec, sh?.sprites ?? null, pal, bd && bd.depth === 8 ? bd : null));
     }
     return out;
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [sal, layout, sheets, room, look, sheetOverride, outsideIdx, skyPal, rev.current]);
+  }, [sal, layout, sheets, room, look, sheetOverride, outsideIdx, skyPal, thumbEdits, rev.current]);
 
   const goRoom = (n: number, sectionByte?: number) => {
     if (!layout) return;
@@ -238,9 +306,111 @@ export function RoomStudio() {
     return e && e.kind === "room" ? e : null;
   };
 
+  // Which piece drew each pixel, for click-to-pick and the colours' "used by".
+  const owners = useMemo(
+    () => (section ? renderRoomIndexed(section, sheet?.sprites ?? null, show, backdrop) : null),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [section, sheet, show, backdrop, rev.current],
+  );
+  const pieceLabel = (ci: number): string => {
+    if (ci === OWNER_BACKDROP) return `outside picture (${backdropName ?? "backdrop"})`;
+    if (ci === OWNER_NONE || !section) return "nothing";
+    const c = section.commands[ci];
+    if (!c) return "nothing";
+    if (c.type === "sprite") return `sprite #${c.spriteIndex}`;
+    if (c.type === "polygon") return "wall/floor shape";
+    if (c.type === "rect_fill") return "line";
+    return c.type;
+  };
+  /** Colours each piece of this room shows, and the pieces each colour is in. */
+  const roomUse = useMemo(() => {
+    const byPiece = new Map<number, Set<number>>();
+    const byColor = new Map<number, Set<string>>();
+    if (!owners || !section) return { byPiece, byColor };
+    const labels = new Map<number, string>();
+    for (let i = 0; i < owners.owner.length; i++) {
+      const o = owners.owner[i];
+      if (o === OWNER_NONE) continue;
+      const c = owners.index[i];
+      (byPiece.get(o) ?? byPiece.set(o, new Set()).get(o)!).add(c);
+      let l = labels.get(o);
+      if (l === undefined) labels.set(o, (l = pieceLabel(o)));
+      (byColor.get(c) ?? byColor.set(c, new Set()).get(c)!).add(l);
+    }
+    // Furniture: all of a sprite's colours, also those hidden behind others.
+    section.commands.forEach((c, ci) => {
+      if (c.type !== "sprite" || c.spriteIndex <= 0 || !show.sprites) return;
+      const sp = sheet?.sprites[c.spriteIndex];
+      if (!sp) return;
+      const set = byPiece.get(ci) ?? byPiece.set(ci, new Set()).get(ci)!;
+      spriteColorIndices(sp, c.paletteOffset).forEach((k) => set.add(k));
+    });
+    return { byPiece, byColor };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [owners, section, sheet, show]);
+  const pickAt = (p: { x: number; y: number } | null) => {
+    if (!p || !owners) return null;
+    const i = p.y * 320 + p.x;
+    return { ...p, index: owners.index[i], owner: owners.owner[i], drawn: owners.drawn[i] === 1 };
+  };
+  const picked = pickAt(pick);
+  const hovered = pickAt(hover);
+  const onPick = (x: number, y: number, ev: React.MouseEvent) => {
+    setPick({ x, y });
+    const p = pickAt({ x, y });
+    if (!p || !p.drawn || !sheet?.palette.has(p.index)) return;
+    const add = ev.shiftKey || ev.ctrlKey || ev.metaKey;
+    setColorSel((prev) => {
+      const s2 = new Set(add ? prev : []);
+      if (add && s2.has(p.index)) s2.delete(p.index);
+      else s2.add(p.index);
+      return s2;
+    });
+  };
+  const colorGroups = useMemo((): ColorGroup[] => {
+    const g: ColorGroup[] = [];
+    if (!section) return g;
+    if (picked && picked.owner !== OWNER_NONE) {
+      const set = roomUse.byPiece.get(picked.owner);
+      if (set?.size) g.push({ label: `this ${pieceLabel(picked.owner)}`, indices: [...set], title: "The colours of the piece you clicked" });
+    }
+    const walls = new Set<number>();
+    const furniture = new Set<number>();
+    roomUse.byPiece.forEach((set, ci) => {
+      const c = section.commands[ci];
+      if (!c) return;
+      const into = c.type === "sprite" ? furniture : walls;
+      set.forEach((k) => into.add(k));
+    });
+    if (walls.size) g.push({ label: "walls & floors", indices: [...walls], title: "The colours of this room's polygons and lines" });
+    if (furniture.size) g.push({ label: "furniture", indices: [...furniture], title: "The colours of this room's sprites" });
+    return g;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [picked?.owner, roomUse, section]);
+  const colorUsage = (i: number): string | undefined => {
+    const u = roomUse.byColor.get(i);
+    return u ? `in this room: ${[...u].join(", ")}` : "not shown in this room";
+  };
+  const setCurEdits = (m: Map<number, RGB>) => setColorEdits((all) => new Map(all).set(sheetKey, m));
+  /** The sheet with its colours changed (or as found, if unchanged). */
+  const buildSheet = (): Uint8Array | null => {
+    if (!sheet) return null;
+    if (curEdits.size === 0) return sheet.bytes;
+    return hsqCompress(recolorSpriteData(sheet.file.data, sheet.file.palEnd, curEdits));
+  };
+  const sharingRooms = layout && sheetName ? layout.rooms.filter((r) => roomLooks(r).some((b) => roomView(b).sheet === sheetName)) : [];
+  // Selecting a placement in the list scrolls it into view.
+  const cmdRefs = useRef(new Map<number, HTMLDivElement>());
+  const pickedCmd = picked && picked.owner >= 0 ? picked.owner : null;
+  useEffect(() => {
+    if (pickedCmd !== null) cmdRefs.current.get(pickedCmd)?.scrollIntoView({ block: "nearest" });
+  }, [pickedCmd, sel]);
+  useEffect(() => setPick(null), [sel, sheetName]);
+
   // Arrow keys walk between rooms, as in the game (not while typing).
   useEffect(() => {
     const onKey = (ev: KeyboardEvent) => {
+      if (!active) return; // the tab is hidden
       const t = ev.target as HTMLElement | null;
       if (t && /^(INPUT|SELECT|TEXTAREA)$/.test(t.tagName)) return;
       const d = ({ ArrowUp: "up", ArrowRight: "right", ArrowDown: "down", ArrowLeft: "left" } as Record<string, Dir>)[ev.key];
@@ -532,7 +702,9 @@ export function RoomStudio() {
                   <RoomCanvas
                     section={section}
                     sprites={sheet?.sprites ?? null}
-                    palette={roomPalette}
+                    palette={shownPalette}
+                    onPick={onPick}
+                    onHover={setHover}
                     backdrop={backdrop}
                     gradTables={gradTables}
                     scale={scale}
@@ -542,6 +714,23 @@ export function RoomStudio() {
                     filter={tint.filter}
                   />
                 )}
+                <div className="small" style={{ marginTop: 4, minHeight: 16 }}>
+                  {hovered ? (
+                    <span className="muted">
+                      ({hovered.x}, {hovered.y}){" "}
+                      {hovered.drawn ? (
+                        <>
+                          · colour <b>{hex(hovered.index)}</b>{" "}
+                          {roomPalette?.get(hovered.index) && <span className="swatch" style={{ width: 10, height: 10, verticalAlign: "middle", background: rgbHex(roomPalette.get(hovered.index)!) }} />} · {pieceLabel(hovered.owner)}
+                        </>
+                      ) : (
+                        "· nothing drawn here"
+                      )}
+                    </span>
+                  ) : (
+                    <span className="muted">Click the room to pick a colour (shift-click adds it); its piece is highlighted in Layout commands.</span>
+                  )}
+                </div>
                 <div style={{ marginTop: 8 }}>{tint.controls}</div>
                 {(() => {
                   const spriteCmds = (section?.commands ?? []).filter((c) => c.type === "sprite") as { spriteIndex: number }[];
@@ -563,6 +752,69 @@ export function RoomStudio() {
                   );
                 })()}
               </Panel>
+              {sheet && sheetName && (
+                <Panel
+                  title={`Colours — ${sheetName}`}
+                  accent="var(--purple)"
+                  right={
+                    <div className="row small">
+                      {curEdits.size > 0 && <Tag color="var(--amber)">{curEdits.size} changed</Tag>}
+                      <button className="btn small" disabled={colorSel.size === 0} onClick={flash} title="Blink the selected colours in magenta, to see where they are">
+                        ◎ show where
+                      </button>
+                      <UseInGame name={sheetName} from="rooms" build={buildSheet} disabled={curEdits.size === 0} label={`▶ Use ${sheetName} in game`} />
+                      <button className="btn small" disabled={curEdits.size === 0} onClick={() => { const b = buildSheet(); if (b) downloadBytes(sheetName, b); }}>
+                        ⤓ .HSQ
+                      </button>
+                    </div>
+                  }
+                >
+                  {picked && (
+                    <div className="small" style={{ marginBottom: 8 }}>
+                      Picked ({picked.x}, {picked.y}):{" "}
+                      {!picked.drawn ? (
+                        <span className="muted">nothing is drawn there.</span>
+                      ) : (
+                        <>
+                          colour <b>{hex(picked.index)}</b> of the <b>{pieceLabel(picked.owner)}</b>
+                          {picked.owner >= 0 && section?.commands[picked.owner]?.type === "sprite" && (
+                            <>
+                              {" "}
+                              <button
+                                className="btn small"
+                                title={`Open ${sheetName} in the Sprites tab (with your colour changes) to redraw this sprite`}
+                                onClick={() => { const b = buildSheet(); if (b) openIn("sprites", sheetName, b, undefined, "rooms"); }}
+                              >
+                                ✎ redraw in Sprites tab
+                              </button>
+                            </>
+                          )}
+                          {!sheet.palette.has(picked.index) && (
+                            <div style={{ color: "var(--amber)", marginTop: 4 }}>
+                              {skyLit && skyPal?.has(picked.index)
+                                ? "This colour comes from the sky palette (SKYDN.HSQ), which changes with the time of day, so it can't be changed here."
+                                : `This colour isn't in ${sheetName}'s palette (the game takes it from another file), so it can't be changed here.`}
+                            </div>
+                          )}
+                        </>
+                      )}
+                    </div>
+                  )}
+                  <PaletteEditor
+                    palette={sheet.palette}
+                    edits={curEdits}
+                    onEdits={setCurEdits}
+                    selected={colorSel}
+                    onSelect={setColorSel}
+                    usage={colorUsage}
+                    groups={colorGroups}
+                  />
+                  <div className="small muted" style={{ marginTop: 8, lineHeight: 1.5 }}>
+                    These are {sheetName}'s own colours. The game loads them whenever a room using {sheetName} is shown
+                    {sharingRooms.length > 1 ? ` (here: rooms ${sharingRooms.map((r) => r.room).join(", ")})` : ""}, so a change shows in all of them, walls and floors included. The VGA card has 64 levels per channel, so colours snap to the nearest one. The tint sliders above only change the view; these change the file.
+                  </div>
+                </Panel>
+              )}
             </div>
 
             {/* command editor */}
@@ -578,9 +830,14 @@ export function RoomStudio() {
               >
                 <div className="scroll" style={{ maxHeight: 440 }}>
                   {section?.commands.map((cmd, ci) => {
+                    const refCb = (el: HTMLDivElement | null) => {
+                      if (el) cmdRefs.current.set(ci, el);
+                      else cmdRefs.current.delete(ci);
+                    };
+                    const pc = ci === pickedCmd ? "cmd-picked" : undefined;
                     if (cmd.type === "sprite") {
                       return (
-                        <div key={ci} style={{ borderBottom: "1px solid #1e1a14", padding: "6px 0" }}>
+                        <div key={ci} ref={refCb} className={pc} style={{ borderBottom: "1px solid #1e1a14", padding: "6px 0" }}>
                           <div className="row small" style={{ justifyContent: "space-between" }}>
                             <Tag color="var(--amber)">sprite</Tag>
                             <button className="btn small" onClick={() => delCmd(ci)}>
@@ -598,7 +855,7 @@ export function RoomStudio() {
                     }
                     if (cmd.type === "rect_fill") {
                       return (
-                        <div key={ci} style={{ borderBottom: "1px solid #1e1a14", padding: "6px 0" }}>
+                        <div key={ci} ref={refCb} className={pc} style={{ borderBottom: "1px solid #1e1a14", padding: "6px 0" }}>
                           <div className="row small" style={{ justifyContent: "space-between" }}>
                             <Tag color="var(--green)">rect {hex(cmd.header & 0xff)}</Tag>
                             <button className="btn small" onClick={() => delCmd(ci)}>
@@ -616,7 +873,7 @@ export function RoomStudio() {
                     }
                     if (cmd.type === "polygon") {
                       return (
-                        <div key={ci} className="small" style={{ borderBottom: "1px solid #1e1a14", padding: "6px 0", color: "var(--muted)" }}>
+                        <div key={ci} ref={refCb} className={"small" + (pc ? " " + pc : "")} style={{ borderBottom: "1px solid #1e1a14", padding: "6px 0", color: "var(--muted)" }}>
                           <Tag color="var(--purple)">poly {hex(cmd.polyType)}/{hex(cmd.polySubtype)}</Tag>{" "}
                           {cmd.verticesPass1.length + cmd.verticesPass2.length} verts · init ({cmd.initX},{cmd.initY})
                         </div>

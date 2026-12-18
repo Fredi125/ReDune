@@ -160,7 +160,15 @@ export interface RoomRender {
   index: Uint8Array;
   /** 1 where something was drawn. */
   drawn: Uint8Array;
+  /**
+   * What drew each pixel last: the index of its command in `section.commands`,
+   * OWNER_BACKDROP for the outside picture, OWNER_NONE where nothing was drawn.
+   */
+  owner: Int16Array;
 }
+
+export const OWNER_NONE = -1;
+export const OWNER_BACKDROP = -2;
 
 /**
  * Draw one room section in palette indices. Sprite placements with index
@@ -175,22 +183,27 @@ export function renderRoomIndexed(
 ): RoomRender {
   const index = new Uint8Array(ROOM_W * ROOM_H);
   const drawn = new Uint8Array(ROOM_W * ROOM_H);
+  const owner = new Int16Array(ROOM_W * ROOM_H).fill(OWNER_NONE);
+  let who = OWNER_BACKDROP;
   const put: PixelSink = (x, y, idx) => {
     if (x < 0 || x >= ROOM_W || y < 0 || y >= ROOM_H) return;
     index[y * ROOM_W + x] = idx & 0xff;
     drawn[y * ROOM_W + x] = 1;
+    owner[y * ROOM_W + x] = who;
   };
   if (backdrop) drawBackdrop(backdrop, put);
-  for (const cmd of section.commands) {
+  section.commands.forEach((cmd, ci) => {
+    who = ci;
     if (cmd.type === "polygon" && show.polys) fillPolygon(cmd, put);
     else if (cmd.type === "rect_fill" && show.rects) drawLine(cmd.x1, cmd.y1, cmd.x2, cmd.y2, cmd.header & 0xff, put);
-  }
+  });
   if (show.sprites && sprites) {
-    for (const cmd of section.commands) {
-      if (cmd.type !== "sprite" || cmd.spriteIndex <= 0) continue;
+    section.commands.forEach((cmd, ci) => {
+      if (cmd.type !== "sprite" || cmd.spriteIndex <= 0) return;
       const sp = sprites[cmd.spriteIndex];
+      who = ci;
       if (sp) blitSprite(sp, cmd.x, cmd.y, cmd.flags, cmd.paletteOffset, put);
-    }
+    });
   }
-  return { index, drawn };
+  return { index, drawn, owner };
 }

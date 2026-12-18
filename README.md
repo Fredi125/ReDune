@@ -159,13 +159,21 @@ npm run build      # production bundle in web/dist/
     switching back is the revert. Profiles can be duplicated, renamed, shared and imported as a
     `.zip`, and each file can be reverted on its own. Your own files are never overwritten, and
     DUNE.DAT is never rebuilt (its index entries for changed files are renamed instead).
-- **Sprites** — decode any sprite `*.HSQ` (palette + RLE/raw bipixels) to canvas, export PNG.
+- **Sprites** — decode any sprite `*.HSQ` (palette + RLE/raw bipixels) to canvas, export PNG,
+  replace a sprite with a PNG, and **change its colours**: click a pixel (or 🎨) to pick colours,
+  then set one exactly or shift a group's hue / saturation / lightness. Colours are the sheet's
+  own VGA palette (64 levels per channel), baked into the exported `.HSQ`; only the palette bytes
+  change, so everything else stays byte-identical.
 - **Rooms** — decode `*.SAL` room layouts, composite them with their decoration sprites and
   GLOBDATA gradient-shaded polygons on a canvas, edit/add/move sprite placements, and re-export a
   **byte-identical** `.SAL`. A **location map** (from the game's own exit table) shows every room
   of the palace, a sietch or a fortress with a thumbnail; click a room or use the arrow keys to
   walk to the next one. Each room opens with its own furniture sheet, found in the files you gave
-  the Game tab, and outside views get the real sky palette for the hour you pick.
+  the Game tab, and outside views get the real sky palette for the hour you pick. **Click the
+  room** to pick the colour under the cursor: the Colours panel shows which piece drew it (sprite,
+  wall or floor shape), selects that piece's colours or the room's walls & floors in one click,
+  blinks the selection to show where it is, and "▶ Use POR.HSQ in game" saves the recoloured sheet
+  in your profile. A sheet's colours show in every room that uses it.
 - **Archive** — open `DUNE.DAT`, extract/decompress files, replace them with your edited assets,
   and rebuild a working `DUNE.DAT` — the full mod loop, in-browser.
 - **Map** — render `MAP.HSQ` world terrain as a heatmap.

@@ -113,8 +113,11 @@ export function App() {
       return "sprites";
     }
   });
+  // Tabs opened so far (the kept-alive ones mount on first visit).
+  const [visited, setVisited] = useState<Set<Tab>>(() => new Set([tab]));
   const setTab = (t: Tab) => {
     setTabState(t);
+    setVisited((v) => (v.has(t) ? v : new Set(v).add(t)));
     try {
       localStorage.setItem(TAB_KEY, t);
     } catch {
@@ -226,9 +229,22 @@ export function App() {
             <GameStudio active={tab === "game"} />
           </ErrorBoundary>
         </div>
+        {/* Sprites and Rooms stay mounted once opened, so unsaved edits (redrawn sprites, colours) survive tab switches. */}
+        {visited.has("sprites") && (
+          <div className="tab-keepalive" style={{ display: tab === "sprites" ? undefined : "none" }}>
+            <ErrorBoundary>
+              <SpriteViewer />
+            </ErrorBoundary>
+          </div>
+        )}
+        {visited.has("rooms") && (
+          <div className="tab-keepalive" style={{ display: tab === "rooms" ? undefined : "none" }}>
+            <ErrorBoundary>
+              <RoomStudio active={tab === "rooms"} />
+            </ErrorBoundary>
+          </div>
+        )}
         <ErrorBoundary key={tab}>
-          {tab === "sprites" && <SpriteViewer />}
-          {tab === "rooms" && <RoomStudio />}
           {tab === "map" && <MapViewer />}
           {tab === "font" && <FontViewer />}
           {tab === "text" && <TextStudio />}

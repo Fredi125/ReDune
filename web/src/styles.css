@@ -219,3 +219,22 @@ tr.clickable:hover { background: #ffffff08; cursor: pointer; }
 .minimap-room.sel .minimap-num { fill: #000; }
 .dpad { display: inline-grid; grid-template-columns: repeat(3, 22px); grid-template-rows: repeat(2, 18px); gap: 2px; vertical-align: middle; }
 .dpad .btn { padding: 0; min-width: 0; height: 18px; font-size: 11px; line-height: 1; }
+
+/* palette editor */
+.paled-grid { display: inline-flex; flex-direction: column; gap: 1px; }
+.paled-row { display: flex; gap: 1px; align-items: center; }
+.paled-rowlabel { width: 30px; font-size: 9px; color: var(--muted); font-family: monospace; }
+.paled-cell { width: 15px; height: 15px; padding: 0; border: 1px solid #0006; border-radius: 2px; cursor: pointer; position: relative; }
+.paled-cell.empty { background: repeating-linear-gradient(45deg, #1a1712 0 2px, #12100c 2px 4px); cursor: default; border-color: transparent; }
+.paled-cell.sel { outline: 2px solid #fff; outline-offset: 0; z-index: 1; }
+.paled-cell.edited::after { content: ""; position: absolute; right: 1px; top: 1px; width: 4px; height: 4px; border-radius: 50%; background: var(--amber); box-shadow: 0 0 0 1px #000; }
+.paled-cell.marked { border-bottom: 2px solid var(--blue); }
+.paled-sel { margin-top: 8px; padding: 8px; border: 1px solid var(--border); border-radius: 6px; background: #0003; }
+.paled-sliders { display: grid; gap: 2px; margin-top: 6px; }
+.paled-sliders label { display: grid; grid-template-columns: 64px 1fr 42px; align-items: center; gap: 6px; }
+.paled-sliders input[type="range"] { width: 100%; }
+.paled-val { text-align: right; font-family: monospace; }
+.sprite-cell.uses-sel { outline: 1px dashed var(--amber); outline-offset: 2px; }
+.pick-canvas { cursor: crosshair; }
+.cmd-picked { background: #e0a04018; box-shadow: inset 2px 0 0 var(--amber); }
+.sprite-paled { width: 300px; flex-shrink: 0; position: sticky; top: 8px; align-self: flex-start; max-height: calc(100vh - 16px); overflow-y: auto; padding: 8px; border: 1px solid var(--border); border-radius: 6px; background: var(--panel, #15120d); }

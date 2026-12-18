@@ -15,7 +15,7 @@ import { loadCondit, conditEntries, compileExpr, bytesToHex } from "../src/codec
 import { DuneSave } from "../src/codecs/save";
 import { loadSpriteFile, decodeSprite, looksLikeSprite, encodeSpriteFile, spriteBody, detectAnimations } from "../src/codecs/sprite";
 import { loadSal, encodeSal } from "../src/codecs/sal";
-import { blitSprite, renderRoomIndexed } from "../src/game/roomRender";
+import { blitSprite, renderRoomIndexed, OWNER_NONE, OWNER_BACKDROP } from "../src/game/roomRender";
 import { loadTextTable, encodeTextTable, exportTextHsq, bytesToEditable, editableToBytes } from "../src/codecs/text";
 import { loadDialogue, encodeDialogue } from "../src/codecs/dialogue";
 import { decodeDnchar, encodeDnchar } from "../src/codecs/font";
@@ -31,7 +31,7 @@ import { heatmapColor, detectMapWidth, planetColor, planetPaletteIndex, decodeMa
 import { parseLop, encodeLop, decodePackbits, encodePackbits } from "../src/codecs/lop";
 import { hsqDecompress as hsqDec } from "../src/codecs/compression";
 import { detectAssetType } from "../src/ui/detect";
-import { detectCycleRanges, rotatePalette, ENGINE_CYCLE_RANGE, engineCycleRange } from "../src/codecs/palette";
+import { detectCycleRanges, rotatePalette, ENGINE_CYCLE_RANGE, engineCycleRange, to6bit, from6bit, snapToVga, setPaletteColors, applyPaletteEdits, recolorSpriteData, adjustColor, spriteColorIndices } from "../src/codecs/palette";
 import type { RGB } from "../src/codecs/sprite";
 import { evalExpr, evalCondit, type VarStore } from "../src/codecs/conditVM";
 import { buildDosboxConf, checkArgs, fitRect, KEY_CODES, mouseButton, pointerToDos } from "../src/game/config";
@@ -1411,6 +1411,78 @@ console.log("\nRoom rendering (draw_SAL sprite placement):");
       `${centres.length} pairs, centre x ${Math.min(...centres)}–${Math.max(...centres)}`,
     );
   } else skip("throne room render", "needs gamedata");
+}
+
+console.log("\nColour editing (sprite-sheet palettes, 6-bit VGA):");
+{
+  let rt = true;
+  for (let v = 0; v < 64; v++) if (to6bit(from6bit(v)) !== v) rt = false;
+  ok("6-bit levels survive expand → snap (all 64)", rt);
+  ok("snapToVga keeps colours the card can show", JSON.stringify(snapToVga([52, 8, 4])) === "[52,8,4]" && JSON.stringify(snapToVga([255, 0, 128])) === JSON.stringify([255, 0, from6bit(to6bit(128))]));
+  const near = (a: RGB, b: RGB) => a.every((v, i) => Math.abs(v - b[i]) <= 1);
+  ok("adjustColor with no shift keeps the colour", near(adjustColor([182, 40, 9], 0, 1, 1), [182, 40, 9]) && near(adjustColor([12, 200, 99], 360, 1, 1), [12, 200, 99]));
+  const rot = adjustColor([255, 0, 0], 120, 1, 1);
+  ok("adjustColor hue +120° turns red green", near(rot, [0, 255, 0]), rot.join(","));
+  ok("adjustColor lightness 0 → black, 2 → white", JSON.stringify(adjustColor([90, 60, 30], 0, 1, 0)) === "[0,0,0]" && JSON.stringify(adjustColor([90, 60, 30], 0, 1, 2)) === "[255,255,255]");
+  const sp = { paletteOffset: 0x40, pixels: new Uint8Array([0x40, 0x41, 0x4f, 0x41]) };
+  ok("spriteColorIndices skips see-through nibble 0", JSON.stringify([...spriteColorIndices(sp)].sort()) === JSON.stringify([0x41, 0x4f]));
+  ok("spriteColorIndices follows a placement's palette byte", JSON.stringify([...spriteColorIndices(sp, 0x9e)].sort((a, b) => a - b)) === JSON.stringify([0x9f, 0xad]));
+  // A tiny hand-made palette: [start 0x10, count 2, rgb, rgb] + 0xFFFF.
+  const pb = new Uint8Array([0x10, 2, 1, 2, 3, 4, 5, 6, 0xff, 0xff]);
+  const pb2 = setPaletteColors(pb, new Map<number, RGB>([[0x11, [255, 0, 0]], [0x30, [9, 9, 9]]]));
+  ok("setPaletteColors patches only the edited entry, same length", pb2.length === pb.length && JSON.stringify([...pb2]) === JSON.stringify([0x10, 2, 1, 2, 3, 63, 0, 0, 0xff, 0xff]));
+
+  if (HAS_GD) {
+    const raw = new Uint8Array(readFileSync(join(GD, "POR.HSQ")));
+    const por = loadSpriteFile(raw);
+    ok("no colour edits = the palette bytes unchanged", JSON.stringify([...setPaletteColors(por.paletteBytes, new Map())]) === JSON.stringify([...por.paletteBytes]));
+    // Recolour the green banners (sprite #2, placed with palette byte 0x9e) blue.
+    const banner = decodeSprite(por.data, 2);
+    const used = [...spriteColorIndices(banner, 0x9e)].filter((i) => por.palette.has(i));
+    const edits = new Map<number, RGB>(used.map((i) => [i, adjustColor(por.palette.get(i)!, 120, 1, 1)]));
+    const re = recolorSpriteData(por.data, por.palEnd, edits);
+    const back = loadSpriteFile(hsqCompress(re));
+    let same = back.count === por.count && back.palEnd === por.palEnd && re.length === por.data.length;
+    for (let i = 0; i < por.count && same; i++) {
+      try {
+        const a = decodeSprite(por.data, i);
+        const b = decodeSprite(back.data, i);
+        if (a.width !== b.width || a.height !== b.height || a.pixels.some((v, k) => v !== b.pixels[k])) same = false;
+      } catch {
+        /* undecodable in both */
+      }
+    }
+    ok("recoloured POR.HSQ keeps every sprite and offset", same, `${por.count} sprites`);
+    const want = applyPaletteEdits(por.palette, edits);
+    const colOk = [...por.palette.keys()].every((k) => JSON.stringify(back.palette.get(k)) === JSON.stringify(want.get(k)));
+    const changed = [...back.palette.keys()].filter((k) => JSON.stringify(back.palette.get(k)) !== JSON.stringify(por.palette.get(k))).length;
+    ok("recoloured POR.HSQ decodes to the edited colours, the rest unchanged", colOk && changed > 0 && changed <= used.length, `${changed} of ${por.palette.size} colours changed`);
+    const diff = [...re].filter((v, i) => v !== por.data[i]).length;
+    ok("recolouring only touches palette bytes", [...re.subarray(por.palEnd)].every((v, i) => v === por.data[por.palEnd + i]) && diff <= used.length * 3, `${diff} bytes differ`);
+
+    // Click-to-pick: every drawn pixel knows which command drew it.
+    const sal = loadSal(new Uint8Array(readFileSync(join(GD, "PALACE.SAL"))));
+    const sprites = Array.from({ length: por.count }, (_, i) => {
+      try {
+        return decodeSprite(por.data, i);
+      } catch {
+        return null;
+      }
+    });
+    const sec = sal.sections[0];
+    const r = renderRoomIndexed(sec, sprites);
+    let consistent = true;
+    const seen = new Set<number>();
+    for (let i = 0; i < r.owner.length; i++) {
+      if ((r.drawn[i] === 1) !== (r.owner[i] !== OWNER_NONE) || r.owner[i] === OWNER_BACKDROP) consistent = false;
+      if (r.owner[i] >= 0) {
+        const c = sec.commands[r.owner[i]];
+        if (c.type === "sprite") seen.add(c.spriteIndex);
+      }
+    }
+    ok("pick map: drawn pixels have an owner, empty ones none", consistent);
+    ok("pick map: throne room pixels point at the bull's head (#22), banners (#2), pillars (#1)", seen.has(22) && seen.has(2) && seen.has(1), `${seen.size} sprites visible`);
+  } else skip("colour editing on POR.HSQ", "needs gamedata");
 }
 
 console.log("\nRoom graph (exit table DS:0x1225, layouts DS:0x13C4):");
