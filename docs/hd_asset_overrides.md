@@ -1,0 +1,106 @@
+# HD asset overrides — design requirement for the browser game
+
+**Requirement (from the project owner):** the browser version of Dune must let
+any original image be swapped for a newer, higher-resolution one, such as a
+repainted palace hall with its characters and an HD interface bar. This page
+sets out what the engine has to provide for that to work. Nothing here is built
+yet. It constrains the browser-port stages (js-dos shell → own emulator core
+with replacement drivers → HD presentation → gradual logic port).
+
+## 1. Stable asset IDs
+
+An override has to name *what* it replaces in a form that survives across
+versions. IDs come from the game's own structure, not from screen hashes:
+
+| Asset | ID form | Where the engine decides it |
+|-------|---------|-----------------------------|
+| Room | `room/<SAL>/<section>`, e.g. `room/PALACE/0x21` (illustrative) | `draw_SAL` @0x13B59 (section byte: high nibble = furniture sheet, low nibble = sub-chunk) |
+| Scene backdrop | `scene/<file>`, e.g. `scene/MIRROR#2` | decoration HSQ chosen by `calc_SAL_index` @0x5E4F |
+| Sprite / cel | `sprite/<file>#<index>` | `draw_sprite` @0xC22F |
+| Character | `npc/<id>` (+ `#<cel>` for talking frames) | PERS / COMM talking head (`sub_127B6`) |
+| Video frame | `video/<HNM>#<frame>` | HNM player |
+| UI chrome | `ui/<element>`, e.g. `ui/bar`, `ui/compass` | fixed screen layout |
+| Font | `font/DNCHAR` | text renderer |
+
+The decoders in `web/src/codecs/` already produce these identities (SAL file and
+section, sprite index, HNM frame), so the Studio can export a template pack
+right away: every original image at its ID, ready to be painted over.
+
+## 2. Layered replacement
+
+The engine draws a room in layers: backdrop, polygon fills, furniture sprites,
+then characters (NPC slot 0). A painted image like the HD hall bakes several of
+these together. Each override therefore says which layers it **replaces**, and
+the engine skips those layers:
+
+```json
+{
+  "id": "room/PALACE/0x21",
+  "image": "palace_hall_hd.webp",
+  "replaces": ["backdrop", "polygons", "furniture", "npcs"],
+  "frame": { "x": 0, "y": 0, "w": 320, "h": 152 }
+}
+```
+
+- A backdrop-only repaint uses `"replaces": ["backdrop", "polygons",
+  "furniture"]`, and characters keep coming from their own (possibly HD) sprites.
+  This is the most flexible option, because who stands in a room depends on the
+  story (GameStage, the NPC roster).
+- A fully baked image (characters included) should come with **conditions**,
+  so it only shows when those characters are actually present (see §4).
+  Otherwise the engine falls back to layered drawing.
+
+## 3. Text and interface stay live
+
+The HD bar in the reference image shows menu entries ("GUARDA LA MAPPA DUNE",
+"JESSICA", "DUNCAN IDAHO", …). Those entries change with the conversation and
+the language, so they must **never be baked into an image**:
+
+- `ui/bar` replaces only the frame art. The engine draws the text on top with an
+  HD font, in the player's language (the PHRASE/COMMAND tables already decode).
+- Compass arrows, the clock and the spice counter are separate `ui/*` elements
+  with their own states (normal / hover / pressed).
+
+## 4. Coordinates, aspect ratio and conditions
+
+- **Logic stays in original coordinates.** Each override declares where the
+  original 320×152 (room) or 320×200 (screen) frame sits inside it (`frame`).
+  Clicks map back through that rectangle, so hotspots and dialogue targets keep
+  working at any resolution, widescreen included. Extra width outside the frame
+  is decorative.
+- **Conditions** select variants: `when: { stage: ">=0x50", hour: "6-18",
+  npcsPresent: ["jessica"] }`. The first matching variant wins, and the
+  unconditioned entry is the fallback.
+- **Palette effects.** The engine cycles DAC 0x80–0xBF every frame and fades the
+  palette between scenes. An HD image cannot be palette-cycled, so an override
+  either ships its own animation (a short loop or shader mask) or opts out. A
+  fade becomes an opacity/colour ramp in the compositor.
+
+## 5. Fallback and packs
+
+- Any ID without an override draws the original art through a chosen upscale
+  filter (nearest, xBR-style, or an AI-upscaled pack the player generates from
+  **their own** game files). The game must always run with zero overrides.
+- Overrides live in **packs**: a folder or zip with `pack.json` plus images.
+  Several packs can stack with a priority order, and a Studio toggle shows
+  original vs HD side by side.
+- Packs are user content. The repo ships the format and tools, never Cryo's art.
+
+## 6. How the engine learns what is on screen
+
+| Stage | How an override is matched |
+|-------|-----------------------------|
+| js-dos shell | Only full-screen post-filters are possible (no IDs visible). |
+| Own emulator core | Hook the resource loader (file open + HSQ decompress) and the draw entry points named in §1 (`draw_SAL`, `draw_sprite`, HNM frame); the core then knows the ID of every layer it draws. A frame-hash fallback covers anything unhooked. |
+| Logic port | IDs are native: the rewritten renderer draws by ID and asks the pack first. |
+
+**Consequence:** the HD-image requirement can't be met by the js-dos stage
+alone. It needs our own core with hooks (stage 2) or later, which is the main
+reason that stage exists.
+
+## Studio work this enables now
+
+- **Export a template pack** of every room, sprite and UI element, by ID.
+- **Preview an override** in the Rooms tab: drop an image on a room and set its
+  `frame`. Hotspots are shown in original coordinates, so alignment can be
+  checked before the game exists.

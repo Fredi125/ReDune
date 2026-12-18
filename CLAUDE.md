@@ -52,6 +52,7 @@ dune1992-re/
 │   ├── condit_vm.md        ← CONDIT VM architecture
 │   ├── adlib_driver.md     ← DN* sound drivers + OPL2 register map (from DNADL disasm)
 │   ├── vga_overlays.md     ← DN386/DNVGA VGA render drivers (blit ABI, globe-fill, palette cycle)
+│   ├── hd_asset_overrides.md ← REQUIREMENT: browser game must accept HD image swaps (IDs, layers, packs)
 │   └── file_formats.md     ← Game resource formats (HSQ, SAL, HNM, etc.)
 └── samples/            ← Example data files (not game files)
 ```
@@ -237,6 +238,20 @@ python3 tools/condit_decompiler.py samples/CONDIT.HSQ --chains
 - [x] Resilience pass → FileReader error/empty guards (shared LoadBar + App), try/catch in `useIncoming` (always clears), GLOBDATA.bin → Map routing
 
 ## Pending Work
+
+### Browser game (planned)
+- [ ] Staged port: js-dos shell on the player's own files → own emulator core
+  with replacement gfx/music/sound drivers + a harness that diffs against the
+  original → HD presentation → gradual logic port.
+- [ ] **Hard requirement: HD image overrides.** Any original image (room, scene,
+  sprite, character, UI chrome, font, video frame) must be swappable for a newer
+  HD image, e.g. a repainted palace hall. Design in `docs/hd_asset_overrides.md`:
+  stable IDs from the engine's own structure (`room/<SAL>/<section>` etc.),
+  overrides declare which layers they replace, menu text stays engine-drawn
+  (translations), logic stays in original coordinates via a `frame` rect,
+  conditional variants, fallback to upscaled originals, user-supplied packs only.
+  Needs the own-core stage (loader + `draw_SAL`/`draw_sprite` hooks); js-dos
+  alone can't do it.
 
 ### Medium Priority
 - [ ] In-browser **MT-32** synthesis for true HERAD M32 playback (OPL2/AdLib is now a faithful software synth — see below; MT-32 still MIDI-export only)
