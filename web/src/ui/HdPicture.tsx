@@ -115,6 +115,43 @@ function paletteImage(render: RoomRender, palette: Map<number, RGB>): Uint8Array
 const PREVIEW_W = 960;
 
 /**
+ * A sky-lit picture recoloured from the light it was painted for (`ref`) to
+ * another (`now`), as a PNG at most `maxW` wide: what the Game tab shows.
+ */
+async function recolouredPng(url: string, render: RoomRender, ref: Map<number, RGB>, now: Map<number, RGB>, maxW = Infinity): Promise<Blob | null> {
+  const img = await fetch(url)
+    .then((r) => r.blob())
+    .then((b) => createImageBitmap(b))
+    .catch(() => null);
+  if (!img) return null;
+  const w = Math.min(maxW, img.width);
+  const h = Math.max(1, Math.round((img.height * w) / img.width));
+  const c = document.createElement("canvas");
+  c.width = w;
+  c.height = h;
+  const ctx = c.getContext("2d");
+  if (!ctx) {
+    img.close();
+    return null;
+  }
+  ctx.drawImage(img, 0, 0, w, h);
+  img.close();
+  const data = ctx.getImageData(0, 0, w, h);
+  const refImg = paletteImage(render, ref);
+  tintPicture(data.data, w, h, colourTransfer(refStats(refImg), refImg, paletteImage(render, now)), data.data);
+  ctx.putImageData(data, 0, 0);
+  return new Promise<Blob | null>((res) => c.toBlob(res, "image/png"));
+}
+
+function saveBlob(blob: Blob, name: string) {
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = name;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+}
+
+/**
  * What the Game tab would show for this light: indoors the picture; for a
  * sky-lit view the keyframe closest to the light, recoloured to it.
  */
@@ -149,25 +186,7 @@ export function useHdShown(
       const ref = paletteAt(pick.pic.sky ?? 9);
       const now = paletteAt(light);
       if (!ref || !now) return;
-      const img = await fetch(pick.pic.url)
-        .then((r) => r.blob())
-        .then((b) => createImageBitmap(b))
-        .catch(() => null);
-      if (!img || !live) return;
-      const w = Math.min(PREVIEW_W, img.width);
-      const h = Math.max(1, Math.round((img.height * w) / img.width));
-      const c = document.createElement("canvas");
-      c.width = w;
-      c.height = h;
-      const ctx = c.getContext("2d");
-      if (!ctx) return;
-      ctx.drawImage(img, 0, 0, w, h);
-      img.close();
-      const data = ctx.getImageData(0, 0, w, h);
-      const refImg = paletteImage(render, ref);
-      tintPicture(data.data, w, h, colourTransfer(refStats(refImg), refImg, paletteImage(render, now)), data.data);
-      ctx.putImageData(data, 0, 0);
-      const blob = await new Promise<Blob | null>((res) => c.toBlob(res, "image/png"));
+      const blob = await recolouredPng(pick.pic.url, render, ref, now, PREVIEW_W);
       if (!blob || !live) return;
       url = URL.createObjectURL(blob);
       setTinted({ key: want, url });
@@ -229,6 +248,8 @@ export function HdPictureControls(props: {
   onPreview: (p: { on: boolean; opacity: number }) => void;
   /** Show the room in another light (a keyframe's). */
   onLight?: (light: number) => void;
+  /** The room's palette at any light (sky-lit rooms), to download a picture recoloured. */
+  paletteAt?: (light: number) => Map<number, RGB> | null;
 }) {
   const pf = useProfiles();
   const input = useRef<HTMLInputElement>(null);
@@ -276,12 +297,26 @@ export function HdPictureControls(props: {
   const template = async () => {
     if (!props.render || !props.palette) return;
     const png = await templatePng(props.render, props.palette);
-    if (!png) return;
-    const a = document.createElement("a");
-    a.href = URL.createObjectURL(png);
-    a.download = `${target.stem}${sky ? tag(light!) : ""}_${HD_TEMPLATE.w}x${HD_TEMPLATE.h}.png`;
-    a.click();
-    setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+    if (png) saveBlob(png, `${target.stem}${sky ? tag(light!) : ""}_${HD_TEMPLATE.w}x${HD_TEMPLATE.h}.png`);
+  };
+
+  // A picture's own file, exactly as it is in the profile, named after the room (PALACE_61.webp, DH0@09.png).
+  const nameOf = (p: HdPreview, suffix = "") =>
+    `${target.stem}${p.sky !== null ? tag(p.sky) : ""}${suffix}.${(/\.(\w+)$/.exec(p.path)?.[1] || "png").toLowerCase()}`;
+  const download = async (p: HdPreview) => saveBlob(await fetch(p.url).then((r) => r.blob()), nameOf(p));
+  // The one the preview shows: the picture for this light, or the keyframe in use.
+  const current = mine ?? props.shown?.pic ?? props.pics[0];
+  const [busy, setBusy] = useState(false);
+  const downloadRecoloured = async () => {
+    const pic = props.shown?.pic;
+    if (!pic || !props.render || light === null || !props.paletteAt) return;
+    const ref = props.paletteAt(pic.sky ?? 9);
+    const now = props.paletteAt(props.light!);
+    if (!ref || !now) return;
+    setBusy(true);
+    const png = await recolouredPng(pic.url, props.render, ref, now);
+    setBusy(false);
+    if (png) saveBlob(png, `${target.stem}${tag(light)}_from${tag(pic.sky ?? 9)}.png`);
   };
 
   const lightName = sky ? skyName(light!) : "";
@@ -312,6 +347,25 @@ export function HdPictureControls(props: {
         >
           ⤓ template{sky ? ` (${lightName})` : ""}
         </button>
+        {current && (
+          <button
+            className="btn"
+            title={`Download ${current.path} as it is in profile “${pf.active?.name ?? ""}” (${current.width}×${current.height}), to keep editing it or share it`}
+            onClick={() => download(current)}
+          >
+            ⤓ HD picture{sky && current.sky !== null && canonicalLight(current.sky) !== light ? ` (${skyName(current.sky)})` : ""}
+          </button>
+        )}
+        {sky && props.shown?.recoloured && props.paletteAt && (
+          <button
+            className="btn"
+            disabled={busy}
+            title={`The ${skyName(props.shown.pic.sky ?? 9)} picture recoloured for the ${lightName}, at full size: what the Game tab shows at this hour. A starting point for a picture painted for this light.`}
+            onClick={downloadRecoloured}
+          >
+            {busy ? "recolouring…" : `⤓ as recoloured (${lightName})`}
+          </button>
+        )}
         <input
           ref={input}
           type="file"
@@ -363,11 +417,16 @@ export function HdPictureControls(props: {
                   <div className="muted">
                     {used && sky ? (props.shown!.recoloured ? `in use, recoloured for the ${lightName}` : "in use, as painted") : p.source}
                   </div>
-                  {p.sky !== null && props.onLight && canonicalLight(p.sky) !== light && (
-                    <button className="btn small" onClick={() => props.onLight!(p.sky!)} title="Show the view in the light this picture was painted for">
-                      show this light
+                  <div className="row" style={{ gap: 4, marginTop: 2 }}>
+                    <button className="btn small" onClick={() => download(p)} title={`Download ${p.path} (${p.width}×${p.height}) as it is in the profile`}>
+                      ⤓
                     </button>
-                  )}
+                    {p.sky !== null && props.onLight && canonicalLight(p.sky) !== light && (
+                      <button className="btn small" onClick={() => props.onLight!(p.sky!)} title="Show the view in the light this picture was painted for">
+                        show this light
+                      </button>
+                    )}
+                  </div>
                 </div>
               </div>
             );

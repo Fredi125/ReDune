@@ -709,6 +709,7 @@ export function RoomStudio(props: { active?: boolean } = {}) {
                       shown={hdShown}
                       preview={hdPreview}
                       onPreview={setHdPreview}
+                      paletteAt={paletteAt}
                       onLight={(l) => {
                         const t = lightTime(l);
                         setHour(t.hour);
