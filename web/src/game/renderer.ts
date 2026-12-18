@@ -10,6 +10,7 @@
  *   crt      scanlines + aperture-grille mask, a nod to a 1992 monitor
  */
 import { fitRect, type AspectMode, type Rect } from "./config";
+import { TINT_FS } from "./hdSky";
 
 export type FilterId = "pixels" | "sharp" | "smooth" | "scale2x" | "scale4x" | "crt";
 
@@ -114,7 +115,16 @@ export interface FrameOverlay {
   mask: Uint8Array;
   /** Brightness while the game fades the room in or out (1 = full). */
   gain: number;
+  /**
+   * A view lit by the sky: recolour the picture from the empty view at the
+   * light it was painted for (`ref`) to the frame's colours (`cur`), both RGBA
+   * 320×152 (see hdSky.ts). Done on the GPU when `version` changes.
+   */
+  tint?: { ref: Uint8Array; cur: Uint8Array; version: number };
 }
+
+/** The widest recoloured picture kept (larger pictures are drawn into this). */
+const TINT_MAX_W = 2560;
 
 interface Pass {
   tex: WebGLTexture;
@@ -146,6 +156,11 @@ export class GameRenderer {
   /** One texture per HD picture, uploaded ahead of time (see preloadOverlays). */
   private hdTexs = new Map<string, { tex: WebGLTexture; image: TexImageSource }>();
   private maskTex: WebGLTexture | null = null;
+  private tintProg: WebGLProgram | null = null;
+  /** Per sky-lit picture: its recoloured copy, and the colours it was made for. */
+  private tinted = new Map<string, { tex: WebGLTexture; fbo: WebGLFramebuffer; w: number; h: number; ref: Uint8Array | null; refTex: WebGLTexture; version: number }>();
+  private curTex: WebGLTexture | null = null;
+  private curVersion = -1;
   private scratch: ImageData | null = null;
 
   constructor(canvas: HTMLCanvasElement) {
@@ -175,6 +190,7 @@ export class GameRenderer {
     };
     this.epx = link(EPX_FS);
     this.out = link(OUT_FS);
+    this.tintProg = link(TINT_FS);
     const vb = gl.createBuffer();
     gl.bindBuffer(gl.ARRAY_BUFFER, vb);
     gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
@@ -182,6 +198,7 @@ export class GameRenderer {
     gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
     this.src = this.makeTex();
     this.maskTex = this.makeTex();
+    this.curTex = this.makeTex();
     gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
   }
 
@@ -245,8 +262,71 @@ export class GameRenderer {
     if (!gl || !this.overlay) return;
     const have = this.hdTexs.get(o!.key);
     if (!have || have.image !== o!.image) this.uploadHd(o!.key, o!.image);
+    if (o!.tint) this.tint(o!);
     gl.bindTexture(gl.TEXTURE_2D, this.maskTex);
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.R8, w, h, 0, gl.RED, gl.UNSIGNED_BYTE, o!.mask);
+  }
+
+  /** Recolour a sky-lit picture to the frame's colours (only when they, or the picture, changed). */
+  private tint(o: FrameOverlay) {
+    const gl = this.gl!;
+    const t = o.tint!;
+    const src = this.hdTexs.get(o.key);
+    if (!src) return;
+    const img = o.image as { width: number; height: number };
+    const w = Math.min(TINT_MAX_W, img.width || 1);
+    const h = Math.max(1, Math.round(((img.height || 1) * w) / (img.width || 1)));
+    let d = this.tinted.get(o.key);
+    if (!d) {
+      d = { tex: this.makeTex(), fbo: gl.createFramebuffer()!, w: 0, h: 0, ref: null, refTex: this.makeTex(), version: -1 };
+      this.tinted.set(o.key, d);
+    }
+    if (d.w !== w || d.h !== h) {
+      // Sized storage can't be resized: a new texture for the new size.
+      gl.deleteTexture(d.tex);
+      d.tex = this.makeTex();
+      gl.bindTexture(gl.TEXTURE_2D, d.tex);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
+      gl.texStorage2D(gl.TEXTURE_2D, Math.floor(Math.log2(Math.max(w, h))) + 1, gl.RGBA8, w, h);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, d.fbo);
+      gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, d.tex, 0);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+      d.w = w;
+      d.h = h;
+      d.version = -1;
+    }
+    if (d.ref !== t.ref) {
+      gl.bindTexture(gl.TEXTURE_2D, d.refTex);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, 320, 152, 0, gl.RGBA, gl.UNSIGNED_BYTE, t.ref);
+      d.ref = t.ref;
+      d.version = -1;
+    }
+    if (this.curVersion !== t.version) {
+      gl.bindTexture(gl.TEXTURE_2D, this.curTex);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, 320, 152, 0, gl.RGBA, gl.UNSIGNED_BYTE, t.cur);
+      this.curVersion = t.version;
+    }
+    if (d.version === t.version) return;
+    gl.useProgram(this.tintProg);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, d.fbo);
+    gl.viewport(0, 0, w, h);
+    const u = (n: string) => gl.getUniformLocation(this.tintProg!, n);
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, src.tex);
+    gl.activeTexture(gl.TEXTURE1);
+    gl.bindTexture(gl.TEXTURE_2D, d.refTex);
+    gl.activeTexture(gl.TEXTURE2);
+    gl.bindTexture(gl.TEXTURE_2D, this.curTex);
+    gl.uniform1i(u("uHd"), 0);
+    gl.uniform1i(u("uRef"), 1);
+    gl.uniform1i(u("uCur"), 2);
+    gl.uniform2f(u("uOut"), w, h);
+    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, d.tex);
+    gl.generateMipmap(gl.TEXTURE_2D);
+    d.version = t.version;
   }
 
   private uploadHd(key: string, image: TexImageSource) {
@@ -276,6 +356,13 @@ export class GameRenderer {
       if (!keep.has(k)) {
         gl.deleteTexture(t.tex);
         this.hdTexs.delete(k);
+      }
+    for (const [k, t] of this.tinted)
+      if (!keep.has(k) || this.hdTexs.get(k)?.image !== pictures.find((p) => p.key === k)?.image) {
+        gl.deleteTexture(t.tex);
+        gl.deleteTexture(t.refTex);
+        gl.deleteFramebuffer(t.fbo);
+        this.tinted.delete(k);
       }
     for (const p of pictures) if (this.hdTexs.get(p.key)?.image !== p.image) this.uploadHd(p.key, p.image);
   }
@@ -389,7 +476,7 @@ export class GameRenderer {
     gl.uniform1i(u("uMask"), 2);
     if (o) {
       gl.activeTexture(gl.TEXTURE1);
-      gl.bindTexture(gl.TEXTURE_2D, this.hdTexs.get(o.key)?.tex ?? null);
+      gl.bindTexture(gl.TEXTURE_2D, (o.tint ? this.tinted.get(o.key)?.tex : null) ?? this.hdTexs.get(o.key)?.tex ?? null);
       gl.activeTexture(gl.TEXTURE2);
       gl.bindTexture(gl.TEXTURE_2D, this.maskTex);
       gl.activeTexture(gl.TEXTURE0);

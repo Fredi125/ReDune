@@ -6,7 +6,7 @@
  * server), so nobody has to browse for SIET.SAL.
  */
 import { layoutsFor, outsideBackdrops, roomLooks, usesSkyPalette } from "../codecs/roomGraph";
-import { hdRoomId, parseHdRoomPath } from "../game/hdOverlay";
+import { hdRoomId, hdViewId, parseHdPath } from "../game/hdOverlay";
 
 export const PLACES = [
   { sal: "PALACE.SAL", icon: "🏰", name: "Palace" },
@@ -23,6 +23,8 @@ export interface PlaceInfo {
   interior: number[];
   /** Outside views (backdrops, and the palace balcony): lit by the sky. */
   outside: number;
+  /** Their HD ids (`view/DS1`, `room/PALACE/0x4B`). */
+  outsideIds: string[];
 }
 
 const infoCache = new Map<string, PlaceInfo>();
@@ -38,21 +40,21 @@ export function placeInfo(sal: string): PlaceInfo {
     for (const r of l.rooms) {
       if (usesSkyPalette(l, r)) {
         const bds = outsideBackdrops(l, r);
-        if (bds.length) bds.forEach((b) => outside.add(b));
-        else outside.add(`room${r.sectionByte}`);
+        if (bds.length) bds.forEach((b) => outside.add(hdViewId(b)));
+        else outside.add(hdRoomId(stem(k), r.sectionByte));
       } else roomLooks(r).forEach((b) => interior.add(b));
     }
-  const info = { layouts: layouts.length, interior: [...interior], outside: outside.size };
+  const info = { layouts: layouts.length, interior: [...interior], outside: outside.size, outsideIds: [...outside] };
   infoCache.set(k, info);
   return info;
 }
 
-/** The HD room ids a profile has pictures for. */
+/** The HD room and view ids a profile has pictures for. */
 export function hdIdsOf(files: readonly { path: string }[] | undefined): Set<string> {
   const out = new Set<string>();
   for (const f of files ?? []) {
-    const r = parseHdRoomPath(f.path);
-    if (r) out.add(hdRoomId(r.sal, r.sectionByte));
+    const r = parseHdPath(f.path);
+    if (r) out.add(r.id);
   }
   return out;
 }
@@ -77,6 +79,7 @@ export function PlacePicker(props: {
           const info = placeInfo(p.sal);
           const n = info.interior.length;
           const done = hdDone(p.sal, props.hdIds, info.interior);
+          const views = info.outsideIds.filter((id) => props.hdIds.has(id)).length;
           const sel = cur.endsWith(p.sal);
           return (
             <button
@@ -95,11 +98,10 @@ export function PlacePicker(props: {
                   {n ? `${n} room picture${n === 1 ? "" : "s"}` : "outside only"}
                   {info.layouts > 1 ? ` · ${info.layouts} layouts` : ""}
                 </span>
-                {n > 0 && (
-                  <span className={"place-hd" + (done ? " some" : "") + (done === n ? " all" : "")}>
-                    HD {done} of {n}
-                  </span>
-                )}
+                <span className={"place-hd" + (done + views ? " some" : "") + (done === n && views === info.outside ? " all" : "")}>
+                  HD {n > 0 ? `${done} of ${n} rooms · ` : ""}
+                  {views} of {info.outside} views
+                </span>
               </span>
             </button>
           );

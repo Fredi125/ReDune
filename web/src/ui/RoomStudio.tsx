@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { encodeSal, loadSal, sectionCounts, type SalFile } from "../codecs/sal";
 import { loadSpriteFile, type RGB, type Sprite, type SpriteFile } from "../codecs/sprite";
 import { skyPalette, skyPaletteId } from "../codecs/sky";
@@ -28,10 +28,11 @@ import { buildSpriteCanvases, RoomCanvas } from "./RoomCanvas";
 import { RoomMiniMap } from "./RoomMiniMap";
 import { useTint } from "./tint";
 import { UseInGame } from "./UseInGame";
-import { HdPictureControls, useHdPicture } from "./HdPicture";
+import { HdPictureControls, hdTarget, useHdPictures, useHdShown } from "./HdPicture";
 import { useProfiles } from "./ProfileContext";
 import { hdDone, hdIdsOf, PlacePicker } from "./RoomPlaces";
-import { hdRoomId } from "../game/hdOverlay";
+import { hdRoomId, hdViewId } from "../game/hdOverlay";
+import { lightTime } from "../game/hdSky";
 
 /** A decoded sprite sheet, kept by file name. */
 interface Sheet {
@@ -213,13 +214,24 @@ export function RoomStudio(props: { active?: boolean } = {}) {
   }, [backdropName, backdropSheet, sheets]);
   const tip = sheetName ?? undefined;
   const skyLit = inRoom && layout ? usesSkyPalette(layout, roomRec!) : false;
-  const hdPic = useHdPicture(salName ? baseName(salName).replace(/\.SAL$/, "") : "", inRoom ? look : null, srcGen);
+  // What an HD picture would replace here: the room's look, or the view from outside it shows.
+  const hdT = useMemo(
+    () => (inRoom && salName ? hdTarget(baseName(salName).replace(/\.SAL$/, ""), look!, skyLit && backdrops.length ? backdropName : null, skyLit) : null),
+    [inRoom, salName, look, skyLit, backdrops.length, backdropName],
+  );
+  const hdPics = useHdPictures(hdT);
   const [hdPreview, setHdPreview] = useState({ on: false, opacity: 1 });
   const skyPal = useMemo(() => (sky && sky !== "missing" ? skyPalette(sky, skyPaletteId(hour, day)) : null), [sky, hour, day]);
   const sheetKey = sheetName ? baseName(sheetName) : "";
   const curEdits = colorEdits.get(sheetKey) ?? NO_EDITS;
   const sheetPal = useMemo(() => (sheet ? applyPaletteEdits(sheet.palette, curEdits) : null), [sheet, curEdits]);
   const roomPalette = useMemo(() => mergePalettes(skyLit ? skyPal : null, sheetPal), [skyLit, skyPal, sheetPal, baseReady]); // eslint-disable-line react-hooks/exhaustive-deps
+  // A sky-lit room's palette in any light (for HD pictures painted for another one).
+  const paletteAt = useCallback(
+    (l: number) => (sky && sky !== "missing" ? mergePalettes(skyPalette(sky, l), sheetPal) : null),
+    [sky, sheetPal, baseReady], // eslint-disable-line react-hooks/exhaustive-deps
+  );
+  const light = skyLit && sky && sky !== "missing" ? skyPaletteId(hour, day) : null;
   // "Show where": blink the selected colours in magenta.
   const shownPalette = useMemo(() => {
     if (!flashOn || !roomPalette) return roomPalette;
@@ -285,7 +297,12 @@ export function RoomStudio(props: { active?: boolean } = {}) {
   const salStem = salName ? baseName(salName).replace(/\.SAL$/, "") : "";
   const hdIds = useMemo(() => hdIdsOf(pf.active?.files), [pf.active]);
   const hdRoomsHere = useMemo(
-    () => new Set((layout?.rooms ?? []).filter((r) => roomLooks(r).some((b) => hdIds.has(hdRoomId(salStem, b)))).map((r) => r.room)),
+    () =>
+      new Set(
+        (layout?.rooms ?? [])
+          .filter((r) => roomLooks(r).some((b) => hdIds.has(hdRoomId(salStem, b))) || outsideBackdrops(layout!, r).some((b) => hdIds.has(hdViewId(b))))
+          .map((r) => r.room),
+      ),
     [layout, hdIds, salStem],
   );
   // The same cave or bunker is reused by several layouts: one picture covers them all.
@@ -379,6 +396,7 @@ export function RoomStudio(props: { active?: boolean } = {}) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [section, sheet, show, backdrop, rev.current],
   );
+  const hdShown = useHdShown(hdPics, hdT, light, owners, paletteAt, hdPreview.on);
   const pieceLabel = (ci: number): string => {
     if (ci === OWNER_BACKDROP) return `outside picture (${backdropName ?? "backdrop"})`;
     if (ci === OWNER_NONE || !section) return "nothing";
@@ -680,17 +698,22 @@ export function RoomStudio(props: { active?: boolean } = {}) {
                       </select>
                     </div>
                   )}
-                  {inRoom && roomRec && look !== null && (
+                  {inRoom && roomRec && hdT && !(skyLit && sky === "missing") && (
                     <HdPictureControls
-                      sal={baseName(salName).replace(/\.SAL$/, "")}
-                      sectionByte={look}
+                      target={hdT}
                       roomLabel={roomName(layout, roomRec).toLowerCase()}
-                      outside={skyLit}
                       render={owners}
                       palette={roomPalette}
-                      pic={hdPic}
+                      light={light}
+                      pics={hdPics}
+                      shown={hdShown}
                       preview={hdPreview}
                       onPreview={setHdPreview}
+                      onLight={(l) => {
+                        const t = lightTime(l);
+                        setHour(t.hour);
+                        setDay(t.day);
+                      }}
                     />
                   )}
                   <div className="small muted" style={{ marginTop: 6, lineHeight: 1.5 }}>
@@ -805,11 +828,11 @@ export function RoomStudio(props: { active?: boolean } = {}) {
                       rev={rev.current}
                       filter={tint.filter}
                     />
-                    {hdPic && hdPreview.on && !skyLit && (
+                    {hdShown && hdPreview.on && (
                       <img
-                        src={hdPic.url}
+                        src={hdShown.url}
                         alt="HD picture"
-                        title="Your HD picture (the room's own pixels are underneath)"
+                        title={hdShown.recoloured ? "Your HD picture, recoloured for this light as the Game tab does it" : "Your HD picture (the room's own pixels are underneath)"}
                         style={{
                           position: "absolute",
                           left: 1,

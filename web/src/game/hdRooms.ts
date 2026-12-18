@@ -1,21 +1,39 @@
 /**
- * Load a profile's HD room pictures for the Game tab: for each picture, the
- * empty room it replaces (its plate, see hdOverlay.ts) and the decoded image.
- * The room's SAL file and furniture sheet come from the files the game will
+ * Load a profile's HD pictures for the Game tab: for each room or view, the
+ * empty picture it replaces (its plate, see hdOverlay.ts) and the decoded
+ * image(s). The room's SAL file and sheets come from the files the game will
  * use (the profile's changes over the player's own files), so a recoloured
  * sheet is matched as the game shows it.
+ *
+ * Views from outside (`HD/VIEW/DS1@09.PNG`) and the palace balcony
+ * (`HD/ROOM/PALACE/0X4B@09.PNG`) are lit by the sky: one picture per view,
+ * painted for one light, recoloured to the game's light every frame; more
+ * pictures of the same view, painted for other lights, are keyframes (see
+ * hdSky.ts).
  */
-import { loadSal } from "../codecs/sal";
-import { decodeSprite, loadSpriteFile, type Sprite } from "../codecs/sprite";
+import { loadSal, type SalSection } from "../codecs/sal";
+import { decodeSprite, loadSpriteFile, type RGB, type Sprite, type SpriteFile } from "../codecs/sprite";
 import { roomView } from "../codecs/roomGraph";
 import type { AssetSource } from "./assetSource";
-import { buildPlate, hdMime, hdRoomId, parseHdRoomPath, type Plate } from "./hdOverlay";
+import { buildPlate, hdMime, isSkyLitRef, parseHdPath, pictureLight, type HdRef, type Plate } from "./hdOverlay";
+import { indexHistogram, packPalette, REF_SKY, refImage, SKY_IDS, skyLitPalette, skyName, type SkyKey } from "./hdSky";
+
+/** A sky-lit room or view: its pictures (one per light painted) and its lights. */
+export interface HdSkyRoom {
+  keys: SkyKey[];
+  /** How many pixels of the view use each palette index. */
+  hist: Uint32Array;
+  /** The view's palette at each light (8–39), 6-bit packed (see packPalette). */
+  pals: Map<number, Int32Array>;
+}
 
 export interface HdRoom {
   id: string;
   path: string;
   plate: Plate;
+  /** The picture (for a sky-lit room, its first keyframe's). */
   image: ImageBitmap;
+  sky?: HdSkyRoom;
 }
 
 export interface HdRoomsLoaded {
@@ -24,50 +42,138 @@ export interface HdRoomsLoaded {
   problems: { path: string; reason: string }[];
 }
 
+
+/** The renderer's key for one picture of a sky-lit room. */
+export const skyKeyOf = (id: string, sky: number) => `${id}@${sky.toString(16).toUpperCase().padStart(2, "0")}`;
+
+/** The pictures to upload to the GPU ahead of time (every keyframe). */
+export function hdPictures(rooms: readonly HdRoom[]): { key: string; image: ImageBitmap }[] {
+  return rooms.flatMap((r) => (r.sky ? r.sky.keys.map((k) => ({ key: k.key, image: k.image })) : [{ key: r.id, image: r.image }]));
+}
+
+const EMPTY_SECTION: SalSection = { index: 0, offset: 0, size: 0, spriteSlots: 0, commands: [] } as unknown as SalSection;
+
+function spritesOf(sf: SpriteFile): (Sprite | null)[] {
+  const out: (Sprite | null)[] = [];
+  for (let i = 0; i < sf.count; i++) {
+    try {
+      const s = decodeSprite(sf.data, i);
+      out.push(s.width && s.height ? s : null);
+    } catch {
+      out.push(null);
+    }
+  }
+  return out;
+}
+
+const decodeImage = (f: { path: string; blob: Blob }) => createImageBitmap(new Blob([f.blob], { type: hdMime(f.path) }));
+
 export async function loadHdRooms(files: { path: string; blob: Blob }[], source: AssetSource): Promise<HdRoomsLoaded> {
   const rooms: HdRoom[] = [];
   const problems: HdRoomsLoaded["problems"] = [];
+  const groups = new Map<string, { ref: HdRef; file: { path: string; blob: Blob } }[]>();
   for (const f of files) {
-    const ref = parseHdRoomPath(f.path);
+    const ref = parseHdPath(f.path);
     if (!ref) continue;
-    const id = hdRoomId(ref.sal, ref.sectionByte);
-    try {
-      const view = roomView(ref.sectionByte);
-      if (!view.sheet) {
-        problems.push({ path: f.path, reason: "outside views (sky colours change with the time of day) aren't supported yet" });
+    const g = groups.get(ref.id);
+    if (g) g.push({ ref, file: f });
+    else groups.set(ref.id, [{ ref, file: f }]);
+  }
+
+  // What sky-lit views need, read once: the sky palettes and the colours that
+  // stay in the DAC (colour 0 and the character sheet).
+  let skyLight: { sky: SpriteFile; base: Map<number, RGB> } | null | undefined;
+  const getSky = async () => {
+    if (skyLight !== undefined) return skyLight;
+    const skyFile = await source.find("SKYDN.HSQ");
+    const pers = await source.find("PERS.HSQ");
+    const base = new Map<number, RGB>([[0, [0, 0, 0]]]);
+    if (pers) loadSpriteFile(pers.bytes).palette.forEach((v, k) => base.set(k, v));
+    skyLight = skyFile ? { sky: loadSpriteFile(skyFile.bytes), base } : null;
+    return skyLight;
+  };
+
+  const loadSky = async (
+    id: string,
+    group: { ref: HdRef; file: { path: string; blob: Blob } }[],
+    section: SalSection,
+    sprites: (Sprite | null)[] | null,
+    sheetPalette: Map<number, RGB> | null,
+    backdrop: Sprite | null,
+  ) => {
+    const s = await getSky();
+    if (!s) {
+      for (const g of group) problems.push({ path: g.file.path, reason: "SKYDN.HSQ (the sky's colours) isn't in your game files" });
+      return;
+    }
+    const pals = new Map<number, Int32Array>();
+    for (const sky of SKY_IDS) pals.set(sky, packPalette(skyLitPalette(s.sky, sky, s.base, sheetPalette)));
+    const plate = buildPlate(id, section, sprites, skyLitPalette(s.sky, REF_SKY, s.base, sheetPalette), backdrop);
+    const keys: SkyKey[] = [];
+    for (const { ref, file } of group) {
+      const sky = pictureLight(ref)!;
+      const pal = pals.get(sky);
+      if (!pal) {
+        problems.push({ path: file.path, reason: `@${sky.toString(16).toUpperCase().padStart(2, "0")} isn't a light the views use (sky palettes 08–27)` });
         continue;
       }
-      const salFile = await source.find(`${ref.sal}.SAL`);
+      if (keys.some((k) => k.sky === sky)) {
+        problems.push({ path: file.path, reason: `there's already a picture of this view for the ${skyName(sky)}` });
+        continue;
+      }
+      keys.push({ sky, key: skyKeyOf(id, sky), path: file.path, image: await decodeImage(file), ref: refImage(plate, pal), pal });
+    }
+    if (!keys.length) return;
+    keys.sort((a, b) => a.sky - b.sky);
+    rooms.push({ id, path: keys[0].path, plate, image: keys[0].image, sky: { keys, hist: indexHistogram(plate), pals } });
+  };
+
+  for (const [id, group] of groups) {
+    const first = group[0];
+    try {
+      if (first.ref.view) {
+        const name = `${first.ref.view}.HSQ`;
+        const f = await source.find(name);
+        const bd = f ? spritesOf(loadSpriteFile(f.bytes))[0] : null;
+        if (!bd) {
+          for (const g of group) problems.push({ path: g.file.path, reason: `${name} (the view's picture) isn't in your game files` });
+          continue;
+        }
+        await loadSky(id, group, EMPTY_SECTION, null, null, bd);
+        continue;
+      }
+      const room = first.ref.room!;
+      const view = roomView(room.sectionByte);
+      if (!view.sheet) {
+        for (const g of group)
+          problems.push({ path: g.file.path, reason: "this is a location's view from outside: name its picture after the view, like HD/VIEW/DS1@09.PNG (the Rooms tab does)" });
+        continue;
+      }
+      const salFile = await source.find(`${room.sal}.SAL`);
       const sheetFile = await source.find(view.sheet);
       if (!salFile || !sheetFile) {
-        problems.push({ path: f.path, reason: `${!salFile ? `${ref.sal}.SAL` : view.sheet} isn't in your game files` });
+        for (const g of group) problems.push({ path: g.file.path, reason: `${!salFile ? `${room.sal}.SAL` : view.sheet} isn't in your game files` });
         continue;
       }
       const section = loadSal(salFile.bytes).sections[view.salSection];
       if (!section) {
-        problems.push({ path: f.path, reason: `${ref.sal}.SAL has no section ${view.salSection}` });
+        for (const g of group) problems.push({ path: g.file.path, reason: `${room.sal}.SAL has no section ${view.salSection}` });
         continue;
       }
       const sf = loadSpriteFile(sheetFile.bytes);
-      const sprites: (Sprite | null)[] = [];
-      for (let i = 0; i < sf.count; i++) {
-        try {
-          const s = decodeSprite(sf.data, i);
-          sprites.push(s.width && s.height ? s : null);
-        } catch {
-          sprites.push(null);
-        }
-      }
-      const plate = buildPlate(id, section, sprites, sf.palette);
-      if (plate.samples.length < 100) {
+      const sprites = spritesOf(sf);
+      if (isSkyLitRef(first.ref)) {
         // The balcony: its sheet has no colours of its own, the sky lights it.
-        problems.push({ path: f.path, reason: "this room takes the sky's colours (they change with the time of day), which isn't supported yet" });
+        await loadSky(id, group, section, sprites, sf.palette, null);
         continue;
       }
-      const image = await createImageBitmap(new Blob([f.blob], { type: hdMime(f.path) }));
-      rooms.push({ id, path: f.path, plate, image });
+      // Indoors: one picture per room (the first; a light tag means nothing here).
+      const pick = group.find((g) => g.ref.sky === null) ?? first;
+      for (const g of group) if (g !== pick) problems.push({ path: g.file.path, reason: `${pick.file.path} is used for this room (an indoor room has one picture)` });
+      const plate = buildPlate(id, section, sprites, sf.palette);
+      rooms.push({ id, path: pick.file.path, plate, image: await decodeImage(pick.file) });
     } catch (e) {
-      problems.push({ path: f.path, reason: `couldn't be read (${e instanceof Error ? e.message : e})` });
+      for (const g of group) problems.push({ path: g.file.path, reason: `couldn't be read (${e instanceof Error ? e.message : e})` });
     }
   }
   return { rooms, problems };

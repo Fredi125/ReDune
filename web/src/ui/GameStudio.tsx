@@ -44,7 +44,8 @@ import { bootDos, findFiles } from "../game/emulator";
 import { isVoicePath } from "../game/resources";
 import { FILTERS, GameRenderer, type FilterId, type FrameOverlay } from "../game/renderer";
 import { buildMask, findRoom, isHdPath, ROOM_H, ROOM_W, SCREEN_H, type Plate } from "../game/hdOverlay";
-import { loadHdRooms, type HdRoomsLoaded } from "../game/hdRooms";
+import { hdPictures, loadHdRooms, type HdRoomsLoaded } from "../game/hdRooms";
+import { coloursImage, frameVotes, lightOf, pickKey, REF_SKY, relightPlate, skyName } from "../game/hdSky";
 import { assetSourceOver } from "../game/assetSource";
 import { DosAudio } from "../game/audio";
 import { clearGameFiles, deleteGameFile, loadGameFiles, putGameFiles, saveGameFiles } from "../game/store";
@@ -150,6 +151,13 @@ export function GameStudio(props: { active?: boolean }) {
     /** The previous frame (to follow a dissolve over the old picture), and its layout. */
     prev: Uint8Array | null;
     prevStride: number;
+    /** The light the sky-lit plates are coloured for (the last one the game showed exactly). */
+    light: number;
+    /** Sky-lit views: the frame's colours per index, the same as RGBA per view pixel, and a counter bumped when they change. */
+    votes: Int32Array;
+    lastVotes: Int32Array;
+    cur: Uint8Array;
+    curVersion: number;
   }>({
     on: true,
     rooms: [],
@@ -158,6 +166,11 @@ export function GameStudio(props: { active?: boolean }) {
     mask: new Uint8Array(ROOM_W * SCREEN_H),
     prev: null,
     prevStride: 0,
+    light: REF_SKY,
+    votes: new Int32Array(256),
+    lastVotes: new Int32Array(256).fill(-2),
+    cur: new Uint8Array(ROOM_W * ROOM_H * 4),
+    curVersion: 0,
   });
   const lastFrame = useRef<{ w: number; h: number; rgb: Uint8Array | null; rgba: Uint8Array | null } | null>(null);
   const folderInput = useRef<HTMLInputElement>(null);
@@ -212,6 +225,8 @@ export function GameStudio(props: { active?: boolean }) {
     hdRef.current.rooms = hdList;
     hdRef.current.plates = hdList.map((x) => x.plate);
     hdRef.current.last = null;
+    hdRef.current.light = REF_SKY; // the loader colours sky-lit plates for daytime
+    hdRef.current.lastVotes.fill(-2);
   }
 
   const update = (patch: Partial<Settings>) =>
@@ -531,18 +546,42 @@ export function GameStudio(props: { active?: boolean }) {
     }
     hd.last = found.plate;
     const room = hd.rooms.find((x) => x.plate === found.plate)!;
-    return {
-      key: room.id,
-      image: room.image,
-      rect: { x: 0, y: 0, w: ROOM_W, h: ROOM_H },
-      mask: buildMask(frame, stride, found.plate, found.match, hd.mask),
-      gain: found.match.gain,
-    };
+    const rect = { x: 0, y: 0, w: ROOM_W, h: ROOM_H };
+    const mask = buildMask(frame, stride, found.plate, found.match, hd.mask);
+    if (!room.sky) return { key: room.id, image: room.image, rect, mask, gain: found.match.gain };
+
+    // Lit by the sky: recolour the picture to the colours the game shows now.
+    // Mid-dissolve the undrawn pixels aren't the view, so its colours are the
+    // light the plate is coloured for (a dissolve is only followed in that light).
+    const sky = room.sky;
+    const votes = found.match.mode === "reveal" ? sky.pals.get(hd.light)! : frameVotes(frame, stride, found.plate, hd.votes);
+    if (found.match.mode === "mapped") {
+      // A new light, shown exactly (not mid-fade): colour every sky-lit plate
+      // for it, so the next view's dissolve is followed from its first step.
+      const light = lightOf(votes, sky.hist, sky.pals);
+      if (light !== null && sky.pals.get(light) !== sky.pals.get(hd.light)) {
+        hd.light = light;
+        for (const r of hd.rooms) if (r.sky) relightPlate(r.plate, r.sky.pals.get(light)!);
+      }
+    }
+    let changed = false;
+    for (let i = 0; i < 256; i++)
+      if (hd.lastVotes[i] !== votes[i]) {
+        changed = true;
+        break;
+      }
+    if (changed) {
+      hd.lastVotes.set(votes);
+      coloursImage(found.plate, votes, hd.cur);
+      hd.curVersion++;
+    }
+    const key = pickKey(sky.keys, votes, sky.hist);
+    return { key: key.key, image: key.image, rect, mask, gain: 1, tint: { ref: key.ref, cur: hd.cur, version: hd.curVersion } };
   };
 
   // Upload the pictures to the GPU as soon as they're loaded, not on first sight.
   useEffect(() => {
-    rendererRef.current?.preloadOverlays((hdRooms?.rooms || []).map((r) => ({ key: r.id, image: r.image })));
+    rendererRef.current?.preloadOverlays(hdPictures(hdRooms?.rooms || []));
   }, [hdRooms]);
 
   // A picture added, or the box ticked, shows at once: the game only sends a
@@ -1115,7 +1154,8 @@ export function GameStudio(props: { active?: boolean }) {
                   {profile.files.map((f) => {
                     const k = keyOf(f.path);
                     const hd = isHdPath(f.path);
-                    const hdRoom = hd ? hdRooms?.rooms.find((r) => r.path === f.path) : undefined;
+                    const hdRoom = hd ? hdRooms?.rooms.find((r) => r.path === f.path || r.sky?.keys.some((k) => k.path === f.path)) : undefined;
+                    const hdKey = hdRoom?.sky?.keys.find((k) => k.path === f.path);
                     const hdProblem = hd ? hdRooms?.problems.find((r) => r.path === f.path) : undefined;
                     return (
                       <tr key={k}>
@@ -1128,7 +1168,8 @@ export function GameStudio(props: { active?: boolean }) {
                             <div>
                               {hdRoom ? (
                                 <span className="ok">
-                                  HD picture for {hdRoom.id} ({hdRoom.image.width}×{hdRoom.image.height})
+                                  HD picture for {hdRoom.id}
+                                  {hdKey ? `, painted for the ${skyName(hdKey.sky)}` : ""} ({(hdKey?.image ?? hdRoom.image).width}×{(hdKey?.image ?? hdRoom.image).height})
                                 </span>
                               ) : hdProblem ? (
                                 <span className="warn">HD picture not used: {hdProblem.reason}</span>

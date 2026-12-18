@@ -276,3 +276,9 @@ tr.clickable:hover { background: #ffffff08; cursor: pointer; }
 .place-hd.all { color: #5fd38d; }
 .minimap-hd { fill: #1e8f4e; }
 .minimap-hd-text { fill: #fff; font-size: 6px; font-weight: 700; text-anchor: middle; font-family: inherit; pointer-events: none; }
+
+/* HD pictures of a sky-lit view: one per light painted */
+.hd-keys { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+.hd-key { display: flex; gap: 6px; align-items: flex-start; padding: 4px 6px; border: 1px solid var(--border); border-radius: 6px; }
+.hd-key img { width: 72px; height: 34px; object-fit: cover; border: 1px solid var(--border); }
+.hd-key.used { border-color: #5fbf6a; box-shadow: inset 0 0 0 1px #5fbf6a55; }

@@ -10,7 +10,9 @@
  *   `(b-1)&0xF` and the furniture sheet `0x13+((b-1)>>4)`. The throne room is
  *   `room/PALACE/0x61` (section 0, POR.HSQ).
  * - **Storage**: a profile file `HD/ROOM/<SAL>/<0xNN>.<PNG|JPG|WEBP>`. Files
- *   under `HD/` are never copied onto the game's DOS drive.
+ *   under `HD/` are never copied onto the game's DOS drive. Views from
+ *   outside are `view/<backdrop>`, stored as `HD/VIEW/<backdrop>@<sky>.PNG`;
+ *   their colours follow the time of day (hdSky.ts).
  * - **Matching**: the emulator only hands us finished 320×200 frames, so each
  *   frame's room area (320×152) is compared with our own render of the empty
  *   room, which matches the game exactly at the VGA DAC's 6-bit levels
@@ -48,17 +50,65 @@ export function hdRoomId(sal: string, sectionByte: number): string {
   return `room/${salStem(sal)}/0x${sectionByte.toString(16).toUpperCase().padStart(2, "0")}`;
 }
 
-/** `HD/ROOM/PALACE/0X61.PNG` (the extension follows the picture's type). */
-export function hdRoomPath(sal: string, sectionByte: number, ext = "PNG"): string {
-  const e = ext.replace(/^\./, "").toUpperCase().replace("JPEG", "JPG");
-  return keyOf(`${HD_DIR}ROOM/${salStem(sal)}/0x${sectionByte.toString(16).padStart(2, "0")}.${e}`);
+const extOf = (ext: string) => ext.replace(/^\./, "").toUpperCase().replace("JPEG", "JPG");
+const skyTag = (sky: number | null | undefined) => (sky === null || sky === undefined ? "" : `@${sky.toString(16).toUpperCase().padStart(2, "0")}`);
+
+/**
+ * `HD/ROOM/PALACE/0X61.PNG` (the extension follows the picture's type). Rooms
+ * lit by the sky (the palace balcony) say which sky palette the picture was
+ * painted for: `HD/ROOM/PALACE/0X4B@09.PNG` (see hdSky.ts).
+ */
+export function hdRoomPath(sal: string, sectionByte: number, ext = "PNG", sky: number | null = null): string {
+  return keyOf(`${HD_DIR}ROOM/${salStem(sal)}/0x${sectionByte.toString(16).padStart(2, "0")}${skyTag(sky)}.${extOf(ext)}`);
 }
 
-export function parseHdRoomPath(path: string): HdRoomRef | null {
+/** `view/DS1`: a view from outside, named after its backdrop (DS0–4, DP0–3, VIL6, DV1–4, DF1–4, DH0–3). */
+export function hdViewId(backdrop: string): string {
+  return `view/${backdrop.toUpperCase().replace(/\.HSQ$/, "")}`;
+}
+
+/** `HD/VIEW/DS1@09.PNG`: the picture of a view from outside, painted for sky palette 9. */
+export function hdViewPath(backdrop: string, sky: number, ext = "PNG"): string {
+  return keyOf(`${HD_DIR}VIEW/${backdrop.toUpperCase().replace(/\.HSQ$/, "")}${skyTag(sky)}.${extOf(ext)}`);
+}
+
+/** Any HD picture path: which room or view it replaces, and the sky palette it was painted for (if it says). */
+export interface HdRef {
+  id: string;
+  sky: number | null;
+  room?: HdRoomRef;
+  /** The backdrop file stem of a view (DS1). */
+  view?: string;
+}
+
+export function parseHdPath(path: string): HdRef | null {
   const k = keyOf(path);
-  const m = /^HD\/ROOM\/([A-Z0-9_]+)\/0X([0-9A-F]{1,2})\.[A-Z]+$/.exec(k);
-  if (!m || !HD_EXT.test(k)) return null;
-  return { sal: m[1], sectionByte: parseInt(m[2], 16) };
+  if (!HD_EXT.test(k)) return null;
+  const sky = (t: string | undefined) => (t === undefined ? null : parseInt(t, 16));
+  let m = /^HD\/ROOM\/([A-Z0-9_]+)\/0X([0-9A-F]{1,2})(?:@([0-9A-F]{1,2}))?\.[A-Z]+$/.exec(k);
+  if (m) {
+    const room = { sal: m[1], sectionByte: parseInt(m[2], 16) };
+    return { id: hdRoomId(room.sal, room.sectionByte), sky: sky(m[3]), room };
+  }
+  m = /^HD\/VIEW\/([A-Z0-9_]+)(?:@([0-9A-F]{1,2}))?\.[A-Z]+$/.exec(k);
+  if (m) return { id: hdViewId(m[1]), sky: sky(m[2]), view: m[1] };
+  return null;
+}
+
+/** The light sky-lit pictures are painted for when their name doesn't say: daytime (sky palette 9, the same every day). */
+export const REF_SKY = 9;
+
+/**
+ * Is this picture lit by the sky (a view from outside, or the palace balcony,
+ * PALACE section byte 0x4B: BALCON.HSQ has no colours of its own)?
+ */
+export const isSkyLitRef = (ref: HdRef) => !!ref.view || (ref.room?.sal === "PALACE" && ref.room.sectionByte === 0x4b);
+
+/** The light a sky-lit picture was painted for (null for an indoor room, which has one picture). */
+export const pictureLight = (ref: HdRef): number | null => (isSkyLitRef(ref) ? ref.sky ?? REF_SKY : null);
+
+export function parseHdRoomPath(path: string): HdRoomRef | null {
+  return parseHdPath(path)?.room ?? null;
 }
 
 /** The MIME type for a picture path (for Blob → image decoding). */

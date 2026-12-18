@@ -342,8 +342,23 @@ python3 tools/condit_decompiler.py samples/CONDIT.HSQ --chains
   button, `` ` `` key. Pictures are profile files `HD/ROOM/<SAL>/0X<NN>.PNG`
   (kept off the DOS drive), added via the Rooms tab's 🖼 HD picture (template +
   preview). Verified end-to-end in headless Chromium with a DOS program showing
-  the real in-game capture (match, fade, HD off). Outside views and everything
-  else (sprites, UI, fonts, video) still need the own-core hooks.
+  the real in-game capture (match, fade, HD off).
+  **Views from outside are HD too** (`web/src/game/hdSky.ts`): one picture per
+  view, `HD/VIEW/DS1@09.PNG` (balcony `HD/ROOM/PALACE/0X4B@09.PNG`), painted
+  for the sky palette in its name (SKYDN: 9 = daytime on all 8 days; mornings,
+  sunsets, nights differ per day: 25 looks), recoloured every time the game's
+  colours change: per-index colours now (majority vote) ÷ at the painted light,
+  joint-bilateral over the 3×3 original pixels (GPU `TINT_FS`, CPU twin
+  `tintPicture` for the Rooms preview + tests: ~5/255 off the game's own
+  sunset/night/morning). Extra pictures for other lights = keyframes (closest
+  used). Views are recognised in all 736 view×light frames; a light shown
+  exactly relights every sky plate (`lightOf`/`relightPlate`) so dissolves are
+  followed from the first pass (the first dissolve into a new light shows the
+  original until ~70 % is drawn). Rooms tab: pictures per light, template and
+  recoloured preview at the hour picked, "HD n of m views" on place cards.
+  Verified in headless Chromium with a DOS program switching lights (GPU
+  result within ~2/255 of the CPU recolour). Everything else (sprites, UI,
+  fonts, video) still needs the own-core hooks.
 
 ### Medium Priority
 - [ ] In-browser **MT-32** synthesis for true HERAD M32 playback (OPL2/AdLib is now a faithful software synth — see below; MT-32 still MIDI-export only)

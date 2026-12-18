@@ -35,7 +35,8 @@ import { detectCycleRanges, rotatePalette, ENGINE_CYCLE_RANGE, engineCycleRange,
 import type { RGB } from "../src/codecs/sprite";
 import { evalExpr, evalCondit, type VarStore } from "../src/codecs/conditVM";
 import { buildDosboxConf, checkArgs, fitRect, KEY_CODES, mouseButton, pointerToDos } from "../src/game/config";
-import { buildPlate, buildMask, findRoom, matchFrame, ENTER, hdRoomId, hdRoomPath, parseHdRoomPath, isHdPath, ROOM_W, ROOM_H, SCREEN_H, type Plate } from "../src/game/hdOverlay";
+import { buildPlate, buildMask, findRoom, matchFrame, ENTER, hdRoomId, hdRoomPath, parseHdRoomPath, isHdPath, hdViewPath, parseHdPath, pictureLight, transitionMatch, ROOM_W, ROOM_H, SCREEN_H, type Plate } from "../src/game/hdOverlay";
+import { coloursImage, frameVotes, lightOf, packPalette, pickKey, refImage, relightPlate, skyLitPalette, SKY_IDS, tintPicture, indexHistogram } from "../src/game/hdSky";
 import { checkGameFiles, collectGameFiles, hideDatEntries, readZip, writeZip } from "../src/game/files";
 import {
   MANIFEST,
@@ -1930,6 +1931,131 @@ console.log("\nHD pictures in every place (palace, sietches, fortresses):");
     const cave4 = rooms.find((r) => r.plate.id === "room/SIET/0x74")!;
     ok("a sietch cave isn't taken for its look-alike when only one has a picture", findRoom(cave4.frame, 4, ROOM_W, SCREEN_H, [cave3.plate], null) === null);
   } else skip("HD pictures in every place", "needs gamedata");
+}
+console.log("\nHD views from outside (lit by the sky):");
+{
+  ok("sky HD: a view's picture is named after its backdrop and light", hdViewPath("DS1.HSQ", 9) === "HD/VIEW/DS1@09.PNG" && hdViewPath("dv2", 0x1f, "webp") === "HD/VIEW/DV2@1F.WEBP");
+  const v = parseHdPath("HD/VIEW/DS1@0A.PNG");
+  const b = parseHdPath(hdRoomPath("PALACE.SAL", 0x4b, "png", 11));
+  const plain = parseHdPath("HD/VIEW/DS1.PNG")!;
+  ok("sky HD: paths parse back (views, the balcony)", v?.id === "view/DS1" && v.sky === 10 && b?.id === "room/PALACE/0x4B" && b.sky === 11 && plain.sky === null);
+  ok("sky HD: an untagged view is painted for daytime; indoor rooms have no light", pictureLight(plain) === 9 && pictureLight(parseHdPath("HD/ROOM/PALACE/0X61.PNG")!) === null);
+  const f = (path: string) => ({ path, blob: new Blob([path]), updated: 0 });
+  let pr = upsertFiles(newProfile("t", [f("HD/VIEW/DS1@09.PNG"), f("HD/ROOM/PALACE/0X61.WEBP")]), [f("HD/VIEW/DS1@0B.WEBP")]);
+  ok("sky HD: a picture for another light is kept beside the first (a keyframe)", pr.files.length === 3);
+  pr = upsertFiles(pr, [f("HD/VIEW/DS1.JPG"), f("HD/ROOM/PALACE/0X61.PNG")]);
+  const paths = pr.files.map((x) => x.path).sort().join(",");
+  ok("sky HD: a new picture for the same light, or the same indoor room, replaces it", paths === "HD/ROOM/PALACE/0X61.PNG,HD/VIEW/DS1.JPG,HD/VIEW/DS1@0B.WEBP", paths);
+  ok("sky HD: place progress counts views", hdIdsOf([{ path: "HD/VIEW/DS1@09.PNG" }]).has("view/DS1"));
+
+  const VIEWS = ["DS0", "DS1", "DS2", "DS3", "DS4", "DP0", "DP1", "DP2", "DP3", "VIL6", "DV1", "DV2", "DV3", "DV4", "DF1", "DF2", "DF3", "DF4", "DH0", "DH1", "DH2", "DH3"];
+  const need = ["SKYDN.HSQ", "PERS.HSQ", "PALACE.SAL", "BALCON.HSQ", "POR.HSQ", ...VIEWS.map((x) => x + ".HSQ")];
+  if (need.every((n) => existsSync(join(GD, n)))) {
+    const load = (n: string) => loadSpriteFile(new Uint8Array(readFileSync(join(GD, n))));
+    const spritesOf = (n: string) => {
+      const sf = load(n);
+      return Array.from({ length: sf.count }, (_, i) => {
+        try {
+          const sp = decodeSprite(sf.data, i);
+          return sp.width && sp.height ? sp : null;
+        } catch {
+          return null;
+        }
+      });
+    };
+    const sky = load("SKYDN.HSQ");
+    const base = new Map<number, RGB>([[0, [0, 0, 0]], ...load("PERS.HSQ").palette]);
+    const EMPTY = { index: 0, offset: 0, size: 0, spriteSlots: 0, commands: [] } as unknown as Parameters<typeof buildPlate>[1];
+    type SkyRoom = { plate: Plate; img: Uint8Array; pals: Map<number, Int32Array>; hist: Uint32Array };
+    const skyRooms: SkyRoom[] = [];
+    const add = (id: string, sec: Parameters<typeof buildPlate>[1], sprites: ReturnType<typeof spritesOf> | null, sheet: Map<number, RGB> | null, bd: ReturnType<typeof decodeSprite> | null) => {
+      const plate = buildPlate(id, sec, sprites, skyLitPalette(sky, 9, base, sheet), bd);
+      const pals = new Map(SKY_IDS.map((l) => [l, packPalette(skyLitPalette(sky, l, base, sheet))] as const));
+      skyRooms.push({ plate, img: renderRoomIndexed(sec, sprites, undefined, bd).index, pals, hist: indexHistogram(plate) });
+    };
+    for (const name of VIEWS) add(`view/${name}`, EMPTY, null, null, spritesOf(name + ".HSQ")[0]);
+    const palace = loadSal(new Uint8Array(readFileSync(join(GD, "PALACE.SAL"))));
+    const balcon = load("BALCON.HSQ");
+    add("room/PALACE/0x4B", palace.sections[10], spritesOf("BALCON.HSQ"), balcon.palette, null);
+    // An indoor room too, so a view isn't taken for it (or it for a view).
+    const por = load("POR.HSQ");
+    const throne = buildPlate("room/PALACE/0x61", palace.sections[0], spritesOf("POR.HSQ"), por.palette);
+    const plates = [throne, ...skyRooms.map((r) => r.plate)];
+    const frameAt = (r: SkyRoom, light: number, drawn?: (x: number, y: number) => boolean) => {
+      const pal = r.pals.get(light)!;
+      const fr = new Uint8Array(ROOM_W * SCREEN_H * 4);
+      for (let i = 0; i < ROOM_W * ROOM_H; i++) {
+        const x = i % ROOM_W;
+        const y = (i / ROOM_W) | 0;
+        const c = drawn && !drawn(x, y) ? 0 : pal[r.img[i]] < 0 ? 0 : pal[r.img[i]];
+        fr[i * 4] = ((c >> 12) << 2) | ((c >> 12) >> 4);
+        fr[i * 4 + 1] = ((((c >> 6) & 63) << 2) | (((c >> 6) & 63) >> 4));
+        fr[i * 4 + 2] = (((c & 63) << 2) | ((c & 63) >> 4));
+        fr[i * 4 + 3] = 255;
+      }
+      return fr;
+    };
+    let wrong = 0;
+    let lightWrong = 0;
+    let tested = 0;
+    const votes = new Int32Array(256);
+    for (const r of skyRooms)
+      for (const light of SKY_IDS) {
+        const fr = frameAt(r, light);
+        tested++;
+        const got = findRoom(fr, 4, ROOM_W, SCREEN_H, plates, null);
+        if (got?.plate !== r.plate) wrong++;
+        const l = lightOf(frameVotes(fr, 4, r.plate, votes), r.hist, r.pals);
+        if (l === null || r.pals.get(l)!.some((c, i) => r.hist[i] > 0 && c !== r.pals.get(light)![i])) lightWrong++;
+      }
+    ok(`sky HD: all 23 sky-lit views recognised in every light (${tested} frames)`, wrong === 0, `${wrong} wrong`);
+    ok("sky HD: the light each frame shows is found", lightWrong === 0, `${lightWrong} wrong`);
+
+    // A dissolve in at night: 6 of the 16 passes drawn, the rest still black.
+    const NIGHT = 31;
+    const order = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5];
+    const part = (x: number, y: number) => order.indexOf((y & 3) * 4 + (x & 3)) < 6;
+    const r1 = skyRooms[1];
+    const dissolving = frameAt(r1, NIGHT, part);
+    const before = transitionMatch(dissolving, 4, r1.plate, null);
+    for (const r of skyRooms) relightPlate(r.plate, r.pals.get(NIGHT)!);
+    const after = findRoom(dissolving, 4, ROOM_W, SCREEN_H, plates, null);
+    ok("sky HD: once the night is known, a view's dissolve is followed from its first passes", !before && after?.plate === r1.plate && after.match.mode === "reveal");
+    ok("sky HD: relit plates match the view exactly", matchFrame(frameAt(r1, NIGHT), 4, ROOM_W, SCREEN_H, r1.plate).mode === "exact");
+    for (const r of skyRooms) relightPlate(r.plate, r.pals.get(9)!);
+
+    // Recolouring: the view at daylight, upscaled ×2 as a stand-in for an HD
+    // picture, recoloured to other lights ≈ the game's own view in that light.
+    const W = ROOM_W * 2;
+    const H = ROOM_H * 2;
+    const refDay = refImage(r1.plate, r1.pals.get(9)!);
+    const up = (rgba: Uint8Array) => {
+      const o = new Uint8Array(W * H * 4);
+      for (let y = 0; y < H; y++)
+        for (let x = 0; x < W; x++) {
+          const q = ((y >> 1) * ROOM_W + (x >> 1)) * 4;
+          o.set(rgba.subarray(q, q + 4), (y * W + x) * 4);
+        }
+      return o;
+    };
+    const hd = up(refDay);
+    const err = (a: ArrayLike<number>, b: ArrayLike<number>) => {
+      let e = 0;
+      for (let i = 0; i < a.length; i++) if ((i & 3) !== 3) e += Math.abs(a[i] - b[i]);
+      return e / ((a.length / 4) * 3);
+    };
+    const same = tintPicture(hd, W, H, refDay, refDay);
+    const errs = [10, 11, NIGHT, 8].map((l) => {
+      const cur = coloursImage(r1.plate, r1.pals.get(l)!, new Uint8Array(ROOM_W * ROOM_H * 4));
+      return err(tintPicture(hd, W, H, refDay, cur), up(cur));
+    });
+    ok("sky HD: at its own light a picture shows as painted", err(same, hd) < 0.5, err(same, hd).toFixed(2));
+    ok("sky HD: recoloured to sunset / night / another night / morning ≈ the game's view (mean error < 8 of 255)", errs.every((e) => e < 8), errs.map((e) => e.toFixed(1)).join(" / "));
+
+    const keys = [9, 11].map((l) => ({ sky: l, pal: r1.pals.get(l)! }));
+    const pick = (l: number) => pickKey(keys, r1.pals.get(l)!, r1.hist).sky;
+    ok("sky HD: the keyframe nearest the game's light is used", pick(9) === 9 && pick(11) === 11 && pick(NIGHT) === 11 && pick(13) === 9);
+  } else skip("HD views from outside", "needs gamedata");
 }
 // ---------------------------------------------------------------------------
 console.log(`\n${passed} passed, ${failed} failed, ${skipped} skipped`);

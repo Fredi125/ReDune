@@ -6,7 +6,7 @@
  * small manifest), and imported back the same way.
  */
 import { isGameResource, keyOf, readZip, writeZip, type GameFileSet } from "./files";
-import { parseHdRoomPath } from "./hdOverlay";
+import { parseHdPath, pictureLight } from "./hdOverlay";
 import { isVoicePath } from "./resources";
 
 export const ORIGINAL = "original";
@@ -45,12 +45,13 @@ export function profileOverrides(p: Profile | null | undefined): GameFileSet {
 export function upsertFiles(p: Profile, files: ProfileFile[], now = Date.now()): Profile {
   const byKey = new Map(p.files.map((f) => [keyOf(f.path), f]));
   for (const f of files) {
-    // A room has one HD picture: a new one replaces it whatever its format (.PNG/.WEBP/.JPG).
-    const room = parseHdRoomPath(f.path);
-    if (room)
+    // A room has one HD picture (per light, for views from outside): a new one
+    // replaces it whatever its format (.PNG/.WEBP/.JPG).
+    const hd = parseHdPath(f.path);
+    if (hd)
       for (const [k, old] of byKey) {
-        const o = parseHdRoomPath(old.path);
-        if (o && o.sal === room.sal && o.sectionByte === room.sectionByte) byKey.delete(k);
+        const o = parseHdPath(old.path);
+        if (o && o.id === hd.id && pictureLight(o) === pictureLight(hd)) byKey.delete(k);
       }
     byKey.set(keyOf(f.path), f);
   }
@@ -123,7 +124,7 @@ export async function importProfileEntries(entries: { path: string; blob: Blob }
     const parts = e.path.replace(/\\/g, "/").split("/").filter(Boolean);
     const last2 = parts.slice(-2).join("/");
     // HD pictures keep their HD/ROOM/<SAL>/ folders (hdOverlay.ts).
-    const hdAt = parts.findIndex((p, i) => p.toUpperCase() === "HD" && parseHdRoomPath(parts.slice(i).join("/")) !== null);
+    const hdAt = parts.findIndex((p, i) => p.toUpperCase() === "HD" && parseHdPath(parts.slice(i).join("/")) !== null);
     const rel = hdAt >= 0 ? parts.slice(hdAt).join("/") : parts.length >= 2 && isVoicePath(last2) ? last2 : parts[parts.length - 1] || "";
     if (hdAt < 0 && !isGameResource(rel)) {
       skipped.push(e.path);
