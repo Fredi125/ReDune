@@ -6,7 +6,7 @@
  */
 import { strict as assert } from "node:assert";
 import { execFileSync } from "node:child_process";
-import { readFileSync, existsSync } from "node:fs";
+import { readFileSync, existsSync, readdirSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { dirname, resolve, join, basename } from "node:path";
 
@@ -49,6 +49,7 @@ import {
 } from "../src/game/profiles";
 import { decodeExit, DIRS, LAYOUTS, layoutsFor, mapLayout, OPPOSITE, roomForSection, roomLooks, roomName, roomView } from "../src/codecs/roomGraph";
 import { DAT_RESOURCES } from "../src/game/resources";
+import { hdDone, hdIdsOf, placeInfo } from "../src/ui/RoomPlaces";
 import { skyPalette, skyPaletteId } from "../src/codecs/sky";
 import { deflateRawSync, crc32 } from "node:zlib";
 
@@ -1033,7 +1034,7 @@ console.log("\nSprite encoder (round-trip):");
       const s = decodeSprite(sf.data, i);
       sprites.push({ width: s.width, height: s.height, paletteOffset: s.paletteOffset, pixels: s.pixels });
     }
-    const encoded = encodeSpriteFile({ paletteBytes: sf.paletteBytes, hasExtra: sf.hasExtra, sprites });
+    const encoded = encodeSpriteFile({ paletteBytes: sf.paletteBytes, sprites });
     const sf2 = loadSpriteFile(encoded, true);
     let okAll = sf2.count === sf.count && sf2.palette.size === sf.palette.size;
     for (let i = 0; i < sf.count && okAll; i++) {
@@ -1046,7 +1047,7 @@ console.log("\nSprite encoder (round-trip):");
     // Verbatim passthrough → byte-identical round-trip for unedited sprites.
     const verb = [];
     for (let i = 0; i < sf.count; i++) verb.push({ width: 0, height: 0, paletteOffset: 0, pixels: new Uint8Array(0), raw: spriteBody(sf, i) });
-    const exact = encodeSpriteFile({ paletteBytes: sf.paletteBytes, hasExtra: sf.hasExtra, sprites: verb });
+    const exact = encodeSpriteFile({ paletteBytes: sf.paletteBytes, sprites: verb });
     ok("sprite re-encode byte-identical (verbatim)", eq(exact, sf.data), `${sf.data.length}B, ${sf.count} sprites`);
   }
 
@@ -1799,6 +1800,136 @@ console.log("\nHD room pictures (Game tab overlay):");
     ok("no other palace room matches the throne room (any sheet, any palette)", worst < 0.4, worst.toFixed(3));
     ok("no other palace room is taken for it while still, dissolving or wiping", lookalike === 0, `${lookalike} of ${sequences} sequences`);
   } else skip("HD overlay on the throne room", "needs gamedata");
+}
+// ---------------------------------------------------------------------------
+console.log("\nPalette-less sheets (no extra header bytes):");
+{
+  let fits = 0;
+  let total = 0;
+  let raw = 0;
+  let rawFits = 0;
+  const sheetsSeen: string[] = [];
+  for (const f of existsSync(GD) ? readdirSync(GD).filter((n) => /\.HSQ$/.test(n)) : []) {
+    let d: Uint8Array = new Uint8Array(readFileSync(join(GD, f)));
+    try {
+      if (isHsq(d)) d = hsqDecompress(d);
+    } catch {
+      continue;
+    }
+    if (d.length < 8 || (d[0] | (d[1] << 8)) !== 2) continue;
+    const first = d[2] | (d[3] << 8);
+    if (first < 2 || first % 2 || 2 + first > d.length) continue;
+    const offs = Array.from({ length: first / 2 }, (_, i) => 2 + (d[2 + 2 * i] | (d[3 + 2 * i] << 8)));
+    const sorted = [...offs].sort((a, b) => a - b);
+    let any = false;
+    for (const p of offs) {
+      const end = sorted.find((o) => o > p) ?? d.length;
+      const W = d[p] | ((d[p + 1] & 0x7f) << 8);
+      const H = d[p + 2];
+      const eight = d[p + 3] >= 0xfe;
+      if (!W || !H) continue;
+      any = true;
+      if (!(d[p + 1] & 0x80)) {
+        raw++;
+        if (end - p === 4 + (eight ? W * H : H * Math.ceil(W / 4) * 2)) rawFits++;
+        continue;
+      }
+      // Walk the RLE stream from right after the 4-byte header.
+      let pos = p + 4;
+      let px = 0;
+      let rows = 0;
+      while (pos < end && (eight ? px < W * H : rows < H)) {
+        let r = d[pos++];
+        if (r >= 128) r -= 256;
+        const k = r < 0 ? -r + 1 : r + 1;
+        pos += r < 0 ? 1 : k;
+        px += eight ? k : 2 * k;
+        if (!eight && px >= W) {
+          px = 0;
+          rows++;
+        }
+      }
+      total++;
+      if (pos === end) fits++;
+    }
+    if (any) sheetsSeen.push(f);
+  }
+  if (total) {
+    ok(`every compressed sprite's data ends where the next begins (${sheetsSeen.length} sheets)`, fits >= total - 1, `${fits}/${total}`);
+    ok("every raw sprite is its 4-byte header and pixels", raw > 0 && rawFits === raw, `${rawFits}/${raw}`);
+    const balc = loadSpriteFile(new Uint8Array(readFileSync(join(GD, "BALCON.HSQ"))));
+    const pic = decodeSprite(balc.data, 2);
+    // The right edge must not continue into the next row's left edge (the old 2-byte skip wrapped it by 370 pixels).
+    let wrapDiff = 0;
+    for (let y = 1; y < pic.height - 1; y++) wrapDiff += Math.abs(pic.pixels[y * pic.width + pic.width - 1] - pic.pixels[(y + 1) * pic.width]);
+    ok("the balcony picture starts at its left edge", wrapDiff / (pic.height - 2) > 20, (wrapDiff / (pic.height - 2)).toFixed(1));
+  } else skip("palette-less sheets", "needs gamedata");
+}
+console.log("\nHD pictures in every place (palace, sietches, fortresses):");
+{
+  const info = (n: string) => placeInfo(n);
+  ok("places: the palace has 13 indoor pictures (10 rooms, 3 later looks)", info("PALACE.SAL").interior.length === 13, String(info("PALACE.SAL").interior.length));
+  ok("places: the sietches share 13 indoor pictures over 17 layouts", info("SIET.SAL").interior.length === 13 && info("SIET.SAL").layouts === 17);
+  ok("places: villages are outside views only", info("VILG.SAL").interior.length === 0 && info("VILG.SAL").outside === 5);
+  ok("places: the fortresses share 3 bunker rooms over 5 layouts", info("HARK.SAL").interior.length === 3 && info("HARK.SAL").layouts === 5);
+  const ids = hdIdsOf([{ path: "HD/ROOM/PALACE/0X61.WEBP" }, { path: "HD/ROOM/SIET/0X72.PNG" }, { path: "COMMAND1.HSQ" }]);
+  ok("places: HD progress counts a profile's pictures per place", hdDone("PALACE.SAL", ids) === 1 && hdDone("SIET.SAL", ids) === 1 && hdDone("HARK.SAL", ids) === 0);
+
+  const need = ["PALACE.SAL", "SIET.SAL", "HARK.SAL", "SIET1.HSQ", "BOTA.HSQ", "BUNK.HSQ", "POR.HSQ", "COMM.HSQ", "EQUI.HSQ", "CORR.HSQ", "PROUGE.HSQ", "SERRE.HSQ"];
+  if (need.every((n) => existsSync(join(GD, n)))) {
+    const sheetCache = new Map<string, { sprites: (ReturnType<typeof decodeSprite> | null)[]; palette: Map<number, RGB> }>();
+    const sheetOf = (n: string) => {
+      if (!sheetCache.has(n)) {
+        const sf = loadSpriteFile(new Uint8Array(readFileSync(join(GD, n))));
+        const sprites = Array.from({ length: sf.count }, (_, i) => {
+          try {
+            const sp = decodeSprite(sf.data, i);
+            return sp.width && sp.height ? sp : null;
+          } catch {
+            return null;
+          }
+        });
+        sheetCache.set(n, { sprites, palette: sf.palette });
+      }
+      return sheetCache.get(n)!;
+    };
+    const sals = new Map<string, ReturnType<typeof loadSal>>();
+    const rooms: { plate: Plate; frame: Uint8Array }[] = [];
+    for (const name of ["PALACE.SAL", "SIET.SAL", "HARK.SAL"]) {
+      sals.set(name, loadSal(new Uint8Array(readFileSync(join(GD, name)))));
+      for (const b of placeInfo(name).interior) {
+        const v = roomView(b);
+        const sh = sheetOf(v.sheet!);
+        const sec = sals.get(name)!.sections[v.salSection];
+        const plate = buildPlate(hdRoomId(name.replace(".SAL", ""), b), sec, sh.sprites, sh.palette);
+        if (plate.samples.length < 100) continue; // the balcony: sky-lit
+        const img = renderRoomIndexed(sec, sh.sprites).index;
+        const frame = new Uint8Array(ROOM_W * SCREEN_H * 4);
+        for (let i = 0; i < ROOM_W * ROOM_H; i++) {
+          const c = sh.palette.get(img[i]);
+          if (c) for (let k = 0; k < 3; k++) frame[i * 4 + k] = ((Math.round((c[k] * 63) / 255) << 2) | (Math.round((c[k] * 63) / 255) >> 4));
+          frame[i * 4 + 3] = 255;
+        }
+        rooms.push({ plate, frame });
+      }
+    }
+    const plates = rooms.map((r) => r.plate);
+    const wrong = rooms.filter((r) => findRoom(r.frame, 4, ROOM_W, SCREEN_H, plates, null)?.plate !== r.plate).map((r) => r.plate.id);
+    ok(`every indoor room is recognised as itself among all ${rooms.length}`, rooms.length === 29 && wrong.length === 0, wrong.join(" ") || `${rooms.length} rooms`);
+    // A look-alike shown last must give way to the room now on screen.
+    let sticky: string[] = [];
+    for (const a of rooms)
+      for (const b of rooms) {
+        if (a === b) continue;
+        const got = findRoom(a.frame, 4, ROOM_W, SCREEN_H, plates, b.plate)?.plate;
+        if (got !== a.plate) sticky.push(`${b.plate.id}→${a.plate.id}`);
+      }
+    ok("walking from any room to any other switches to the new room's picture", sticky.length === 0, sticky.slice(0, 6).join(" ") || `${rooms.length * (rooms.length - 1)} pairs`);
+    // A room whose picture is missing from the profile never borrows a far-off look-alike.
+    const cave3 = rooms.find((r) => r.plate.id === "room/SIET/0x73")!;
+    const cave4 = rooms.find((r) => r.plate.id === "room/SIET/0x74")!;
+    ok("a sietch cave isn't taken for its look-alike when only one has a picture", findRoom(cave4.frame, 4, ROOM_W, SCREEN_H, [cave3.plate], null) === null);
+  } else skip("HD pictures in every place", "needs gamedata");
 }
 // ---------------------------------------------------------------------------
 console.log(`\n${passed} passed, ${failed} failed, ${skipped} skipped`);

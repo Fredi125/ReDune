@@ -403,6 +403,42 @@ function scratch(n: number, k: number): Uint8Array {
 export const ENTER = 0.7;
 export const KEEP = 0.5;
 
+const rivalCache = new WeakMap<Plate[], Map<Plate, Plate[]>>();
+
+/**
+ * The plates that could pass for this one on the lower KEEP threshold: drawn
+ * as a frame, either room scores ≥ KEEP against the other. Worked out once per
+ * set of plates (a profile's pictures).
+ */
+function rivalsOf(plates: Plate[], p: Plate): Plate[] {
+  let map = rivalCache.get(plates);
+  if (!map) {
+    map = new Map();
+    const frames = plates.map((q) => {
+      const f = new Uint8Array(ROOM_W * SCREEN_H * 3);
+      for (let i = 0; i < ROOM_W * ROOM_H; i++) {
+        if (!q.valid[i]) continue;
+        for (let k = 0; k < 3; k++) {
+          const v = q.rgb6[i * 3 + k];
+          f[i * 3 + k] = (v << 2) | (v >> 4);
+        }
+      }
+      return f;
+    });
+    for (const q of plates) map.set(q, []);
+    for (let a = 0; a < plates.length; a++)
+      for (let b = a + 1; b < plates.length; b++) {
+        const ab = matchFrame(frames[a], 3, ROOM_W, SCREEN_H, plates[b]).score;
+        const ba = ab >= KEEP ? ab : matchFrame(frames[b], 3, ROOM_W, SCREEN_H, plates[a]).score;
+        if (Math.max(ab, ba) < KEEP) continue;
+        map.get(plates[a])!.push(plates[b]);
+        map.get(plates[b])!.push(plates[a]);
+      }
+    rivalCache.set(plates, map);
+  }
+  return map.get(p) ?? [];
+}
+
 /**
  * Pick the room a frame shows, trying `last` first (frames rarely change room).
  * `prev` is the previous frame (same layout), to follow a transition drawn over
@@ -428,7 +464,19 @@ export function findRoom(
   };
   if (last) {
     const m = judge(last, keep);
-    if (m) return { plate: last, match: m };
+    if (m) {
+      // Unless it matches perfectly, the last room could be a look-alike of
+      // the one now on screen (two sietch caves share most walls; the
+      // communications room's story looks differ in under 3% of the room):
+      // those get a say before it stays. Most rooms have none.
+      let best = { plate: last, match: m };
+      if (m.score < 1)
+        for (const q of rivalsOf(plates, last)) {
+          const mq = judge(q, threshold);
+          if (mq && mq.score > best.match.score) best = { plate: q, match: mq };
+        }
+      return best;
+    }
   }
   let best: { plate: Plate; match: FrameMatch } | null = null;
   for (const p of plates) {

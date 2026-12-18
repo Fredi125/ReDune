@@ -30,6 +30,8 @@ import { useTint } from "./tint";
 import { UseInGame } from "./UseInGame";
 import { HdPictureControls, useHdPicture } from "./HdPicture";
 import { useProfiles } from "./ProfileContext";
+import { hdDone, hdIdsOf, PlacePicker } from "./RoomPlaces";
+import { hdRoomId } from "../game/hdOverlay";
 
 /** A decoded sprite sheet, kept by file name. */
 interface Sheet {
@@ -264,6 +266,33 @@ export function RoomStudio(props: { active?: boolean } = {}) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [pf.activeId]);
 
+  // One click per place: the room file comes from the files the game will use.
+  const [placeBusy, setPlaceBusy] = useState("");
+  const [placeMsg, setPlaceMsg] = useState("");
+  const openPlace = async (name: string) => {
+    setPlaceBusy(name);
+    setPlaceMsg(`Opening ${name}…`);
+    const f = await source.find(name).catch(() => null);
+    setPlaceBusy("");
+    if (!f) {
+      setPlaceMsg(`${name} isn't in your game files yet: add them once in the 🕹 Game tab (they're remembered), or load the file below.`);
+      return;
+    }
+    loadSalFile(name, f.bytes);
+    setPlaceMsg(`${name} from ${f.source}.`);
+  };
+  const salStem = salName ? baseName(salName).replace(/\.SAL$/, "") : "";
+  const hdIds = useMemo(() => hdIdsOf(pf.active?.files), [pf.active]);
+  const hdRoomsHere = useMemo(
+    () => new Set((layout?.rooms ?? []).filter((r) => roomLooks(r).some((b) => hdIds.has(hdRoomId(salStem, b)))).map((r) => r.room)),
+    [layout, hdIds, salStem],
+  );
+  // The same cave or bunker is reused by several layouts: one picture covers them all.
+  const sharedBy = useMemo(
+    () => (look === null ? 0 : layouts.filter((l) => l.rooms.some((r) => roomLooks(r).includes(look))).length),
+    [layouts, look],
+  );
+
   // What stays in the DAC between rooms (see mergePalettes).
   useEffect(() => {
     if (!layout || basePalette) return;
@@ -495,7 +524,8 @@ export function RoomStudio(props: { active?: boolean } = {}) {
 
   return (
     <div className="col">
-      <LoadBar accept=".SAL,.sal" sampleName="PALACE.SAL" hint="Load a room file: SIET / PALACE / VILG / HARK .SAL" onLoad={loadSalFile} />
+      <PlacePicker current={salName} hdIds={hdIds} busy={placeBusy} msg={placeMsg} onOpen={openPlace} />
+      <LoadBar accept=".SAL,.sal" hint="…or load any .SAL room file (a modded copy, say)." onLoad={loadSalFile} />
 
       {sal && (
         <>
@@ -567,14 +597,19 @@ export function RoomStudio(props: { active?: boolean } = {}) {
                       style={{ width: "100%", marginBottom: 8 }}
                       title="Which location's rooms to show. The number is the location's appearance byte in the save (sietch record +0x09)."
                     >
-                      {layouts.map((l, i) => (
-                        <option key={l.ptr} value={i}>
-                          {layoutLabel(l, i)}
-                        </option>
-                      ))}
+                      {layouts.map((l, i) => {
+                        const looks = [...new Set(l.rooms.filter((r) => !usesSkyPalette(l, r)).flatMap((r) => roomLooks(r)))];
+                        const done = looks.length ? hdDone(salName, hdIds, looks) : 0;
+                        return (
+                          <option key={l.ptr} value={i}>
+                            {layoutLabel(l, i)}
+                            {done ? ` · HD ${done}/${looks.length}` : ""}
+                          </option>
+                        );
+                      })}
                     </select>
                   )}
-                  <RoomMiniMap layout={layout} current={inRoom ? room : null} thumbs={thumbs} onPick={(n) => goRoom(n)} />
+                  <RoomMiniMap layout={layout} current={inRoom ? room : null} thumbs={thumbs} hd={hdRoomsHere} onPick={(n) => goRoom(n)} />
                   <div className="small" style={{ marginTop: 6 }}>
                     {inRoom && roomRec ? (
                       <>
@@ -585,6 +620,11 @@ export function RoomStudio(props: { active?: boolean } = {}) {
                           · section #{sel}
                           {autoSheet ? ` · ${autoSheet}` : ""}
                         </span>
+                        {sharedBy > 1 && !skyLit && (
+                          <div className="muted" style={{ marginTop: 2 }}>
+                            This room is in {sharedBy} of the {layouts.length} layouts: one HD picture covers them all.
+                          </div>
+                        )}
                       </>
                     ) : (
                       <span className="muted">Section #{sel} isn't one of this location's rooms.</span>

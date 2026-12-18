@@ -428,6 +428,17 @@ byte 3:  palette_offset (base color index)
 ```
 Width = `width_low | (width_high << 8)` (15-bit).
 
+The pixel data starts right after these 4 bytes, **with or without a palette
+in the file**. An older rule (from `dunespr.c`) skipped 2 more bytes when the
+file has no palette (`pal_end == 2`); it's wrong. In the 66 palette-less sheets,
+447 of the 448 compressed streams end exactly where the next sprite starts with
+no skip (PALPLAN #7 has 2 bytes of padding), and all 77 raw sprites are exactly
+header + pixels. The skip knocked the RLE stream out of step: the balcony picture came out
+wrapped by 370 pixels (its left pillars on the right) and every outside view
+(DS*/DP*/DF*/DH*/DV*/VIL*/DN*), the Irulan strips, ICONES, ORNY, SKY, SUN…
+were shifted. Fixed in `decode_sprite`/`decodeSprite` and the encoder (it
+wrote 2 zero bytes into re-encoded sprites of those sheets).
+
 ### Pixel Data
 4-bit color indices packed as bipixels (2 pixels per byte):
 - Low nibble = first pixel, high nibble = second pixel

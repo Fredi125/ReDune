@@ -1,0 +1,111 @@
+/**
+ * The Rooms tab's place picker: the game's four kinds of place (palace,
+ * sietches, villages, Harkonnen fortresses), each one click away. The room
+ * file is found in the files the game will use (the active profile, then the
+ * player's own files or DUNE.DAT, then the repo's gamedata on the dev
+ * server), so nobody has to browse for SIET.SAL.
+ */
+import { layoutsFor, outsideBackdrops, roomLooks, usesSkyPalette } from "../codecs/roomGraph";
+import { hdRoomId, parseHdRoomPath } from "../game/hdOverlay";
+
+export const PLACES = [
+  { sal: "PALACE.SAL", icon: "🏰", name: "Palace" },
+  { sal: "SIET.SAL", icon: "⛰", name: "Sietches" },
+  { sal: "VILG.SAL", icon: "🏘", name: "Villages" },
+  { sal: "HARK.SAL", icon: "🛡", name: "Harkonnen fortresses" },
+] as const;
+
+const stem = (sal: string) => sal.toUpperCase().replace(/\.SAL$/, "");
+
+export interface PlaceInfo {
+  layouts: number;
+  /** Distinct indoor pictures (section bytes, story looks included), each can get an HD picture. */
+  interior: number[];
+  /** Outside views (backdrops, and the palace balcony): lit by the sky. */
+  outside: number;
+}
+
+const infoCache = new Map<string, PlaceInfo>();
+
+export function placeInfo(sal: string): PlaceInfo {
+  const k = sal.toUpperCase();
+  const have = infoCache.get(k);
+  if (have) return have;
+  const layouts = layoutsFor(k);
+  const interior = new Set<number>();
+  const outside = new Set<string>();
+  for (const l of layouts)
+    for (const r of l.rooms) {
+      if (usesSkyPalette(l, r)) {
+        const bds = outsideBackdrops(l, r);
+        if (bds.length) bds.forEach((b) => outside.add(b));
+        else outside.add(`room${r.sectionByte}`);
+      } else roomLooks(r).forEach((b) => interior.add(b));
+    }
+  const info = { layouts: layouts.length, interior: [...interior], outside: outside.size };
+  infoCache.set(k, info);
+  return info;
+}
+
+/** The HD room ids a profile has pictures for. */
+export function hdIdsOf(files: readonly { path: string }[] | undefined): Set<string> {
+  const out = new Set<string>();
+  for (const f of files ?? []) {
+    const r = parseHdRoomPath(f.path);
+    if (r) out.add(hdRoomId(r.sal, r.sectionByte));
+  }
+  return out;
+}
+
+/** How many of a place's indoor pictures have an HD picture. */
+export function hdDone(sal: string, ids: Set<string>, looks: readonly number[] = placeInfo(sal).interior): number {
+  return looks.filter((b) => ids.has(hdRoomId(stem(sal), b))).length;
+}
+
+export function PlacePicker(props: {
+  current: string;
+  hdIds: Set<string>;
+  busy: string;
+  msg: string;
+  onOpen: (sal: string) => void;
+}) {
+  const cur = props.current.toUpperCase();
+  return (
+    <div className="places-wrap">
+      <div className="places" role="group" aria-label="Places">
+        {PLACES.map((p) => {
+          const info = placeInfo(p.sal);
+          const n = info.interior.length;
+          const done = hdDone(p.sal, props.hdIds, info.interior);
+          const sel = cur.endsWith(p.sal);
+          return (
+            <button
+              key={p.sal}
+              className={"place" + (sel ? " sel" : "")}
+              onClick={() => props.onOpen(p.sal)}
+              disabled={props.busy === p.sal}
+              title={`Open ${p.sal}: ${info.layouts} layout${info.layouts === 1 ? "" : "s"}, ${n ? `${n} indoor picture${n === 1 ? "" : "s"}` : "no indoor rooms"}, ${info.outside} outside view${info.outside === 1 ? "" : "s"}.`}
+            >
+              <span className="place-icon" aria-hidden>
+                {p.icon}
+              </span>
+              <span className="place-text">
+                <b>{p.name}</b>
+                <span className="muted">
+                  {n ? `${n} room picture${n === 1 ? "" : "s"}` : "outside only"}
+                  {info.layouts > 1 ? ` · ${info.layouts} layouts` : ""}
+                </span>
+                {n > 0 && (
+                  <span className={"place-hd" + (done ? " some" : "") + (done === n ? " all" : "")}>
+                    HD {done} of {n}
+                  </span>
+                )}
+              </span>
+            </button>
+          );
+        })}
+      </div>
+      {props.msg && <div className="small muted">{props.msg}</div>}
+    </div>
+  );
+}

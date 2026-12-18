@@ -145,6 +145,11 @@ dune1992-re/
   left]`, section byte → SAL section `(b-1)&0xF` + sheet `0x13+((b-1)>>4)`,
   exit 0x80|n = door opened later by the story, 0xFC–0xFF = out to the desert.
   Room 1 = outside view (DS*/DP*/DV*/DF*/DH* backdrop + SKYDN.HSQ sky palette).
+  **Places**: palace 13 indoor pictures (10 rooms + 3 story looks), sietches 13
+  caves/garden shared by 17 layouts, fortresses 3 bunkers shared by 5, villages
+  outside views only (`ui/RoomPlaces.tsx`: one-click place picker, HD progress
+  per place, HD badges on the minimap). HD ids are per section byte, so one
+  picture covers every layout that reuses the room.
   `web/src/codecs/roomGraph.ts` + `sky.ts`; Rooms tab location map
   (`ui/RoomMiniMap.tsx`), sheets found via `game/assetSource.ts` (profile →
   Game tab cache → DUNE.DAT → repo gamedata). Details: docs/file_formats.md.
@@ -221,7 +226,7 @@ python3 tools/condit_decompiler.py samples/CONDIT.HSQ --chains
 - [x] Analyze PHRASE*.HSQ → `tools/phrase_dumper.py`
 - [x] Decode BIN files (DNCHAR font, TABLAT, VER, THE_END) → `tools/bin_decoder.py`
 - [x] Decode sprite/graphics HSQ format → `tools/sprite_decoder.py` (palettes, pixel data)
-- [x] **8-bit scene-background decode** → the ~82 full-screen 320×152 images (room interiors `DS*`/`DP*`/`DH*`/`DV*`/`DF*`/`VIL*`, `INT*` landscapes, `VG*`, `PALAIS`, `BOOK`, `IRUL*` subtitle strips) are **256-colour**, not 4-bit. `palette_offset 0xFE/0xFF` flags 8-bit mode (one byte/pixel, same RLE control, no scanline align). Added the branch to `decode_sprite`/`decodeSprite` (Python↔TS byte-identical, tested); **0xFE = opaque (colour 0 drawn), 0xFF = colour 0 transparent** (DN386 blit @0x0E2D; an older note here read 0xFE as "has its own palette": the palette is the file's, e.g. BALCON.HSQ has none). Was previously mis-decoded as 4-bit dither-noise.
+- [x] **8-bit scene-background decode** → the ~82 full-screen 320×152 images (room interiors `DS*`/`DP*`/`DH*`/`DV*`/`DF*`/`VIL*`, `INT*` landscapes, `VG*`, `PALAIS`, `BOOK`, `IRUL*` subtitle strips) are **256-colour**, not 4-bit. `palette_offset 0xFE/0xFF` flags 8-bit mode (one byte/pixel, same RLE control, no scanline align). Added the branch to `decode_sprite`/`decodeSprite` (Python↔TS byte-identical, tested); **0xFE = opaque (colour 0 drawn), 0xFF = colour 0 transparent** (DN386 blit @0x0E2D; an older note here read 0xFE as "has its own palette": the palette is the file's, e.g. BALCON.HSQ has none). Was previously mis-decoded as 4-bit dither-noise. **No extra header bytes in palette-less sheets** (`pal_end == 2`): the old `dunespr.c` rule skipped 2 bytes there and wrapped/shifted every outside view, the balcony (by 370 px), IRUL*, ICONES, ORNY, SKY…; without it 447/448 compressed streams end exactly at the next sprite and all 77 raw ones fit (test "Palette-less sheets"). Encoder fixed too (it wrote 2 zero bytes).
 - [x] **Web: scene-background viewing wired** → Sprites tab now renders the 8-bit backgrounds; palette-bearing ones show immediately, and a 🎨 "scene palette…" picker borrows any other file's palette to colourise the palette-less ones (also fills gaps for partial palettes like `VG*`); grayscale fallback so they're never blank. Editing 8-bit backgrounds is guarded (4-bit quantiser); export still re-emits them verbatim.
 - [x] **Irulan intro subtitles decoded** → `IRUL1..9.HSQ` are 8-bit subtitle text strips (IRUL1 = "A beginning...", readable via the 8-bit decode + IRULAN.HNM palette / grayscale). Extracted the 30-pair show/clear frame timeline (`IRULAN_SUBTITLE_FRAMES` in `lib/constants.py`, verified @0x22A58). Strips are viewable in the Sprites tab today; a frame-synced subtitle overlay on the Video tab is a ready follow-up (gamedata has IRUL1-9, a subset of the full ~30-line sequence).
 - [x] Decode MAP.HSQ world map → `tools/map_decoder.py` (320×152 tiles, regions, locations)
@@ -330,7 +335,10 @@ python3 tools/condit_decompiler.py samples/CONDIT.HSQ --chains
   @0x2468, see `docs/vga_overlays.md`) or wipes (`transitionMatch`: samples are
   room or fill/unchanged, grouped by dissolve phase or 40×19 block; needs
   movement when leaning on the previous frame). Pictures are pre-uploaded to
-  the GPU per profile. HD ⇄ Original switch: Game-tab header button, on-screen
+  the GPU per profile. Look-alikes (two sietch caves at 0.64, the comm room's
+  looks at 0.95–0.98) are checked whenever the last room isn't a perfect match
+  (`rivalsOf`), so walking between any two of the 29 indoor rooms switches
+  picture (tested over all 812 pairs). HD ⇄ Original switch: Game-tab header button, on-screen
   button, `` ` `` key. Pictures are profile files `HD/ROOM/<SAL>/0X<NN>.PNG`
   (kept off the DOS drive), added via the Rooms tab's 🖼 HD picture (template +
   preview). Verified end-to-end in headless Chromium with a DOS program showing

@@ -223,7 +223,7 @@ export function SpriteViewer() {
         : { width: s.width, height: s.height, paletteOffset: s.paletteOffset, pixels: s.pixels, raw: spriteBody(file, i) },
     );
     const paletteBytes = palEdits.size ? setPaletteColors(file.paletteBytes, palEdits) : file.paletteBytes;
-    const decompressed = encodeSpriteFile({ paletteBytes, hasExtra: file.hasExtra, sprites });
+    const decompressed = encodeSpriteFile({ paletteBytes, sprites });
     return hsqCompress(decompressed);
   };
   const exportHsq = () => {

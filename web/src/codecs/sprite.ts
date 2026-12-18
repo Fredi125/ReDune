@@ -28,7 +28,6 @@ export interface SpriteFile {
   data: Uint8Array; // decompressed
   palEnd: number;
   hasPalette: boolean;
-  hasExtra: boolean;
   /** raw palette-chunk region [2, palEnd) incl. the 0xFFFF terminator (for re-encoding) */
   paletteBytes: Uint8Array;
   palette: Map<number, RGB>;
@@ -82,7 +81,6 @@ export function loadSpriteFile(raw: Uint8Array, isRaw = false): SpriteFile {
     data,
     palEnd,
     hasPalette,
-    hasExtra: palEnd === 2,
     paletteBytes: data.slice(2, palEnd),
     palette,
     count,
@@ -139,7 +137,6 @@ export function looksLikeSprite(data: Uint8Array): boolean {
 export function decodeSprite(data: Uint8Array, spriteIdx: number): Sprite {
   const palEnd = u16(data, 0);
   const offsetTableBase = palEnd;
-  const hasExtra = palEnd === 2; // no palette -> 2 extra header bytes
 
   const spriteOff = u16(data, offsetTableBase + spriteIdx * 2);
   let pos = offsetTableBase + spriteOff;
@@ -149,8 +146,10 @@ export function decodeSprite(data: Uint8Array, spriteIdx: number): Sprite {
   width += (data[pos + 1] & 0x7f) << 8;
   const height = data[pos + 2];
   const palOffset = data[pos + 3];
+  // The pixel data follows the 4-byte header directly, with or without a
+  // palette in the file: in palette-less sheets every sprite's stream ends
+  // exactly where the next begins (447 of 448 compressed ones, all 77 raw).
   pos += 4;
-  if (hasExtra) pos += 2;
 
   if (width === 0 || height === 0) {
     return { width, height, paletteOffset: palOffset, compressed: compression, pixels: new Uint8Array(0) };
@@ -338,14 +337,13 @@ export function spriteBody(file: SpriteFile, i: number): Uint8Array {
  * valid replacement file the game/decoder reads. `paletteBytes` is the raw
  * [2,palEnd) region (reuse loadSpriteFile().paletteBytes to preserve the palette).
  */
-export function encodeSpriteFile(opts: { paletteBytes: Uint8Array; hasExtra: boolean; sprites: EncSprite[] }): Uint8Array {
-  const { paletteBytes, hasExtra, sprites } = opts;
+export function encodeSpriteFile(opts: { paletteBytes: Uint8Array; sprites: EncSprite[] }): Uint8Array {
+  const { paletteBytes, sprites } = opts;
   const palEnd = 2 + paletteBytes.length;
 
   const bodies: number[][] = sprites.map((s) => {
     if (s.raw) return Array.from(s.raw); // verbatim passthrough (unedited sprite)
     const body: number[] = [s.width & 0xff, (s.width >> 8) & 0x7f, s.height & 0xff, s.paletteOffset & 0xff];
-    if (hasExtra) body.push(0, 0);
     const nib = (px: number) => (px - s.paletteOffset) & 0x0f;
     for (let row = 0; row < s.height; row++) {
       for (let col = 0; col < s.width; col += 4) {

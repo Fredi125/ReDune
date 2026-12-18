@@ -25,9 +25,11 @@ export function RoomMiniMap(props: {
   layout: Layout;
   current: number | null;
   thumbs: Map<number, string>;
+  /** Rooms with an HD picture in the active profile. */
+  hd?: Set<number>;
   onPick: (room: number) => void;
 }) {
-  const { layout, current, thumbs, onPick } = props;
+  const { layout, current, thumbs, hd, onPick } = props;
   const pos = useMemo(() => mapLayout(layout.rooms), [layout]);
   const pts = [...pos.values()];
   const minX = Math.min(...pts.map((p) => p[0]));
@@ -90,7 +92,7 @@ export function RoomMiniMap(props: {
         aria-label={`Room ${r.room}: ${name}`}
         onKeyDown={(e) => (e.key === "Enter" || e.key === " ") && onPick(r.room)}
       >
-        <title>{`${r.room}. ${name} — section #${r.salSection}${r.sheet ? `, ${r.sheet}` : ""}${r.variants.length ? `, ${r.variants.length + 1} looks` : ""}`}</title>
+        <title>{`${r.room}. ${name} — section #${r.salSection}${r.sheet ? `, ${r.sheet}` : ""}${r.variants.length ? `, ${r.variants.length + 1} looks` : ""}${hd?.has(r.room) ? " — has an HD picture" : ""}`}</title>
         <rect x={x} y={y} width={CW} height={CH} rx={2} className="minimap-bg" />
         {thumb && <image href={thumb} x={x} y={y} width={CW} height={CH} preserveAspectRatio="none" />}
         <rect x={x} y={y} width={CW} height={CH} rx={2} className="minimap-frame" />
@@ -98,6 +100,14 @@ export function RoomMiniMap(props: {
         <text x={x + (r.room > 9 ? 7 : 5)} y={y + 7.4} className="minimap-num">
           {r.room}
         </text>
+        {hd?.has(r.room) && (
+          <>
+            <rect x={x + CW - 14} y={y + CH - 9} width={13} height={8} rx={1.5} className="minimap-hd" />
+            <text x={x + CW - 7.5} y={y + CH - 2.6} className="minimap-hd-text">
+              HD
+            </text>
+          </>
+        )}
       </g>
     );
   };

@@ -59,6 +59,11 @@ export async function loadHdRooms(files: { path: string; blob: Blob }[], source:
         }
       }
       const plate = buildPlate(id, section, sprites, sf.palette);
+      if (plate.samples.length < 100) {
+        // The balcony: its sheet has no colours of its own, the sky lights it.
+        problems.push({ path: f.path, reason: "this room takes the sky's colours (they change with the time of day), which isn't supported yet" });
+        continue;
+      }
       const image = await createImageBitmap(new Blob([f.blob], { type: hdMime(f.path) }));
       rooms.push({ id, path: f.path, plate, image });
     } catch (e) {

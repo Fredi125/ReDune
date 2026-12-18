@@ -101,7 +101,6 @@ def decode_sprite(data, sprite_idx):
     """
     pal_end = struct.unpack_from('<H', data, 0)[0]
     offset_table_base = pal_end
-    has_extra = (pal_end == 2)  # no palette → 2 extra header bytes
 
     sprite_off = struct.unpack_from('<H', data, offset_table_base + sprite_idx * 2)[0]
     sprite_base = offset_table_base + sprite_off
@@ -114,8 +113,8 @@ def decode_sprite(data, sprite_idx):
     pal_offset = data[pos + 3]
     pos += 4
 
-    if has_extra:
-        pos += 2  # skip 2 unknown bytes
+    # The pixel data follows the 4-byte header directly, palette or not (in
+    # palette-less sheets each stream ends exactly where the next begins).
 
     if width == 0 or height == 0:
         return {

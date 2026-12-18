@@ -260,3 +260,19 @@ tr.clickable:hover { background: #ffffff08; cursor: pointer; }
 }
 .game-hd-toggle.on { color: var(--green); border-color: var(--green); }
 .game-stage:hover .game-hd-toggle, .game-hd-toggle:focus-visible { opacity: 1; }
+
+/* Rooms tab: place picker */
+.places-wrap { display: flex; flex-direction: column; gap: 6px; }
+.places { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 8px; }
+.place { display: flex; align-items: center; gap: 10px; text-align: left; padding: 10px 12px; border-radius: 8px; border: 1px solid var(--border); background: var(--panel); color: var(--text); cursor: pointer; font: inherit; }
+.place:hover { border-color: var(--border-hi); background: var(--panel-hi); }
+.place.sel { border-color: var(--amber); box-shadow: inset 0 0 0 1px var(--amber); }
+.place:disabled { opacity: 0.6; cursor: wait; }
+.place-icon { font-size: 26px; line-height: 1; }
+.place-text { display: flex; flex-direction: column; gap: 2px; font-size: 12px; min-width: 0; }
+.place-text b { font-size: 14px; }
+.place-hd { font-size: 11px; color: var(--muted); }
+.place-hd.some { color: var(--amber); }
+.place-hd.all { color: #5fd38d; }
+.minimap-hd { fill: #1e8f4e; }
+.minimap-hd-text { fill: #fff; font-size: 6px; font-weight: 700; text-anchor: middle; font-family: inherit; pointer-events: none; }
