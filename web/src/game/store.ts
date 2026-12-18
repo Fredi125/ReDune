@@ -36,7 +36,17 @@ function tx<T>(mode: IDBTransactionMode, run: (s: IDBObjectStore) => IDBRequest<
   );
 }
 
+let askedPersist = false;
+/** Ask once that the browser not evict the cache when space runs low. */
+function askPersist() {
+  if (askedPersist) return;
+  askedPersist = true;
+  navigator.storage?.persist?.().catch(() => {});
+}
+
+/** Replace the whole cache with this set. */
 export async function saveGameFiles(set: GameFileSet): Promise<boolean> {
+  askPersist();
   try {
     await tx("readwrite", (s) => {
       s.clear();
@@ -48,10 +58,13 @@ export async function saveGameFiles(set: GameFileSet): Promise<boolean> {
   }
 }
 
-export async function putGameFile(f: GameFile): Promise<boolean> {
+/** Add or replace files in the cache (one transaction for the whole list). */
+export async function putGameFiles(list: GameFile[]): Promise<boolean> {
+  if (!list.length) return true;
+  askPersist();
   try {
     await tx("readwrite", (s) => {
-      s.put({ key: keyOf(f.path), path: f.path, blob: f.blob });
+      for (const f of list) s.put({ key: keyOf(f.path), path: f.path, blob: f.blob });
     });
     return true;
   } catch {

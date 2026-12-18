@@ -248,8 +248,8 @@ python3 tools/condit_decompiler.py samples/CONDIT.HSQ --chains
   Cryogenic uses; SB 220/IRQ 7). Own WebGL2 renderer: sharp / pixels / smooth /
   Scale2x / Scale4x (EPX passes) / CRT, 4:3 or square, integer scaling; own
   AudioWorklet ring buffer; keyboard (GLFW codes) + absolute mouse (0..1).
-  Folder / files / zip / drag-drop loading, optional IndexedDB cache, saves
-  copied out on Stop; Archive → "▶ Play in Game tab", Save editor ↔ Game.
+  Folder / files / zip / drag-drop loading, IndexedDB cache (on by default,
+  opt-out), saves copied out every 2 s while running, on page hide and on Stop; Archive → "▶ Play in Game tab", Save editor ↔ Game.
   Verified with a self-made DOS test COM (mode 13h, int 33h, int 16h, OPL tone,
   file write) in headless Chromium, dev + production build, 300 MB DUNE.DAT boots
   in ~1.2 s. **Not yet verified with the real DNCDPRG.EXE** (not in gamedata/).

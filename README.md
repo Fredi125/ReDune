@@ -153,7 +153,8 @@ npm run build      # production bundle in web/dist/
   pixels, smooth, Scale2x/Scale4x, CRT), 4:3 or square pixels, fullscreen, and screenshots at
   320×200. The game's saves are copied out when you stop, and can be sent to the Save editor;
   the Archive tab's "▶ Play in Game tab" and the Save editor's "▶ Play this save" run your mods
-  and edited saves. Files can optionally be kept in browser storage for next time.
+  and edited saves. Your files and saves are kept in this browser for next time (untick the
+  box to forget them), and in-game saves are copied out every 2 s, so a refresh doesn't lose them.
 - **Sprites** — decode any sprite `*.HSQ` (palette + RLE/raw bipixels) to canvas, export PNG.
 - **Rooms** — decode `*.SAL` room layouts, composite them with their decoration sprites and
   GLOBDATA gradient-shaded polygons on a canvas, edit/add/move sprite placements, and re-export a

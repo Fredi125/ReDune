@@ -39,7 +39,7 @@ import { bootDos, findFiles } from "../game/emulator";
 import { isVoicePath } from "../game/resources";
 import { FILTERS, GameRenderer, type FilterId } from "../game/renderer";
 import { DosAudio } from "../game/audio";
-import { clearGameFiles, deleteGameFile, loadGameFiles, putGameFile, saveGameFiles } from "../game/store";
+import { clearGameFiles, deleteGameFile, loadGameFiles, putGameFiles, saveGameFiles } from "../game/store";
 
 type RunState = "idle" | "booting" | "running" | "paused";
 
@@ -96,7 +96,8 @@ export function GameStudio(props: { active?: boolean }) {
   const openIn = useOpenIn();
   const [files, setFiles] = useState<GameFileSet>(new Map());
   const [mods, setMods] = useState<GameFileSet>(new Map());
-  const [remember, setRemember] = useState<boolean>(() => readLocal(REMEMBER_KEY, { on: false }).on);
+  // On unless the player turned it off: the files only ever live in this browser.
+  const [remember, setRemember] = useState<boolean>(() => readLocal(REMEMBER_KEY, { on: true }).on);
   const [settings, setSettings] = useState<Settings>(() => readLocal(SETTINGS_KEY, DEFAULTS));
   const [exeInfo, setExeInfo] = useState<{ hash: string; version: string | null } | null>(null);
   const [status, setStatus] = useState("");
@@ -120,6 +121,12 @@ export function GameStudio(props: { active?: boolean }) {
   const zipInput = useRef<HTMLInputElement>(null);
 
   const merged = useMemo(() => new Map([...files, ...mods]), [files, mods]);
+  // The save sync runs on a timer, so it reads the latest files through a ref.
+  const filesRef = useRef(files);
+  filesRef.current = files;
+  const rememberRef = useRef(remember);
+  rememberRef.current = remember;
+  const keptSize = useMemo(() => [...files.values()].reduce((n, f) => n + f.blob.size, 0), [files]);
   const check = useMemo(() => checkGameFiles(merged), [merged]);
   const preset = SOUND_PRESETS.find((p) => p.id === settings.sound) || SOUND_PRESETS[0];
   const args = preset.id === "custom" ? settings.customArgs : preset.args;
@@ -198,7 +205,10 @@ export function GameStudio(props: { active?: boolean }) {
       for (const f of list) next.set(keyOf(f.path), f);
       return next;
     });
-    if (remember) for (const f of list) putGameFile(f);
+    if (rememberRef.current)
+      putGameFiles(list).then((ok) => {
+        if (!ok) setStatus("This browser couldn't keep the files for next time (storage full or private mode).");
+      });
   };
 
   const addEntries = async (entries: GameFile[], from: string) => {
@@ -217,7 +227,10 @@ export function GameStudio(props: { active?: boolean }) {
       if (fresh.exe && fresh.mode) {
         next = set; // a whole install (EXE + DUNE.DAT or extracted files): replace
         setFiles(set);
-        if (remember) saveGameFiles(set);
+        if (remember)
+          saveGameFiles(set).then((ok) => {
+            if (!ok) setStatus("This browser couldn't keep the files for next time (storage full or private mode).");
+          });
       } else {
         next = new Map([...files, ...set]);
         addFiles([...set.values()]);
@@ -273,11 +286,6 @@ export function GameStudio(props: { active?: boolean }) {
     setRemember(on);
     writeLocal(REMEMBER_KEY, { on });
     if (on) {
-      try {
-        await navigator.storage?.persist?.();
-      } catch {
-        /* optional */
-      }
       const ok = await saveGameFiles(files);
       setStatus(ok ? "Your game files are saved in this browser for next time." : "This browser refused to store the files (storage full or private mode).");
     } else {
@@ -396,35 +404,75 @@ export function GameStudio(props: { active?: boolean }) {
     }
   };
 
-  /** Copy the game's .SAV files out of the emulator into your game files. */
-  const syncSaves = async (): Promise<number> => {
+  /**
+   * Copy the game's .SAV files out of the emulator into your game files (and
+   * the browser cache). Runs every few seconds while the game is on, when the
+   * page is hidden or closed, and on Stop, so a refresh doesn't lose a save.
+   */
+  const syncing = useRef<Promise<string[]> | null>(null);
+  const syncSaves = (): Promise<string[]> => {
+    if (syncing.current) return syncing.current.then(() => syncSaves());
     const ci = ciRef.current;
-    if (!ci) return 0;
+    if (!ci) return Promise.resolve([]);
+    const job = readSaves(ci).finally(() => {
+      syncing.current = null;
+    });
+    syncing.current = job;
+    return job;
+  };
+  const readSaves = async (ci: CommandInterface): Promise<string[]> => {
     try {
       const paths = await findFiles(ci, /\.SAV$/i);
       const changed: GameFile[] = [];
       for (const p of paths) {
         const bytes = await ci.fsReadFile(p);
         const name = baseName(p).toUpperCase();
-        const prev = files.get(keyOf(name));
+        const prev = filesRef.current.get(keyOf(name));
         if (prev && prev.blob.size === bytes.length) {
           const old = new Uint8Array(await prev.blob.arrayBuffer());
           if (old.every((b, i) => b === bytes[i])) continue;
         }
         changed.push({ path: name, blob: new Blob([bytes.slice().buffer]) });
       }
-      if (changed.length) addFiles(changed);
-      return changed.length;
+      if (changed.length) {
+        // Update the ref at once so the next tick doesn't copy them again.
+        const next = new Map(filesRef.current);
+        for (const f of changed) next.set(keyOf(f.path), f);
+        filesRef.current = next;
+        addFiles(changed);
+      }
+      return changed.map((f) => f.path);
     } catch (e) {
-      setStatus(`Couldn't read saves from the emulator: ${e instanceof Error ? e.message : e}`);
-      return 0;
+      if (ciRef.current === ci) setStatus(`Couldn't read saves from the emulator: ${e instanceof Error ? e.message : e}`);
+      return [];
     }
   };
+
+  useEffect(() => {
+    if (run !== "running" && run !== "paused") return;
+    const tick = () =>
+      syncSaves().then((names) => {
+        if (names.length)
+          setStatus(`${names.join(", ")} copied into your game files${rememberRef.current ? " and kept in this browser" : ""}.`);
+      });
+    const t = setInterval(tick, 2000);
+    const onHide = () => {
+      if (document.visibilityState === "hidden") tick();
+    };
+    document.addEventListener("visibilitychange", onHide);
+    window.addEventListener("pagehide", tick);
+    return () => {
+      clearInterval(t);
+      document.removeEventListener("visibilitychange", onHide);
+      window.removeEventListener("pagehide", tick);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [run]);
 
   const stop = async () => {
     const ci = ciRef.current;
     if (!ci) return;
-    const n = await syncSaves();
+    const n = (await syncSaves()).length;
     for (const k of keysDown.current) ci.sendKeyEvent(k, false);
     keysDown.current.clear();
     ciRef.current = null;
@@ -532,6 +580,185 @@ export function GameStudio(props: { active?: boolean }) {
 
   return (
     <div className="col">
+
+      <Panel
+        title="Dune"
+        accent="var(--green)"
+        right={
+          <div className="row">
+            {run === "idle" || run === "booting" ? (
+              <button className="btn primary" disabled={!check.ready || run === "booting" || !!argsError} onClick={start}>
+                {run === "booting" ? "Starting…" : "▶ Start Dune"}
+              </button>
+            ) : (
+              <>
+                <button className="btn" onClick={togglePause}>
+                  {run === "paused" ? "▶ Resume" : "⏸ Pause"}
+                </button>
+                <button className="btn" onClick={stop} title="Stop the game; its saves are copied into your game files first">
+                  ■ Stop
+                </button>
+              </>
+            )}
+            <button className="btn" onClick={fullscreen} title="Fullscreen (Esc to leave)">
+              ⛶
+            </button>
+            <button className="btn" disabled={run === "idle"} onClick={() => screenshot(false)} title="Screenshot as shown (with the filter)">
+              📷
+            </button>
+            <button className="btn" disabled={run === "idle"} onClick={() => screenshot(true)} title="Screenshot at the game's own resolution (320×200), e.g. as a reference for an HD repaint">
+              📷 320×200
+            </button>
+          </div>
+        }
+      >
+        <div
+          ref={stageRef}
+          className={"game-stage" + (focused ? " focused" : "")}
+          tabIndex={0}
+          onKeyDown={(e) => onKey(e, true)}
+          onKeyUp={(e) => onKey(e, false)}
+          onFocus={() => setFocused(true)}
+          onBlur={releaseKeys}
+        >
+          <canvas
+            ref={canvasRef}
+            className={"game-canvas" + (live ? " live" : "")}
+            onPointerMove={moveMouse}
+            onPointerDown={(e) => {
+              stageRef.current?.focus();
+              const ci = ciRef.current;
+              if (!ci || !live) return;
+              (e.target as HTMLElement).setPointerCapture?.(e.pointerId);
+              moveMouse(e);
+              ci.sendMouseButton(mouseButton(e.button), true);
+            }}
+            onPointerUp={(e) => {
+              const ci = ciRef.current;
+              if (!ci || !live) return;
+              moveMouse(e);
+              ci.sendMouseButton(mouseButton(e.button), false);
+            }}
+            onContextMenu={(e) => e.preventDefault()}
+          />
+          {run === "idle" && (
+            <div className="game-overlay">
+              {check.ready ? (
+                <button className="btn primary big" disabled={!!argsError} onClick={start}>
+                  ▶ Start Dune
+                </button>
+              ) : (
+                <div className="col" style={{ alignItems: "center", textAlign: "center" }}>
+                  <button className="btn primary big" onClick={() => folderInput.current?.click()}>
+                    📁 Choose your Dune folder
+                  </button>
+                  <span className="muted small">
+                    {merged.size ? `Still missing: ${check.missing.join(" + ")}.` : "Or drop it on “Your game files” below."}
+                  </span>
+                </div>
+              )}
+            </div>
+          )}
+          {run === "booting" && <div className="game-overlay muted">{progress || "Starting…"}</div>}
+          {run === "paused" && (
+            <div className="game-overlay">
+              <button className="btn primary big" onClick={togglePause}>
+                ▶ Resume
+              </button>
+            </div>
+          )}
+          {live && !focused && <div className="game-hint">Click the game to use the keyboard</div>}
+        </div>
+
+        <div className="row small muted" style={{ marginTop: 8 }}>
+          {run !== "idle" && (
+            <>
+              <span>
+                {stats.w}×{stats.h}
+              </span>
+              <span title="The emulator only sends a picture when the screen changes">{stats.fps} screen updates/s</span>
+              <span className="row" style={{ gap: 4 }}>
+                sound
+                <span className="meter">
+                  <span style={{ width: `${Math.min(100, stats.peak * 140)}%` }} />
+                </span>
+              </span>
+            </>
+          )}
+          <span className="grow" />
+          {rendererRef.current && !rendererRef.current.webgl && <span className="warn">WebGL2 unavailable: basic scaling only</span>}
+        </div>
+
+        <div className="tune-grid" style={{ marginTop: 10 }}>
+          <label className="field">
+            <span className="small muted">Upscaling filter</span>
+            <select value={settings.filter} onChange={(e) => update({ filter: e.target.value as FilterId })}>
+              {FILTERS.map((f) => (
+                <option key={f.id} value={f.id}>
+                  {f.label}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label className="field">
+            <span className="small muted">Picture shape</span>
+            <select value={settings.aspect} onChange={(e) => update({ aspect: e.target.value as AspectMode })}>
+              <option value="4:3">4:3, like the original monitor</option>
+              <option value="square">Square pixels (320×200 as-is)</option>
+            </select>
+          </label>
+          <label className="field">
+            <span className="small muted">Volume {Math.round(settings.volume * 100)}%</span>
+            <input type="range" min={0} max={1} step={0.05} value={settings.volume} onChange={(e) => update({ volume: Number(e.target.value) })} />
+          </label>
+          <label className="field">
+            <span className="small muted">Emulated CPU speed (cycles)</span>
+            <select
+              value={String(settings.cycles)}
+              disabled={run !== "idle"}
+              onChange={(e) => {
+                const v = e.target.value;
+                update({ cycles: v === "max" || v === "auto" ? v : Number(v) });
+              }}
+            >
+              {CYCLE_OPTIONS.map((o) => (
+                <option key={String(o.v)} value={String(o.v)}>
+                  {o.label}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label className="field">
+            <span className="small muted">Sound</span>
+            <select value={settings.sound} disabled={run !== "idle"} onChange={(e) => update({ sound: e.target.value })}>
+              {SOUND_PRESETS.map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.label}
+                </option>
+              ))}
+            </select>
+          </label>
+          {preset.id === "custom" && (
+            <label className="field">
+              <span className="small muted">DNCDPRG.EXE arguments</span>
+              <input type="text" value={settings.customArgs} disabled={run !== "idle"} onChange={(e) => update({ customArgs: e.target.value })} />
+              {argsError && <span className="small warn">{argsError}</span>}
+            </label>
+          )}
+          <label className="row small" style={{ gap: 6, alignSelf: "end", flexWrap: "nowrap" }}>
+            <input type="checkbox" checked={settings.integer} onChange={(e) => update({ integer: e.target.checked })} />
+            Whole-number scaling only (crisper, smaller)
+          </label>
+        </div>
+
+        <div className="small muted" style={{ marginTop: 10, lineHeight: 1.6 }}>
+          The mouse moves the game's own cursor; left and right click work as on a PC. Click the picture once so the
+          keyboard goes to the game. The game runs in DOSBox (WebAssembly, from the GPL-2.0 js-dos project), exactly as
+          it shipped. Swapping in new HD artwork for rooms and characters is planned for the next stage; see{" "}
+          <code>docs/hd_asset_overrides.md</code>.
+        </div>
+      </Panel>
+
       <Panel
         title="Your game files"
         right={
@@ -706,6 +933,7 @@ export function GameStudio(props: { active?: boolean }) {
           <label className="row small" style={{ gap: 6 }}>
             <input type="checkbox" checked={remember} onChange={(e) => toggleRemember(e.target.checked)} />
             Keep my game files and saves in this browser for next time
+            {remember && files.size > 0 && <span className="muted">({formatSize(keptSize)} kept)</span>}
           </label>
           <span className="grow" />
           {status && <span className="small muted">{status}</span>}
@@ -714,177 +942,6 @@ export function GameStudio(props: { active?: boolean }) {
           To play a mod: drop the edited file here (e.g. an exported <code>PHRASE11.HSQ</code>), or replace it in the{" "}
           <b>Archive</b> tab and press “▶ Play in Game tab”. Either way only that file changes; DUNE.DAT is never rebuilt.
           To play an edited save: “▶ Play this save” in the <b>Save editor</b>.
-        </div>
-      </Panel>
-
-      <Panel
-        title="Dune"
-        accent="var(--green)"
-        right={
-          <div className="row">
-            {run === "idle" || run === "booting" ? (
-              <button className="btn primary" disabled={!check.ready || run === "booting" || !!argsError} onClick={start}>
-                {run === "booting" ? "Starting…" : "▶ Start Dune"}
-              </button>
-            ) : (
-              <>
-                <button className="btn" onClick={togglePause}>
-                  {run === "paused" ? "▶ Resume" : "⏸ Pause"}
-                </button>
-                <button className="btn" onClick={stop} title="Stop the game; its saves are copied into your game files first">
-                  ■ Stop
-                </button>
-              </>
-            )}
-            <button className="btn" onClick={fullscreen} title="Fullscreen (Esc to leave)">
-              ⛶
-            </button>
-            <button className="btn" disabled={run === "idle"} onClick={() => screenshot(false)} title="Screenshot as shown (with the filter)">
-              📷
-            </button>
-            <button className="btn" disabled={run === "idle"} onClick={() => screenshot(true)} title="Screenshot at the game's own resolution (320×200), e.g. as a reference for an HD repaint">
-              📷 320×200
-            </button>
-          </div>
-        }
-      >
-        <div
-          ref={stageRef}
-          className={"game-stage" + (focused ? " focused" : "")}
-          tabIndex={0}
-          onKeyDown={(e) => onKey(e, true)}
-          onKeyUp={(e) => onKey(e, false)}
-          onFocus={() => setFocused(true)}
-          onBlur={releaseKeys}
-        >
-          <canvas
-            ref={canvasRef}
-            className={"game-canvas" + (live ? " live" : "")}
-            onPointerMove={moveMouse}
-            onPointerDown={(e) => {
-              stageRef.current?.focus();
-              const ci = ciRef.current;
-              if (!ci || !live) return;
-              (e.target as HTMLElement).setPointerCapture?.(e.pointerId);
-              moveMouse(e);
-              ci.sendMouseButton(mouseButton(e.button), true);
-            }}
-            onPointerUp={(e) => {
-              const ci = ciRef.current;
-              if (!ci || !live) return;
-              moveMouse(e);
-              ci.sendMouseButton(mouseButton(e.button), false);
-            }}
-            onContextMenu={(e) => e.preventDefault()}
-          />
-          {run === "idle" && (
-            <div className="game-overlay">
-              {check.ready ? (
-                <button className="btn primary big" disabled={!!argsError} onClick={start}>
-                  ▶ Start Dune
-                </button>
-              ) : (
-                <span className="muted">Add your game files above to play.</span>
-              )}
-            </div>
-          )}
-          {run === "booting" && <div className="game-overlay muted">{progress || "Starting…"}</div>}
-          {run === "paused" && (
-            <div className="game-overlay">
-              <button className="btn primary big" onClick={togglePause}>
-                ▶ Resume
-              </button>
-            </div>
-          )}
-          {live && !focused && <div className="game-hint">Click the game to use the keyboard</div>}
-        </div>
-
-        <div className="row small muted" style={{ marginTop: 8 }}>
-          {run !== "idle" && (
-            <>
-              <span>
-                {stats.w}×{stats.h}
-              </span>
-              <span title="The emulator only sends a picture when the screen changes">{stats.fps} screen updates/s</span>
-              <span className="row" style={{ gap: 4 }}>
-                sound
-                <span className="meter">
-                  <span style={{ width: `${Math.min(100, stats.peak * 140)}%` }} />
-                </span>
-              </span>
-            </>
-          )}
-          <span className="grow" />
-          {rendererRef.current && !rendererRef.current.webgl && <span className="warn">WebGL2 unavailable: basic scaling only</span>}
-        </div>
-
-        <div className="tune-grid" style={{ marginTop: 10 }}>
-          <label className="field">
-            <span className="small muted">Upscaling filter</span>
-            <select value={settings.filter} onChange={(e) => update({ filter: e.target.value as FilterId })}>
-              {FILTERS.map((f) => (
-                <option key={f.id} value={f.id}>
-                  {f.label}
-                </option>
-              ))}
-            </select>
-          </label>
-          <label className="field">
-            <span className="small muted">Picture shape</span>
-            <select value={settings.aspect} onChange={(e) => update({ aspect: e.target.value as AspectMode })}>
-              <option value="4:3">4:3, like the original monitor</option>
-              <option value="square">Square pixels (320×200 as-is)</option>
-            </select>
-          </label>
-          <label className="field">
-            <span className="small muted">Volume {Math.round(settings.volume * 100)}%</span>
-            <input type="range" min={0} max={1} step={0.05} value={settings.volume} onChange={(e) => update({ volume: Number(e.target.value) })} />
-          </label>
-          <label className="field">
-            <span className="small muted">Emulated CPU speed (cycles)</span>
-            <select
-              value={String(settings.cycles)}
-              disabled={run !== "idle"}
-              onChange={(e) => {
-                const v = e.target.value;
-                update({ cycles: v === "max" || v === "auto" ? v : Number(v) });
-              }}
-            >
-              {CYCLE_OPTIONS.map((o) => (
-                <option key={String(o.v)} value={String(o.v)}>
-                  {o.label}
-                </option>
-              ))}
-            </select>
-          </label>
-          <label className="field">
-            <span className="small muted">Sound</span>
-            <select value={settings.sound} disabled={run !== "idle"} onChange={(e) => update({ sound: e.target.value })}>
-              {SOUND_PRESETS.map((p) => (
-                <option key={p.id} value={p.id}>
-                  {p.label}
-                </option>
-              ))}
-            </select>
-          </label>
-          {preset.id === "custom" && (
-            <label className="field">
-              <span className="small muted">DNCDPRG.EXE arguments</span>
-              <input type="text" value={settings.customArgs} disabled={run !== "idle"} onChange={(e) => update({ customArgs: e.target.value })} />
-              {argsError && <span className="small warn">{argsError}</span>}
-            </label>
-          )}
-          <label className="row small" style={{ gap: 6, alignSelf: "end", flexWrap: "nowrap" }}>
-            <input type="checkbox" checked={settings.integer} onChange={(e) => update({ integer: e.target.checked })} />
-            Whole-number scaling only (crisper, smaller)
-          </label>
-        </div>
-
-        <div className="small muted" style={{ marginTop: 10, lineHeight: 1.6 }}>
-          The mouse moves the game's own cursor; left and right click work as on a PC. Click the picture once so the
-          keyboard goes to the game. The game runs in DOSBox (WebAssembly, from the GPL-2.0 js-dos project), exactly as
-          it shipped. Swapping in new HD artwork for rooms and characters is planned for the next stage; see{" "}
-          <code>docs/hd_asset_overrides.md</code>.
         </div>
       </Panel>
     </div>
