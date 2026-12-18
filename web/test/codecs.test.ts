@@ -1610,13 +1610,19 @@ console.log("\nHD room pictures (Game tab overlay):");
     let bgTotal = 0;
     for (let y = 0; y < ROOM_H; y++)
       for (let x = 0; x < ROOM_W; x++) {
-        const near = (x >= 184 && x <= 212 && y >= 51 && y <= 121) || (x >= 314 && y <= 14);
+        const near = (x >= 186 && x <= 210 && y >= 53 && y <= 119) || (x >= 316 && y <= 12);
         if (near || !throne.valid[y * ROOM_W + x]) continue;
         bgTotal++;
         if (at(x, y) === 0) bgShown++;
       }
     ok("mask: the character, the cursor and the panel stay the game's, the room shows the picture", at(198, 80) === 255 && at(318, 5) === 255 && at(160, 170) === 255 && bgShown === bgTotal, `${bgShown}/${bgTotal}`);
-    ok("mask grows the foreground by one pixel", at(185, 80) === 255 && at(183, 80) === 0);
+    ok("mask: the character's outline is exact (no ring of old room colour)", at(186, 80) === 255 && at(185, 80) === 0 && at(210, 80) === 255 && at(211, 80) === 0);
+    // A character pixel that happens to match the room behind it stays the game's.
+    const holed = frame.slice();
+    const hole = (120 * 0 + 80) * ROOM_W + 198;
+    holed.set([(throne.rgb6[hole * 3] << 2) | (throne.rgb6[hole * 3] >> 4), (throne.rgb6[hole * 3 + 1] << 2) | (throne.rgb6[hole * 3 + 1] >> 4), (throne.rgb6[hole * 3 + 2] << 2) | (throne.rgb6[hole * 3 + 2] >> 4)], hole * 4);
+    const hm = buildMask(holed, 4, throne, 1);
+    ok("mask: a pixel inside a character that matches the room stays the game's", hm[hole] === 255 && hm[80 * ROOM_W + 185] === 0);
     const faded = frameOf(0.5);
     const ff = findRoom(faded, 4, ROOM_W, SCREEN_H, [throne], null);
     const fm = ff ? buildMask(faded, 4, throne, ff.match.gain) : null;

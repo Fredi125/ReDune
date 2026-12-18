@@ -177,8 +177,8 @@ export function matchFrame(frame: Uint8Array, stride: number, width: number, hei
 /**
  * Where the game draws something over the empty room: 255 = show the game's own
  * pixel, 0 = show the HD picture. Rows below the room (the menu panel) are
- * always 255. The foreground grows by one pixel so the picture never peeks
- * through gaps inside a character.
+ * always 255. Gaps of up to two pixels inside a character are closed, so the
+ * picture never peeks through it, and its outline stays exact.
  */
 export function buildMask(frame: Uint8Array, stride: number, plate: Plate, gain: number, out: Uint8Array = new Uint8Array(ROOM_W * SCREEN_H)): Uint8Array {
   const n = ROOM_W * ROOM_H;
@@ -197,15 +197,53 @@ export function buildMask(frame: Uint8Array, stride: number, plate: Plate, gain:
           ? 0
           : 1;
   }
-  // Grow by one pixel: a row pass, then a column pass (3×3 max).
-  const h = scratch(n, 1);
-  for (let y = 0; y < ROOM_H; y++) {
-    const r = y * ROOM_W;
-    for (let x = 0; x < ROOM_W; x++) h[r + x] = fg[r + x] | (x > 0 ? fg[r + x - 1] : 0) | (x < ROOM_W - 1 ? fg[r + x + 1] : 0);
-  }
-  for (let i = 0; i < n; i++) out[i] = h[i] | (i >= ROOM_W ? h[i - ROOM_W] : 0) | (i < n - ROOM_W ? h[i + ROOM_W] : 0) ? 255 : 0;
+  // Close small gaps (a 3×3 dilation, then a 3×3 erosion): a character's
+  // pixels that happen to match the room behind them stay the game's, but the
+  // outline doesn't grow, so no ring of old room colour shows around it.
+  // Outside the room counts as foreground, so the edges don't erode.
+  const d = scratch(n, 1);
+  const t = scratch(n, 2);
+  pass3(fg, t, 1, 0); // rows: max
+  pass3(t, d, ROOM_W, 0); // columns: max
+  pass3(d, t, 1, 1); // rows: min
+  pass3(t, fg, ROOM_W, 1); // columns: min
+  for (let i = 0; i < n; i++) out[i] = fg[i] ? 255 : 0;
   out.fill(255, n);
   return out;
+}
+
+/**
+ * One 3-wide pass along rows (step 1) or columns (step ROOM_W): max (dilate)
+ * when `erode` is 0, min (erode) when 1. Off-room neighbours count as 1.
+ */
+function pass3(src: Uint8Array, dst: Uint8Array, step: number, erode: number) {
+  const W = ROOM_W;
+  const n = W * ROOM_H;
+  if (step === 1) {
+    for (let r = 0; r < n; r += W) {
+      const last = r + W - 1;
+      if (erode) {
+        dst[r] = src[r] & src[r + 1];
+        for (let i = r + 1; i < last; i++) dst[i] = src[i - 1] & src[i] & src[i + 1];
+        dst[last] = src[last - 1] & src[last];
+      } else {
+        dst[r] = src[r] | src[r + 1];
+        for (let i = r + 1; i < last; i++) dst[i] = src[i - 1] | src[i] | src[i + 1];
+        dst[last] = src[last - 1] | src[last];
+      }
+    }
+  } else {
+    const end = n - W;
+    if (erode) {
+      for (let i = 0; i < W; i++) dst[i] = src[i] & src[i + W];
+      for (let i = W; i < end; i++) dst[i] = src[i - W] & src[i] & src[i + W];
+      for (let i = end; i < n; i++) dst[i] = src[i - W] & src[i];
+    } else {
+      for (let i = 0; i < W; i++) dst[i] = src[i] | src[i + W];
+      for (let i = W; i < end; i++) dst[i] = src[i - W] | src[i] | src[i + W];
+      for (let i = end; i < n; i++) dst[i] = src[i - W] | src[i];
+    }
+  }
 }
 
 const scratchBufs: Uint8Array[] = [];
