@@ -4,17 +4,37 @@
  * All offsets are 0-indexed (CD v3.7).
  */
 
+/**
+ * Offsets into a decoded save (savDecode: the 6 header bytes + the game's
+ * 0x567A-byte memory image). The image ends with DS:0x0000..0x1260, so a
+ * game variable DS:x sits at `ds_base + x` (the game time DS:2 is also the
+ * file's first word, which pins it down). The old values for charisma,
+ * stage, spice and time were one byte early (they came from DuneEdit2's
+ * offsets, which were already 0-based).
+ */
 export const SAVE_OFFSETS = {
+  /** DS:0 of the game's data segment */
+  ds_base: 0x441f,
+  /** DS:0xAA76, the live DIALOGUE table: byte 0 bit 7 of a line = said */
+  dialogue_table: 0x3227,
   dialogue_state: 0x3338,
+  /** DS:0x27 (inc byte [27h] @0x426F) */
   rallied_troops: 0x4446,
-  charisma: 0x4447,
-  game_stage: 0x4448,
-  spice: 0x44be,
+  /** DS:0x29 (increase_charisma_by_al @0x6F78) */
+  charisma: 0x4448,
+  /** DS:0x2A, the story stage */
+  game_stage: 0x4449,
+  /** DS:0xA0, spice stockpile ×10 kg */
+  spice: 0x44bf,
+  /** location records, documented 1 byte early: memory record = this + 1 */
   sietch_block: 0x451e,
   troop_block: 0x4cc8,
-  npc_data: 0x53f4,
+  /** DS:0xFD8, the 16 characters (16 bytes each) */
+  npc_data: 0x53f7,
+  /** not yet checked against the game's code */
   smuggler_data: 0x54f6,
-  datetime: 0x5592,
+  /** DS:2, the game time: hour = t & 15, day = (t + 3) >> 4 */
+  datetime: 0x4421,
   contact_distance: 0x5594,
 } as const;
 
@@ -27,25 +47,33 @@ export const NPC_STRIDE = 16;
 export const SMUGGLER_COUNT = 6;
 export const SMUGGLER_STRIDE = 17;
 
-export const NPC_SPRITES: Record<number, string> = {
-  0x00: "Unused/Empty",
-  0x01: "Duke Leto Atreides",
-  0x02: "Jessica Atreides",
-  0x03: "Thufir Hawat",
-  0x04: "Duncan Idaho",
-  0x05: "Gurney Halleck",
-  0x06: "Stilgar",
-  0x07: "Liet Kynes",
-  0x08: "Chani",
-  0x09: "Harah",
-  0x0a: "Baron Vladimir Harkonnen",
-  0x0b: "Feyd-Rautha Harkonnen",
-  0x0c: "Emperor Shaddam IV",
-  0x0d: "Harkonnen Captain",
-  0x0e: "Smuggler",
-  0x0f: "Fremen Chief (type 1)",
-  0x10: "Fremen Chief (type 2)",
+/**
+ * The characters by id (byte 14 of their record), named from their own lines:
+ * a character's dialogue is entries id*8 .. id*8+7 of DIALOGUE.HSQ (talking
+ * starts at id*8, loc_093DF @0x93DF) and their portrait sprites 2*id, 2*id+1
+ * of PERS.HSQ (@0x3D2F).
+ */
+export const CHARACTER_NAMES: Record<number, string> = {
+  0x00: "Duke Leto Atreides",
+  0x01: "Jessica Atreides",
+  0x02: "Thufir Hawat",
+  0x03: "Duncan Idaho",
+  0x04: "Gurney Halleck",
+  0x05: "Stilgar",
+  0x06: "Liet Kynes",
+  0x07: "Chani",
+  0x08: "Harah",
+  0x09: "Baron Vladimir Harkonnen",
+  0x0a: "Feyd-Rautha Harkonnen",
+  0x0b: "Emperor Shaddam IV",
+  0x0c: "Harkonnen captain",
+  0x0d: "Smuggler",
+  0x0e: "Fremen chief",
+  0x0f: "Fremen troop leader",
+  0x10: "Messages",
 };
+/** @deprecated the old (one-off) table; use CHARACTER_NAMES */
+export const NPC_SPRITES = CHARACTER_NAMES;
 
 export const GAME_STAGES: Record<number, string> = {
   0x00: "Start (intro sequence)",

@@ -52,6 +52,20 @@ const TABLE = (() => {
   return b;
 })();
 
+/** The layout of a location kind (appearance byte): its rooms start here. */
+export function layoutPtr(kind: number): number {
+  return LAYOUT_PTRS[Math.max(0, Math.min(kind, LAYOUT_PTRS.length - 1))];
+}
+
+/** Address of a room's 5-byte record (loc_03efe @0x3EFE). */
+export const roomRecordPtr = (kind: number, room: number) => layoutPtr(kind) + (room - 1) * 5;
+
+/** A room record as the EXE ships it (the palace's live copy is in the save). */
+export function staticRoomRecord(ptr: number): Uint8Array | null {
+  if (ptr < TABLE_BASE || ptr + 5 > TABLE_END) return null;
+  return TABLE.slice(ptr - TABLE_BASE, ptr - TABLE_BASE + 5);
+}
+
 /**
  * Furniture sheet for each value of (section - 1) >> 4: resource 0x13 + n from
  * the engine's resource-name table (DS:0x31FF). n = 0 opens nothing, so the

@@ -10,14 +10,19 @@ import { readFileSync, existsSync, readdirSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { dirname, resolve, join, basename } from "node:path";
 
-import { hsqDecompress, hsqCompress, f7Decompress, f7Compress, isHsq } from "../src/codecs/compression";
+import { hsqDecompress, hsqCompress, f7Decompress, f7Compress, isHsq, savDecode, savEncode } from "../src/codecs/compression";
 import { loadCondit, conditEntries, compileExpr, bytesToHex } from "../src/codecs/condit";
 import { DuneSave } from "../src/codecs/save";
 import { loadSpriteFile, decodeSprite, looksLikeSprite, encodeSpriteFile, spriteBody, detectAnimations } from "../src/codecs/sprite";
 import { loadSal, encodeSal } from "../src/codecs/sal";
 import { blitSprite, fillPolygon, renderRoomIndexed, OWNER_NONE, OWNER_BACKDROP } from "../src/game/roomRender";
 import { loadTextTable, encodeTextTable, exportTextHsq, bytesToEditable, editableToBytes } from "../src/codecs/text";
-import { loadDialogue, encodeDialogue } from "../src/codecs/dialogue";
+import { loadDialogue, encodeDialogue, conditEntry, phrasePart, phraseRef, phraseSibling } from "../src/codecs/dialogue";
+import { GameMemory } from "../src/engine/memory";
+import { inRoom, location, markPresent, place, walk } from "../src/engine/world";
+import { phraseIndex, Talk } from "../src/engine/talk";
+import { renderScene, SceneFiles } from "../src/engine/scene";
+import { formatString } from "../src/engine/text";
 import { decodeDnchar, encodeDnchar } from "../src/codecs/font";
 import { parseDat, extractFile, buildDat, rebuildDat } from "../src/codecs/dat";
 import { loadGradientTables, loadGlobe } from "../src/codecs/globdata";
@@ -180,6 +185,42 @@ console.log("\nF7 RLE (save files):");
 // ---------------------------------------------------------------------------
 // Save parsing
 // ---------------------------------------------------------------------------
+console.log("\nSave files, as the game writes them:");
+{
+  const saves = ["SampleSave.SAV", "Stilgar.SAV", "ModMe.SAV"].map((f) => join(ROOT, f)).filter((p) => existsSync(p));
+  if (!saves.length) skip("save codec", "no .SAV present");
+  for (const p of saves) {
+    const raw = read(p);
+    const dec = savDecode(raw);
+    ok(`${basename(p)}: decodes to the game's memory image`, dec.length === 6 + 0x567a, `${dec.length} B`);
+    ok(`${basename(p)}: re-encodes byte for byte`, eq(savEncode(dec), raw), `${raw.length} B`);
+    if (PY) {
+      try {
+        py(
+          `import sys;sys.path.insert(0,'.')\nfrom lib.compression import sav_decode,sav_encode\nraw=open(${JSON.stringify(p)},'rb').read()\nd=sav_decode(raw)\nopen('/tmp/redune_sav_d.bin','wb').write(bytes(d))\nopen('/tmp/redune_sav_e.bin','wb').write(sav_encode(d))`,
+        );
+        ok(`${basename(p)}: decode and encode match Python`, eq(dec, read("/tmp/redune_sav_d.bin")) && eq(savEncode(dec), read("/tmp/redune_sav_e.bin")));
+      } catch (e) {
+        skip("save codec vs Python", String(e));
+      }
+    }
+  }
+  // An edit is written so the game reads it back (the header length counts the stream).
+  if (saves.length) {
+    const sav = new DuneSave(read(saves[0]));
+    sav.gameStage = 0x2c;
+    const out = sav.serialize();
+    const len = out[4] | (out[5] << 8);
+    ok("edited save: header length covers the stream", out[2] === 0xf7 && 2 + len === out.length);
+    ok("edited save: time word is DS:2", (out[0] | (out[1] << 8)) === sav.datetimeRaw);
+  }
+  const broken = join(ROOT, "Stilgar_patched.SAV");
+  if (existsSync(broken)) {
+    const fixed = savEncode(savDecode(read(broken)));
+    ok("a save from the old ReDune editor is read and written properly again", savDecode(fixed).length === 6 + 0x567a && fixed[2] === 0xf7 && 2 + (fixed[4] | (fixed[5] << 8)) === fixed.length);
+  }
+}
+
 console.log("\nSave parsing:");
 {
   const savePath = ["SampleSave.SAV", "Stilgar.SAV"].map((f) => join(ROOT, f)).find((p) => existsSync(p));
@@ -197,7 +238,7 @@ console.log("\nSave parsing:");
     if (PY) {
       try {
         py(
-          `import sys,json;sys.path.insert(0,'.')\nsys.path.insert(0,'tools')\nfrom lib.compression import f7_decompress\nimport struct\nd=f7_decompress(open(${JSON.stringify(savePath)},'rb').read())\nfrom lib.constants import SAVE_OFFSETS as O\nj={'stage':d[O['game_stage']],'spice':struct.unpack_from('<H',d,O['spice'])[0],'dt':struct.unpack_from('<H',d,O['datetime'])[0]}\njson.dump(j,open('/tmp/redune_save.json','w'))`,
+          `import sys,json;sys.path.insert(0,'.')\nsys.path.insert(0,'tools')\nfrom lib.compression import sav_decode\nimport struct\nd=sav_decode(open(${JSON.stringify(savePath)},'rb').read())\nfrom lib.constants import SAVE_OFFSETS as O\nj={'stage':d[O['game_stage']],'spice':struct.unpack_from('<H',d,O['spice'])[0],'dt':struct.unpack_from('<H',d,O['datetime'])[0]}\njson.dump(j,open('/tmp/redune_save.json','w'))`,
         );
         const ref = JSON.parse(readFileSync("/tmp/redune_save.json", "utf8"));
         const sav0 = new DuneSave(read(savePath));
@@ -1008,13 +1049,13 @@ console.log("\nNPC / smuggler save data:");
   else {
     try {
       py(
-        `import json,sys;sys.path.insert(0,'.')\nfrom lib.compression import f7_decompress\nd=f7_decompress(open(${JSON.stringify(savePath)},'rb').read())\nN=0x53F4;S=0x54F6\nnpc=[[d[N+i*16],d[N+i*16+6]] for i in range(16)]\nsm=[[d[S+i*17+4],d[S+i*17+9]] for i in range(6)]\njson.dump({'npc':npc,'sm':sm},open('/tmp/redune_ns.json','w'))`,
+        `import json,sys;sys.path.insert(0,'.')\nfrom lib.compression import sav_decode\nfrom lib.constants import SAVE_OFFSETS as O\nd=sav_decode(open(${JSON.stringify(savePath)},'rb').read())\nN=O['npc_data'];S=O['smuggler_data']\nnpc=[[d[N+i*16+14],d[N+i*16],d[N+i*16+3]] for i in range(16)]\nsm=[[d[S+i*17+4],d[S+i*17+9]] for i in range(6)]\njson.dump({'npc':npc,'sm':sm},open('/tmp/redune_ns.json','w'))`,
       );
       const ref = JSON.parse(readFileSync("/tmp/redune_ns.json", "utf8"));
       const sav = new DuneSave(read(savePath));
       const npcs = sav.allNpcs();
       const sm = sav.allSmugglers();
-      const npcOk = ref.npc.every((p: number[], i: number) => npcs[i].spriteId === p[0] && npcs[i].forDialogue === p[1]);
+      const npcOk = ref.npc.every((p: number[], i: number) => npcs[i].id === p[0] && npcs[i].room === p[1] && npcs[i].location === p[2]);
       const smOk = ref.sm.every((p: number[], i: number) => sm[i].harvesters === p[0] && sm[i].priceHarvesters === p[1]);
       ok("NPC/smuggler offsets match Python", npcOk && smOk);
     } catch (e) {
@@ -2152,6 +2193,93 @@ console.log("\nHD views from outside (lit by the sky):");
     ok("sky HD: the keyframe nearest the game's light is used", pick(9) === 9 && pick(11) === 11 && pick(NIGHT) === 11 && pick(13) === 9);
   } else skip("HD views from outside", "needs gamedata");
 }
+// ---------------------------------------------------------------------------
+// Walk & talk: the game's logic rebuilt (src/engine/)
+// ---------------------------------------------------------------------------
+console.log("\nWalk & talk engine:");
+{
+  // Shrunk sprites (DN386 entry 35 @0x0C5D) are mirrored after shrinking.
+  const sp = { width: 9, height: 2, paletteOffset: 0x10, depth: 4, pixels: Uint8Array.from({ length: 18 }, (_, i) => 0x11 + (i % 9)) } as unknown as Parameters<typeof blitSprite>[0];
+  const row: number[] = [];
+  blitSprite(sp, 0, 0, 0x11, 0, (x, y, v) => y === 0 && (row[x] = v - 0x10));
+  ok("shrunk + mirrored sprite: the game's column order (drops the far source column)", row.join(",") === "8,7,6,5,4,3,2,1", row.join(","));
+
+  const stil = join(ROOT, "Stilgar.SAV");
+  const haveFiles = existsSync(join(GD, "CONDIT.HSQ")) && existsSync(join(GD, "PHRASE12.HSQ")) && existsSync(join(GD, "COMMAND1.HSQ"));
+  if (existsSync(stil) && haveFiles) {
+    const sav = new DuneSave(read(stil));
+    const mem = new GameMemory(sav.data);
+    const p = place(mem);
+    ok("place: Stilgar.SAV is in room 2 of location 22, Habbanya-Tabr", p.inside && p.room === 2 && p.location === 22 && location(mem, 22)?.name === "Habbanya-Tabr", JSON.stringify(p));
+    const here = inRoom(mem);
+    ok(
+      "characters: Stilgar and Harah follow you, the troop leader is drawn",
+      here.list.map((c) => c.id).sort((a, b) => a - b).join(",") === "5,8,15" && here.drawn === 1 << 15,
+      here.list.map((c) => c.name).join(", "),
+    );
+    const cf = loadCondit(read(join(GD, "CONDIT.HSQ")));
+    const ph2 = loadTextTable(read(join(GD, "PHRASE12.HSQ")));
+    const cmd = loadTextTable(read(join(GD, "COMMAND1.HSQ")));
+    const t = new Talk(cf, mem, 15);
+    const l = t.step()!;
+    const text = formatString(ph2.entries[phraseIndex(l)].raw, mem, { command: cmd, phrase: ph2 });
+    ok("talk: the troop leader's first line, names filled in from the save", l.part === 2 && text === "My troop is settled in Habbanya-Tabr, awaiting your orders.", text);
+    ok("talk: the line is marked said in the game's memory", (mem.u8(l.ds) & 0x80) !== 0 && mem.u8(0x19) === 0xff);
+    const back = new GameMemory(new DuneSave(sav.serialize()).data);
+    ok("talk: what was said survives saving", back.u8(l.ds) === mem.u8(l.ds));
+    const later = new Talk(cf, back, 15).step();
+    ok("talk: a said line is skipped next time unless it may repeat", !!later && (l.bytes[0] & 0x40 ? later.ds === l.ds : later.ds !== l.ds), l.bytes[0] & 0x40 ? "this one repeats" : "");
+    const st = new Talk(cf, back, 5);
+    const s1 = st.step();
+    const s2 = new Talk(cf, back, 5).step();
+    ok("talk: Stilgar doesn't say a non-repeating line twice", !!s1 && (!s2 || s2.ds !== s1.ds || (s1.bytes[0] & 0x40) !== 0));
+    const before = mem.u8(4);
+    ok("walk: up from room 2 leads to room 3", walk(mem, "up") && mem.u8(4) === 3 && mem.u8(0x0b) === 3 && mem.u8(0x0d) === before);
+    ok("walk: a wall doesn't move you", !walk(mem, "right") && mem.u8(4) === 3);
+    ok("walk: Stilgar and Harah come along", inRoom(mem).list.map((c) => c.id).sort((a, b) => a - b).join(",") === "5,8" && inRoom(mem).drawn === 0);
+
+    // The throne room at the start: Leto in the slot the game puts him in.
+    const pal = join(GD, "PALACE.SAL");
+    if (existsSync(pal) && existsSync(join(GD, "POR.HSQ")) && existsSync(join(GD, "PERS.HSQ"))) {
+      const m2 = new GameMemory(new DuneSave(read(stil)).data);
+      m2.set16(4, 0x200a);
+      m2.set16(6, 0x0180);
+      m2.set16(0xfd8, 0x200a);
+      m2.set16(0xfda, 0x0180);
+      for (let i = 1; i < 16; i++) m2.set16(0xfd8 + 16 * i + 2, 0);
+      m2.set16(0x10, 0);
+      m2.set8(0xc5, 0);
+      markPresent(m2);
+      const files = new SceneFiles(async (n) => (existsSync(join(GD, n)) ? read(join(GD, n)) : null));
+      const sc = (await renderScene(m2, files))!;
+      const xs: number[] = [];
+      for (let i = 0; i < 320 * 152; i++) if (sc.owner[i] === 0) xs.push(i % 320);
+      ok("scene: Leto stands right of the throne (slot 0, x 186–211)", sc.shown.join() === "0" && Math.min(...xs) >= 186 && Math.max(...xs) <= 211, `x ${Math.min(...xs)}–${Math.max(...xs)}`);
+      const room = renderRoomIndexed(loadSal(read(pal)).sections[0], (await files.sheet("POR.HSQ"))!.sprites);
+      let same = 0;
+      let total = 0;
+      for (let i = 0; i < 320 * 152; i++) if (sc.owner[i] !== 0) (total++, sc.index[i] === room.index[i] && same++);
+      ok("scene: everything but Leto is the room as before", same === total, `${same}/${total}`);
+    }
+  } else skip("walk & talk", "needs Stilgar.SAV and gamedata");
+
+  // Dialogue numbering: conditions and phrases count from 1; entries from 48 speak from PHRASE…2.
+  const dlgPath = join(GD, "DIALOGUE.HSQ");
+  if (existsSync(dlgPath)) {
+    const dlg = loadDialogue(read(dlgPath));
+    const r = dlg.entries[1].records[0];
+    ok("dialogue: entry 1 line 0 is condition 1, phrase 1 of PHRASE…1", conditEntry(r) === 0 && phraseRef(dlg, 1, r).part === 1 && phraseRef(dlg, 1, r).index === 0);
+    ok("dialogue: entry 122 speaks from PHRASE…2", phrasePart(dlg, 122) === 2 && phraseSibling("PHRASE31.HSQ") === "PHRASE32.HSQ");
+  }
+  const fake = new Uint8Array(6 + 0x567a);
+  const m = new GameMemory(fake);
+  m.set16(0x11eb + 2, 2);
+  m.set8(0x3c, 42);
+  const strs = { command: { entries: [{ raw: Uint8Array.from([0x41, 0xff]) }, { raw: Uint8Array.from([0x42, 0x43, 0xff]) }] } };
+  const txt = formatString(Uint8Array.from([0x20, 0x81, 0x2d, 0x91, 0x3c, 0x80, 0x00, 0x01, 0xa5, 0xd2, 0x07, 0x21, 0xff]), m, strs);
+  ok("text: codes 0x80/0x81/0x91 filled in, font codes skipped", txt === "BC-42A!", txt);
+}
+
 // ---------------------------------------------------------------------------
 console.log(`\n${passed} passed, ${failed} failed, ${skipped} skipped`);
 assert.equal(failed, 0, `${failed} codec test(s) failed`);

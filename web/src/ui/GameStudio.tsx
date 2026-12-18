@@ -1355,6 +1355,13 @@ export function GameStudio(props: { active?: boolean }) {
                         >
                           ⚔ edit
                         </button>{" "}
+                        <button
+                          className="btn"
+                          title="Walk around and talk in this save with the rebuilt game logic (Play tab)"
+                          onClick={() => f.blob.arrayBuffer().then((ab) => openIn("play", f.path, new Uint8Array(ab)))}
+                        >
+                          🚶
+                        </button>{" "}
                         <button className="btn" title="Download" onClick={() => f.blob.arrayBuffer().then((ab) => downloadBytes(f.path, new Uint8Array(ab)))}>
                           ⤓
                         </button>{" "}

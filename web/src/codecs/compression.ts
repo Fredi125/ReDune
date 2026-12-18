@@ -273,7 +273,96 @@ export function hsqCompress(data: Uint8Array): Uint8Array {
 }
 
 // ===========================================================================
-// F7 RLE (save files)
+// .SAV files, exactly as the game reads and writes them
+// ===========================================================================
+
+/**
+ * A save is the game's memory image (create_save_in_memory @0xB427), 0x567A
+ * bytes: the map's vegetation bits (0x317F), 0xA2 bytes of CS:0x00AA, the live
+ * DIALOGUE table DS:0xAA76 (0x11F8) and DS:0x0000 (0x1261). create_save_cl
+ * (@0xB389) writes the game time (DS:2) and compress_sav (@0xB4EA) the rest:
+ *
+ *   [time:2] [escape 0xF7] [length of the last run] [len:2 = 4 + stream] [stream]
+ *
+ * In the stream a run of 3 or more equal bytes, or any run of 0xF7, is
+ * `F7 count value`; one or two other bytes are written as they are.
+ */
+export const SAV_IMAGE_SIZE = 0x567a;
+/** Our decoded buffer keeps the 6 header bytes in front of the image, so the
+ * long-standing save offsets (DS:0 = 0x441F) stay valid. */
+export const SAV_HEADER = 6;
+
+/** Decode a .SAV the way the game loads it (decompress_sav @0xB4BB): the 6
+ * header bytes followed by the 0x567A-byte memory image. */
+export function savDecode(raw: Uint8Array): Uint8Array {
+  const out = new Uint8Array(SAV_HEADER + SAV_IMAGE_SIZE);
+  if (raw.length >= SAV_HEADER) {
+    out.set(raw.subarray(0, SAV_HEADER));
+    const esc = raw[2];
+    const len = raw[4] | (raw[5] << 8);
+    const end = 2 + len;
+    let ok = len >= 4 && end <= raw.length;
+    let i = SAV_HEADER;
+    let o = SAV_HEADER;
+    while (ok && i < end) {
+      const b = raw[i++];
+      if (b === esc) {
+        const n = raw[i++];
+        const v = raw[i++];
+        if (o + n > out.length || i > end) ok = false;
+        else {
+          out.fill(v, o, o + n);
+          o += n;
+        }
+      } else if (o >= out.length) ok = false;
+      else out[o++] = b;
+    }
+    if (ok && o === out.length) return out;
+  }
+  // Saves written by older versions of ReDune escaped the header's 0xF7 (and
+  // so had a length the game misreads); the old decoder still reads them.
+  const old = f7Decompress(raw);
+  if (old.length >= SAV_HEADER + SAV_IMAGE_SIZE) return old.slice(0, SAV_HEADER + SAV_IMAGE_SIZE);
+  throw new Error(`not a save: it decodes to ${Math.max(0, old.length - SAV_HEADER)} bytes, a save holds ${SAV_IMAGE_SIZE}`);
+}
+
+/** The offset of the game time (DS:2) in a decoded save. */
+export const SAV_TIME = SAV_HEADER + 0x4419 + 2;
+
+/** Write a decoded save back to a .SAV byte for byte as the game would. */
+export function savEncode(data: Uint8Array): Uint8Array {
+  if (data.length < SAV_HEADER + SAV_IMAGE_SIZE) throw new Error("save buffer too short");
+  const img = data.subarray(SAV_HEADER, SAV_HEADER + SAV_IMAGE_SIZE);
+  const out = new Uint8Array(SAV_HEADER + 3 * SAV_IMAGE_SIZE);
+  let o = SAV_HEADER;
+  let last = 0;
+  for (let i = 0; i < img.length; ) {
+    const v = img[i];
+    let run = 1;
+    while (i + run < img.length && img[i + run] === v && run < 255) run++;
+    if (v === 0xf7 || run > 2) {
+      out[o++] = 0xf7;
+      out[o++] = run;
+      out[o++] = v;
+    } else {
+      out[o++] = v;
+      if (run === 2) out[o++] = v;
+    }
+    i += run;
+    last = run;
+  }
+  const len = o - 2;
+  out[0] = data[SAV_TIME];
+  out[1] = data[SAV_TIME + 1];
+  out[2] = 0xf7;
+  out[3] = last;
+  out[4] = len & 0xff;
+  out[5] = len >> 8;
+  return out.slice(0, o);
+}
+
+// ===========================================================================
+// F7 RLE (the old, approximate save codec, kept for reading old files)
 // ===========================================================================
 
 /** Decompress F7 RLE save data. Mirrors f7_decompress() in Python. */

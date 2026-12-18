@@ -129,13 +129,17 @@ export function blitSprite(sp: Sprite, x0: number, y0: number, flags: number, pa
   const flipY = (flags & 0x08) !== 0;
   const base = eight ? 0 : sp.paletteOffset;
   const offset = !eight && palOverride ? palOverride : base;
+  // Shrunk sprites (DN386 entry 35 @0x0C5D): destination pixel i takes
+  // source floor(i·div/256), counted from the far edge when mirrored or
+  // flipped (the driver starts there and steps back), so a shrunk mirrored
+  // sprite is not the mirror image of the shrunk one.
   for (let dy = 0; dy < h; dy++) {
-    let sy = flags & 7 ? Math.floor((dy * div) >> 8) : dy;
-    if (flipY) sy = sp.height - 1 - sy;
+    const ry = flipY ? h - 1 - dy : dy;
+    const sy = flags & 7 ? (ry * div) >> 8 : ry;
     if (sy < 0 || sy >= sp.height) continue;
     for (let dx = 0; dx < w; dx++) {
-      let sx = flags & 7 ? Math.floor((dx * div) >> 8) : dx;
-      if (flipX) sx = sp.width - 1 - sx;
+      const rx = flipX ? w - 1 - dx : dx;
+      const sx = flags & 7 ? (rx * div) >> 8 : rx;
       if (sx < 0 || sx >= sp.width) continue;
       const v = sp.pixels[sy * sp.width + sx];
       const nib = v - base;

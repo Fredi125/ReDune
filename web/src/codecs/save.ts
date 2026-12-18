@@ -4,7 +4,7 @@
  * Handles F7 RLE transparently; edits operate on the decompressed buffer.
  */
 
-import { f7Compress, f7Decompress } from "./compression";
+import { savDecode, savEncode } from "./compression";
 import {
   SAVE_OFFSETS as OFF,
   SIETCH_COUNT,
@@ -15,7 +15,7 @@ import {
   NPC_STRIDE,
   SMUGGLER_COUNT,
   SMUGGLER_STRIDE,
-  NPC_SPRITES,
+  CHARACTER_NAMES,
   GAME_STAGES,
   TROOP_JOBS,
   equipmentStr,
@@ -23,16 +23,27 @@ import {
   sietchStatusStr,
 } from "./constants";
 
+/** A character record (DS:0xFD8 + 16·index). The game compares its first two
+ * words with the player's place (DS:4, DS:6) to know who is in the room. */
 export interface NPC {
   index: number;
-  spriteId: number;
-  spriteName: string;
-  roomLocation: number;
-  typeOfPlace: number;
-  dialogueAvailable: number;
-  exactPlace: number;
-  forDialogue: number;
+  /** byte 14: who this is (CHARACTER_NAMES), also their dialogue (id*8) and sprites */
+  id: number;
+  name: string;
+  /** byte 0: room number inside the location (1-based) */
+  room: number;
+  /** byte 1: the location's kind (its appearance byte: 0x20 the palace …) */
+  placeType: number;
+  /** byte 2: 0x80 when inside a location */
+  inside: number;
+  /** byte 3: location number (1-based, record DS:0xE4 + 28·n) */
+  location: number;
+  /** byte 15: 0x40 = follows the player (left out of the room's drawing) */
+  flags: number;
 }
+
+/** Field offsets inside a character record. */
+export const NPC_FIELD = { room: 0, placeType: 1, inside: 2, location: 3, id: 14, flags: 15 } as const;
 
 export interface Smuggler {
   index: number;
@@ -128,7 +139,7 @@ export class DuneSave {
   decompressedSize: number;
 
   constructor(raw: Uint8Array) {
-    this.data = f7Decompress(raw);
+    this.data = savDecode(raw);
     this.compressedSize = raw.length;
     this.decompressedSize = this.data.length;
     // Highest field we read is contact_distance @0x5594. A real save
@@ -166,13 +177,15 @@ export class DuneSave {
   set ralliedTroops(v: number) { this.w8(OFF.rallied_troops, v); }
   get spice() { return this.u16(OFF.spice); }
   set spice(v: number) { this.w16(OFF.spice, v); }
+  /** The game time DS:2 (get_ingame_time_of_day @0x1AE0, get_ingame_day_in_ax @0x1AD1). */
   get datetimeRaw() { return this.u16(OFF.datetime); }
   get hour() { return this.datetimeRaw & 0xf; }
-  get day() { return this.datetimeRaw >> 4; }
+  /** The day the game shows: a new day starts at hour 13. */
+  get day() { return (this.datetimeRaw + 3) >> 4; }
   setTime(day?: number, hour?: number) {
     const d = day ?? this.day;
-    const h = hour ?? this.hour;
-    this.w16(OFF.datetime, (d << 4) | (h & 0xf));
+    const h = (hour ?? this.hour) & 0xf;
+    this.w16(OFF.datetime, (Math.max(0, d - (h >= 13 ? 1 : 0)) << 4) | h);
   }
   get contactDistance() { return this.u8(OFF.contact_distance); }
   set contactDistance(v: number) { this.w8(OFF.contact_distance, v); }
@@ -268,27 +281,28 @@ export class DuneSave {
     return true;
   }
 
-  // --- NPCs (0x53F4, 16 × 16 bytes) ---
+  // --- characters (DS:0xFD8, 16 × 16 bytes) ---
   npcOffset(idx: number) { return OFF.npc_data + idx * NPC_STRIDE; }
 
   npc(idx: number): NPC {
     const o = this.npcOffset(idx);
     const d = this.data;
+    const id = d[o + NPC_FIELD.id];
     return {
       index: idx,
-      spriteId: d[o],
-      spriteName: NPC_SPRITES[d[o]] ?? `0x${d[o].toString(16).toUpperCase().padStart(2, "0")}`,
-      roomLocation: d[o + 2],
-      typeOfPlace: d[o + 3],
-      dialogueAvailable: d[o + 4],
-      exactPlace: d[o + 5],
-      forDialogue: d[o + 6],
+      id,
+      name: CHARACTER_NAMES[id] ?? `character 0x${id.toString(16).toUpperCase().padStart(2, "0")}`,
+      room: d[o + NPC_FIELD.room],
+      placeType: d[o + NPC_FIELD.placeType],
+      inside: d[o + NPC_FIELD.inside],
+      location: d[o + NPC_FIELD.location],
+      flags: d[o + NPC_FIELD.flags],
     };
   }
   allNpcs(): NPC[] {
     return Array.from({ length: NPC_COUNT }, (_, i) => this.npc(i));
   }
-  /** field offsets within an NPC record: spriteId 0, roomLocation 2, typeOfPlace 3, dialogueAvailable 4, exactPlace 5, forDialogue 6 */
+  /** fieldOffset: one of NPC_FIELD */
   setNpcByte(idx: number, fieldOffset: number, value: number) {
     this.w8(this.npcOffset(idx) + fieldOffset, value);
   }
@@ -324,7 +338,7 @@ export class DuneSave {
 
   /** Re-compress the (possibly edited) buffer back to a .SAV byte array. */
   serialize(): Uint8Array {
-    return f7Compress(this.data);
+    return savEncode(this.data);
   }
 }
 

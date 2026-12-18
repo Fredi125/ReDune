@@ -30,7 +30,7 @@ import argparse
 import os
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from lib.compression import f7_decompress
+from lib.compression import sav_decode
 from lib.constants import (
     SAVE_OFFSETS, NPC_COUNT, NPC_STRIDE, NPC_SIZE,
     NPC_FIELDS, NPC_SPRITES,
@@ -47,7 +47,7 @@ def load_save(path: str) -> bytes:
     """Load and decompress a DUNE*.SAV file."""
     with open(path, 'rb') as f:
         raw = f.read()
-    return bytes(f7_decompress(raw))
+    return bytes(sav_decode(raw))
 
 
 # =============================================================================
@@ -63,10 +63,7 @@ def decode_npc(data: bytes, index: int) -> dict:
     for field_off, (name, _type, _desc) in NPC_FIELDS.items():
         npc[name] = record[field_off] if field_off < len(record) else 0
 
-    # Resolve character name from FieldB (character index)
-    # SpriteId (byte 0) is always 0x00 in saves — runtime-initialized
-    # FieldB (byte 1) is the actual character ID matching NPC_SPRITES
-    char_id = npc.get("FieldB", 0)
+    char_id = npc.get("Id", 0)
     npc["CharacterName"] = NPC_SPRITES.get(char_id, f"Unknown(0x{char_id:02X})")
 
     # Raw bytes for hex display
@@ -111,27 +108,21 @@ def decode_all_smugglers(data: bytes) -> list:
 
 def show_npc_summary(npc: dict, show_raw: bool = False):
     """Display a single NPC in summary format."""
-    char_id = npc["FieldB"]
+    char_id = npc["Id"]
     name = npc["CharacterName"]
-    room = npc["RoomLocation"]
-    place_type = npc["TypeOfPlace"]
-    dlg_avail = npc["DialogueAvailable"]
-    exact = npc["ExactPlace"]
-    for_dlg = npc["ForDialogue"]
-
-    # Compact display
-    name_padded = name[:28].ljust(28)
+    where = (f"location {npc['Location']:3d}, room {npc['Room']:2d}"
+             if npc["Inside"] == 0x80 else "not inside a place")
+    flags = npc["Flags"]
     line = (f"NPC[{npc['index']:2d}] "
-            f"CharId=0x{char_id:02X} ({name_padded}) "
-            f"Room=0x{room:02X} Type=0x{place_type:02X} "
-            f"DlgAvail=0x{dlg_avail:02X} Exact=0x{exact:02X} "
-            f"ForDlg=0x{for_dlg:02X}")
+            f"id=0x{char_id:02X} {name[:28].ljust(28)} {where}"
+            f"  kind=0x{npc['PlaceKind']:02X} flags=0x{flags:02X}"
+            f"{'  (follows you)' if flags & 0x40 else ''}"
+            f"  dialogue {char_id * 8}..{char_id * 8 + 7}")
     print(line)
 
     if show_raw:
         raw_hex = ' '.join(f'{b:02X}' for b in npc["raw"])
-        pad_hex = ' '.join(f'{b:02X}' for b in npc["padding"])
-        print(f"         Data: {raw_hex}  Pad: {pad_hex}")
+        print(f"         Data: {raw_hex}")
 
 
 def show_npc_detail(npc: dict):
@@ -226,12 +217,12 @@ def main():
     # NPCs
     if show_all or args.npcs:
         npcs = decode_all_npcs(data)
-        active = [n for n in npcs if n["FieldB"] != 0xFF]
+        active = [n for n in npcs if n["Inside"] == 0x80]
         print(f"=== NPCs ({len(active)} active / {NPC_COUNT} total) ===")
         print(f"    Save offset: 0x{SAVE_OFFSETS['npc_data']:04X}, "
               f"{NPC_COUNT} × {NPC_STRIDE} bytes\n")
         for npc in npcs:
-            if npc["FieldB"] != 0xFF or args.raw:
+            if npc["Inside"] == 0x80 or args.raw:
                 show_npc_summary(npc, args.raw)
         print()
 

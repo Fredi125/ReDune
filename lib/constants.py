@@ -9,20 +9,27 @@ Decoded from: DNCDPRG.EXE disassembly, Cryogenic/Spice86 C# source, DuneEdit2.
 # SAVE FILE LAYOUT (CD v3.7)
 # =============================================================================
 
+# Offsets into a save decoded with lib.compression.sav_decode: the 6 header
+# bytes, then the game's memory image (create_save_in_memory @0xB427). The
+# game's data segment DS:0..0x1260 starts at 0x441F, so DS:x = 0x441F + x;
+# its DIALOGUE table DS:0xAA76 starts at 0x3227. (Up to Dec 2026 these were
+# one byte early: the old F7 decoder's output and the image line up, but the
+# globals were read from the byte before.)
 SAVE_OFFSETS = {
-    "screen_data":      0x0000,   # ~17KB F7 RLE compressed screen capture
-    "dialogue_state":   0x3338,   # Runtime copy of DIALOGUE.HSQ state
-    "time_counters":    0x441E,   # Time-related counters
-    "rallied_troops":   0x4446,   # uint8: number of rallied troops
-    "charisma":         0x4447,   # uint8: raw charisma (GUI = byte / 2)
-    "game_stage":       0x4448,   # uint8: ★ master story progression ★
-    "spice":            0x44BE,   # uint16 LE: spice stockpile (×10 = displayed kg)
-    "sietch_block":     0x451E,   # 70 × 28 bytes: sietch/location records
+    "screen_data":      0x0000,   # header + the map's vegetation bits
+    "dialogue_table":   0x3227,   # DS:0xAA76, the live DIALOGUE table (line byte 0 bit 7 = said)
+    "dialogue_state":   0x3338,   # inside the table above
+    "ds_base":          0x441F,   # DS:0
+    "rallied_troops":   0x4446,   # DS:0x27 (inc byte [27h] @0x426F)
+    "charisma":         0x4448,   # DS:0x29 (increase_charisma_by_al @0x6F78; GUI = byte / 2)
+    "game_stage":       0x4449,   # DS:0x2A ★ master story progression ★
+    "spice":            0x44BF,   # DS:0xA0, uint16 LE: spice stockpile (×10 = displayed kg)
+    "sietch_block":     0x451E,   # 70 × 28 bytes; the game's records (DS:0xE4 + 28n) start 1 byte later
     "troop_sentinel":   0x4CC6,   # FF FF sentinel before troop block
     "troop_block":      0x4CC8,   # 68 × 27 bytes: troop records
-    "npc_data":         0x53F4,   # NPC data block (16 bytes per record?)
-    "smuggler_data":    0x54F6,   # Smuggler data
-    "datetime":         0x5592,   # uint16 LE: bits[3:0]=hour, bits[15:4]=day
+    "npc_data":         0x53F7,   # DS:0xFD8, the 16 characters (16 bytes each)
+    "smuggler_data":    0x54F6,   # not yet checked against the game's code
+    "datetime":         0x4421,   # DS:2, uint16 LE: hour = t & 15, day = (t + 3) >> 4
     "contact_distance": 0x5594,   # uint8: ornithopter contact distance
 }
 
@@ -254,46 +261,52 @@ def appearance_to_sal(appear: int) -> tuple:
 
 
 # =============================================================================
-# NPC DATA (save offset 0x53F4)
+# CHARACTERS (DS:0xFD8, save offset 0x53F7)
 # =============================================================================
+#
+# 16 records of 16 bytes. Bytes 0-3 are where the character is, in the same
+# form as the player's own DS:4 / DS:6 (loc_03093 @0x3093 compares them):
+#   +0 room (1-based), +1 the place's kind (appearance byte),
+#   +2 0x80 when inside a place, +3 the location number,
+#   +4 a word pointer, +0x0E the character id, +0x0F flags (0x40 = follows you).
+# A character's dialogue is DIALOGUE entries id*8 .. id*8+7, their pictures
+# PERS.HSQ sprites 2*id and 2*id+1.
 
 NPC_COUNT = 16
-NPC_SIZE  = 8       # 8 data bytes per NPC
-NPC_PAD   = 8       # 8 padding bytes (zeros)
+NPC_SIZE  = 16
+NPC_PAD   = 0
 NPC_STRIDE = NPC_SIZE + NPC_PAD   # 16 bytes total per NPC record
 
-# NPC record field offsets (within each 16-byte record)
 NPC_FIELDS = {
-    0: ("SpriteId",           "byte",  "Sprite/character identifier"),
-    1: ("FieldB",             "byte",  "Unknown (Field B)"),
-    2: ("RoomLocation",       "byte",  "Room/sietch location index"),
-    3: ("TypeOfPlace",        "byte",  "Type of place (palace room, sietch, etc.)"),
-    4: ("DialogueAvailable",  "byte",  "Dialogue availability flags (Field E)"),
-    5: ("ExactPlace",         "byte",  "Exact place within location"),
-    6: ("ForDialogue",        "byte",  "DIALOGUE.HSQ entry index for this NPC"),
-    7: ("FieldH",             "byte",  "Unknown (Field H)"),
+    0x00: ("Room",       "byte",  "Room in the location (1-based)"),
+    0x01: ("PlaceKind",  "byte",  "The place's kind (appearance byte)"),
+    0x02: ("Inside",     "byte",  "0x80 when inside a place"),
+    0x03: ("Location",   "byte",  "Location number"),
+    0x0E: ("Id",         "byte",  "Character id (CHARACTER_NAMES)"),
+    0x0F: ("Flags",      "byte",  "0x40 = follows the player"),
 }
 
-# Sprite ID → character name (from DuneEdit2/ODRADE)
-NPC_SPRITES = {
-    0x00: "Unused/Empty",
-    0x01: "Duke Leto Atreides",
-    0x02: "Jessica Atreides",
-    0x03: "Thufir Hawat",
-    0x04: "Duncan Idaho",
-    0x05: "Gurney Halleck",
-    0x06: "Stilgar",
-    0x07: "Liet Kynes",
-    0x08: "Chani",
-    0x09: "Harah",
-    0x0A: "Baron Vladimir Harkonnen",
-    0x0B: "Feyd-Rautha Harkonnen",
-    0x0C: "Emperor Shaddam IV",
-    0x0D: "Harkonnen Captain",
-    0x0E: "Smuggler",
-    0x0F: "Fremen Chief (type 1)",
-    0x10: "Fremen Chief (type 2)",
+CHARACTER_NAMES = {
+    0x00: "Duke Leto Atreides",
+    0x01: "Jessica Atreides",
+    0x02: "Thufir Hawat",
+    0x03: "Duncan Idaho",
+    0x04: "Gurney Halleck",
+    0x05: "Stilgar",
+    0x06: "Liet Kynes",
+    0x07: "Chani",
+    0x08: "Harah",
+    0x09: "Baron Vladimir Harkonnen",
+    0x0A: "Feyd-Rautha Harkonnen",
+    0x0B: "Emperor Shaddam IV",
+    0x0C: "Harkonnen captain",
+    0x0D: "Smuggler",
+    0x0E: "Fremen chief",
+    0x0F: "Fremen troop leader",
+    0x10: "Messages",
 }
+# The old table (ids shifted by one); kept as an alias.
+NPC_SPRITES = CHARACTER_NAMES
 
 
 # =============================================================================
@@ -389,8 +402,8 @@ DS_VARIABLES = {
     # =========================================================================
 
     # --- Time & Core State (0x00-0x0F) ---
-    0x0000: ("uint16", "GameStateFlags",            "[C] word; rol'd to shift bits; save 0x441E area"),
-    0x0002: ("uint16", "GameElapsedTime",           "[C,A,S] bits[3:0]=hour(0-15), bits[15:4]=day; save 0x5592"),
+    0x0000: ("uint16", "GameStateFlags",            "[C] word; rol'd to shift bits; save 0x441F"),
+    0x0002: ("uint16", "GameElapsedTime",           "[C,A,S] hour = t & 15, day = (t + 3) >> 4; save 0x4421"),
     0x0004: ("uint16", "PlayerPosition",            "[C] byte+word access; position/coords; ds:4 read frequently"),
     0x0005: ("byte",   "PlayerPositionHi",          "[C] high byte of position word"),
     0x0006: ("uint16", "CurrentLocationId",         "[C] byte+word; compared with BX; current sietch/location"),

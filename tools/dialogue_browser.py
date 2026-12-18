@@ -231,8 +231,12 @@ class DialogueBundle:
             return []
         return parse_dialogue_entry(self.dlg_data, self.dlg_offsets[entry_idx])
 
-    def get_condition_expr(self, condit_idx: int) -> str:
-        """Decompile a CONDIT condition to expression string."""
+    def get_condition_expr(self, condition: int) -> str:
+        """Decompile a line's condition (numbered from 1: CONDIT entry n - 1,
+        evaluate_condition_ax @0xA396) to an expression string."""
+        condit_idx = condition - 1
+        if condit_idx < 0:
+            return "(always)"
         if condit_idx >= len(self.cnd_offsets):
             return f"<CONDIT[0x{condit_idx:02X}] OUT OF RANGE>"
         off = self.cnd_offsets[condit_idx]
@@ -244,10 +248,20 @@ class DialogueBundle:
         return decompile_condit(self.cnd_data, off)
 
     def get_phrase_text(self, bank: int, phrase_idx: int) -> str:
-        """Get phrase text from a bank."""
+        """Get string `phrase_idx` (0-based) of PHRASE<lang><bank + 1>."""
         if bank not in self.phrase_data:
             return f"<BANK {bank} NOT LOADED>"
         return get_phrase(self.phrase_data[bank], self.phrase_offsets[bank], phrase_idx)
+
+    def phrase_bank(self, entry_idx: int) -> int:
+        """Entries whose lines start before entry 48's speak from PHRASE<lang>1
+        (bank 0), the others from PHRASE<lang>2 (load_PHRASExx @0xD00F)."""
+        split = self.dlg_offsets[48] if len(self.dlg_offsets) > 48 else None
+        return 0 if split is None or self.dlg_offsets[entry_idx] < split else 1
+
+    def line_text(self, entry_idx: int, rec: dict) -> str:
+        """The text a line says: phrase n is string n - 1 (get_phrase @0xCF70)."""
+        return self.get_phrase_text(self.phrase_bank(entry_idx), rec['phrase_idx'] - 1)
 
     def record_flags_str(self, rec: dict) -> str:
         """Format record flags."""
@@ -286,12 +300,12 @@ def show_entry(bundle: DialogueBundle, entry_idx: int):
 
         flags_str = bundle.record_flags_str(rec)
         cond_expr = bundle.get_condition_expr(ci)
-        phrase_text = bundle.get_phrase_text(0, pi)
+        phrase_text = bundle.line_text(entry_idx, rec)
 
         ctype_label = "unconditional" if ct == 0 else f"type{ct}"
         print(f"\n  Option {i}:{flags_str}")
-        print(f"    IF CONDIT[{ci}] ({ctype_label}): {cond_expr}")
-        print(f"    THEN phrase[0x{pi:03X}]:")
+        print(f"    IF condition {ci} (CONDIT[{ci - 1}]): {cond_expr}")
+        print(f"    THEN phrase {pi} (PHRASE bank {bundle.phrase_bank(entry_idx) + 1}):")
         # Wrap long text
         if len(phrase_text) > 80:
             words = phrase_text.split()
@@ -320,34 +334,25 @@ def show_all(bundle: DialogueBundle):
 def show_npc(bundle: DialogueBundle, npc_idx: int, save_path: str = None):
     """Show dialogue for a specific NPC.
 
-    If save_path is given, read the NPC's current ForDialogue from the save.
-    Otherwise, show all possible dialogue entries for NPC sprite IDs.
+    A character's dialogue is entries id*8 .. id*8+7 (talking goes through
+    id*8 .. id*8+3, entry id*8+4 greets on arrival). With a save, `npc_idx`
+    is a record number (0-15) and the id is read from it (+0x0E).
     """
+    char_id = npc_idx
     if save_path:
-        from lib.compression import f7_decompress
+        from lib.compression import sav_decode
+        from lib.constants import SAVE_OFFSETS
         with open(save_path, 'rb') as f:
-            raw = f.read()
-        save_data = f7_decompress(raw)
-        npc_base = 0x53F4
-        off = npc_base + npc_idx * NPC_STRIDE
-        if off + 7 < len(save_data):
-            sprite_id = save_data[off]
-            for_dialogue = save_data[off + 6]
-            name = NPC_SPRITES.get(sprite_id, f"Sprite 0x{sprite_id:02X}")
-            print(f"NPC #{npc_idx}: {name}")
-            print(f"  SpriteId=0x{sprite_id:02X}, ForDialogue={for_dialogue}")
-            print()
-            show_entry(bundle, for_dialogue)
-        else:
-            print(f"NPC #{npc_idx}: offset out of range in save")
-        return
-
-    # No save: show NPC info and note that ForDialogue is runtime
-    name = NPC_SPRITES.get(npc_idx, f"NPC #{npc_idx}")
-    print(f"NPC #{npc_idx}: {name}")
-    print(f"  (ForDialogue index is stored in save file at 0x53F4 + {npc_idx}*16 + 6)")
-    print(f"  Use --save <file> to read the actual dialogue entry from a save file.")
+            save_data = sav_decode(f.read())
+        off = SAVE_OFFSETS["npc_data"] + npc_idx * NPC_STRIDE
+        char_id = save_data[off + 0x0E]
+        print(f"Record #{npc_idx}: room {save_data[off]}, location {save_data[off + 3]}"
+              f"{' (inside)' if save_data[off + 2] == 0x80 else ''}")
+    name = NPC_SPRITES.get(char_id, f"character {char_id}")
+    print(f"{name} (id {char_id}): entries {char_id * 8}..{char_id * 8 + 7}")
     print()
+    for e in range(char_id * 8, char_id * 8 + 8):
+        show_entry(bundle, e)
 
     # Show all dialogue entries that might be related
     # Scan for entries that reference conditions checking NPC-relevant stages
@@ -371,7 +376,7 @@ def show_search(bundle: DialogueBundle, query: str):
             continue
 
         for i, rec in enumerate(records):
-            text = bundle.get_phrase_text(0, rec['phrase_idx'])
+            text = bundle.line_text(entry_idx, rec)
             if query_lower in text.lower():
                 ci = rec['condit_idx']
                 pi = rec['phrase_idx']
@@ -379,8 +384,8 @@ def show_search(bundle: DialogueBundle, query: str):
                 cond_expr = bundle.get_condition_expr(ci)
                 ctype_label = "unconditional" if ct == 0 else f"type{ct}"
                 print(f"Entry {entry_idx}, option {i}:")
-                print(f"  IF CONDIT[{ci}] ({ctype_label}): {cond_expr}")
-                print(f"  TEXT [0x{pi:03X}]: {text}")
+                print(f"  IF condition {ci}: {cond_expr}")
+                print(f"  TEXT phrase {pi}: {text}")
                 print()
                 matches += 1
 
@@ -497,7 +502,7 @@ def show_stage_dialogue(bundle: DialogueBundle, stage_val: int):
         if relevant:
             print(f"Entry {entry_idx}:")
             for i, rec, expr in relevant:
-                text = bundle.get_phrase_text(0, rec['phrase_idx'])
+                text = bundle.line_text(entry_idx, rec)
                 print(f"  [{i}] IF: {expr}")
                 print(f"      TEXT: {text}")
             print()

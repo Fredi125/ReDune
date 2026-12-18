@@ -1,0 +1,68 @@
+/**
+ * Turning a phrase into what the game prints (format_interpolated_string
+ * @0x8944). Bytes below 0x80 are text; the others are codes:
+ *
+ *   0x80 hi lo    insert string number hi·256+lo
+ *   0x81..0x8F    insert the string number in the word at DS:0x11EB + 2·(code & 15)
+ *                 (the game keeps the names of the moment there: 0x81/0x82 the
+ *                 location's two name parts, 0x8B the player's name, …)
+ *   0x90..0x9F a  print the number at DS:a in decimal (a word for 0x92, else a byte)
+ *   0xA0..0xCF    formatting for the font, kept but not printed here
+ *   0xD0..0xEF    the same with arguments (0xD0: 2 bytes, 0xD1: 4, others 1)
+ *   0xF0..0xFF    end of the string (or of an inserted one)
+ *
+ * String numbers count from 1 (get_phrase_or_command_string_si @0xCF70): with
+ * bit 0x800 set it's a PHRASE string, otherwise a COMMAND<lang>.HSQ one.
+ */
+import type { GameMemory } from "./memory";
+
+export interface Strings {
+  /** COMMAND<lang>.HSQ strings */
+  command?: { entries: { raw: Uint8Array }[] } | null;
+  /** the PHRASE file in use */
+  phrase?: { entries: { raw: Uint8Array }[] } | null;
+}
+
+export const SUBSTITUTIONS = 0x11eb;
+
+function stringBytes(id: number, s: Strings): Uint8Array | null {
+  const n = id - 1;
+  if (n < 0) return null;
+  const table = n & 0x800 ? s.phrase : s.command;
+  return table?.entries[n & 0x7ff]?.raw ?? null;
+}
+
+/** The text of a game string with its codes filled in from the game's memory. */
+export function formatString(raw: Uint8Array, mem: GameMemory | null, s: Strings, depth = 0): string {
+  let out = "";
+  let i = 0;
+  // Leading spaces of the line itself are skipped (@0x894B).
+  if (!depth) while (i < raw.length && raw[i] === 0x20) i++;
+  while (i < raw.length) {
+    const b = raw[i++];
+    if (b < 0x80) {
+      out += String.fromCharCode(b);
+      continue;
+    }
+    if (b >= 0xf0) break;
+    if (b >= 0xd0) {
+      i += b === 0xd0 ? 2 : b === 0xd1 ? 4 : 1;
+      continue;
+    }
+    if (b >= 0xa0) continue;
+    if (b >= 0x90) {
+      const a = raw[i++] ?? 0;
+      const v = mem && mem.has(a, 2) ? (b === 0x92 ? mem.u16(a) : mem.u8(a)) : null;
+      out += v === null ? "#" : String(v);
+      continue;
+    }
+    let id: number;
+    if (b === 0x80) {
+      id = ((raw[i] ?? 0) << 8) | (raw[i + 1] ?? 0);
+      i += 2;
+    } else id = mem ? mem.u16(SUBSTITUTIONS + 2 * (b & 0x0f)) : 0;
+    const inner = depth < 4 ? stringBytes(id, s) : null;
+    out += inner ? formatString(inner, mem, s, depth + 1) : "…";
+  }
+  return out;
+}

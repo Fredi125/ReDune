@@ -248,6 +248,13 @@ export function App() {
             </ErrorBoundary>
           </div>
         )}
+        {visited.has("play") && (
+          <div className="tab-keepalive" style={{ display: tab === "play" ? undefined : "none" }}>
+            <ErrorBoundary>
+              <PlayRuntime active={tab === "play"} />
+            </ErrorBoundary>
+          </div>
+        )}
         <ErrorBoundary key={tab}>
           {tab === "map" && <MapViewer />}
           {tab === "font" && <FontViewer />}
@@ -256,7 +263,6 @@ export function App() {
           {tab === "music" && <HeradStudio />}
           {tab === "video" && <HnmPlayer />}
           {tab === "story" && <StoryStudio />}
-          {tab === "play" && <PlayRuntime />}
           {tab === "save" && <SaveEditor />}
           {tab === "condit" && <ConditStudio />}
           {tab === "archive" && <DatStudio />}

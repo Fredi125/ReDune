@@ -2,53 +2,96 @@
 
 ## Overview
 
-Save files (`DUNE*.SAV`) are F7 RLE compressed. Typical size: ~13KB compressed → ~22KB decompressed.
+A save (`DUNE*.SAV`, ~10 KB) is the game's memory written out by
+`create_save_in_memory` (@0xB427) and `create_save_cl` (@0xB389) of
+DNCDPRG.EXE, run-length compressed by `compress_sav` (@0xB4EA). Decoded it is
+a 6-byte header followed by a 0x567A-byte memory image (22,144 bytes in all).
 
-All offsets below are into the **decompressed** data (0-indexed).
+All offsets below are into the **decoded** data (0-indexed, header included),
+as `lib.compression.sav_decode` / `savDecode` (TS) return it.
 
 > **Note**: DuneEdit2 uses 1-indexed offsets. Subtract 1 to convert to our 0-indexed system.
 
-## F7 RLE Compression
+> **Corrected Dec 2026.** Earlier versions of these notes (and of ReDune's
+> tools) read the globals one byte early (GameStage at 0x4448, the time at
+> 0x5592, characters at 0x53F4) and wrote saves whose header the game
+> misreads (the old encoder escaped the header's own 0xF7). Both are fixed:
+> the codec below re-encodes every sample save byte for byte, and saves
+> written by the old editor are repaired when they are opened.
 
-| Pattern | Meaning |
-|---------|---------|
-| `F7 01 F7` | Literal byte 0xF7 |
-| `F7 NN VV` (NN > 2) | Repeat byte VV exactly NN times |
-| Any other byte | Literal |
+## The file
 
-Source: DuneEdit2 `SequenceParser.cs` / `SaveGameFile.cs`
+```
+[time:2]          the game time, DS:2 (create_save_cl)
+[escape:1]        0xF7
+[last run:1]      length of the stream's last run
+[len:2]           4 + the stream's length (so 2 + len = file size)
+[stream]          the memory image: a run of 3+ equal bytes, or any run of
+                  0xF7, is `F7 count value`; one or two other bytes are
+                  written as they are (decompress_sav @0xB4BB reads it back)
+```
 
-## Complete Offset Map
+## The memory image
+
+| Image offset | Decoded offset | Size | Contents |
+|---|---|---|---|
+| 0x0000 | 0x0006 | 0x317F | the map's vegetation bits |
+| 0x317F | 0x3185 | 0x00A2 | CS:0x00AA |
+| 0x3221 | 0x3227 | 0x11F8 | **DS:0xAA76**, the live DIALOGUE table (a line's byte 0 bit 7 = already said) |
+| 0x4419 | 0x441F | 0x1261 | **DS:0x0000**, the game's variables |
+
+So **DS:x is at 0x441F + x** and DS:0xAA76 + x at 0x3227 + x. The CONDIT
+variables (`01 XX` = byte DS:XX, word vars DS:XX) are read straight from there.
+
+## Offset map
 
 ```
 Offset    Size    Field
 --------  ------  --------------------------------------------------
-0x0000    ~17KB   Screen/graphics data (F7 RLE compressed framebuffer)
-0x3338    ???     Dialogue state (runtime copy of DIALOGUE.HSQ state)
-0x441E    ???     Time counters block
-0x4446    1       Number of Rallied Troops (uint8)
-0x4447    1       Charisma (uint8, GUI displays value / 2)
-0x4448    1       ★ GameStage ★ (uint8, 0x00-0xC8, master progression)
-0x44BE    2       Spice stockpile (uint16 LE, ×10 = displayed kg)
-0x451E    1960    Sietch block: 70 × 28 bytes
-0x4CC6    2       Troop sentinel (FF FF)
-0x4CC8    1836    Troop block: 68 × 27 bytes
-0x53F4    ???     NPC data block (~16 bytes per record)
-0x54F6    ???     Smuggler data
-0x5592    2       DateTime (uint16 LE)
-0x5594    1       Contact Distance (uint8)
+0x0006    0x317F  Map vegetation bits
+0x3227    0x11F8  DIALOGUE table (DS:0xAA76): word k = address of entry k's lines
+0x441F    0x1261  DS:0x0000 …
+0x4421    2       DS:0x02  game time: hour = t & 15, day = (t + 3) >> 4
+0x4423    2       DS:0x04  where you are: low = room (1-based), high = place kind
+0x4425    2       DS:0x06  low = 0x80 inside a place, high = location number
+0x442F    2       DS:0x10  characters following you (bit = id)
+0x4431    2       DS:0x12  characters in your room (bit = id)
+0x4446    1       DS:0x27  Number of Rallied Troops
+0x4448    1       DS:0x29  Charisma (GUI shows value / 2; increase_charisma_by_al @0x6F78)
+0x4449    1       DS:0x2A  ★ GameStage ★ (0x00-0xC8, master progression)
+0x44BF    2       DS:0xA0  Spice stockpile (uint16 LE, ×10 = displayed kg)
+0x451F    28×n    DS:0xE4 + 28n  location n (1 = 0x451F + 0 … ; list ends at word 0x00FF)
+                    +0 region, +1 subregion (the name), +2/+4 map position,
+                    +8 kind (appearance), +0x0A status (0x10 = visited)
+                    (the "sietch block" at 0x451E is the same, documented 1 byte early)
+0x4CC8    1836    Troop block: 68 × 27 bytes (not re-checked)
+0x53F7    16×16   DS:0xFD8  the 16 characters
+0x54F6    ???     Smuggler data (not re-checked)
+0x5594    1       Contact Distance (uint8, not re-checked)
 ```
+
+## Characters (DS:0xFD8, 16 × 16 bytes)
+
+| Byte | Field |
+|---|---|
+| +0 | room (1-based) — bytes 0-3 are where they are, in the same form as DS:4 / DS:6 |
+| +1 | the place's kind |
+| +2 | 0x80 when inside a place |
+| +3 | location number |
+| +4 | word pointer |
+| +0x0E | **id**: 0 Leto, 1 Jessica, 2 Thufir, 3 Duncan, 4 Gurney, 5 Stilgar, 6 Kynes, 7 Chani, 8 Harah, 9 Baron, 10 Feyd, 11 Emperor, 12 Harkonnen captain, 13 Smuggler, 14 Fremen chief, 15 Fremen troop leader |
+| +0x0F | flags: 0x40 = follows you (walking moves them with you, loc_040C3 @0x40C3) |
+
+A character is in your room when bytes 0-3 equal DS:4 / DS:6 (loc_03093
+@0x3093). Their dialogue is DIALOGUE entries id×8 … id×8+7, their pictures
+PERS.HSQ sprites 2·id and 2·id+1.
 
 ## DateTime Encoding
 
 ```
-GameElapsedTime (uint16 LE at offset 0x5592):
-  Bits 0-3:   Hour of day (0-15) — 16-hour Arrakis day cycle
-  Bits 4-15:  Day number (0-4095)
-
-  hour = value & 0xF
-  day  = value >> 4
-  sunlight_day = (value + 3) >> 4
+GameElapsedTime (uint16 LE, DS:2, decoded offset 0x4421; also the file's first word):
+  hour = value & 0xF              (16 hours a day)
+  day  = (value + 3) >> 4         (the day the game shows; a day starts at hour 13)
 ```
 
 Source: Cryogenic `TimeCode.cs`, DNCDPRG.EXE `sub_1AD1` / `sub_1AE0`

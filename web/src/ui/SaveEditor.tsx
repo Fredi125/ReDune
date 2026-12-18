@@ -1,6 +1,6 @@
 import { useRef, useState } from "react";
-import { DuneSave } from "../codecs/save";
-import { EQUIPMENT_FLAGS, GAME_STAGES, NPC_SPRITES, SIETCH_STATUS_FLAGS, TROOP_JOBS } from "../codecs/constants";
+import { DuneSave, NPC_FIELD } from "../codecs/save";
+import { CHARACTER_NAMES, EQUIPMENT_FLAGS, GAME_STAGES, SIETCH_STATUS_FLAGS, TROOP_JOBS } from "../codecs/constants";
 import { downloadBytes, hex, LoadBar, NumberField, Panel, Tag } from "./shared";
 import { useIncoming, useOpenIn } from "./routing";
 
@@ -64,6 +64,9 @@ export function SaveEditor() {
               onClick={() => sendTo("game", /\.SAV$/i.test(name) ? name : "DUNE37S1.SAV", sav.serialize())}
             >
               ▶ Play this save
+            </button>
+            <button className="btn" title="Walk around and talk in this save with the rebuilt game logic (Play tab)" onClick={() => sendTo("play", name || "DUNE37S1.SAV", sav.serialize())}>
+              🚶 Walk &amp; talk
             </button>
           </div>
 
@@ -271,17 +274,17 @@ export function SaveEditor() {
                         <tr>
                           <th>#</th>
                           <th>Character</th>
+                          <th>Location</th>
                           <th>Room</th>
-                          <th>Dialogue</th>
                         </tr>
                       </thead>
                       <tbody>
                         {sav.allNpcs().map((nx) => (
                           <tr key={nx.index} className={"clickable" + (nx.index === npcSel ? " sel" : "")} onClick={() => setNpcSel(nx.index)}>
                             <td className="muted">{nx.index}</td>
-                            <td className="small">{nx.spriteName}</td>
-                            <td className="muted">{nx.roomLocation}</td>
-                            <td className="muted">{nx.forDialogue}</td>
+                            <td className="small">{nx.name}</td>
+                            <td className="muted">{nx.inside === 0x80 ? nx.location : "—"}</td>
+                            <td className="muted">{nx.inside === 0x80 ? nx.room : "—"}</td>
                           </tr>
                         ))}
                       </tbody>
@@ -296,24 +299,27 @@ export function SaveEditor() {
                     <Panel title={`Edit NPC #${npcSel}`} accent="var(--purple)">
                       <div className="col">
                         <div className="field">
-                          <label>Character (sprite)</label>
-                          <select value={nx.spriteId} onChange={(e) => edit((s) => s.setNpcByte(npcSel, 0, +e.target.value))}>
-                            {Object.entries(NPC_SPRITES).map(([v, n]) => (
+                          <label>Who (byte 14: also their dialogue and portrait)</label>
+                          <select value={nx.id} onChange={(e) => edit((s) => s.setNpcByte(npcSel, NPC_FIELD.id, +e.target.value))}>
+                            {Object.entries(CHARACTER_NAMES).map(([v, n]) => (
                               <option key={v} value={v}>{hex(+v)} — {n}</option>
                             ))}
-                            {!(nx.spriteId in NPC_SPRITES) && <option value={nx.spriteId}>{hex(nx.spriteId)} — (custom)</option>}
+                            {!(nx.id in CHARACTER_NAMES) && <option value={nx.id}>{hex(nx.id)} — (custom)</option>}
                           </select>
                         </div>
                         <div className="row">
-                          <NumberField label="Room" value={nx.roomLocation} max={255} onChange={(v) => edit((s) => s.setNpcByte(npcSel, 2, v))} style={{ width: 88 }} />
-                          <NumberField label="Place type" value={nx.typeOfPlace} max={255} onChange={(v) => edit((s) => s.setNpcByte(npcSel, 3, v))} style={{ width: 88 }} />
-                          <NumberField label="Exact place" value={nx.exactPlace} max={255} onChange={(v) => edit((s) => s.setNpcByte(npcSel, 5, v))} style={{ width: 88 }} />
+                          <NumberField label="Location" value={nx.location} max={255} onChange={(v) => edit((s) => s.setNpcByte(npcSel, NPC_FIELD.location, v))} style={{ width: 88 }} />
+                          <NumberField label="Room" value={nx.room} max={255} onChange={(v) => edit((s) => s.setNpcByte(npcSel, NPC_FIELD.room, v))} style={{ width: 88 }} />
+                          <NumberField label="Place kind" value={nx.placeType} max={255} onChange={(v) => edit((s) => s.setNpcByte(npcSel, NPC_FIELD.placeType, v))} style={{ width: 88 }} />
                         </div>
                         <div className="row">
-                          <NumberField label="Dialogue avail" value={nx.dialogueAvailable} max={255} onChange={(v) => edit((s) => s.setNpcByte(npcSel, 4, v))} style={{ width: 120 }} />
-                          <NumberField label="ForDialogue entry" value={nx.forDialogue} max={255} onChange={(v) => edit((s) => s.setNpcByte(npcSel, 6, v))} style={{ width: 140 }} />
+                          <NumberField label="Inside (0x80)" value={nx.inside} max={255} onChange={(v) => edit((s) => s.setNpcByte(npcSel, NPC_FIELD.inside, v))} style={{ width: 120 }} />
+                          <NumberField label="Flags" value={nx.flags} max={255} onChange={(v) => edit((s) => s.setNpcByte(npcSel, NPC_FIELD.flags, v))} style={{ width: 120 }} />
                         </div>
-                        <div className="small muted">ForDialogue indexes DIALOGUE.HSQ — cross-reference it in the Story tab.</div>
+                        <div className="small muted">
+                          A character is in the room when location, room and place kind match the player's (the Play tab's Walk &amp; talk shows who is
+                          where). Flag 0x40: follows the player.
+                        </div>
                       </div>
                     </Panel>
                   );

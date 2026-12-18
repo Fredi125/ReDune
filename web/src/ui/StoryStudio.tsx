@@ -1,16 +1,18 @@
 import { useMemo, useRef, useState } from "react";
-import { exportDialogueHsq, loadDialogue, refreshRecord, type DialogueFile, type DialogueRecord } from "../codecs/dialogue";
+import { conditEntry, exportDialogueHsq, loadDialogue, phraseFilePart, phraseRef, phraseSibling, refreshRecord, type DialogueFile, type DialogueRecord } from "../codecs/dialogue";
 import { conditionExpr, loadCondit, type ConditFile } from "../codecs/condit";
 import { displayText, exportTextHsq, loadTextTable, type TextTable } from "../codecs/text";
-import { downloadBytes, hex, LoadBar, NumberField, Panel, Tag } from "./shared";
+import { downloadBytes, fetchGame, hex, LoadBar, NumberField, Panel, Tag } from "./shared";
+import { createAssetSource } from "../game/assetSource";
 import { useIncoming } from "./routing";
 import { UseInGame } from "./UseInGame";
 
 export function StoryStudio() {
   const [dlg, setDlg] = useState<DialogueFile | null>(null);
   const [cf, setCf] = useState<ConditFile | null>(null);
-  const [phr, setPhr] = useState<TextTable | null>(null);
-  const [phrName, setPhrName] = useState("");
+  // The two PHRASE files of a language: entries before 48 speak from part 1.
+  const [phrs, setPhrs] = useState<{ 1?: { table: TextTable; name: string }; 2?: { table: TextTable; name: string } }>({});
+  const phr = phrs[1]?.table ?? phrs[2]?.table ?? null;
   const [sel, setSel] = useState(0);
   const [search, setSearch] = useState("");
   const [, setVer] = useState(0);
@@ -20,33 +22,51 @@ export function StoryStudio() {
     refreshRecord(r);
     setVer((v) => v + 1);
   };
-  const loadPhraseFile = (file: File) => {
-    file.arrayBuffer().then((buf) => {
-      try {
-        setPhr(loadTextTable(new Uint8Array(buf)));
-        setPhrName(file.name);
-      } catch (e) {
-        alert("Not a PHRASE table: " + e);
-      }
-    });
+  /** Load one PHRASE file, then its other half from the game files if it's there. */
+  const loadPhrase = (name: string, bytes: Uint8Array) => {
+    let table: TextTable;
+    try {
+      table = loadTextTable(bytes);
+    } catch (e) {
+      alert("Not a PHRASE table: " + e);
+      return;
+    }
+    const part = phraseFilePart(name);
+    setPhrs((p) => ({ ...p, [part]: { table, name } }));
+    const other = phraseSibling(name);
+    if (other)
+      createAssetSource(fetchGame)
+        .find(other)
+        .then((f) => {
+          if (!f) return;
+          const t = loadTextTable(f.bytes);
+          setPhrs((p) => (p[phraseFilePart(other)] ? p : { ...p, [phraseFilePart(other)]: { table: t, name: other } }));
+        })
+        .catch(() => {});
   };
+  const loadPhraseFile = (file: File) => file.arrayBuffer().then((buf) => loadPhrase(file.name, new Uint8Array(buf)));
 
-  const phraseText = (idx: number): string | null => {
-    if (!phr) return null;
-    const e = phr.entries[idx];
-    return e ? displayText(e.raw) : `<phrase ${hex(idx, 3)} missing>`;
+  /** The string a line says, in the PHRASE file its entry reads from. */
+  const phraseOf = (entry: number, r: DialogueRecord) => {
+    if (!dlg) return null;
+    const ref = phraseRef(dlg, entry, r);
+    const file = phrs[ref.part];
+    return { ...ref, file, line: file?.table.entries[ref.index] };
   };
-  const condExpr = (idx: number): string | null => (cf ? conditionExpr(cf, idx) : null);
+  const phraseText = (entry: number, r: DialogueRecord): string | null => {
+    const p = phraseOf(entry, r);
+    if (!p?.file) return null;
+    return p.line ? displayText(p.line.raw) : `<phrase ${hex(r.phraseIdx, 3)} missing>`;
+  };
+  const condExpr = (r: DialogueRecord): string | null => (cf && conditEntry(r) >= 0 ? conditionExpr(cf, conditEntry(r)) : null);
 
   // Auto-detect sends DIALOGUE here; also accept a CONDIT/PHRASE drop by name.
   useIncoming("story", (n, b) => {
     const u = n.toUpperCase();
     try {
       if (u.includes("CONDIT")) setCf(loadCondit(b));
-      else if (u.includes("PHRASE")) {
-        setPhr(loadTextTable(b));
-        setPhrName(n);
-      } else setDlg(loadDialogue(b));
+      else if (u.includes("PHRASE")) loadPhrase(n, b);
+      else setDlg(loadDialogue(b));
     } catch (e) {
       alert("Couldn't load into Story: " + e);
     }
@@ -60,10 +80,10 @@ export function StoryStudio() {
     return nonEmpty.filter((e) => {
       if (String(e.entry) === q) return true;
       if (!phr) return false;
-      return e.records.some((r) => (phraseText(r.phraseIdx) || "").toLowerCase().includes(q));
+      return e.records.some((r) => (phraseText(e.entry, r) || "").toLowerCase().includes(q));
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [nonEmpty, search, phr]);
+  }, [nonEmpty, search, phrs]);
 
   const entry = dlg && nonEmpty.find((e) => e.entry === sel) ? dlg.entries[sel] : nonEmpty[0];
 
@@ -76,7 +96,7 @@ export function StoryStudio() {
           <LoadBar accept=".HSQ,.hsq" sampleName="CONDIT.HSQ" hint={cf ? "CONDIT loaded ✓ — conditions resolved." : "Optional: load CONDIT.HSQ to show each option's condition."} onLoad={(_, b) => { try { setCf(loadCondit(b)); } catch (e) { alert("Not CONDIT.HSQ: " + e); } }} />
         </div>
         <div className="grow">
-          <LoadBar accept=".HSQ,.hsq" sampleName="PHRASE11.HSQ" hint={phr ? `${phrName} loaded ✓ — phrase text resolved.` : "Optional: load PHRASE{lang}1.HSQ (bank 0) to show the actual text."} onLoad={(n, b) => { try { setPhr(loadTextTable(b)); setPhrName(n); } catch (e) { alert("Not a PHRASE table: " + e); } }} />
+          <LoadBar accept=".HSQ,.hsq" sampleName="PHRASE11.HSQ" hint={phr ? `${[phrs[1]?.name, phrs[2]?.name].filter(Boolean).join(" + ")} loaded ✓${phrs[1] && phrs[2] ? "" : " (entries from 48 on read PHRASE…2, the others PHRASE…1)"}` : "Optional: PHRASE{lang}1.HSQ (its PHRASE{lang}2 is found too) for the spoken text."} onLoad={loadPhrase} />
         </div>
       </div>
 
@@ -101,8 +121,15 @@ export function StoryStudio() {
               accent="var(--purple)"
               right={dlg ? (
                 <div className="row small" style={{ gap: 6 }}>
-                  {phr && <UseInGame name={phrName} from="story" label="▶ PHRASE in game" build={() => exportTextHsq(phr.entries)} />}
-                  {phr && <button className="btn" title={`Re-pack edited phrases into ${phrName}`} onClick={() => downloadBytes(phrName || "PHRASE.HSQ", exportTextHsq(phr.entries))}>⤓ Export PHRASE</button>}
+                  {([1, 2] as const).map((k) => {
+                    const f = phrs[k];
+                    return f ? (
+                      <span key={k} className="row" style={{ gap: 6 }}>
+                        <UseInGame name={f.name} from="story" label={`▶ ${f.name} in game`} build={() => exportTextHsq(f.table.entries)} />
+                        <button className="btn" title={`Re-pack edited phrases into ${f.name}`} onClick={() => downloadBytes(f.name, exportTextHsq(f.table.entries))}>⤓ {f.name}</button>
+                      </span>
+                    ) : null;
+                  })}
                   <UseInGame name="DIALOGUE.HSQ" from="story" label="▶ DIALOGUE in game" build={() => exportDialogueHsq(dlg.entries)} />
                   <button className="btn primary" onClick={() => downloadBytes("DIALOGUE.HSQ", exportDialogueHsq(dlg.entries))}>⤓ Export DIALOGUE.HSQ</button>
                 </div>
@@ -111,7 +138,8 @@ export function StoryStudio() {
               {!cf && <div className="small muted" style={{ marginBottom: 8 }}>Load CONDIT.HSQ to resolve conditions; PHRASE to resolve text. Fields below are editable.</div>}
               <div className="scroll" style={{ maxHeight: 480 }}>
                 {entry?.records.map((r, i) => {
-                  const expr = condExpr(r.conditIdx);
+                  const expr = condExpr(r);
+                  const said = entry ? phraseOf(entry.entry, r) : null;
                   return (
                     <div key={i} style={{ borderBottom: "1px solid #1e1a14", padding: "8px 0" }}>
                       <div className="row small" style={{ gap: 4 }}>
@@ -124,27 +152,27 @@ export function StoryStudio() {
                       <div className="small" style={{ marginTop: 4 }}>
                         <span className="muted">IF</span>{" "}
                         <span style={{ color: "var(--blue)" }}>
-                          CONDIT[{r.conditIdx}]{r.condType ? ` (type${r.condType})` : ""}
+                          {r.conditIdx ? `condition ${r.conditIdx} (CONDIT[${conditEntry(r)}])` : "always"}
                           {expr !== null ? `: ${expr}` : ""}
                         </span>
                       </div>
                       <div className="small" style={{ marginTop: 2, display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
-                        <span className="muted">SAY</span> <span className="muted">phrase {hex(r.phraseIdx, 3)}:</span>{" "}
-                        {!phr ? (
+                        <span className="muted">SAY</span> <span className="muted" title={said ? `string ${said.index} of PHRASE…${said.part}` : ""}>phrase {r.phraseIdx}{said ? ` (part ${said.part})` : ""}:</span>{" "}
+                        {!said?.file ? (
                           <a className="clickable" style={{ color: "var(--blue)", textDecoration: "underline", cursor: "pointer" }} onClick={() => phrInputRef.current?.click()}>
                             load PHRASE to see / edit text…
                           </a>
-                        ) : phr.entries[r.phraseIdx] ? (
+                        ) : said.line ? (
                           <input
                             className="mono"
                             style={{ flex: 1, minWidth: 200, color: "var(--text)", background: "#0f0d0a", border: "1px solid var(--border)", borderRadius: 4, padding: "2px 6px" }}
-                            value={phr.entries[r.phraseIdx].text}
-                            title="Edit the phrase text — ⤓ Export PHRASE writes a working .HSQ"
-                            onChange={(e) => { phr.entries[r.phraseIdx].text = e.target.value; setVer((v) => v + 1); }}
+                            value={said.line.text}
+                            title={`Edit the phrase text — ⤓ ${said.file.name} writes a working .HSQ`}
+                            onChange={(e) => { said.line!.text = e.target.value; setVer((v) => v + 1); }}
                           />
                         ) : (
                           <span className="muted">
-                            ⟨not in {phrName} — wrong bank?⟩{" "}
+                            ⟨not in {said.file.name}⟩{" "}
                             <a className="clickable" style={{ color: "var(--blue)", textDecoration: "underline", cursor: "pointer" }} onClick={() => phrInputRef.current?.click()}>load another…</a>
                           </span>
                         )}

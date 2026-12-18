@@ -24,7 +24,7 @@ python3 tools/save_editor.py DUNE37S1.SAV --set-sietch 3 water=255 spice=255
 # Inspect data
 python3 tools/save_editor.py DUNE37S1.SAV --troops
 python3 tools/save_editor.py DUNE37S1.SAV --troop 5
-python3 tools/save_editor.py DUNE37S1.SAV --hex 0x4448
+python3 tools/save_editor.py DUNE37S1.SAV --hex 0x4449
 ```
 
 **Editable fields:**
@@ -238,10 +238,10 @@ docs/               — Format specifications
 ## Key Discoveries
 
 - **HSQ bit queue**: Each uint16 provides 16 raw data bits. The sentinel is added by the decompressor's `0x8000 | (word >> 1)`, not stored in the word. Header checksum: sum of all 6 bytes ≡ 0xAB (mod 256).
-- **F7 RLE compression**: Save files use `F7 NN VV` run-length encoding (decoded from DuneEdit2's `SequenceParser.cs`)
+- **Save files**: the game's memory image, run-length packed (`F7 count value`); DS:x is at decoded offset 0x441F + x (`docs/save_format.md`)
 - **CONDIT shared chains**: The 713 condition entries point into just 41 bytecode chains. Multiple dialogue/event indices share bytecode, entering at different offsets to evaluate different subsets of conditions.
-- **GameStage (DS:0x2A)**: Single byte at save offset 0x4448 controls all story progression. Referenced 70+ times in CONDIT bytecodes.
-- **16-hour days**: `GameElapsedTime & 0xF` = hour (0-15), `GameElapsedTime >> 4` = day number.
+- **GameStage (DS:0x2A)**: Single byte at save offset 0x4449 controls all story progression. Referenced 70+ times in CONDIT bytecodes.
+- **16-hour days**: `GameElapsedTime & 0xF` = hour (0-15), `(GameElapsedTime + 3) >> 4` = the day the game shows.
 - **DNCHAR font format**: First 256 bytes = width table, bytes 256+ = 9-byte monochrome bitmaps. Confirmed from ASM: bitmap pointer `word_219C4 = 0CFECh` = load address + 256.
 - **SAL scene layout**: 4 scene files define all room layouts with 1,758 sprites, 105 polygons, 20 rect fills total across 48 sections.
 

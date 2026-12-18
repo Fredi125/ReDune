@@ -352,7 +352,100 @@ def hsq_compress(data: bytes) -> bytes:
 
 
 # =============================================================================
-# F7 RLE COMPRESSION (Save files: DUNE*.SAV)
+# SAVE FILES (DUNE*.SAV), exactly as the game reads and writes them
+# =============================================================================
+#
+# A save is the game's memory image (create_save_in_memory @0xB427), 0x567A
+# bytes: the map's vegetation bits (0x317F), 0xA2 bytes of CS:0x00AA, the live
+# DIALOGUE table DS:0xAA76 (0x11F8) and DS:0x0000 (0x1261). create_save_cl
+# (@0xB389) writes the game time (DS:2) and compress_sav (@0xB4EA) the rest:
+#
+#   [time:2] [escape 0xF7] [length of the last run] [len:2 = 4 + stream] [stream]
+#
+# In the stream a run of 3 or more equal bytes, or any run of 0xF7, is
+# `F7 count value`; one or two other bytes are written as they are.
+# The decoded buffer keeps the 6 header bytes in front of the image, so
+# DS:x is at 0x441F + x and DS:0xAA76 + x at 0x3227 + x.
+
+SAV_IMAGE_SIZE = 0x567A
+SAV_HEADER = 6
+SAV_TIME = SAV_HEADER + 0x4419 + 2   # DS:2, the game time
+
+
+def sav_decode(raw: bytes) -> bytearray:
+    """Decode a .SAV the way the game loads it (decompress_sav @0xB4BB).
+
+    Returns the 6 header bytes followed by the 0x567A-byte memory image.
+    Saves written by older versions of ReDune (which escaped the header's
+    0xF7) are read with the old decoder.
+    """
+    out = bytearray(SAV_HEADER + SAV_IMAGE_SIZE)
+    if len(raw) >= SAV_HEADER:
+        out[:SAV_HEADER] = raw[:SAV_HEADER]
+        esc = raw[2]
+        length = raw[4] | (raw[5] << 8)
+        end = 2 + length
+        ok = length >= 4 and end <= len(raw)
+        i = o = SAV_HEADER
+        while ok and i < end:
+            b = raw[i]
+            i += 1
+            if b == esc:
+                if i + 2 > end:
+                    ok = False
+                    break
+                n, v = raw[i], raw[i + 1]
+                i += 2
+                if o + n > len(out):
+                    ok = False
+                else:
+                    out[o:o + n] = bytes([v]) * n
+                    o += n
+            elif o >= len(out):
+                ok = False
+            else:
+                out[o] = b
+                o += 1
+        if ok and o == len(out):
+            return out
+    old = f7_decompress(raw)
+    if len(old) >= SAV_HEADER + SAV_IMAGE_SIZE:
+        return bytearray(old[:SAV_HEADER + SAV_IMAGE_SIZE])
+    raise ValueError("not a save: it decodes to %d bytes, a save holds %d"
+                     % (max(0, len(old) - SAV_HEADER), SAV_IMAGE_SIZE))
+
+
+def sav_encode(data: bytes) -> bytes:
+    """Write a decoded save back to a .SAV byte for byte as the game would."""
+    if len(data) < SAV_HEADER + SAV_IMAGE_SIZE:
+        raise ValueError("save buffer too short")
+    img = data[SAV_HEADER:SAV_HEADER + SAV_IMAGE_SIZE]
+    out = bytearray(SAV_HEADER)
+    last = 0
+    i = 0
+    while i < len(img):
+        v = img[i]
+        run = 1
+        while i + run < len(img) and img[i + run] == v and run < 255:
+            run += 1
+        if v == 0xF7 or run > 2:
+            out += bytes([0xF7, run, v])
+        else:
+            out += bytes([v]) * run
+        i += run
+        last = run
+    length = len(out) - 2
+    out[0] = data[SAV_TIME]
+    out[1] = data[SAV_TIME + 1]
+    out[2] = 0xF7
+    out[3] = last
+    out[4] = length & 0xFF
+    out[5] = length >> 8
+    return bytes(out)
+
+
+# =============================================================================
+# F7 RLE (the old, approximate save codec, kept for reading old files)
 # =============================================================================
 
 def f7_decompress(data: bytes) -> bytearray:

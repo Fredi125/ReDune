@@ -10,6 +10,12 @@
  *   byte2: bits7-6=cond_type, bits3-2=menu flag, bits1-0=phrase hi
  *   byte3: phrase id low byte
  * CONDIT index = cond_type*256 + byte1 ; phrase id = ((byte2&3)<<8) | byte3
+ *
+ * Both numbers count from 1 (evaluate_condition_ax @0xA396 and get_phrase
+ * @0xCF70 subtract one): condition n is CONDIT entry n − 1 (dialogue uses
+ * 1..713, all 713 entries), phrase n is string n − 1. Entries whose lines
+ * start before entry 48's read their strings from PHRASE<lang>1.HSQ, the
+ * others from PHRASE<lang>2.HSQ (load_PHRASExx @0xD00F).
  */
 import { hsqCompress, hsqDecompress } from "./compression";
 
@@ -41,6 +47,31 @@ export interface DialogueFile {
 function u16(d: Uint8Array, o: number): number {
   return d[o] | (d[o + 1] << 8);
 }
+
+/** The first entry whose phrases come from PHRASE<lang>2.HSQ. */
+export const PHRASE_SPLIT_ENTRY = 48;
+
+/** The CONDIT entry a record tests (its condition number − 1); −1 for none. */
+export const conditEntry = (r: DialogueRecord): number => r.conditIdx - 1;
+
+/** Which PHRASE file an entry's lines come from: 1 or 2. */
+export function phrasePart(dlg: Pick<DialogueFile, "offsets">, entry: number): 1 | 2 {
+  const split = dlg.offsets[PHRASE_SPLIT_ENTRY];
+  return split === undefined || dlg.offsets[entry] < split ? 1 : 2;
+}
+
+/** The string a record says: its PHRASE file and string index (number − 1). */
+export function phraseRef(dlg: Pick<DialogueFile, "offsets">, entry: number, r: DialogueRecord): { part: 1 | 2; index: number } {
+  return { part: phrasePart(dlg, entry), index: r.phraseIdx - 1 };
+}
+
+/** PHRASE<lang>1.HSQ ↔ PHRASE<lang>2.HSQ */
+export function phraseSibling(name: string): string | null {
+  const m = /^(.*PHRASE\d)([12])(\.HSQ)$/i.exec(name);
+  return m ? m[1] + (m[2] === "1" ? "2" : "1") + m[3] : null;
+}
+
+export const phraseFilePart = (name: string): 1 | 2 => (/2\.HSQ$/i.test(name) ? 2 : 1);
 
 export function decodeRecord(b0: number, b1: number, b2: number, b3: number): DialogueRecord {
   const condType = (b2 >> 6) & 0x03;

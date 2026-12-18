@@ -47,6 +47,7 @@ dune1992-re/
 │   ├── src/codecs/         ← TS ports: compression, sprite, sal, text, voc, map, font, dialogue, condit, conditVM, save, globdata, dat, hnm, herad, tablat, palette, lop (validated vs Python)
 │   ├── src/ui/             ← Game, Sprites, Rooms, Map, Font, Text, Audio, Music, Video, Story, Play, SaveEditor, ConditStudio, Archive
 │   ├── src/game/           ← Game tab: DOSBox boot (emulators pkg), WebGL filters, audio, input, file loading
+│   ├── src/engine/         ← the game's logic rebuilt: memory, world (walk), talk, scene, text (Play tab)
 │   └── test/codecs.test.ts ← Byte-for-byte cross-check against lib/ using gamedata (83 checks)
 ├── docs/               ← Technical documentation
 │   ├── save_format.md      ← Complete save file map
@@ -54,6 +55,7 @@ dune1992-re/
 │   ├── adlib_driver.md     ← DN* sound drivers + OPL2 register map (from DNADL disasm)
 │   ├── vga_overlays.md     ← DN386/DNVGA VGA render drivers (blit ABI, globe-fill, palette cycle)
 │   ├── hd_asset_overrides.md ← REQUIREMENT: browser game must accept HD image swaps (IDs, layers, packs)
+│   ├── engine.md           ← the rebuilt walk & talk logic: what's ported (with addresses), what isn't
 │   └── file_formats.md     ← Game resource formats (HSQ, SAL, HNM, etc.)
 └── samples/            ← Example data files (not game files)
 ```
@@ -61,21 +63,32 @@ dune1992-re/
 ## Key Technical Facts
 
 ### Save Files (DUNE*.SAV)
-- **F7 RLE compressed**: ~13KB compressed → ~22KB decompressed
-- Compression: `F7 01 F7` = literal 0xF7, `F7 NN VV` (NN>2) = repeat VV NN times
-- All offsets in docs/code are into the **decompressed** data
+- **The game's memory image, run-length packed** (~10KB → 6 header bytes +
+  0x567A image = 22,144 B). File = `[time:2 = DS:2][F7][last run][len:2 = 4 +
+  stream][stream]`; in the stream a run ≥3, or any run of 0xF7, is
+  `F7 count value`, 1–2 other bytes are literal (`compress_sav`@0xB4EA,
+  `decompress_sav`@0xB4BB). `savDecode`/`savEncode` (TS) and
+  `sav_decode`/`sav_encode` (Python) re-encode all sample saves **byte for byte**.
+- Decoded layout: map vegetation bits, CS:0xAA, **DS:0xAA76 dialogue table at
+  0x3227**, **DS:0 at 0x441F** → `DS:x = 0x441F + x` (`docs/save_format.md`).
+- ⚠ Fixed Dec 2026: the old globals were **one byte early** (GameStage was read
+  at 0x4448, DS:0x29 charisma) and the old F7 encoder escaped the header's 0xF7,
+  so saves written by the old editor had a header the game misreads (now read
+  with the old decoder and written properly).
 - DuneEdit2 uses **1-indexed** offsets; we use **0-indexed** (subtract 1 to convert)
 
 ### Critical Save Offsets (0-indexed, CD v3.7)
 | Offset | Size | Field |
 |--------|------|-------|
-| 0x4448 | 1 | **GameStage** — master story progression (0x00-0xC8) |
-| 0x5592 | 2 | **DateTime** — bits[3:0]=hour(0-15), bits[15:4]=day |
-| 0x44BE | 2 | Spice stockpile (uint16 LE, ×10 = displayed kg) |
-| 0x4447 | 1 | Charisma (raw; GUI shows value/2) |
-| 0x3338 | ~3960 | Dialogue state (DIALOGUE.HSQ byte 0 spoken flags) |
-| 0x451E | 1960 | Sietch block: 70 × 28 bytes (names from COMMAND1.HSQ) |
+| 0x4449 | 1 | **GameStage** (DS:0x2A) — master story progression (0x00-0xC8) |
+| 0x4421 | 2 | **Game time** (DS:2) — hour = t & 15, day = (t + 3) >> 4 |
+| 0x4423 / 0x4425 | 2+2 | DS:4 room \| place kind<<8, DS:6 0x80 inside \| location<<8 |
+| 0x44BF | 2 | Spice stockpile (DS:0xA0, uint16 LE, ×10 = displayed kg) |
+| 0x4448 | 1 | Charisma (DS:0x29; raw; GUI shows value/2) |
+| 0x3227 | 0x11F8 | DIALOGUE table DS:0xAA76 (line byte 0 bit 7 = said) |
+| 0x451E | 1960 | Sietch block: 70 × 28 bytes (records really start at 0x451F = DS:0x100) |
 | 0x4CC8 | 1836 | Troop block: 68 × 27 bytes |
+| 0x53F7 | 256 | Characters DS:0xFD8: 16 × 16 (+0..3 where, +0x0E id, +0x0F flags, 0x40 = follows you) |
 
 ### Sietch Record Layout (28 bytes, 0-indexed)
 | Offset | Field | Notes |
@@ -219,7 +232,7 @@ python3 tools/condit_decompiler.py samples/CONDIT.HSQ --chains
 - [x] Full DIALOGUE×CONDIT integration: CONDIT_idx = cond_type*256 + npc_id (all 713 CONDIT entries used)
 - [x] Map DS variables from Cryogenic source → `lib/constants.py`
 - [x] Build CONDIT recompiler → `tools/condit_recompiler.py` (63.7% roundtrip)
-- [x] Decode NPC data block (save offset 0x53F4+) → `tools/npc_smuggler_decoder.py`
+- [x] Decode NPC data block (now: characters at save 0x53F7 = DS:0xFD8) → `tools/npc_smuggler_decoder.py`
 - [x] Map Smuggler data (0x54F6+) → `tools/npc_smuggler_decoder.py`
 - [x] Build SAL scene decoder → `tools/sal_decoder.py`
 - [x] HSQ compressor → `lib/compression.py` (186/186 files roundtrip)
@@ -316,6 +329,18 @@ python3 tools/condit_decompiler.py samples/CONDIT.HSQ --chains
   what is written/removed, `ui/SaveToPack.tsx`; also 📦 in the Game tab);
   locked while the game runs. Repo packs: `packs/<name>/REDUNE-PROFILE.JSON` +
   files (`packs/remastered` = the user's repainted throne room).
+- [x] **Stage 4 started: walk & talk rebuilt** (`web/src/engine/`, Play tab;
+  `docs/engine.md`). Open a save → walk the rooms (arrow keys; followers come
+  along, visited flags), see the characters where the save puts them (slot
+  rules of `sal_read_position_markers`, PERS sprites; Leto in the throne room
+  matches an in-game frame pixel for pixel), talk (real DIALOGUE table from
+  the save + CONDIT + PHRASE, said flags, greeting on arrival, text codes
+  filled in from memory: "settled in Habbanya-Tabr", "Muad'Dib"), edit
+  GameStage/hour, ⤓ the save (loads in the original), ▶ play it in the Game
+  tab. Dialogue numbering fixed everywhere: condition n = CONDIT entry n−1,
+  phrase n = string n−1, entries from 48 speak from PHRASE<lang>2. Shrunk
+  sprites are mirrored after shrinking (DN386 entry 35 @0x0C5D). Not yet:
+  line actions, room-entry story events, the desert, time.
 - [ ] Stage 2: own emulator core with replacement gfx/music/sound drivers + a
   harness that diffs against the original. Stage 3: HD presentation. Stage 4:
   gradual logic port.

@@ -274,30 +274,31 @@ Reference: `tools/bin_decoder.py`
 ~13KB compressed → ~22KB decompressed.
 
 ```
-F7 01 F7    → literal 0xF7 byte
-F7 NN VV    → repeat byte VV exactly NN times (NN > 2)
-other       → literal byte
+[time:2] [F7] [last run] [len:2] [stream: F7 count value | 1-2 literal bytes]
 ```
+
+Decoded = 6 header bytes + the 0x567A-byte memory image; DS:x = 0x441F + x.
+Full layout: `docs/save_format.md` (corrected Dec 2026: the globals were one
+byte early before, and the old encoder wrote a header the game misreads).
 
 ### Critical Offsets (0-indexed, CD v3.7)
 
 | Offset | Size | Field |
 |--------|------|-------|
-| 0x4448 | 1 | GameStage — master story progression (0x00-0xC8) |
-| 0x5592 | 2 | DateTime — bits[3:0]=hour(0-15), bits[15:4]=day |
-| 0x44BE | 2 | Spice stockpile (uint16 LE, ×10 = displayed kg) |
-| 0x4447 | 1 | Charisma (raw; GUI shows value/2) |
-| 0x451E | 1960 | Sietch block: 70 × 28 bytes |
+| 0x4449 | 1 | GameStage (DS:0x2A) — master story progression (0x00-0xC8) |
+| 0x4421 | 2 | Game time (DS:2) — hour = t & 15, day = (t + 3) >> 4 |
+| 0x44BF | 2 | Spice stockpile (DS:0xA0, uint16 LE, ×10 = displayed kg) |
+| 0x4448 | 1 | Charisma (DS:0x29; raw, GUI shows value/2) |
+| 0x451E | 1960 | Sietch block: 70 × 28 bytes (records start at 0x451F = DS:0x100) |
 | 0x4CC8 | 1836 | Troop block: 68 × 27 bytes |
-| 0x53F4 | 254 | NPC block: 16 × ~16 bytes |
+| 0x53F7 | 256 | Characters (DS:0xFD8): 16 × 16 bytes |
 | 0x54F6 | ~156 | Smuggler block: 6 × 26 bytes |
 
-### NPC Data (16 entries at 0x53F4)
+### Characters (16 entries at 0x53F7)
 
-Each NPC record stores location, dialogue state, and status flags.
-Known NPCs: Duncan Idaho, Gurney Halleck, Stilgar, Liet Kynes, Chani, Harah,
-Jessica, Thufir Hawat, Baron Harkonnen, Feyd-Rautha, Emperor, Princess Irulan,
-Smuggler contacts, Fremen leaders.
+Bytes 0-3: where they are (room, place kind, 0x80 inside, location number);
++0x0E the id (0 Leto … 15 Fremen troop leader), +0x0F flags (0x40 = follows
+you). See `docs/save_format.md`.
 
 ### Smuggler Data (6 entries at 0x54F6)
 

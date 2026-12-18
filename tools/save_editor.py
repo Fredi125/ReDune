@@ -32,7 +32,7 @@ import os
 
 # Add parent dir to path for lib imports
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from lib.compression import f7_decompress, f7_compress
+from lib.compression import sav_decode, sav_encode
 from lib.constants import (
     SAVE_OFFSETS as OFF, SIETCH_COUNT, SIETCH_SIZE, TROOP_COUNT, TROOP_SIZE,
     GAME_STAGES, TROOP_JOBS, equipment_str,
@@ -47,7 +47,7 @@ class DuneSave:
         with open(path, 'rb') as f:
             raw = f.read()
         self.path = path
-        self.data = f7_decompress(raw)
+        self.data = sav_decode(raw)
         self._compressed_size = len(raw)
         print(f"  Loaded: {len(raw)} bytes compressed → {len(self.data)} bytes decompressed")
 
@@ -84,12 +84,14 @@ class DuneSave:
     @property
     def hour(self): return self.datetime_raw & 0xF
     @property
-    def day(self):  return self.datetime_raw >> 4
+    def day(self):
+        """The day the game shows: a new day starts at hour 13."""
+        return (self.datetime_raw + 3) >> 4
 
     def set_time(self, day=None, hour=None):
         d = day if day is not None else self.day
-        h = hour if hour is not None else self.hour
-        self.w16(OFF["datetime"], (d << 4) | (h & 0xF))
+        h = (hour if hour is not None else self.hour) & 0xF
+        self.w16(OFF["datetime"], (max(0, d - (1 if h >= 13 else 0)) << 4) | h)
 
     @property
     def contact_distance(self): return self.u8(OFF["contact_distance"])
@@ -239,7 +241,7 @@ class DuneSave:
     # -- I/O --
 
     def save(self, path):
-        compressed = f7_compress(self.data)
+        compressed = sav_encode(self.data)
         with open(path, 'wb') as f:
             f.write(compressed)
         print(f"  Saved: {len(self.data)} bytes → {len(compressed)} bytes compressed → {path}")
