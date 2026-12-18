@@ -1327,6 +1327,13 @@ console.log("\nGame tab (DOSBox config, input, file loading):");
     prof.files.map((f) => f.path).join(","),
   );
   ok("reverting a file drops it from the profile", revertFile(prof, "COMMAND1.HSQ").files.length === 1 && prof.files.length === 2);
+  const hdProf = upsertFiles(upsertFiles(prof, [pf("HD/ROOM/PALACE/0X61.WEBP", "old"), pf("HD/ROOM/PALACE/0X62.PNG", "other")], 3), [pf("HD/ROOM/PALACE/0X61.PNG", "new")], 4);
+  ok(
+    "a room's new HD picture replaces its old one in another format",
+    hdProf.files.map((f) => f.path).join(",") === "COMMAND1.HSQ,HD/ROOM/PALACE/0X61.PNG,HD/ROOM/PALACE/0X62.PNG,PHRASE11.HSQ" ||
+      (hdProf.files.length === 4 && !hdProf.files.some((f) => f.path.endsWith("0X61.WEBP"))),
+    hdProf.files.map((f) => f.path).join(","),
+  );
   ok("“Original game” has no overrides", profileOverrides(null).size === 0);
   ok(
     "profile names don't repeat",

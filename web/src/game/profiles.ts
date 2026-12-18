@@ -44,7 +44,16 @@ export function profileOverrides(p: Profile | null | undefined): GameFileSet {
 /** Add or replace files (by name, case-insensitive). Returns a new profile. */
 export function upsertFiles(p: Profile, files: ProfileFile[], now = Date.now()): Profile {
   const byKey = new Map(p.files.map((f) => [keyOf(f.path), f]));
-  for (const f of files) byKey.set(keyOf(f.path), f);
+  for (const f of files) {
+    // A room has one HD picture: a new one replaces it whatever its format (.PNG/.WEBP/.JPG).
+    const room = parseHdRoomPath(f.path);
+    if (room)
+      for (const [k, old] of byKey) {
+        const o = parseHdRoomPath(old.path);
+        if (o && o.sal === room.sal && o.sectionByte === room.sectionByte) byKey.delete(k);
+      }
+    byKey.set(keyOf(f.path), f);
+  }
   return { ...p, updated: now, files: sortFiles([...byKey.values()]) };
 }
 

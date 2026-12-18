@@ -10,7 +10,7 @@ import type { RGB } from "../codecs/sprite";
 import type { RoomRender } from "../game/roomRender";
 import { createAssetSource } from "../game/assetSource";
 import { hdMime, hdRoomId, hdRoomPath, ROOM_H, ROOM_W } from "../game/hdOverlay";
-import { useOpenIn } from "./routing";
+import { useProfiles } from "./ProfileContext";
 
 export interface HdPreview {
   url: string;
@@ -120,7 +120,7 @@ export function HdPictureControls(props: {
   preview: { on: boolean; opacity: number };
   onPreview: (p: { on: boolean; opacity: number }) => void;
 }) {
-  const openIn = useOpenIn();
+  const pf = useProfiles();
   const input = useRef<HTMLInputElement>(null);
   const [msg, setMsg] = useState("");
   const id = hdRoomId(props.sal, props.sectionByte);
@@ -147,17 +147,24 @@ export function HdPictureControls(props: {
       setMsg(`${file.name} couldn't be read as a picture.`);
       return;
     }
+    const ratio = bmp.width / bmp.height;
+    const size = { width: bmp.width, height: bmp.height };
+    bmp.close();
+    // Straight into the active profile (a new one on "Original game"); you stay here.
+    const path = hdRoomPath(props.sal, props.sectionByte, ext);
+    const saved = await pf.addFiles([{ path, blob }], "rooms");
+    if (!saved) {
+      setMsg("Couldn't save the picture in a profile.");
+      return;
+    }
     const prev = picked.get(id);
     if (prev) URL.revokeObjectURL(prev.url);
-    picked.set(id, { url: URL.createObjectURL(blob), width: bmp.width, height: bmp.height, source: "picked here" });
-    const ratio = bmp.width / bmp.height;
-    bmp.close();
+    picked.set(id, { url: URL.createObjectURL(blob), ...size, source: `profile “${saved.profile.name}”` });
     window.dispatchEvent(new Event("redune-hd-picked"));
-    openIn("game", hdRoomPath(props.sal, props.sectionByte, ext), bytes, undefined, "rooms");
     props.onPreview({ ...props.preview, on: true });
     const want = HD_TEMPLATE.w / HD_TEMPLATE.h;
     setMsg(
-      `Saved in your game profile as ${hdRoomPath(props.sal, props.sectionByte, ext)}.` +
+      `Saved in “${saved.profile.name}”${saved.created ? " (a new profile, so “Original game” stays untouched)" : ""} as ${path}. The Game tab shows it right away.` +
         (Math.abs(ratio - want) > 0.03 && Math.abs(ratio - ROOM_W / ROOM_H) > 0.03
           ? ` Its shape (${ratio.toFixed(2)}:1) isn't the room's, so it will be stretched to ${want.toFixed(2)}:1.`
           : ""),
@@ -234,7 +241,7 @@ export function HdPictureControls(props: {
       {msg && <div style={{ marginTop: 6 }}>{msg}</div>}
       <div className="muted" style={{ marginTop: 6, lineHeight: 1.5 }}>
         Paint the room empty: leave out people who come and go, they're drawn by the game on top. Furniture such as the
-        guards is part of the room, so it can be repainted. Undo it in the Game tab's profile (↺ original).
+        guards is part of the room, so it can be repainted. Undo it in the Game tab's profile (↺ original), or pick “Original game” in the profile bar.
       </div>
     </div>
   );
