@@ -1587,6 +1587,21 @@ console.log("\nHD room pictures (Game tab overlay):");
         return null;
       }
     });
+    // 8-bit pictures: palette byte 0xFE is opaque, 0xFF skips colour 0 (DN386 @0x0E2D).
+    const balc = loadSpriteFile(new Uint8Array(readFileSync(join(GD, "BALCON.HSQ"))));
+    const balcSprites = [0, 1, 2].map((i) => decodeSprite(balc.data, i));
+    const balcony = renderRoomIndexed(sal.sections[10], balcSprites);
+    let undrawn = 0;
+    for (let i = 0; i < ROOM_W * ROOM_H; i++) if (!balcony.drawn[i]) undrawn++;
+    const railZeros = balcSprites[1].pixels.filter((v) => v === 0).length;
+    const railOnly = renderRoomIndexed({ ...sal.sections[10], commands: sal.sections[10].commands.filter((c) => c.type !== "sprite" || c.spriteIndex === 1) }, balcSprites);
+    let railDrawn = 0;
+    for (let i = 0; i < ROOM_W * ROOM_H; i++) if (railOnly.drawn[i]) railDrawn++;
+    ok(
+      "8-bit pictures: the balcony's 0xFE picture is opaque (colour 0 drawn), its 0xFF railing skips colour 0",
+      balcSprites[2].paletteOffset === 0xfe && balcSprites[1].paletteOffset === 0xff && undrawn === 0 && railDrawn === 212 * 50 - railZeros,
+      `${undrawn} undrawn, railing ${railDrawn}/${212 * 50 - railZeros}`,
+    );
     const throne = buildPlate("room/PALACE/0x61", sal.sections[0], sprites, por.palette);
     const other = buildPlate("room/PALACE/0x62", sal.sections[1], sprites, por.palette);
     // A frame as DOSBox sends it: each 6-bit DAC level v expanded to v<<2 | v>>4.

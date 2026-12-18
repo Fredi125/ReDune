@@ -114,10 +114,14 @@ export const SPRITE_SCALE_DIV = [0x100, 0x120, 0x140, 0x160, 0x180, 0x1c0, 0x200
  * - flag bits 0-2 (word bits 10-12): shrink by SPRITE_SCALE_DIV;
  * - flag bit 4 (word bit 14): mirrored left-right; bit 3 (word bit 13): upside down;
  * - a non-zero placement palette byte replaces the sprite's own palette offset;
- * - nibble 0 of a 4-bit sprite is transparent (decoded pixels are offset + nibble).
+ * - nibble 0 of a 4-bit sprite is transparent (decoded pixels are offset + nibble);
+ * - an 8-bit picture with palette byte 0xFF skips colour 0, one with 0xFE is
+ *   opaque: every byte is drawn, colour 0 too (DN386 @0x0E2D: 0xFF → @0xD07 /
+ *   @0xF27 skip zero bytes, 0xFE → @0xDC5 / @0xEDA copy them).
  */
 export function blitSprite(sp: Sprite, x0: number, y0: number, flags: number, palOverride: number, put: PixelSink) {
   const eight = sp.depth === 8;
+  const opaque = eight && sp.paletteOffset === 0xfe;
   const div = SPRITE_SCALE_DIV[flags & 7];
   const w = flags & 7 ? Math.floor((sp.width << 8) / div) : sp.width;
   const h = flags & 7 ? Math.floor(((sp.height & 0xff) << 8) / div) : sp.height;
@@ -135,7 +139,7 @@ export function blitSprite(sp: Sprite, x0: number, y0: number, flags: number, pa
       if (sx < 0 || sx >= sp.width) continue;
       const v = sp.pixels[sy * sp.width + sx];
       const nib = v - base;
-      if (eight ? v === 0 : nib === 0) continue;
+      if (eight ? v === 0 && !opaque : nib === 0) continue;
       put(x0 + dx, y0 + dy, eight ? v : offset + nib);
     }
   }

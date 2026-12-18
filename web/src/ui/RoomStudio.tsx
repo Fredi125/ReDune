@@ -61,13 +61,20 @@ const DIR_ARROW: Record<Dir, string> = { up: "↑", right: "→", down: "↓", l
 const baseName = (n: string) => (n.replace(/\\/g, "/").split("/").pop() || n).toUpperCase();
 
 /** A room render as an image URL, cut to the 320×152 room area. */
-/** The room's palette: the sky's (for outside views) with its sheet's on top, as the game loads them. */
-function mergePalettes(sky: Map<number, RGB> | null, sheet: Map<number, RGB> | null | undefined): Map<number, RGB> | null {
-  if (!sky) return sheet ?? null;
-  const m = new Map(sky);
+/**
+ * The room's palette as the game loads it: the sky's (for outside views), then
+ * the room's sheet. Colours neither sets are what stays in the VGA DAC while
+ * you play: colour 0 black and the character sheet PERS.HSQ (1–15, 224–239),
+ * which the game loads to draw people (the balcony's picture uses some).
+ */
+function mergePalettes(sky: Map<number, RGB> | null, sheet: Map<number, RGB> | null | undefined, base: Map<number, RGB> | null = basePalette): Map<number, RGB> | null {
+  if (!sky && !base) return sheet ?? null;
+  const m = new Map(base ?? []);
+  sky?.forEach((v, k) => m.set(k, v));
   sheet?.forEach((v, k) => m.set(k, v));
   return m;
 }
+let basePalette: Map<number, RGB> | null = null;
 
 function thumbUrl(section: Parameters<typeof renderRoomIndexed>[0], sprites: (Sprite | null)[] | null, palette: Map<number, RGB> | null, backdrop: Sprite | null): string {
   const r = renderRoomIndexed(section, sprites, undefined, backdrop);
@@ -111,6 +118,7 @@ export function RoomStudio(props: { active?: boolean } = {}) {
   const [room, setRoom] = useState<number | null>(null);
   const [outsideIdx, setOutsideIdx] = useState(0);
   const [sky, setSky] = useState<SpriteFile | null | "missing">(null);
+  const [baseReady, setBaseReady] = useState(!!basePalette);
   const [hour, setHour] = useState(4);
   const [day, setDay] = useState(0);
   const [gradTables, setGradTables] = useState<GradTable[] | null>(null);
@@ -208,7 +216,7 @@ export function RoomStudio(props: { active?: boolean } = {}) {
   const sheetKey = sheetName ? baseName(sheetName) : "";
   const curEdits = colorEdits.get(sheetKey) ?? NO_EDITS;
   const sheetPal = useMemo(() => (sheet ? applyPaletteEdits(sheet.palette, curEdits) : null), [sheet, curEdits]);
-  const roomPalette = useMemo(() => mergePalettes(skyLit ? skyPal : null, sheetPal), [skyLit, skyPal, sheetPal]);
+  const roomPalette = useMemo(() => mergePalettes(skyLit ? skyPal : null, sheetPal), [skyLit, skyPal, sheetPal, baseReady]); // eslint-disable-line react-hooks/exhaustive-deps
   // "Show where": blink the selected colours in magenta.
   const shownPalette = useMemo(() => {
     if (!flashOn || !roomPalette) return roomPalette;
@@ -255,6 +263,21 @@ export function RoomStudio(props: { active?: boolean } = {}) {
     lastProfile.current = pf.activeId;
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [pf.activeId]);
+
+  // What stays in the DAC between rooms (see mergePalettes).
+  useEffect(() => {
+    if (!layout || basePalette) return;
+    source.find("PERS.HSQ").then((f) => {
+      const m = new Map<number, RGB>([[0, [0, 0, 0]]]);
+      try {
+        if (f) loadSpriteFile(f.bytes).palette.forEach((v, k) => m.set(k, v));
+      } catch {
+        // no PERS: colour 0 only
+      }
+      basePalette = m;
+      setBaseReady(true);
+    });
+  }, [layout, source]);
 
   // The sky palettes, for the views from outside.
   useEffect(() => {
@@ -304,7 +327,7 @@ export function RoomStudio(props: { active?: boolean } = {}) {
     }
     return out;
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [sal, layout, sheets, room, look, sheetOverride, outsideIdx, skyPal, thumbEdits, rev.current]);
+  }, [sal, layout, sheets, room, look, sheetOverride, outsideIdx, skyPal, thumbEdits, rev.current, baseReady]);
 
   const goRoom = (n: number, sectionByte?: number) => {
     if (!layout) return;

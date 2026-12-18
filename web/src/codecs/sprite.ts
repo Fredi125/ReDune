@@ -421,8 +421,9 @@ export function quantizeToSprite(rgba: Uint8ClampedArray | Uint8Array, width: nu
  */
 export function spriteToRGBA(sprite: Sprite, palette: Map<number, RGB>, opaque = false): Uint8ClampedArray {
   const { width, height, pixels } = sprite;
-  // Nibble 0 of a 4-bit sprite is transparent; decoded pixels are offset + nibble.
-  const transparent = sprite.depth === 8 ? 0 : sprite.paletteOffset;
+  // Nibble 0 of a 4-bit sprite is transparent (decoded pixels are offset + nibble);
+  // an 8-bit picture skips colour 0 only with palette byte 0xFF (0xFE is opaque).
+  const transparent = sprite.depth === 8 ? (sprite.paletteOffset === 0xff ? 0 : -1) : sprite.paletteOffset;
   const out = new Uint8ClampedArray(width * height * 4);
   for (let i = 0; i < pixels.length; i++) {
     const idx = pixels[i];

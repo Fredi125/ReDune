@@ -444,9 +444,17 @@ Width = `width_low | (width_high << 8)` (15-bit).
 The full-screen scene backgrounds (room interiors `DS*`/`DP*`/`DH*`/`DV*`/`DF*`/
 `VIL*`, the `INT*` landscapes, `VG*` village, `PALAIS`, `BOOK`, the `IRUL*`
 subtitle strips, …) are **8-bit (256-colour)**, *not* nibble-packed. The
-`palette_offset` byte is the discriminator: **0xFE** (image carries its own
-palette) or **0xFF** (palette-less — uses the current scene palette) marks 8-bit
-mode; it is a flag, **not** a colour base to add. ~82 files use this mode.
+`palette_offset` byte is the discriminator: 0xFE or 0xFF marks 8-bit mode; it
+is a flag, **not** a colour base to add. ~82 files use this mode.
+
+**What the two values mean (ground truth, DN386 sprite blit @0x0E2D):** 0xFF
+skips colour-0 pixels (transparent; compressed @0xD07, raw @0xF27), 0xFE draws
+every pixel, colour 0 included (opaque; compressed @0xDC5 `rep movsb`, raw
+@0xEDA `rep movs`). Whether the colours come with the picture is a property
+of the file (its palette block), not of this byte: BALCON.HSQ has no palette,
+and its 320×152 balcony picture (0xFE) is drawn opaque over the sky, in the sky
+palette with the character sheet's colours (PERS.HSQ 1–15, 224–239) for the
+rest. An earlier note here read 0xFE as "carries its own palette".
 
 Pixel data is one byte per pixel (a direct palette index). The RLE control byte
 is the same as the 4-bit path but the repeated/literal unit is a whole pixel,
