@@ -60,6 +60,97 @@ Output the same wide landscape format as the attachment (1920×1094, about
 1.75:1), with nothing cropped.
 ```
 
+## Harkonnen fortress interiors
+
+Three rooms in all, drawn with the BUNK sheet. Fortresses 1–4 share the same
+two rooms, so one picture covers all four; the last fortress has a hall of its
+own. Templates: `HARK_A7_1920x1094.png`, `HARK_A6_…`, `HARK_A8_…`.
+
+| Room | Template | What's in it |
+|------|----------|--------------|
+| 0xA7 | `HARK_A7` | Fortresses 1–4: the octagonal hall, with a steel pole down through a round shaft, stairs on both sides, window slits, wreckage on the floor |
+| 0xA6 | `HARK_A6` | Fortresses 1–4: the low vault of heavy angled plates, with chains and rings on the walls |
+| 0xA8 | `HARK_A8` | The last fortress: the throne hall, with marbled pillars, a violet wall of lights, two red banners, the throne |
+
+The player mostly sees fortresses 1–4 right after taking them, so the
+bunker prompt paints them freshly conquered. Put the line for your room in
+place of the brackets.
+
+```
+Repaint the attached picture as a high-resolution painting of the same place:
+the inside of a Harkonnen fortress on Arrakis, from the 1992 Dune video game,
+just after the Fremen have taken it.
+
+[0xA7: An octagonal bunker hall. A steel pole runs from the ceiling down
+through a round shaft in the floor, a staircase climbs on each side, narrow
+window slits show the bright sky, and wreckage lies on the floor: broken
+pipes, a toppled lamp stand, crates and canisters.]
+[0xA6: A low vaulted chamber of heavy, angled armour plates, with iron rings
+and chains bolted to the walls: a holding cell or a store room.]
+
+Keep the composition exactly as it is: same camera, same perspective, and
+every wall, plate, stair, opening, fitting and piece of wreckage in the same
+place, at the same size and with the same outline. This painting will be laid
+precisely over the original picture inside the game, so nothing may move,
+grow, shrink or be added at the edges.
+
+Style: detailed painted concept art in the spirit of the original game.
+Harkonnen military architecture: massive, angular and brutal, with riveted
+plating, poured stone, sharp facets and heavy industrial fittings. Dusty
+ochre and rust brown with cold gunmetal accents, hard light falling through
+the slits, deep shadows. The fortress has just been fought over and
+abandoned: dust everywhere, sand blown in through the openings, scorch marks,
+scratched and dented metal. The walls and fittings stay whole and
+recognisable.
+
+Areas that are pure white or pure black in the reference are empty space; in
+the game they are plain black. Paint them as deep shadow fading into
+darkness, and keep them very dark.
+
+Leave the floor clear: no people, no bodies, no animals and no new objects
+in the open floor, because the game draws the Fremen standing in this room.
+The wreckage already in the reference stays exactly where it is. No text,
+frame, border, logo or interface. The bottom edge must stay floor, because
+the game's menu bar sits directly below it.
+
+Output the same wide landscape format as the attachment (1920×1094, about
+1.75:1), with nothing cropped.
+```
+
+The last fortress's throne hall is the Harkonnens' own seat, so this prompt
+keeps it whole and opulent rather than damaged:
+
+```
+Repaint the attached picture as a high-resolution painting of the same place:
+the throne hall of the last Harkonnen fortress on Arrakis, from the 1992 Dune
+video game. Marbled pillars on both sides, a dark violet wall studded with
+small lights, two red Harkonnen banners and a raised throne in the middle.
+
+Keep the composition exactly as it is: same camera, same perspective, and
+every pillar, banner, light, step and the throne in the same place, at the
+same size and with the same outline. This painting will be laid precisely
+over the original picture inside the game, so nothing may move, grow, shrink
+or be added at the edges.
+
+Style: detailed painted concept art in the spirit of the original game.
+Opulent and cruel: polished veined marble in copper and bronze, deep violet
+and black, blood-red banners, cold blue light pooling at the pillars' feet,
+gleaming metal on the throne. Rich, heavy, oppressive.
+
+Areas that are pure white or pure black in the reference are empty space; in
+the game they are plain black. Paint them as deep shadow fading into
+darkness, and keep them very dark.
+
+Leave the throne empty and the floor clear: no people, no animals and no new
+objects, because the game draws the characters in this hall. Keep the two
+banners exactly as they are in the reference; no text, frame, border, other
+logos or interface. The bottom edge must stay floor, because the game's menu
+bar sits directly below it.
+
+Output the same wide landscape format as the attachment (1920×1094, about
+1.75:1), with nothing cropped.
+```
+
 ## Views from outside (villages, sietches, fortresses, the palace)
 
 One picture per view, for one light: the Game tab recolours it for every other
