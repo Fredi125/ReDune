@@ -90,7 +90,9 @@ async function templatePng(render: RoomRender, palette: Map<number, RGB>): Promi
   if (!ctx) return null;
   const img = ctx.createImageData(ROOM_W, ROOM_H);
   for (let i = 0; i < ROOM_W * ROOM_H; i++) {
-    const c = render.drawn[i] ? palette.get(render.index[i]) : undefined;
+    // Undrawn pixels are colour 0, black, as in the game (it clears the room first).
+    const ix = render.drawn[i] ? render.index[i] : 0;
+    const c = palette.get(ix) ?? (ix === 0 ? ([0, 0, 0] as RGB) : undefined);
     if (!c) continue;
     img.data[i * 4] = c[0];
     img.data[i * 4 + 1] = c[1];

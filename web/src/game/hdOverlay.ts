@@ -89,6 +89,9 @@ export interface Plate {
 const BLOCK_W = ROOM_W / 8;
 const BLOCK_H = ROOM_H / 8;
 
+/** DAC colour 0, which the game clears rooms to, when no sheet sets it. */
+const COLOUR_0: RGB = [0, 0, 0];
+
 const to6 = (v: number) => Math.max(0, Math.min(63, Math.round((v * 63) / 255)));
 
 /**
@@ -107,8 +110,11 @@ export function buildPlate(
   const rgb6 = new Uint8Array(n * 3);
   const valid = new Uint8Array(n);
   for (let i = 0; i < n; i++) {
-    if (!r.drawn[i]) continue;
-    const c = palette.get(r.index[i]);
+    // Where the room draws nothing the game shows colour 0: it clears the room
+    // area before drawing it (clear_game_area @0xC432), so a cave's gaps are
+    // part of the empty room too (and get the picture).
+    const ix = r.drawn[i] ? r.index[i] : 0;
+    const c = palette.get(ix) ?? (ix === 0 ? COLOUR_0 : undefined);
     if (!c) continue;
     valid[i] = 1;
     rgb6[i * 3] = to6(c[0]);

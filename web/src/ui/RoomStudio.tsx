@@ -128,7 +128,8 @@ export function RoomStudio(props: { active?: boolean } = {}) {
 
   const [scale, setScale] = useState(2);
   const [show, setShow] = useState({ sprites: true, polys: true, rects: true });
-  const [bg, setBg] = useState("#101018");
+  // Undrawn pixels: the game clears rooms to colour 0 (black) first.
+  const [bg, setBg] = useState("#000000");
   // Colour edits per sheet (file name → palette index → colour).
   const [colorEdits, setColorEdits] = useState<Map<string, Map<number, RGB>>>(() => new Map());
   const [colorSel, setColorSel] = useState<Set<number>>(() => new Set());
