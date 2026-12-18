@@ -3,8 +3,9 @@
 The `DN*.HSQ` files are HSQ-compressed real-mode (8086) **sound drivers**, one
 per output device. They are the *authoritative* description of how Dune programs
 each chip — this is the code that actually shipped, so it beats any third-party
-player as a reference (recall that adplug's HERAD event model does **not** match
-Dune's files — see `herad.ts`). Decode/annotate any of them with:
+player as a reference. (An earlier version of this page said adplug's HERAD event
+model does not fit Dune's files. That came from our own track mis-slicing, not
+from adplug; the driver remains the reference.) Decode/annotate any of them with:
 
 ```bash
 python tools/driver_decoder.py gamedata/DNADL.HSQ        # annotated landmarks
@@ -45,7 +46,7 @@ value** (callers load `AX = (value<<8)|reg`).
 | reg | value | meaning |
 |-----|-------|---------|
 | 0x01 | 0x20 | enable **waveform-select** (WSE) |
-| 0xBD | 0x00 | rhythm mode off, AM/VIB depth off |
+| 0xBD | 0x00 | rhythm mode off, shallow AM (1 dB) / VIB (7 cents) |
 | 0x08 | 0x40 | NTS (note-select) |
 
 ## Channel → operator slot offsets (@0x0071 / @0x007A)
@@ -83,53 +84,67 @@ frequency routine at **0x0A27** to `0xA0+ch` (F-number low) and `0xB0+ch`
 (F-number high | block<<2 | key-on 0x20):
 
 ```
-fnum[note % 12] @0x47:
+fnum[key] @0x47:
   0x157 0x16C 0x181 0x198 0x1B1 0x1CB 0x1E6 0x203 0x222 0x243 0x266 0x28A
-block = note // 12
+p     = note − 24          (after adding the patch's transpose byte)
+block = p // 12,  key = p % 12      (p outside 0..95 → F-number 0)
 ```
 
-Converted to Hz (`fnum · 3579545/72 / 2^(20−block)`) this table is **equal
-temperament** within OPL F-number quantization (≤ ~8 cents), which confirms that
-the Hz-based 2-op FM synth in `web/src/audio/heradFm.ts` uses the correct tuning
-— HERAD note numbers are plain semitones, no exotic scale.
+So HERAD note 69 (A4) is block 3, F-number 0x243 = 220 Hz at MULT 1. A carrier
+MULT of 2 (OPL `MULT` code 2) makes it 440 Hz. (We used `block = note // 12`
+before, which played everything an octave high.) The table is **equal
+temperament** within F-number quantization (≤ ~8 cents).
+
+## Driver semantics (`DNADL`/`DNADP`, via Cryogenic's port)
+
+Ground-truthed from the driver code. Ported in `web/src/audio/heradDriver.ts`,
+which credits Cryogenic (Apache-2.0):
+
+- **Timer.** The game programs the PIT at divisor `0x1745` → 200.299 Hz. The
+  driver runs one song tick each time a 16-bit accumulator's high byte
+  underflows, then adds the header `speed`: `ticks/s = 200.299·256/speed`
+  (ARRAKIS: 48.06 ticks/s = 120.1 BPM at 24 ticks/beat).
+- **Channels.** Track *i* owns OPL channel *i*, monophonic: a note-on while a
+  note sounds retriggers it, and a note-off only releases the sounding note.
+- **Transpose.** `note += patch[+34]` (byte wrap) before the pitch mapping above.
+- **MULT is literal.** The chip multiplies both operators by their `MULT`, and
+  the driver does nothing to undo it. A carrier MULT of 4 really does sound two
+  octaves above the F-number base: that is the patch designer's intent, paired
+  with the `note − 24` offset. (We once "corrected" this by dividing the pitch
+  by carMul. That was wrong and has been removed.)
+- **Velocity.** Each level gets `(0x80 − vel) >> (4 − s)`, where `s` is the
+  patch's sensitivity (a negative `s` uses `vel` instead of `0x80 − vel`).
+  Feedback uses `>> (6 − s)`, is masked `& 0xFE` and added to the C0 base; a
+  result above 0x0F becomes `(x & 0x0F) | 0x0E`.
+- **Aftertouch** (event kind 5, ~9 000 uses) re-scales the velocity-scaled
+  levels the same way, with value / `0x80 − value` swapped.
+- **Pitch bend** (kind 6, 0x40 = centre). Fine patches: 32 units per
+  semitone, interpolated with the FINE table @0x83 (@0x84 bending up). Coarse
+  patches (`patch[+33] ≠ 0`): 5 units per semitone via tables @0x90/@0x95,
+  chosen by key ≥ 6. A bend only changes the sounding note and is not stored.
+- **Slides.** A note-on loads `counter = patch[+35]` and `phase = 0x40`. Each
+  tick without an event adds `patch[+36]` to the phase and re-bends.
+- **Loops.** At bar `loopStart` the driver snapshots every track's wait and
+  pointer; at `loopEnd` it restores them, `loopCount − 1` times.
+- **End.** When track 0 reaches end-of-track, the song stops.
 
 ## The OPL2 software synth (`web/src/audio/opl2.ts`)
 
-This register map is implemented faithfully by `class OPL2`: a sample-accurate
-YM3812 model you drive through the exact register writes above. `programChannel`
-loads a HERAD 2-op patch (the 0x20/0x40/0x60/0x80/0xE0/0xC0 groups), `noteOn`
-writes 0xA0/0xB0 using the @0x47 F-number table, and `renderHeradOpl2` plays a
-whole song by allocating notes across the 9 channels and offline-rendering to a
-buffer. It reproduces modulator self-**feedback**, the 4 OPL2 waveforms via the
-real log-sin/exp attenuation pipeline (so the chip's quantisation/harmonics are
-present, not idealised sine×gain), and FM-vs-additive routing — the things the
-older WebAudio oscillator synth (`heradFm.ts`) could not. Honest remaining
-approximations: KSL, vibrato/tremolo (reg 0xBD), a fixed FM depth, and a
-calibrated (not register-cycle-exact) EG rate→time mapping.
+`class OPL2` is a sample-accurate YM3812 model driven only by register writes.
+`HeradDriver` makes the writes, exactly as `DNADL` would, on its own 200 Hz
+timer. What the model reproduces:
 
-### Carrier MULT and pitch (`noteToFreqReg`)
+- FM depth: a full-scale modulator moves the carrier phase ±4 cycles.
+  Feedback is `(out + prev)·2^(fb − 7)`. Additive voices sum both operators.
+- The 4 waveforms via the log-sin/exp attenuation pipeline.
+- Yamaha envelope timing: attack 2826 ms and decay 39 281 ms (0→96 dB) at rate
+  1, halving per step; KSR via NTS; sustaining vs percussive EG type.
+- KSL (the ROM table + the 0/3/1.5/6 dB-per-octave shifts).
+- Tremolo and vibrato at the shallow depths the driver sets.
 
-The instrument-load routine (@0x0958, decoded above) confirms each operator's
-4-bit **MULT** is written to its `0x20` register: modulator `MULT = patch[+1]`,
-carrier `MULT = patch[+0xE]` (driver `si` = our 40-byte record base **+2**, so
-these are our `modMul` @`+3` / `carMul` @`+16` — verified field-for-field,
-including the `0x40/0x60/0x80/0xE0` groups and both waveforms). On the chip each
-operator's phase rate is `fnum·MULT`, so a literal render puts the **carrier**
-(the audible voice) at `note·carMul`.
-
-Dune's patches, however, set `carMul ≠ 1` on most voices (e.g. SIETCHM inst 0 =
-**5**, inst 2 = 4; ARRAKIS lead inst 10 = 3). Rendering that literally scrambles
-the arrangement — SIETCHM's bass (notes C2–C3, inst 0) lands at E4–E5 and its
-lead (inst 2) at A6–A7, shrill and out of register; ARRAKIS's melody jumps ~1.5
-octaves when it switches inst 9 (carMul 1) → inst 10 (carMul 3). The shipped
-driver keeps voices at their **written** octave via per-channel setup done at
-runtime — the slot/transpose word table it indexes at `cs:[bx+0x135]` is
-**zero-filled** in the static driver blob (i.e. populated by the engine, not a
-code constant), so it can't be read statically. So `noteToFreqReg` programs the
-channel base at `noteHz / carMul`: the carrier then sounds at the score pitch and
-the modulator at `noteHz·modMul/carMul`, i.e. the modulator:carrier **ratio**
-(the FM timbre) is preserved exactly while the octave is anchored to the music.
-A regression test asserts a `carMul=4` voice still sounds note 69 at ~440 Hz.
+It is not register-cycle-exact, so tiny timing and rounding differences from a
+real chip remain. `HeradStream` renders it in 1 s chunks for playback, and
+`renderHeradOpl2` renders a whole song offline.
 
 > **Companion finding (graphics):** the *palette* hardware code is **not** in
 > `DNCDPRG.EXE` (it has no `3C8h`/`3C9h` I/O) — it lives in the `DNVGA`/`DN386`

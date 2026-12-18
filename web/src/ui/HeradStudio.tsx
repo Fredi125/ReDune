@@ -1,24 +1,30 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { encodeHerad, loadHerad, OPL_MULT, parseTrackEvents, writeInstrument, type HeradInstrument, type HeradLoad } from "../codecs/herad";
+import { encodeHerad, HERAD_TICKS_PER_BEAT, loadHerad, parseTrackEvents, writeInstrument, type HeradInstrument, type HeradLoad } from "../codecs/herad";
 import { hsqCompress } from "../codecs/compression";
-import { midiToFreq, oplWaves, playFmNote, type FmTuning } from "../audio/heradFm";
-import { OPL2, noteOff, noteOn, programChannel, renderHeradOpl2, DEFAULT_SYNTH_PARAMS, type SynthParams } from "../audio/opl2";
+import { oplWaves, playFmNote, type FmTuning } from "../audio/heradFm";
+import { heradTimeline } from "../audio/heradDriver";
+import { OPL2, HeradStream, noteBaseHz, noteOff, noteOn, programChannel, heradSongSeconds, DEFAULT_SYNTH_PARAMS, type SynthParams } from "../audio/opl2";
 import { downloadBytes, hex, LoadBar, NumberField, Panel, Tag } from "./shared";
 import { useIncoming } from "./routing";
 
 const FMT_LABEL: Record<string, string> = { OPL2: "OPL2 / AdLib", AGD: "Tandy / PCjr", M32: "Roland MT-32" };
-const TPQ = 120;
 const MAX_VOICES = 6000;
-const TUNE_WINDOW = 12; // seconds re-rendered (and looped) per live OPL2 re-tune — keeps tweaks snappy
+const FULL_SONG_CAP = 900; // seconds rendered for a full Play
+const CHUNK_SEC = 1; // streamed OPL2 buffer length
+const AHEAD_SEC = 3; // how far ahead of the playhead the stream keeps rendered
 
 // Fallback patch for files with no OPL instrument block (e.g. M32).
 const DEFAULT_INST: HeradInstrument = {
-  index: 0, mode: 0, feedback: 0, con: 1,
-  modMul: 1, carMul: 1, modOut: 22, carOut: 0,
+  index: 0, mode: 0, voice: 0, feedback: 0, con: 1,
+  modKsl: 0, modMul: 1, carKsl: 0, carMul: 1, modOut: 22, carOut: 0, panning: 0,
   modA: 11, modD: 6, modS: 4, modR: 6, carA: 13, carD: 7, carS: 2, carR: 6,
-  modWave: 0, carWave: 0, modOutVel: 0, carOutVel: 1,
-  modEgType: true, carEgType: true, modKsr: false, carKsr: false,
+  modWave: 0, carWave: 0, modEgType: true, carEgType: true, modKsr: false, carKsr: false,
+  modAm: false, modVib: false, carAm: false, carVib: false,
+  fbAftertouch: 0, modOutVel: 0, carOutVel: 1, fbVel: 0, slideCoarse: 0, transpose: 0, slideDur: 0, slideRange: 0,
+  modLvlAT: 0, carLvlAT: 0,
 };
+
+const mmss = (s: number) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
 
 /**
  * One tuning control: a slider for feel + a typeable numeric field for
@@ -70,12 +76,11 @@ function Knob(props: {
   );
 }
 
-// One-click starting points that bias the honest-but-tunable synth knobs.
+// One-click starting points around the faithful driver + chip behaviour.
 const TUNE_PRESETS: { name: string; title: string; p: Partial<SynthParams> }[] = [
-  { name: "Faithful", title: "Decoded defaults — carrier at written pitch, real EG-type", p: {} },
-  { name: "Bright", title: "More FM depth + feedback: sharper, buzzier timbre", p: { fmDepth: 1.6, feedbackScale: 1.4 } },
-  { name: "Mellow", title: "Less FM, longer envelopes: softer, rounder", p: { fmDepth: 0.6, envScale: 1.5 } },
-  { name: "Hardware", title: "Literal chip behaviour: carrier MULT applied to pitch (voices leap octaves)", p: { carrierLiteral: true } },
+  { name: "Faithful", title: "Exactly what the shipped driver and the OPL2 chip do", p: {} },
+  { name: "Bright", title: "More FM depth + feedback: sharper, buzzier timbre", p: { fmDepth: 1.4, feedbackScale: 1.4 } },
+  { name: "Mellow", title: "Less FM, longer envelopes: softer, rounder", p: { fmDepth: 0.65, envScale: 1.4 } },
   { name: "Organ", title: "Force sustaining envelopes — everything holds", p: { egMode: "sustain" } },
   { name: "Pluck", title: "Force percussive envelopes — everything decays", p: { egMode: "pluck" } },
 ];
@@ -84,16 +89,14 @@ export function HeradStudio() {
   const [name, setName] = useState("");
   const [loaded, setLoaded] = useState<HeradLoad | null>(null);
   const [error, setError] = useState("");
-  const [bpm, setBpm] = useState(120);
   const [tune, setTune] = useState<SynthParams>(DEFAULT_SYNTH_PARAMS);
   const [playing, setPlaying] = useState(false);
   const [engine, setEngine] = useState<"opl2" | "webaudio">("opl2");
-  const [rendering, setRendering] = useState(false);
   const ctxRef = useRef<AudioContext | null>(null);
   const stopTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const playRef = useRef<{ startCtxTime: number; fromSec: number; windowed: boolean } | null>(null);
-  const [looping, setLooping] = useState(false); // OPL2 windowed tuning-loop active
-  const genRef = useRef(0); // bumps on every stop/start so a superseded async render aborts
+  const pumpTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const playRef = useRef<{ startCtxTime: number; fromSec: number } | null>(null);
+  const genRef = useRef(0); // bumps on every stop/start so a superseded stream stops pumping
   const [insts, setInsts] = useState<HeradInstrument[]>([]);
   const [selInst, setSelInst] = useState(0);
   const [edited, setEdited] = useState(false);
@@ -133,90 +136,92 @@ export function HeradStudio() {
     downloadBytes(name || "music.hsq", out);
   };
 
+  const songBpm = loaded ? (loaded.info.ticksPerSecond * 60 * tune.tempoScale) / HERAD_TICKS_PER_BEAT : 0;
+  const songSeconds = useMemo(
+    () => (loaded && loaded.info.format === "OPL2" ? heradSongSeconds(loaded.info, insts.length ? insts : [DEFAULT_INST], tune) : 0),
+    [loaded, insts, tune],
+  );
+
   const previewInst = () => {
     const ins = insts[selInst];
     if (!ins) return;
     stop();
     const ctx = new AudioContext();
     ctxRef.current = ctx;
-    const note = 60 + tune.transpose;
+    // Driver pitch: (note + patch transpose − 24) → note 72 = C at block 4 (~261 Hz) before the operator MULT.
+    const note = 72 + ins.transpose + tune.transpose;
     if (engine === "opl2") {
-      // Render a short note through the real OPL2 core and play the buffer.
+      // Render a short note through the OPL2 core and play the buffer.
       const opl = new OPL2(ctx.sampleRate);
       opl.fmDepth = tune.fmDepth;
       opl.envScale = tune.envScale;
       opl.feedbackScale = tune.feedbackScale;
       programChannel(opl, 0, ins, tune.egMode);
-      const cm = tune.carrierLiteral ? 1 : OPL_MULT[ins.carMul] ?? 1;
-      noteOn(opl, 0, note, cm);
-      const n = Math.floor(ctx.sampleRate * 0.75);
+      noteOn(opl, 0, note);
+      const n = Math.floor(ctx.sampleRate * 0.9);
       const arr = new Float32Array(n);
       const offAt = Math.floor(n * 0.6);
+      let peak = 1e-6;
       for (let i = 0; i < n; i++) {
-        if (i === offAt) noteOff(opl, 0, note, cm);
+        if (i === offAt) noteOff(opl, 0, note);
         arr[i] = opl.generate();
+        peak = Math.max(peak, Math.abs(arr[i]));
       }
+      for (let i = 0; i < n; i++) arr[i] *= 0.8 / peak;
       const buf = ctx.createBuffer(1, n, ctx.sampleRate);
       buf.getChannelData(0).set(arr);
       const src = ctx.createBufferSource();
       src.buffer = buf;
-      const g = ctx.createGain();
-      g.gain.value = 0.9;
-      src.connect(g);
-      g.connect(ctx.destination);
+      src.connect(ctx.destination);
       src.start();
     } else {
       const master = ctx.createGain();
       master.gain.value = 0.5 * tune.gain;
       master.connect(ctx.destination);
       const t0 = ctx.currentTime + 0.05;
-      const fmTune: FmTuning = { fmDepth: tune.fmDepth, carrierLiteral: tune.carrierLiteral, egMode: tune.egMode };
-      playFmNote(ctx, master, oplWaves(ctx), ins, midiToFreq(note), 110, t0, t0 + 0.6, fmTune);
+      const fmTune: FmTuning = { fmDepth: tune.fmDepth, egMode: tune.egMode };
+      playFmNote(ctx, master, oplWaves(ctx), ins, noteBaseHz(note), 110, t0, t0 + 0.6, fmTune);
     }
-    stopTimer.current = setTimeout(stop, 1100);
+    stopTimer.current = setTimeout(stop, 1200);
   };
 
-  // Render through the faithful OPL2 core and play it. `windowed` re-renders only
-  // a short window from `fromSec` and loops it — used for live re-tuning, so each
-  // tweak reprocesses ~12 s instead of the whole (2–4 s to render) song. A full
-  // Play renders the whole song from `fromSec`.
-  const startOpl2 = async (fromSec = 0, windowed = false) => {
+  // Stream the driver + OPL2 core from `fromSec`: render ~1 s buffers a few
+  // seconds ahead of the playhead and schedule them back-to-back, so playback
+  // starts at once for any song length and the page never blocks on a full render.
+  const startOpl2 = (fromSec = 0) => {
     if (!loaded) return;
     stop();
     const gen = genRef.current;
-    setRendering(true);
-    await new Promise((r) => setTimeout(r, 10)); // let the "rendering…" state paint
-    if (gen !== genRef.current) return; // superseded by a newer stop/start
     try {
       const ctx = new AudioContext();
       ctxRef.current = ctx;
       const insArr = insts.length ? insts : [DEFAULT_INST];
-      const startSec = windowed ? fromSec : 0;
-      const lenSec = windowed ? TUNE_WINDOW : 240;
-      const data = renderHeradOpl2(loaded.info.tracks, loaded.info.format, insArr, bpm, ctx.sampleRate, TPQ, lenSec, tune, startSec);
-      setRendering(false);
-      if (data.length === 0) {
-        stop();
-        return;
-      }
-      const dur = data.length / ctx.sampleRate;
-      const off = windowed ? 0 : Math.min(Math.max(0, fromSec), Math.max(0, dur - 0.05));
-      const buf = ctx.createBuffer(1, data.length, ctx.sampleRate);
-      buf.getChannelData(0).set(data);
-      const src = ctx.createBufferSource();
-      src.buffer = buf;
-      src.loop = windowed; // loop the window while tuning
+      const stream = new HeradStream(loaded.info, insArr, ctx.sampleRate, tune, fromSec, FULL_SONG_CAP);
       const master = ctx.createGain();
       master.gain.value = 0.9;
-      src.connect(master);
       master.connect(ctx.destination);
-      src.start(0, off);
-      playRef.current = { startCtxTime: ctx.currentTime, fromSec: windowed ? fromSec : off, windowed };
+      const startCtxTime = ctx.currentTime + 0.1;
+      let next = startCtxTime;
+      const pump = () => {
+        if (gen !== genRef.current) return; // stopped or superseded
+        while (!stream.done && next - ctx.currentTime < AHEAD_SEC) {
+          const data = stream.next(CHUNK_SEC);
+          if (data.length === 0) break;
+          const buf = ctx.createBuffer(1, data.length, ctx.sampleRate);
+          buf.getChannelData(0).set(data);
+          const src = ctx.createBufferSource();
+          src.buffer = buf;
+          src.connect(master);
+          src.start(next);
+          next += data.length / ctx.sampleRate;
+        }
+        if (stream.done) stopTimer.current = setTimeout(stop, Math.max(0, next - ctx.currentTime + 0.2) * 1000);
+        else pumpTimer.current = setTimeout(pump, 250);
+      };
+      pump();
+      playRef.current = { startCtxTime, fromSec };
       setPlaying(true);
-      setLooping(windowed);
-      if (!windowed) stopTimer.current = setTimeout(stop, (dur - off + 0.3) * 1000);
     } catch (e) {
-      setRendering(false);
       setError(String(e));
       stop();
     }
@@ -226,106 +231,82 @@ export function HeradStudio() {
     if (!loaded) return [];
     return loaded.info.tracks.map((t) => {
       const ev = parseTrackEvents(t.data, loaded.info.format);
-      return { index: t.index, size: t.size, events: ev.length, notes: ev.filter((e) => e.type === "NOTE_ON" && e.data[1] > 0).length };
+      const count = (ty: string) => ev.filter((e) => e.type === ty).length;
+      return { index: t.index, size: t.size, events: ev.length, notes: count("NOTE_ON"), bends: count("PITCH_BEND"), touch: count("AFTERTOUCH") };
     });
   }, [loaded]);
 
   const stop = () => {
-    genRef.current++; // invalidate any in-flight async render
+    genRef.current++; // stop any stream pump
     if (stopTimer.current) clearTimeout(stopTimer.current);
+    if (pumpTimer.current) clearTimeout(pumpTimer.current);
     stopTimer.current = null;
+    pumpTimer.current = null;
     if (ctxRef.current) {
       ctxRef.current.close().catch(() => {});
       ctxRef.current = null;
     }
     playRef.current = null;
-    setRendering(false);
     setPlaying(false);
-    setLooping(false);
   };
 
-  // Live WebAudio FM playback (schedules per note), from `fromSec` into the song.
+  // Live WebAudio FM playback: schedule the driver's note timeline from `fromSec`.
   const startWeb = (fromSec = 0) => {
     if (!loaded) return;
     stop();
     const ctx = new AudioContext();
     ctxRef.current = ctx;
-    const tick = 60 / bpm / TPQ; // seconds per tick
     const master = ctx.createGain();
     master.gain.value = 0.42 * tune.gain;
     master.connect(ctx.destination);
     const waves = oplWaves(ctx);
-    const fmTune: FmTuning = { fmDepth: tune.fmDepth, carrierLiteral: tune.carrierLiteral, egMode: tune.egMode };
+    const fmTune: FmTuning = { fmDepth: tune.fmDepth, egMode: tune.egMode };
     const t0 = ctx.currentTime + 0.08;
+    const insArr = insts.length ? insts : [DEFAULT_INST];
+    const { notes } = heradTimeline(loaded.info, insArr, { transpose: tune.transpose, egMode: tune.egMode, loops: tune.loops, tempoScale: tune.tempoScale, capSeconds: FULL_SONG_CAP });
     let voices = 0;
     let maxEnd = t0;
-
-    for (const trk of loaded.info.tracks) {
-      const events = parseTrackEvents(trk.data, loaded.info.format);
-      let cur = 0;
-      let prog = 0;
-      const active = new Map<number, { instIdx: number; note: number; vel: number; start: number }>();
-      const notes: { instIdx: number; note: number; vel: number; start: number; end: number }[] = [];
-      for (const e of events) {
-        cur += e.delta * tick;
-        if (e.type === "PROG_CHG") prog = e.data[0];
-        else if (e.type === "NOTE_ON" && e.data[1] > 0) {
-          active.set(e.data[0], { instIdx: prog, note: e.data[0], vel: e.data[1], start: cur });
-        } else if (e.type === "NOTE_OFF" || (e.type === "NOTE_ON" && e.data[1] === 0)) {
-          const a = active.get(e.data[0]);
-          if (a) {
-            notes.push({ ...a, end: cur });
-            active.delete(e.data[0]);
-          }
-        }
-      }
-      const tEnd = cur + 0.3;
-      for (const [, a] of active) notes.push({ ...a, end: tEnd });
-      for (const nt of notes) {
-        if (nt.end < fromSec) continue; // already finished before our start point
-        if (voices >= MAX_VOICES) break;
-        const inst = insts[nt.instIdx] ?? insts[0] ?? DEFAULT_INST;
-        const freq = midiToFreq(nt.note + tune.transpose);
-        const st = t0 + Math.max(0, nt.start - fromSec);
-        const en = t0 + Math.max(0, nt.end - fromSec);
-        const end = playFmNote(ctx, master, waves, inst, freq, nt.vel, st, en, fmTune);
-        maxEnd = Math.max(maxEnd, end);
-        voices++;
-      }
+    for (const nt of notes) {
+      if (nt.end < fromSec) continue; // already finished before our start point
+      if (voices >= MAX_VOICES) break;
+      const inst = insArr[nt.prog] ?? insArr[0];
+      const st = t0 + Math.max(0, nt.start - fromSec);
+      const en = t0 + Math.max(0, nt.end - fromSec);
+      const end = playFmNote(ctx, master, waves, inst, noteBaseHz(nt.note), nt.vel, st, Math.max(st + 0.01, en), fmTune);
+      maxEnd = Math.max(maxEnd, end);
+      voices++;
     }
-
-    playRef.current = { startCtxTime: ctx.currentTime, fromSec, windowed: false };
+    playRef.current = { startCtxTime: t0, fromSec };
     setPlaying(true);
     stopTimer.current = setTimeout(stop, Math.max(500, (maxEnd - ctx.currentTime + 0.3) * 1000));
   };
 
-  // WebAudio schedules per note (cheap), so it never needs windowing; OPL2 loops
-  // a short window for live re-tune. `windowed` only affects the OPL2 path.
-  const begin = (fromSec = 0, windowed = false) => (engine === "opl2" ? startOpl2(fromSec, windowed) : startWeb(fromSec));
+  const begin = (fromSec = 0) => (engine === "opl2" ? startOpl2(fromSec) : startWeb(fromSec));
 
-  /** Song-seconds to re-render from on a live re-tune. A windowed OPL2 loop stays
-   *  locked to its window start; otherwise it's the live playhead position. */
+  /** Song-seconds at the playhead (for re-tuning without losing your place). */
   const currentPos = () => {
     const pr = playRef.current;
     const ctx = ctxRef.current;
     if (!pr || !ctx) return 0;
-    if (pr.windowed) return pr.fromSec; // keep tuning the same looped section
-    return pr.fromSec + (ctx.currentTime - pr.startCtxTime);
+    return pr.fromSec + Math.max(0, ctx.currentTime - pr.startCtxTime);
   };
 
   useEffect(() => () => stop(), []);
   useIncoming("music", load);
 
-  // Live re-tune: while playing, any tempo/tuning/patch change re-renders from the
-  // current position after a short debounce — so you hear edits without losing your
-  // place, and BPM (etc.) apply immediately instead of only on the next Play.
+  // Live re-tune: while playing, a committed tuning/patch change restarts the
+  // stream at the playhead with the new settings, so you hear it straight away
+  // and the song keeps going.
   useEffect(() => {
     if (!playing) return;
     const pos = currentPos();
-    const id = setTimeout(() => begin(pos, true), 120); // windowed: re-render just the section under the playhead
+    const id = setTimeout(() => begin(pos), 60);
     return () => clearTimeout(id);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [bpm, tune, insts]);
+  }, [tune, insts]);
+
+  const synthable = loaded?.info.format === "OPL2";
+  const ins = insts[selInst];
 
   return (
     <div className="col">
@@ -344,13 +325,12 @@ export function HeradStudio() {
           right={
             <div className="row small">
               <label className="muted">engine</label>
-              <select value={engine} disabled={playing || rendering} title="OPL2 = faithful YM3812 software synth (feedback, real waveforms); WebAudio = lightweight FM approximation" onChange={(e) => setEngine(e.target.value as "opl2" | "webaudio")}>
+              <select value={engine} disabled={playing} title="OPL2 = the ported DNADL driver driving a YM3812 model (bends, velocity, aftertouch, loops); WebAudio = lightweight FM approximation of the same note timeline" onChange={(e) => setEngine(e.target.value as "opl2" | "webaudio")}>
                 <option value="opl2">OPL2 (faithful)</option>
                 <option value="webaudio">WebAudio FM</option>
               </select>
-              <button className="btn primary" disabled={rendering} onClick={() => (playing ? stop() : begin(0, false))}>{rendering ? "⏳ rendering…" : playing ? "■ Stop" : "▶ Play"}</button>
-              {looping && <button className="btn small" title="Playing a looped section for quick tuning. Click for full-song playback from the start." onClick={() => begin(0, false)}>▶ full song</button>}
-              <button className="btn" onClick={() => downloadBytes(name.replace(/\.[^.]+$/, "") + ".mid", loaded.midi)}>⤓ MIDI</button>
+              <button className="btn primary" disabled={!synthable} title={synthable ? undefined : "Only the AdLib (.HSQ) variant carries OPL2 patches — use ⤓ MIDI for AGD/M32"} onClick={() => (playing ? stop() : begin(0))}>{playing ? "■ Stop" : "▶ Play"}</button>
+              <button className="btn" title="Standard MIDI at the song's real tempo. For a General MIDI rendition, export the .M32 variant — it is the composer's MIDI arrangement." onClick={() => downloadBytes(name.replace(/\.[^.]+$/, "") + ".mid", loaded.midi)}>⤓ MIDI</button>
               {edited && <Tag color="var(--amber)">edited</Tag>}
               <button className="btn primary" onClick={exportFile} title="Re-encode (byte-identical when unedited) and re-compress to HSQ">⤓ Export {loaded.wasHsq ? ".HSQ" : "file"}</button>
             </div>
@@ -359,38 +339,33 @@ export function HeradStudio() {
           <div className="row" style={{ gap: 8, marginBottom: 10 }}>
             <Tag color="var(--blue)">{loaded.info.tracks.length} tracks</Tag>
             <Tag color="var(--green)">{loaded.instruments.length} FM patches</Tag>
-            <Tag color="var(--amber)">{loaded.midi.length.toLocaleString()} B MIDI</Tag>
+            <Tag color="var(--amber)">{songBpm.toFixed(1)} BPM (speed {loaded.info.speed})</Tag>
+            {loaded.info.loopCount > 1 && <Tag color="var(--purple)">loop bars {loaded.info.loopStart}–{loaded.info.loopEnd} ×{loaded.info.loopCount}</Tag>}
+            {songSeconds > 0 && <Tag color="var(--dim)">{mmss(songSeconds)}</Tag>}
           </div>
 
           <div className="tune-panel">
             <div className="row" style={{ justifyContent: "space-between", marginBottom: 8, alignItems: "baseline" }}>
-              <b className="small">🎛 Live tuning{looping ? <span className="muted" style={{ fontWeight: 400 }}> · 🔁 looping a {TUNE_WINDOW}s section — tweaks reprocess just this bit</span> : playing ? <span className="muted" style={{ fontWeight: 400 }}> · applies when you release / press Enter</span> : <span className="muted" style={{ fontWeight: 400 }}> · press ▶ Play, then tweak</span>}</b>
+              <b className="small">🎛 Live tuning{playing ? <span className="muted" style={{ fontWeight: 400 }}> · changes apply at the playhead when you release / press Enter</span> : <span className="muted" style={{ fontWeight: 400 }}> · press ▶ Play, then tweak</span>}</b>
               <div className="row small" style={{ gap: 4 }}>
                 {TUNE_PRESETS.map((p) => (
                   <button key={p.name} className="btn small" title={p.title} onClick={() => setTune({ ...DEFAULT_SYNTH_PARAMS, ...p.p })}>{p.name}</button>
                 ))}
-                <button className="btn small" title="Restore decoded defaults + 120 bpm" onClick={() => { setTune(DEFAULT_SYNTH_PARAMS); setBpm(120); }}>↺ reset</button>
+                <button className="btn small" title="Restore the faithful defaults" onClick={() => setTune(DEFAULT_SYNTH_PARAMS)}>↺ reset</button>
               </div>
             </div>
             <div className="tune-grid">
-              <Knob label="tempo" value={bpm} min={40} max={300} step={1} unit="bpm" def={120} accent onChange={setBpm} title="Playback tempo. HERAD files carry no absolute tempo, so 120 is a starting guess — tune to taste." />
-              <Knob label="transpose" value={tune.transpose} min={-24} max={24} step={1} unit="st" def={0} onChange={(v) => setTuneField("transpose", v)} title="Shift every note by semitones (±2 octaves). ±12 = one octave." />
+              <Knob label="tempo" value={Math.round(tune.tempoScale * 100)} min={25} max={300} step={1} unit="%" def={100} accent onChange={(v) => setTuneField("tempoScale", v / 100)} title={`Speed relative to the song's own tempo (100% = ${loaded.info.ticksPerSecond.toFixed(2)} ticks/s from the header speed word, the driver's 200.3 Hz timer).`} />
+              <Knob label="transpose" value={tune.transpose} min={-24} max={24} step={1} unit="st" def={0} onChange={(v) => setTuneField("transpose", v)} title="Shift every note by semitones (±2 octaves), like the instruments' own transpose macro." />
               <Knob label="volume" value={Math.round(tune.gain * 100)} min={0} max={150} step={5} unit="%" def={100} onChange={(v) => setTuneField("gain", v / 100)} title="Master output level." />
-              <Knob label="FM depth" value={tune.fmDepth} min={0} max={3} step={0.05} unit="×" def={1} onChange={(v) => setTuneField("fmDepth", v)} title="FM modulation index — higher = brighter/buzzier, lower = purer/cleaner." />
-              <Knob label="envelope" value={tune.envScale} min={0.25} max={3} step={0.05} unit="×" def={1} disabled={engine === "webaudio"} onChange={(v) => setTuneField("envScale", v)} title="Envelope time scale — higher = slower attacks & longer decays. (OPL2 engine)" />
-              <Knob label="feedback" value={tune.feedbackScale} min={0} max={2} step={0.05} unit="×" def={1} disabled={engine === "webaudio"} onChange={(v) => setTuneField("feedbackScale", v)} title="Modulator self-feedback scale — adds grit/edge. (OPL2 engine)" />
+              <Knob label="FM depth" value={tune.fmDepth} min={0} max={3} step={0.05} unit="×" def={1} onChange={(v) => setTuneField("fmDepth", v)} title="× the chip's FM modulation depth — higher = brighter/buzzier, lower = purer/cleaner." />
+              <Knob label="envelope" value={tune.envScale} min={0.25} max={3} step={0.05} unit="×" def={1} disabled={engine === "webaudio"} onChange={(v) => setTuneField("envScale", v)} title="× the chip's envelope times — higher = slower attacks & longer decays. (OPL2 engine)" />
+              <Knob label="feedback" value={tune.feedbackScale} min={0} max={2} step={0.05} unit="×" def={1} disabled={engine === "webaudio"} onChange={(v) => setTuneField("feedbackScale", v)} title="× modulator self-feedback — adds grit/edge. (OPL2 engine)" />
             </div>
             <div className="small muted" style={{ marginTop: 6, opacity: 0.8 }}>
-              Drag a slider (applies on release), or click a number to type an exact value then press Enter. ↑/↓ arrows nudge; double-click a knob's name to reset it. The song only reprocesses once you finish, so editing stays smooth.
+              Drag a slider (applies on release), or click a number to type an exact value then press Enter. ↑/↓ arrows nudge; double-click a knob's name to reset it. 100% / 1× everywhere is the faithful sound.
             </div>
             <div className="row small" style={{ gap: 14, marginTop: 8 }}>
-              <label className="muted" title="Carrier at the written pitch (recommended, in-tune) vs. literal chip behaviour where the carrier MULT multiplies pitch — authentic but many voices leap octaves.">
-                carrier pitch{" "}
-                <select value={tune.carrierLiteral ? "literal" : "musical"} onChange={(e) => setTuneField("carrierLiteral", e.target.value === "literal")}>
-                  <option value="musical">musical (in-tune)</option>
-                  <option value="literal">hardware (raw MULT)</option>
-                </select>
-              </label>
               <label className="muted" title="Envelope type: 'faithful' uses each patch's decoded bit; or force every voice to sustain (hold) or pluck (decay).">
                 envelope type{" "}
                 <select value={tune.egMode} onChange={(e) => setTuneField("egMode", e.target.value as SynthParams["egMode"])}>
@@ -398,6 +373,9 @@ export function HeradStudio() {
                   <option value="sustain">force sustain</option>
                   <option value="pluck">force pluck</option>
                 </select>
+              </label>
+              <label className="muted" title="Repeat the bar range the header marks as the loop, as the game's driver does.">
+                <input type="checkbox" checked={tune.loops} onChange={(e) => setTuneField("loops", e.target.checked)} /> play loop repeat
               </label>
             </div>
           </div>
@@ -408,6 +386,8 @@ export function HeradStudio() {
                 <th>Bytes</th>
                 <th>Events</th>
                 <th>Notes</th>
+                <th>Bends</th>
+                <th>Aftertouch</th>
               </tr>
             </thead>
             <tbody>
@@ -417,11 +397,13 @@ export function HeradStudio() {
                   <td className="muted small">{t.size}</td>
                   <td className="small">{t.events}</td>
                   <td className="small" style={{ color: "var(--amber)" }}>{t.notes}</td>
+                  <td className="small">{t.bends}</td>
+                  <td className="small">{t.touch}</td>
                 </tr>
               ))}
             </tbody>
           </table>
-          {insts.length > 0 && (
+          {ins && (
             <div style={{ marginTop: 12, borderTop: "1px solid var(--border)", paddingTop: 10 }}>
               <div className="row small" style={{ marginBottom: 8 }}>
                 <b>FM instrument editor</b>
@@ -432,29 +414,34 @@ export function HeradStudio() {
                 <button className="btn small" onClick={previewInst}>♪ test note</button>
                 <span className="muted small">edits feed ▶ Play and ⤓ Export</span>
               </div>
-              {insts[selInst] && (
-                <div className="row" style={{ gap: 16, flexWrap: "wrap" }}>
-                  <div>
-                    <div className="small muted">routing</div>
-                    <NumberField label="feedback (0-7)" value={insts[selInst].feedback} max={7} onChange={(v) => setInstField("feedback", v)} />
-                    <NumberField label="con (FM>0/add)" value={insts[selInst].con} max={127} onChange={(v) => setInstField("con", v)} />
-                  </div>
-                  <div>
-                    <div className="small muted">modulator</div>
-                    <NumberField label="mult (0-15)" value={insts[selInst].modMul} max={15} onChange={(v) => setInstField("modMul", v)} />
-                    <NumberField label="level (0-63)" value={insts[selInst].modOut} max={63} onChange={(v) => setInstField("modOut", v)} />
-                    <NumberField label="wave (0-3)" value={insts[selInst].modWave} max={3} onChange={(v) => setInstField("modWave", v)} />
-                    <NumberField label="A/D/S/R" value={insts[selInst].modA} max={15} onChange={(v) => setInstField("modA", v)} />
-                  </div>
-                  <div>
-                    <div className="small muted">carrier</div>
-                    <NumberField label="mult (0-15)" value={insts[selInst].carMul} max={15} onChange={(v) => setInstField("carMul", v)} />
-                    <NumberField label="level (0-63)" value={insts[selInst].carOut} max={63} onChange={(v) => setInstField("carOut", v)} />
-                    <NumberField label="wave (0-3)" value={insts[selInst].carWave} max={3} onChange={(v) => setInstField("carWave", v)} />
-                    <NumberField label="A/D/S/R" value={insts[selInst].carA} max={15} onChange={(v) => setInstField("carA", v)} />
-                  </div>
+              <div className="row" style={{ gap: 16, flexWrap: "wrap" }}>
+                <div>
+                  <div className="small muted">routing</div>
+                  <NumberField label="feedback (0-7)" value={ins.feedback} max={7} onChange={(v) => setInstField("feedback", v)} />
+                  <NumberField label="con (1 FM / 0 add)" value={ins.con} max={127} onChange={(v) => setInstField("con", v)} />
                 </div>
-              )}
+                <div>
+                  <div className="small muted">modulator</div>
+                  <NumberField label="mult (0-15)" value={ins.modMul} max={15} onChange={(v) => setInstField("modMul", v)} />
+                  <NumberField label="level (0-63)" value={ins.modOut} max={63} onChange={(v) => setInstField("modOut", v)} />
+                  <NumberField label="wave (0-3)" value={ins.modWave} max={3} onChange={(v) => setInstField("modWave", v)} />
+                  <NumberField label="attack (0-15)" value={ins.modA} max={15} onChange={(v) => setInstField("modA", v)} />
+                </div>
+                <div>
+                  <div className="small muted">carrier</div>
+                  <NumberField label="mult (0-15)" value={ins.carMul} max={15} onChange={(v) => setInstField("carMul", v)} />
+                  <NumberField label="level (0-63)" value={ins.carOut} max={63} onChange={(v) => setInstField("carOut", v)} />
+                  <NumberField label="wave (0-3)" value={ins.carWave} max={3} onChange={(v) => setInstField("carWave", v)} />
+                  <NumberField label="attack (0-15)" value={ins.carA} max={15} onChange={(v) => setInstField("carA", v)} />
+                </div>
+                <div>
+                  <div className="small muted">HERAD macros</div>
+                  <NumberField label="transpose (st)" value={ins.transpose} min={-128} max={127} onChange={(v) => setInstField("transpose", v)} />
+                  <NumberField label="vel → car level" value={ins.carOutVel} min={-4} max={4} onChange={(v) => setInstField("carOutVel", v)} />
+                  <NumberField label="slide ticks" value={ins.slideDur} max={255} onChange={(v) => setInstField("slideDur", v)} />
+                  <NumberField label="slide step" value={ins.slideRange} min={-128} max={127} onChange={(v) => setInstField("slideRange", v)} />
+                </div>
+              </div>
               <div className="small muted" style={{ marginTop: 6 }}>
                 Patch #{selInst} writes back to the 40-byte record at {hex(loaded.info.instOffset + selInst * 40)}; unedited
                 fields and unknown bytes are preserved (byte-identical round-trip verified).
@@ -462,16 +449,12 @@ export function HeradStudio() {
             </div>
           )}
           <div className="small muted" style={{ marginTop: 10 }}>
-            <b>🎛 Live tuning</b> lets you dial the song in yourself. A value is only applied when you finish editing it
-            (release the slider, or press Enter / leave the field), so editing stays smooth. On the faithful OPL2 engine each
-            change reprocesses only a <b>{TUNE_WINDOW}-second window</b> under the playhead and <b>loops</b> it — so tweaks are
-            near-instant instead of re-rendering the whole 2–4&nbsp;s song; hit <b>▶ full song</b> to play it through.
-            (WebAudio FM schedules per note, so it re-tunes instantly and doesn't loop.) The <b>carrier pitch</b> and{" "}
-            <b>envelope type</b> selectors let you A/B our two interpretive calls (carrier-at-written-pitch vs. the literal chip
-            MULT; per-patch vs. forced envelopes); presets are just starting points. <b>OPL2 (faithful)</b> is a sample-accurate
-            YM3812 software synth (real register writes from the <code>DNADL</code> disasm, modulator self-feedback, the four
-            OPL2 waveforms, FM/additive routing, per-operator ADSR). <b>⤓ MIDI</b> exports a Standard MIDI File. FM-patch edits
-            below also feed playback live.
+            <b>▶ Play</b> runs a port of Dune's own AdLib driver (DNADL) feeding a YM3812 model: the song's real tempo
+            (header speed word on the game's 200.3&nbsp;Hz timer), one monophonic channel per track, each instrument's
+            transpose, pitch bends and slides, velocity and aftertouch shaping, and the header's bar loop — then the chip's
+            FM depth, feedback, envelope timing, key-scale level and vibrato/tremolo. Audio is streamed a few seconds
+            ahead, so playback starts at once and a tweak takes effect right at the playhead.
+            <b> WebAudio FM</b> plays the same note timeline with a lighter synth. <b>⤓ MIDI</b> exports at the real tempo.
           </div>
         </Panel>
       )}

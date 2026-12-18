@@ -34,7 +34,7 @@ dune1992-re/
 │   ├── command_decoder.py   ← COMMAND.HSQ string table decoder
 │   ├── hnm_decoder.py       ← HNM video decoder (BMP frame + WAV audio export)
 │   ├── lop_decoder.py       ← LOP background animation decoder
-│   ├── herad_decoder.py     ← HERAD music decoder (HSQ/AGD/M32, 30 files + MIDI export)
+│   ├── herad_decoder.py     ← HERAD music decoder (HSQ/AGD/M32, 30 files + MIDI at the real tempo)
 │   ├── sound_decoder.py     ← VOC sound effect decoder (+ WAV export)
 │   ├── dat_decoder.py       ← DUNE.DAT archive decoder & repacker (extract/repack/replace)
 │   ├── globdata_decoder.py  ← GLOBDATA.HSQ decoder (gradients + globe projection)
@@ -241,17 +241,25 @@ python3 tools/condit_decompiler.py samples/CONDIT.HSQ --chains
 ### Medium Priority
 - [ ] In-browser **MT-32** synthesis for true HERAD M32 playback (OPL2/AdLib is now a faithful software synth — see below; MT-32 still MIDI-export only)
 
-- [x] **Faithful OPL2 (YM3812) software synth** → `web/src/audio/opl2.ts`
-  (`class OPL2` + `renderHeradOpl2`): sample-accurate, programmed via real
-  register writes (slot tables @0x71/0x7A + F-number table @0x47 from the DNADL
-  disasm), with modulator self-**feedback** (the big thing the oscillator synth
-  lacked), the 4 OPL2 waveforms via the real log-sin/exp pipeline, FM/additive
-  routing, and per-operator ADSR. Music tab gains an engine picker (**OPL2
-  faithful** | WebAudio FM); OPL2 offline-renders the song to a buffer and the
-  patch editor's test-note uses it too. Verified: correct pitch (441 Hz @ note
-  57), exact 2.0 octave ratio, feedback measurably brightens timbre, real songs
-  render. Remaining approximations (honest): KSL, vibrato/tremolo, cycle-exact
-  EG timing, fixed FM depth.
+- [x] **HERAD playback rebuilt on the real driver** (Dec 2026). The earlier
+  playback was ~5× too fast and an octave high. Root causes, all fixed:
+  tracks were sliced 2 bytes early (offsets are relative to file+2); 0xE0 bend
+  bytes were swallowed as huge delays; tempo was a guessed 240 ticks/s instead of
+  the header **speed @0x32** on the game's **200.299 Hz** PIT timer
+  (`ticks/s = 200.299·256/speed`, ARRAKIS = 120.1 BPM); pitch used `note/12`
+  instead of the driver's **`note − 24`**; and a "carrier at written pitch"
+  workaround hid that the chip applies MULT literally.
+  - `web/src/audio/heradDriver.ts`: port of DNADL (credits Cryogenic,
+    Apache-2.0): one monophonic channel per track, patch transpose, velocity and
+    aftertouch level scaling, fine/coarse pitch bend, slides, header bar loops.
+  - `web/src/audio/opl2.ts`: YM3812 model with real FM depth and feedback,
+    Yamaha EG timing, KSL, tremolo/vibrato, NTS; streamed playback
+    (`HeradStream`, starts in ~0.2 s).
+  - `web/src/codecs/herad.ts` + `tools/herad_decoder.py`: driver-faithful
+    parser, full 40-byte patch fields, MIDI at the real tempo with bends and
+    pressure (TS↔Python byte-identical for all 30 files).
+  - Details: `docs/adlib_driver.md`, `docs/file_formats.md` (HERAD).
+  - Still approximate: not register-cycle-exact; no MT-32 synth.
 
 - [x] LOP **recompiler + TS port** → `encode_packbits`/`encode_lop`
   (`tools/lop_decoder.py`) and new `web/src/codecs/lop.ts` (parse/decode +
@@ -263,8 +271,8 @@ python3 tools/condit_decompiler.py samples/CONDIT.HSQ --chains
   (`web/src/codecs/herad.ts`) and `encode_herad` (`tools/herad_decoder.py`):
   rebuilds the file from header + verbatim track slices + instrument block,
   **byte-identical** for all 30 files (OPL2/AGD/M32, both Python & TS). The
-  metadata word @0x2C is NOT instrument count (left verbatim); only inst_offset
-  @0 + the track table @2.. are repatched. Music tab gains an FM-patch editor
+  header words @0x2C–0x33 are loopStart/loopEnd/loopCount/speed (kept
+  verbatim); only inst_offset @0 + the track table @2.. are repatched. Music tab gains an FM-patch editor
   (feedback/con/mult/level/wave/ADSR per operator, test-note preview) + "⤓
   Export .HSQ" that writes edited patches back and re-compresses — closes the
   music mod loop.
@@ -318,13 +326,11 @@ python3 tools/condit_decompiler.py samples/CONDIT.HSQ --chains
   encoded/compressed-with-unknown-scheme or capture/scratch artifact) — not a
   known game format. Safe to ignore for the editor (kept for provenance).
 
-- [x] HERAD OPL2/AGD event parser verified against adplug's CheradPlayer
-  (herad.cpp): adplug's current model does **not** fit Cryo's files (recovers
-  ~1.5k of ~24k notes, kills ~20 tracks), so Dune predates that revision. The
-  restricted status set `{0x80,0x90,0xC0,0xD0,0xFF}` with 0xD0 as a 2-byte event
-  is correct here (perfectly balanced note on/off). Documented in `herad.ts` /
-  `tools/herad_decoder.py`; locked with a note-balance regression test. No code
-  change warranted — adopting the adplug dispatch would regress.
+- [x] HERAD event parser now follows the driver's own dispatch
+  (`(status>>4)&7`; see `docs/file_formats.md`). An older note here said adplug's
+  HERAD model "recovers ~1.5k notes" on Dune's files. That was caused by our own
+  2-byte track mis-slicing, not by adplug. OPL2/AGD note on/off balance on every
+  file is locked by a regression test.
 
 - [x] CONDIT recompiler roundtrip 63.7% → **100% (713/713)**: op-byte is the
   word-pointer jump-table offset, so `op_index = (byte & 0x1F) >> 1` (was read as
@@ -348,7 +354,8 @@ python3 tools/condit_decompiler.py samples/CONDIT.HSQ --chains
   adplug): write routine @0xA35 (port 0x388/0x389 + delay loops, reg=AL/val=AH),
   operator-slot tables @0x71/0x7A, instrument groups 0x20/0x40/0x60/0x80/0xE0+slot
   & 0xC0+ch (@0x958), and the 12-note F-number table @0x47 → 0xA0/0xB0. The fnum
-  table is equal-tempered (≤~8 cents), confirming `heradFm.ts` tuning is correct.
+  table is equal-tempered (≤~8 cents). Pitch = `note − 24` into that table
+  (see the HERAD playback entry above).
 
 ### Key RE finding — the rendering stack (3 layers) → `docs/vga_overlays.md`
 1. `DNCDPRG.EXE` — the **main game binary** = loader + CONDIT VM + HSQ + all game

@@ -1,38 +1,45 @@
 /**
- * ReDune — faithful YM3812 (OPL2) software synthesiser.
+ * ReDune — YM3812 (OPL2) software synthesiser + HERAD song renderer.
  *
- * Unlike `heradFm.ts` (a WebAudio oscillator-node approximation), this is a
- * sample-accurate OPL2 model you program through real register writes, exactly
- * as Dune's `DNADL` driver does (ground truth: `docs/adlib_driver.md`):
- *   - 9 channels × 2 operators, modulator/carrier slot tables @0x71/0x7A
- *   - operator output via the real log-sin + exp attenuation pipeline (so the
- *     characteristic OPL quantisation/harmonics are reproduced, not idealised
- *     sine×gain)
- *   - the 4 OPL2 waveforms (reg 0xE0), selectable per operator
- *   - phase-domain FM with modulator self-**feedback** (reg 0xC0) — the single
- *     biggest timbre the oscillator approximation was missing
- *   - FM vs additive connection (reg 0xC0 bit 0)
- *   - per-operator ADSR envelope generator (regs 0x60/0x80) with KSR + the
- *     OPL attack curve, and EG-type (sustaining vs percussive, reg 0x20 bit 5)
- *   - note→frequency through the engine's own F-number table (reg 0xA0/0xB0)
- *
- * Known simplifications vs cycle-exact hardware (documented honestly — the
- * cycle-exact YM3812 core is a separate low-priority item): KSL (key-scale
- * level) is not applied; vibrato/tremolo (AM/VIB depth, reg 0xBD) is ignored;
- * the EG rate→time mapping is calibrated (doubling per +4 rate, anchored to the
- * AdLib timings) rather than bit-exact; the FM modulation index is a fixed
- * depth. Every output sample still comes from the real OPL operator algorithm.
+ * A sample-accurate OPL2 model programmed purely through register writes, driven
+ * by the faithful DNADL driver port in `heradDriver.ts` (so every note, bend,
+ * velocity/aftertouch level and loop comes from the shipped driver's logic).
+ * Chip behaviour modelled from the YM3812 documentation and the well-studied
+ * die-level behaviour reproduced by modern cores (Nuked-OPL3, ymfm):
+ *   - 9 channels × 2 operators; phase-domain FM where a full-scale modulator
+ *     deviates the carrier phase by ±4 cycles; modulator self-feedback of
+ *     (out+prev)·2^(fb−7) cycles; additive channels sum both operators
+ *   - the real log-sin + exp attenuation pipeline and the 4 OPL2 waveforms
+ *   - envelope generator with the Yamaha rate table (decay 0→96 dB = 39 280.64 ms
+ *     at rate 1, attack 0→100 % = 2 826.24 ms at rate 1, halving per step; rate 15
+ *     attack is instant), KSR, NTS, EG type (sustain vs percussive)
+ *   - key-scale level (KSL ROM, 0/1.5/3/6 dB per octave)
+ *   - LFOs: vibrato (≈6.1 Hz, 8-step, F-number offset) and tremolo (≈3.7 Hz
+ *     triangle), with the shallow depths DNADL selects (reg 0xBD = 0x00)
+ * It runs at the output sample rate rather than the chip's 49 716 Hz clock, so it
+ * is not cycle-exact (no bit-exact EG step patterns), but it is no longer missing
+ * any feature Dune's patches use.
  */
-import { type HeradInstrument, type HeradFmt, parseTrackEvents } from "../codecs/herad";
+import { HERAD_TIMER_HZ, type HeradInfo, type HeradInstrument } from "../codecs/herad";
+import {
+  HeradDriver, SLOT_CAR, SLOT_MOD, notePitchRegs, writeInstrumentRegs,
+  type EgMode, type OplSink,
+} from "./heradDriver";
+
+export type { EgMode } from "./heradDriver";
 
 export const OPL_RATE = 3579545 / 72; // 49715.9 Hz — the chip's native sample rate
 
 // OPL frequency-multiplier table (reg 0x20 low nibble).
 const MULT = [0.5, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 10, 12, 12, 15, 15];
-
-// Channel → operator register offsets (docs/adlib_driver.md @0x71 / @0x7A).
-const SLOT_MOD = [0x00, 0x01, 0x02, 0x08, 0x09, 0x0a, 0x10, 0x11, 0x12];
-const SLOT_CAR = [0x03, 0x04, 0x05, 0x0b, 0x0c, 0x0d, 0x13, 0x14, 0x15];
+// Key-scale level ROM (attenuation by F-number high bits) and per-setting shift (0, 3, 1.5, 6 dB/oct).
+const KSL_ROM = [0, 32, 40, 45, 48, 51, 53, 55, 56, 58, 59, 60, 61, 62, 63, 64];
+const KSL_SHIFT = [8, 1, 2, 0];
+// Yamaha EG timing at rate parameter 1 (effective rate 4); each +1 parameter halves the time.
+const ATTACK_S_R1 = 2.82624;
+const DECAY_S_R1 = 39.28064;
+// Carrier phase deviation (cycles) for a full-scale modulator.
+const FM_CYCLES = 4;
 
 // Reverse map: operator register offset → { channel, carrier }.
 const OP_OF_OFFSET = new Map<number, { ch: number; car: boolean }>();
@@ -42,16 +49,16 @@ for (let c = 0; c < 9; c++) {
 }
 
 // --- attenuation tables (1/256-of-log2 units; amplitude = 2^(-att/256)) ----
-const LOGSIN = new Float64Array(256); // quarter-wave |sin| attenuation
-const AMP_FRAC = new Float64Array(256); // 2^(-f/256), f in 0..255  → [1, 0.5)
-const POW2_NEG = new Float64Array(64); // 2^(-w)
+const LOGSIN = new Float64Array(256);
+const AMP_FRAC = new Float64Array(256);
+const POW2_NEG = new Float64Array(64);
 for (let i = 0; i < 256; i++) {
   LOGSIN[i] = Math.round(-Math.log2(Math.sin(((i + 0.5) / 256) * (Math.PI / 2))) * 256);
   AMP_FRAC[i] = Math.pow(2, -i / 256);
 }
 for (let w = 0; w < 64; w++) POW2_NEG[w] = Math.pow(2, -w);
 
-/** Attenuation (≥0, integer-ish) → linear amplitude in [0,1], OPL-quantised. */
+/** Attenuation (≥0) → linear amplitude in [0,1], OPL-quantised. */
 function attToAmp(att: number): number {
   if (att >= 0x1fff) return 0;
   const a = att | 0;
@@ -59,58 +66,62 @@ function attToAmp(att: number): number {
 }
 
 /**
- * One OPL2 operator's attenuation for a phase position, applying the selected
- * waveform. Returns the log-sin attenuation plus a sign and a mute flag.
+ * Signed operator output for a phase position under the selected waveform and an
+ * envelope attenuation (att units): the log-sin lookup + exp, OPL-quantised.
  */
-function waveAtten(phase01: number, waveform: number): { att: number; neg: boolean; mute: boolean } {
-  let p = phase01 - Math.floor(phase01); // [0,1)
-  if (p < 0) p += 1;
-  const idx10 = Math.floor(p * 1024) & 0x3ff;
-  const quad = idx10 >> 8; // 0..3
+function waveOut(phase01: number, waveform: number, envAtt: number): number {
+  const idx10 = ((phase01 - Math.floor(phase01)) * 1024) & 0x3ff;
+  const quad = idx10 >> 8;
   const within = idx10 & 0xff;
+  const mirrored = quad & 1 ? 255 - within : within;
   switch (waveform) {
-    case 1: // half-sine: positive humps, silence on the negative half
-      if (quad >= 2) return { att: 0, neg: false, mute: true };
-      return { att: LOGSIN[quad & 1 ? 255 - within : within], neg: false, mute: false };
+    case 1: // half-sine
+      return quad >= 2 ? 0 : attToAmp(LOGSIN[mirrored] + envAtt);
     case 2: // |sine|
-      return { att: LOGSIN[quad & 1 ? 255 - within : within], neg: false, mute: false };
-    case 3: // quarter pulse-sine: rising quarters only
-      if (quad & 1) return { att: 0, neg: false, mute: true };
-      return { att: LOGSIN[within], neg: false, mute: false };
-    default: // 0: full sine
-      return { att: LOGSIN[quad & 1 ? 255 - within : within], neg: quad >= 2, mute: false };
+      return attToAmp(LOGSIN[mirrored] + envAtt);
+    case 3: // quarter pulse-sine
+      return quad & 1 ? 0 : attToAmp(LOGSIN[within] + envAtt);
+    default: { // full sine
+      const a = attToAmp(LOGSIN[mirrored] + envAtt);
+      return quad >= 2 ? -a : a;
+    }
   }
 }
 
-type EgState = "off" | "attack" | "decay" | "sustain" | "release";
+// Envelope states (numeric for speed).
+const OFF = 0, ATTACK = 1, DECAY = 2, SUSTAIN = 3, RELEASE = 4;
+type EgState = number;
 
 interface Operator {
-  // patch params
   mult: number;
-  tl: number; // total level 0..63
+  tl: number; // 0..63 (0.75 dB units)
+  ksl: number; // 0..3
   ar: number;
   dr: number;
   sl: number;
   rr: number;
   ksr: boolean;
-  egType: boolean; // true = sustaining
+  egType: boolean;
+  am: boolean;
+  vib: boolean;
   waveform: number;
-  // runtime
-  phase: number; // cycles, [0,1)
-  freq: number; // Hz at current note (incl. mult)
-  eg: number; // attenuation level 0 (loud) .. 511 (silent)
+  kslAtt: number; // eg units (0.1875 dB)
+  phase: number;
+  phaseInc: number; // cycles per output sample (cached; vibrato recomputes)
+  eg: number; // 0 (loud) .. 511 (silent)
   state: EgState;
-  attMul: number; // per-sample multiplier during attack
-  decInc: number; // per-sample +att during decay
-  relInc: number; // per-sample +att during release
-  out: number; // last output (for feedback / FM)
-  prev: number; // output before last (feedback averaging)
+  attMul: number; // 0 = instant attack
+  decInc: number;
+  relInc: number;
+  slLvl: number;
+  out: number;
+  prev: number;
 }
 
 function newOp(): Operator {
   return {
-    mult: 1, tl: 0, ar: 0, dr: 0, sl: 0, rr: 0, ksr: false, egType: false, waveform: 0,
-    phase: 0, freq: 0, eg: 511, state: "off", attMul: 0, decInc: 0, relInc: 0, out: 0, prev: 0,
+    mult: 1, tl: 0, ksl: 0, ar: 0, dr: 0, sl: 0, rr: 0, ksr: false, egType: false, am: false, vib: false, waveform: 0,
+    kslAtt: 0, phase: 0, phaseInc: 0, eg: 511, state: OFF, attMul: 1, decInc: 0, relInc: 0, slLvl: 0, out: 0, prev: 0,
   };
 }
 
@@ -118,409 +129,375 @@ interface Channel {
   fnum: number;
   block: number;
   keyOn: boolean;
-  fb: number; // feedback 0..7
-  con: boolean; // true = additive, false = FM
-  ops: [Operator, Operator]; // [modulator, carrier]
+  fb: number;
+  fbFactor: number; // 2^(fb−7) × feedbackScale (cached)
+  con: boolean; // true = additive
+  ops: [Operator, Operator];
 }
 
-export class OPL2 {
+export class OPL2 implements OplSink {
   private readonly sr: number;
   private readonly chans: Channel[] = [];
-  /** EG full-sweep (511 units) reference time at effective-rate 48, in seconds. */
-  private static readonly T_REF = 0.006;
-  /** Live tuning knobs (1 = faithful default). Set before/after construction. */
+  private nts = false;
+  private dam = false;
+  private dvb = false;
+  private chipT = 0; // chip-clock samples elapsed (drives the LFOs)
+  /** Tuning knobs (1 = chip-accurate). */
   fmDepth = 1;
   envScale = 1;
   feedbackScale = 1;
 
   constructor(sampleRate: number) {
     this.sr = sampleRate;
-    for (let c = 0; c < 9; c++) {
-      this.chans.push({ fnum: 0, block: 0, keyOn: false, fb: 0, con: false, ops: [newOp(), newOp()] });
-    }
+    for (let c = 0; c < 9; c++) this.chans.push({ fnum: 0, block: 0, keyOn: false, fb: 0, fbFactor: 0, con: false, ops: [newOp(), newOp()] });
   }
 
-  /** Effective EG rate 0..63 from a 4-bit param + key-scale. */
+  private incFor(fnum: number, block: number, mult: number): number {
+    return (fnum * (1 << block) * (OPL_RATE / (1 << 20)) * mult) / this.sr;
+  }
+
   private effRate(param: number, ch: Channel, op: Operator): number {
     if (param <= 0) return 0;
-    const ksn = (ch.block << 1) | (ch.fnum >> 9);
-    const rof = op.ksr ? ksn : ksn >> 2;
-    return Math.min(63, param * 4 + rof);
+    const ksn = (ch.block << 1) | ((this.nts ? ch.fnum >> 8 : ch.fnum >> 9) & 1);
+    return Math.min(63, param * 4 + (op.ksr ? ksn : ksn >> 2));
   }
 
-  /** Decay/release: linear-in-dB increment (level units / sample). */
-  private linInc(rate: number): number {
-    if (rate <= 0) return 0;
-    return (511 / (this.sr * OPL2.T_REF * this.envScale)) * Math.pow(2, (rate - 48) / 4);
-  }
-
-  /** Recompute an operator's per-sample envelope coefficients for its channel. */
   private recalcEg(ch: Channel, op: Operator): void {
     const ar = this.effRate(op.ar, ch, op);
-    const dr = this.effRate(op.dr, ch, op);
-    const rr = this.effRate(op.rr, ch, op);
-    // Attack approaches 0 attenuation exponentially over ~T_REF·2^(-(ar-48)/4).
-    if (ar <= 0) {
-      op.attMul = 1; // never attacks
-    } else {
-      const tA = OPL2.T_REF * this.envScale * Math.pow(2, -(ar - 48) / 4);
-      op.attMul = Math.exp(Math.log(0.5 / 511) / Math.max(1, tA * this.sr));
+    if (ar >= 60) op.attMul = 0;
+    else if (ar <= 0) op.attMul = 1;
+    else {
+      const t = ATTACK_S_R1 * Math.pow(2, -(ar - 4) / 4) * this.envScale;
+      op.attMul = Math.exp(Math.log(0.5 / 511) / Math.max(1, t * this.sr));
     }
-    op.decInc = this.linInc(dr);
-    op.relInc = this.linInc(rr);
+    const lin = (r: number) => (r <= 0 ? 0 : 511 / (DECAY_S_R1 * Math.pow(2, -(r - 4) / 4) * this.envScale * this.sr));
+    op.decInc = lin(this.effRate(op.dr, ch, op));
+    op.relInc = lin(this.effRate(op.rr, ch, op));
+    op.slLvl = OPL2.slLevel(op.sl);
   }
 
-  /** Sustain level (att units) from the 4-bit SL field. */
+  private refreshKsl(ch: Channel, op: Operator): void {
+    let v = (KSL_ROM[(ch.fnum >> 6) & 15] << 2) - ((8 - ch.block) << 5);
+    if (v < 0) v = 0;
+    op.kslAtt = v >> KSL_SHIFT[op.ksl];
+  }
+
   private static slLevel(sl: number): number {
-    return sl >= 15 ? 496 : sl * 16; // 3 dB/step ≈ 16 units; 15 → 93 dB
+    return sl >= 15 ? 496 : sl * 16;
   }
 
   write(reg: number, val: number): void {
     val &= 0xff;
     const hi = reg & 0xf0;
     const lo = reg & 0x0f;
-    if (reg >= 0x20 && reg <= 0x35 && OP_OF_OFFSET.has(reg - 0x20)) {
-      const { ch, car } = OP_OF_OFFSET.get(reg - 0x20)!;
-      const op = this.chans[ch].ops[car ? 1 : 0];
-      op.mult = MULT[val & 0x0f];
-      op.ksr = (val & 0x10) !== 0;
-      op.egType = (val & 0x20) !== 0;
-      op.freq = this.baseFreq(this.chans[ch]) * op.mult;
-    } else if (reg >= 0x40 && reg <= 0x55 && OP_OF_OFFSET.has(reg - 0x40)) {
-      const { ch, car } = OP_OF_OFFSET.get(reg - 0x40)!;
-      this.chans[ch].ops[car ? 1 : 0].tl = val & 0x3f; // KSL (top 2 bits) not applied
-    } else if (reg >= 0x60 && reg <= 0x75 && OP_OF_OFFSET.has(reg - 0x60)) {
-      const { ch, car } = OP_OF_OFFSET.get(reg - 0x60)!;
-      const op = this.chans[ch].ops[car ? 1 : 0];
-      op.ar = (val >> 4) & 0x0f;
-      op.dr = val & 0x0f;
-      this.recalcEg(this.chans[ch], op);
-    } else if (reg >= 0x80 && reg <= 0x95 && OP_OF_OFFSET.has(reg - 0x80)) {
-      const { ch, car } = OP_OF_OFFSET.get(reg - 0x80)!;
-      const op = this.chans[ch].ops[car ? 1 : 0];
-      op.sl = (val >> 4) & 0x0f;
-      op.rr = val & 0x0f;
-      this.recalcEg(this.chans[ch], op);
-    } else if (reg >= 0xe0 && reg <= 0xf5 && OP_OF_OFFSET.has(reg - 0xe0)) {
-      const { ch, car } = OP_OF_OFFSET.get(reg - 0xe0)!;
-      this.chans[ch].ops[car ? 1 : 0].waveform = val & 0x03;
+    const opAt = (base: number) => {
+      const r = OP_OF_OFFSET.get(reg - base);
+      return r ? { c: this.chans[r.ch], op: this.chans[r.ch].ops[r.car ? 1 : 0] } : null;
+    };
+    if (reg === 0x08) this.nts = (val & 0x40) !== 0;
+    else if (reg === 0xbd) {
+      this.dam = (val & 0x80) !== 0;
+      this.dvb = (val & 0x40) !== 0;
+    } else if (reg >= 0x20 && reg <= 0x35) {
+      const r = opAt(0x20);
+      if (!r) return;
+      r.op.am = (val & 0x80) !== 0;
+      r.op.vib = (val & 0x40) !== 0;
+      r.op.egType = (val & 0x20) !== 0;
+      r.op.ksr = (val & 0x10) !== 0;
+      r.op.mult = MULT[val & 0x0f];
+      r.op.phaseInc = this.incFor(r.c.fnum, r.c.block, r.op.mult);
+      this.recalcEg(r.c, r.op);
+    } else if (reg >= 0x40 && reg <= 0x55) {
+      const r = opAt(0x40);
+      if (!r) return;
+      r.op.ksl = (val >> 6) & 3;
+      r.op.tl = val & 0x3f;
+      this.refreshKsl(r.c, r.op);
+    } else if (reg >= 0x60 && reg <= 0x75) {
+      const r = opAt(0x60);
+      if (!r) return;
+      r.op.ar = (val >> 4) & 0x0f;
+      r.op.dr = val & 0x0f;
+      this.recalcEg(r.c, r.op);
+    } else if (reg >= 0x80 && reg <= 0x95) {
+      const r = opAt(0x80);
+      if (!r) return;
+      r.op.sl = (val >> 4) & 0x0f;
+      r.op.rr = val & 0x0f;
+      this.recalcEg(r.c, r.op);
+    } else if (reg >= 0xe0 && reg <= 0xf5) {
+      const r = opAt(0xe0);
+      if (r) r.op.waveform = val & 0x03;
     } else if (hi === 0xa0 && lo < 9) {
       const ch = this.chans[lo];
       ch.fnum = (ch.fnum & 0x300) | val;
-      this.refreshFreq(ch);
+      this.refreshChannel(ch);
     } else if (hi === 0xb0 && lo < 9) {
       const ch = this.chans[lo];
       ch.fnum = (ch.fnum & 0xff) | ((val & 0x03) << 8);
       ch.block = (val >> 2) & 0x07;
-      this.refreshFreq(ch);
+      this.refreshChannel(ch);
       this.setKeyOn(ch, (val & 0x20) !== 0);
     } else if (hi === 0xc0 && lo < 9) {
       const ch = this.chans[lo];
       ch.fb = (val >> 1) & 0x07;
+      ch.fbFactor = ch.fb > 0 ? Math.pow(2, ch.fb - 7) : 0;
       ch.con = (val & 0x01) !== 0;
     }
-    // 0x01 (WSE), 0x08 (NTS), 0xBD (rhythm/AM-VIB) accepted but not modelled.
   }
 
-  private baseFreq(ch: Channel): number {
-    return ch.fnum * (1 << ch.block) * (OPL_RATE / (1 << 20));
-  }
-
-  private refreshFreq(ch: Channel): void {
-    const base = this.baseFreq(ch);
-    ch.ops[0].freq = base * ch.ops[0].mult;
-    ch.ops[1].freq = base * ch.ops[1].mult;
+  private refreshChannel(ch: Channel): void {
+    for (const op of ch.ops) {
+      op.phaseInc = this.incFor(ch.fnum, ch.block, op.mult);
+      this.refreshKsl(ch, op);
+      this.recalcEg(ch, op);
+    }
   }
 
   private setKeyOn(ch: Channel, on: boolean): void {
     if (on && !ch.keyOn) {
       for (const op of ch.ops) {
-        this.recalcEg(ch, op);
-        op.state = "attack";
         op.phase = 0;
+        if (op.attMul === 0) {
+          op.eg = 0;
+          op.state = DECAY;
+        } else op.state = ATTACK;
       }
     } else if (!on && ch.keyOn) {
-      for (const op of ch.ops) op.state = "release";
+      for (const op of ch.ops) if (op.state !== OFF) op.state = RELEASE;
     }
     ch.keyOn = on;
   }
 
-  /** Advance an operator's envelope one sample. */
   private stepEg(op: Operator): void {
     switch (op.state) {
-      case "attack":
+      case ATTACK:
         op.eg *= op.attMul;
-        if (op.eg <= 0.5) { op.eg = 0; op.state = "decay"; }
+        if (op.eg <= 0.5) {
+          op.eg = 0;
+          op.state = DECAY;
+        }
         break;
-      case "decay": {
+      case DECAY:
         op.eg += op.decInc;
-        const sl = OPL2.slLevel(op.sl);
-        if (op.eg >= sl) { op.eg = sl; op.state = op.egType ? "sustain" : "release"; }
+        if (op.eg >= op.slLvl) {
+          op.eg = op.slLvl;
+          op.state = op.egType ? SUSTAIN : RELEASE;
+        }
         break;
-      }
-      case "sustain":
-        break; // hold until key-off
-      case "release":
+      case RELEASE:
         op.eg += op.relInc;
-        if (op.eg >= 511) { op.eg = 511; op.state = "off"; }
+        if (op.eg >= 511) {
+          op.eg = 511;
+          op.state = OFF;
+        }
         break;
       default:
         break;
     }
   }
 
-  /** Evaluate one operator: advance phase + envelope, return signed output [-1,1]. */
-  private runOp(op: Operator, phaseMod: number): number {
-    op.phase += op.freq / this.sr;
-    if (op.phase >= 1 || op.phase <= -1) op.phase -= Math.floor(op.phase);
-    this.stepEg(op);
-    if (op.state === "off") { op.prev = op.out; op.out = 0; return 0; }
-    const { att, neg, mute } = waveAtten(op.phase + phaseMod, op.waveform);
-    let v = 0;
-    if (!mute) {
-      const total = att + (op.eg * 8 + op.tl * 32); // eg: 0.1875 dB/unit, tl: 0.75 dB/unit
-      v = attToAmp(total) * (neg ? -1 : 1);
+  private runOp(op: Operator, ch: Channel, phaseMod: number, vibpos: number, trem: number): number {
+    let inc = op.phaseInc;
+    if (op.vib) {
+      let range = (ch.fnum >> 7) & 7;
+      if (!(vibpos & 3)) range = 0;
+      else if (vibpos & 1) range >>= 1;
+      range >>= this.dvb ? 0 : 1;
+      if (range) inc = this.incFor(ch.fnum + (vibpos & 4 ? -range : range), ch.block, op.mult);
     }
+    op.phase += inc;
+    if (op.phase >= 1) op.phase -= Math.floor(op.phase);
+    this.stepEg(op);
     op.prev = op.out;
-    op.out = v;
-    return v;
+    if (op.state === OFF) return (op.out = 0);
+    const egAtt = op.eg + op.tl * 4 + op.kslAtt + (op.am ? trem : 0);
+    return (op.out = waveOut(op.phase + phaseMod, op.waveform, egAtt * 8));
   }
 
-  /** Generate one mono sample (sum of all channels), nominal range ~[-1,1]. */
+  /** Generate one mono sample (sum of all channels). */
   generate(): number {
+    this.chipT += OPL_RATE / this.sr;
+    const t = Math.floor(this.chipT);
+    const vibpos = (t >> 10) & 7;
+    const tp = Math.floor(t / 64) % 210;
+    const trem = (tp < 105 ? tp : 210 - tp) >> (this.dam ? 2 : 4);
     let acc = 0;
-    for (const ch of this.chans) {
-      const [mod, car] = ch.ops;
-      if (mod.state === "off" && car.state === "off") continue;
-      // modulator self-feedback: phase mod from its own recent output
-      const fb = ch.fb > 0 ? ((mod.out + mod.prev) * 0.5) * Math.pow(2, ch.fb - 7) * this.feedbackScale : 0;
-      const mOut = this.runOp(mod, fb);
-      if (ch.con) {
-        // additive: both operators sound directly
-        acc += (this.runOp(car, 0) + mOut) * 0.5;
-      } else {
-        // FM: modulator output deviates the carrier phase
-        acc += this.runOp(car, mOut * this.fmDepth);
-      }
+    for (let i = 0; i < 9; i++) {
+      const ch = this.chans[i];
+      const mod = ch.ops[0];
+      const car = ch.ops[1];
+      if (mod.state === OFF && car.state === OFF) continue;
+      const fb = ch.fbFactor ? (mod.out + mod.prev) * ch.fbFactor * this.feedbackScale : 0;
+      const mOut = this.runOp(mod, ch, fb, vibpos, trem);
+      if (ch.con) acc += this.runOp(car, ch, 0, vibpos, trem) + mOut;
+      else acc += this.runOp(car, ch, mOut * FM_CYCLES * this.fmDepth, vibpos, trem);
     }
     return acc;
   }
 }
 
-// --- high-level helpers: program a channel from a HERAD patch + play notes ---
+// --- helpers for previews / tests: program one channel, play a driver-pitched note ---
 
-/** Envelope-type override: keep the patch's bit, or force all voices one way. */
-export type EgMode = "faithful" | "sustain" | "pluck";
-
-/** Write a 2-op HERAD instrument patch into OPL channel `ch`. */
+/** Write a HERAD patch into OPL channel `ch` (the driver's instrument loader). */
 export function programChannel(opl: OPL2, ch: number, inst: HeradInstrument, egMode: EgMode = "faithful"): void {
-  const m = SLOT_MOD[ch];
-  const c = SLOT_CAR[ch];
-  const egOf = (v: boolean) => (egMode === "sustain" ? true : egMode === "pluck" ? false : v);
-  // Real 0x20 byte: EG-type (bit5) + KSR (bit4) + MULT (bits3-0), decoded from
-  // the patch (see herad.ts). Most Dune voices are PERCUSSIVE (EG-type 0) — they
-  // must decay past the sustain level, not hold — so forcing sustaining (the old
-  // shortcut) made plucks/hits drone. AM/VIB (bits 7/6) need the global 0xBD LFO
-  // we don't model, so they stay 0.
-  opl.write(0x20 + m, ((egOf(inst.modEgType) ? 0x20 : 0) | (inst.modKsr ? 0x10 : 0) | (inst.modMul & 0x0f)) & 0xff);
-  opl.write(0x20 + c, ((egOf(inst.carEgType) ? 0x20 : 0) | (inst.carKsr ? 0x10 : 0) | (inst.carMul & 0x0f)) & 0xff);
-  opl.write(0x40 + m, inst.modOut & 0x3f);
-  opl.write(0x40 + c, inst.carOut & 0x3f);
-  opl.write(0x60 + m, ((inst.modA & 0x0f) << 4) | (inst.modD & 0x0f));
-  opl.write(0x60 + c, ((inst.carA & 0x0f) << 4) | (inst.carD & 0x0f));
-  opl.write(0x80 + m, ((inst.modS & 0x0f) << 4) | (inst.modR & 0x0f));
-  opl.write(0x80 + c, ((inst.carS & 0x0f) << 4) | (inst.carR & 0x0f));
-  opl.write(0xe0 + m, inst.modWave & 0x03);
-  opl.write(0xe0 + c, inst.carWave & 0x03);
-  // OPL connection bit: 0 = FM (modulator→carrier), 1 = additive. HERAD `con`
-  // is >0 for FM, so invert.
-  opl.write(0xc0 + ch, ((inst.feedback & 0x07) << 1) | (inst.con > 0 ? 0 : 1));
+  writeInstrumentRegs(opl, ch, inst, egMode);
 }
 
-/** Note → target sounding frequency (Hz); A4 (note 69) = 440 (MIDI/heradFm convention). */
-export function noteHz(note: number): number {
-  return 440 * Math.pow(2, (note - 69) / 12);
+/** Key on a HERAD note with the driver's pitch mapping ((note − 24) → octave/key). */
+export function noteOn(opl: OPL2, ch: number, note: number): void {
+  const f = notePitchRegs(note);
+  opl.write(0xa0 + ch, f & 0xff);
+  opl.write(0xb0 + ch, (f >> 8) | 0x20);
 }
 
-/** Any frequency (Hz) → OPL (fnum, block); fnum kept within the chip's 10-bit range. */
-export function freqToReg(freq: number): { fnum: number; block: number } {
-  if (freq <= 0) return { fnum: 0, block: 0 };
-  let block = 0;
-  let fnum = (freq * (1 << 20)) / OPL_RATE; // F-number at block 0
-  while (fnum > 1023 && block < 7) {
-    fnum /= 2;
-    block++;
-  }
-  return { fnum: Math.max(0, Math.min(1023, Math.round(fnum))), block };
+export function noteOff(opl: OPL2, ch: number, note: number): void {
+  const f = notePitchRegs(note);
+  opl.write(0xa0 + ch, f & 0xff);
+  opl.write(0xb0 + ch, (f >> 8) & 0xdf);
 }
 
-/**
- * Convert a HERAD note to (fnum, block) for a channel whose **carrier** MULT is
- * `carMul` (the OPL multiplier value 0.5/1/2/3/5…). The chip multiplies each
- * operator's phase rate by its MULT, so to make the carrier (the audible voice
- * in FM, and the loud operator in additive) sound at the note's *written* pitch
- * we program the channel base at `noteHz/carMul`. The modulator (base·modMul)
- * then sounds at `noteHz·modMul/carMul`, i.e. the modulator:carrier ratio — the
- * FM timbre — is preserved exactly; only the octave is anchored to the score.
- *
- * Why not literal `block = note/12` + the F-number table (what the hardware
- * does)? Dune's patches set carrier MULT≠1 on most voices, so a literal render
- * scrambles the arrangement — SIETCHM's lead lands at A6–A7 and its bass at
- * E4–E5, shrill and out of register. The shipped driver keeps every voice at
- * its written octave via per-channel setup done at runtime (the slot/transpose
- * tables it reads @0x135 are zero-filled in the static driver blob, i.e. filled
- * by the engine), so the in-tune, musically-coherent result is the carrier at
- * the written pitch with the ratio preserved.
- */
-export function noteToFreqReg(note: number, carMul = 1): { fnum: number; block: number } {
-  return freqToReg(noteHz(note) / (carMul || 1));
+/** Sounding frequency (Hz) of a HERAD note's channel base (before the operator MULT). */
+export function noteBaseHz(note: number): number {
+  const f = notePitchRegs(note);
+  const fnum = f & 0x3ff;
+  const block = (f >> 10) & 7;
+  return fnum * (1 << block) * (OPL_RATE / (1 << 20));
 }
 
-export function noteOn(opl: OPL2, ch: number, note: number, carMul = 1): void {
-  const { fnum, block } = noteToFreqReg(note, carMul);
-  opl.write(0xa0 + ch, fnum & 0xff);
-  opl.write(0xb0 + ch, 0x20 | (block << 2) | ((fnum >> 8) & 0x03));
-}
-
-export function noteOff(opl: OPL2, ch: number, note: number, carMul = 1): void {
-  const { fnum, block } = noteToFreqReg(note, carMul);
-  opl.write(0xb0 + ch, (block << 2) | ((fnum >> 8) & 0x03)); // key-on bit cleared
-}
-
-interface NoteInst {
-  start: number; // seconds
-  end: number;
-  note: number;
-  instIdx: number;
-}
-
-/** Live song-level tuning knobs surfaced in the Music tab. */
+/** Music-tab tuning knobs. Defaults are the faithful driver + chip behaviour. */
 export interface SynthParams {
-  transpose: number; // semitones added to every note
-  fmDepth: number; // FM modulation index scale (brightness)
-  envScale: number; // envelope time scale (>1 = longer notes)
-  feedbackScale: number; // modulator self-feedback scale
+  tempoScale: number; // 1 = the song's own tempo (header speed word)
+  transpose: number; // extra semitones, applied like the instrument transpose
+  fmDepth: number; // × FM modulation depth
+  envScale: number; // × envelope times (>1 = longer)
+  feedbackScale: number; // × modulator self-feedback
   gain: number; // master output gain
-  carrierLiteral: boolean; // false = carrier at written pitch (musical); true = apply carrier MULT (hardware)
-  egMode: EgMode; // faithful | force sustain | force pluck
+  egMode: EgMode;
+  loops: boolean; // play the header bar loop
 }
 
 export const DEFAULT_SYNTH_PARAMS: SynthParams = {
-  transpose: 0, fmDepth: 1, envScale: 1, feedbackScale: 1, gain: 1, carrierLiteral: false, egMode: "faithful",
+  tempoScale: 1, transpose: 0, fmDepth: 1, envScale: 1, feedbackScale: 1, gain: 1, egMode: "faithful", loops: true,
 };
 
+const NULL_SINK: OplSink = { write: () => {} };
+
+/** Song length in seconds under `params` (dry run of the driver, no audio). */
+export function heradSongSeconds(info: HeradInfo, insts: HeradInstrument[], params: SynthParams = DEFAULT_SYNTH_PARAMS, capSeconds = 1800): number {
+  const drv = new HeradDriver(info, insts, NULL_SINK, { transpose: params.transpose, egMode: params.egMode, loops: params.loops });
+  drv.open();
+  const irqHz = HERAD_TIMER_HZ * params.tempoScale;
+  const cap = Math.ceil(capSeconds * irqHz);
+  let k = 0;
+  while (!drv.done && k < cap) {
+    drv.irq();
+    k++;
+  }
+  return k / irqHz;
+}
+
 /**
- * Offline-render a HERAD song to a mono Float32Array at `sampleRate`, driving
- * the OPL2 with real register writes. Voices are allocated across the chip's 9
- * channels (oldest stolen when oversubscribed), matching hardware. `params` are
- * the Music-tab tuning knobs (tempo is separate, via `bpm`). `startSec` seeks in
- * and `maxSeconds` bounds the window length, so a live re-tune can re-render a
- * few seconds around the playhead instead of the whole (2–4 s to render) song.
+ * Fixed output gain: raw OPL2 sums peak at ~2.4–5.7 across Dune's songs (99.9th
+ * percentile 1.8–3.8), so 0.19 keeps typical peaks near 0.8 while preserving the
+ * songs' natural relative levels; a soft knee above 0.8 catches the rare spikes.
+ * Fixed (not per-render) so streamed chunks, re-tunes and full renders match.
+ */
+const OUTPUT_GAIN = 0.19;
+function softClip(x: number): number {
+  const a = x < 0 ? -x : x;
+  if (a <= 0.8) return x;
+  const y = 0.8 + 0.2 * Math.tanh((a - 0.8) / 0.2);
+  return x < 0 ? -y : y;
+}
+
+/**
+ * Incremental HERAD renderer: the driver + OPL2 core advanced chunk by chunk, so
+ * playback can start immediately and keep rendering ahead (no multi-second wait
+ * for long songs). `startSec` seeks: the driver is fast-forwarded without audio,
+ * then 0.5 s of pre-roll is rendered and discarded so envelopes settle.
+ */
+export class HeradStream {
+  readonly sampleRate: number;
+  /** Song time (s) where this stream ends (song end + release tail, or the cap). */
+  readonly endSec: number;
+  private readonly opl: OPL2;
+  private readonly drv: HeradDriver;
+  private readonly irqHz: number;
+  private readonly gain: number;
+  private readonly endSample: number;
+  private k = 0;
+  private s: number;
+  private released = false;
+
+  constructor(info: HeradInfo, insts: HeradInstrument[], sampleRate: number, params: SynthParams = DEFAULT_SYNTH_PARAMS, startSec = 0, maxSeconds = 900) {
+    this.sampleRate = sampleRate;
+    const songEnd = info.tracks.length ? heradSongSeconds(info, insts, params, startSec + maxSeconds + 1) : 0;
+    this.endSec = Math.max(startSec, Math.min(startSec + maxSeconds, songEnd + 1.5));
+    this.opl = new OPL2(sampleRate);
+    this.opl.fmDepth = params.fmDepth;
+    this.opl.envScale = params.envScale;
+    this.opl.feedbackScale = params.feedbackScale;
+    this.drv = new HeradDriver(info, insts, this.opl, { transpose: params.transpose, egMode: params.egMode, loops: params.loops });
+    this.drv.open();
+    this.irqHz = HERAD_TIMER_HZ * params.tempoScale;
+    this.gain = OUTPUT_GAIN * params.gain;
+    this.endSample = Math.ceil(this.endSec * sampleRate);
+    const from = Math.max(0, startSec - 0.5);
+    while ((this.k + 1) / this.irqHz <= from) this.step(); // fast-forward (registers only)
+    this.s = Math.floor(from * sampleRate);
+    const startSample = Math.floor(startSec * sampleRate);
+    while (this.s < startSample) {
+      this.advanceTo(this.s);
+      this.opl.generate();
+      this.s++;
+    }
+  }
+
+  get done(): boolean {
+    return this.s >= this.endSample;
+  }
+
+  private step(): void {
+    if (!this.drv.done) this.drv.irq();
+    else if (!this.released) {
+      this.drv.allNotesOff();
+      this.released = true;
+    }
+    this.k++;
+  }
+
+  private advanceTo(sample: number): void {
+    const t = sample / this.sampleRate;
+    while ((this.k + 1) / this.irqHz <= t) this.step();
+  }
+
+  /** Render the next `seconds` of audio (fewer at the end; empty when done). */
+  next(seconds: number): Float32Array {
+    const n = Math.max(0, Math.min(Math.ceil(seconds * this.sampleRate), this.endSample - this.s));
+    const out = new Float32Array(n);
+    for (let i = 0; i < n; i++, this.s++) {
+      this.advanceTo(this.s);
+      out[i] = softClip(this.opl.generate() * this.gain);
+    }
+    return out;
+  }
+}
+
+/**
+ * Offline-render a HERAD song (or a window of it) through the driver + OPL2 core
+ * to a mono buffer — the whole of a HeradStream at once.
  */
 export function renderHeradOpl2(
-  tracks: { data: Uint8Array }[],
-  fmt: HeradFmt,
+  info: HeradInfo,
   insts: HeradInstrument[],
-  bpm: number,
   sampleRate: number,
-  ticksPerQuarter: number,
-  maxSeconds = 240,
+  maxSeconds = 900,
   params: SynthParams = DEFAULT_SYNTH_PARAMS,
   startSec = 0,
 ): Float32Array {
-  const tick = 60 / bpm / ticksPerQuarter;
-  const notes: NoteInst[] = [];
-  for (const trk of tracks) {
-    const events = parseTrackEvents(trk.data, fmt);
-    let cur = 0;
-    let prog = 0;
-    const active = new Map<number, { instIdx: number; start: number }>();
-    for (const e of events) {
-      cur += e.delta * tick;
-      if (e.type === "PROG_CHG") prog = e.data[0];
-      else if (e.type === "NOTE_ON" && e.data[1] > 0) active.set(e.data[0], { instIdx: prog, start: cur });
-      else if (e.type === "NOTE_OFF" || (e.type === "NOTE_ON" && e.data[1] === 0)) {
-        const a = active.get(e.data[0]);
-        if (a) { notes.push({ start: a.start, end: cur, note: e.data[0], instIdx: a.instIdx }); active.delete(e.data[0]); }
-      }
-    }
-    for (const [note, a] of active) notes.push({ start: a.start, end: cur + 0.3, note, instIdx: a.instIdx });
-  }
-  if (notes.length === 0) return new Float32Array(0);
-
-  // Render the window [t0, winEnd). With startSec=0 this is the whole song (the
-  // default); a positive startSec seeks in (notes already sounding are re-keyed
-  // at the window start), and maxSeconds bounds the window length — so live
-  // tuning can re-render just a few seconds around the playhead instead of the
-  // whole 2–4 s song.
-  let songEnd = 0;
-  for (const n of notes) songEnd = Math.max(songEnd, n.end);
-  const t0 = Math.max(0, startSec);
-  const winEnd = Math.min(songEnd + 0.6, t0 + maxSeconds);
-  if (winEnd <= t0) return new Float32Array(0);
-  const total = Math.ceil((winEnd - t0) * sampleRate);
-  const out = new Float32Array(total);
-
-  const ons = [...notes].map((n, i) => ({ ...n, id: i })).sort((a, b) => a.start - b.start);
-  const offs = [...ons].sort((a, b) => a.end - b.end);
-  const chOfNote = new Int32Array(notes.length).fill(-1);
-  const chFreeAt = new Float64Array(9).fill(-Infinity); // when each channel last went idle
-  const chNote = new Int32Array(9).fill(-1);
-
-  const opl = new OPL2(sampleRate);
-  opl.fmDepth = params.fmDepth;
-  opl.envScale = params.envScale;
-  opl.feedbackScale = params.feedbackScale;
-  const carMulOf = (inst?: HeradInstrument) => (params.carrierLiteral ? 1 : inst ? MULT[inst.carMul] : 1);
-  const DEFAULT = insts[0];
-  const alloc = (): number => {
-    for (let c = 0; c < 9; c++) if (chNote[c] < 0) return c;
-    let ch = 0;
-    for (let c = 1; c < 9; c++) if (chFreeAt[c] < chFreeAt[ch]) ch = c;
-    return ch; // steal the channel idle longest / oldest
-  };
-  const keyOn = (n: NoteInst & { id: number }): void => {
-    const inst = insts[n.instIdx] ?? DEFAULT;
-    if (!inst) return;
-    const ch = alloc();
-    programChannel(opl, ch, inst, params.egMode);
-    noteOn(opl, ch, n.note + params.transpose, carMulOf(inst));
-    chOfNote[n.id] = ch;
-    chNote[ch] = n.note;
-    chFreeAt[ch] = Infinity;
-  };
-
-  let oi = 0; // next on
-  let fi = 0; // next off
-  if (t0 > 0) {
-    // seek: sound the notes already playing at the window start, then skip past
-    // every event before it.
-    for (const n of ons) if (n.start < t0 && n.end > t0) keyOn(n);
-    while (oi < ons.length && ons[oi].start < t0) oi++;
-    while (fi < offs.length && offs[fi].end <= t0) fi++;
-  }
-
-  let peak = 1e-6;
-  for (let s = 0; s < total; s++) {
-    const t = t0 + s / sampleRate;
-    // key-offs first so a freed channel can be reused this sample
-    while (fi < offs.length && offs[fi].end <= t) {
-      const n = offs[fi++];
-      const ch = chOfNote[n.id];
-      if (ch >= 0 && chNote[ch] === n.note) {
-        noteOff(opl, ch, n.note + params.transpose, carMulOf(insts[n.instIdx] ?? DEFAULT));
-        chFreeAt[ch] = t;
-        chNote[ch] = -1;
-      }
-    }
-    while (oi < ons.length && ons[oi].start <= t) keyOn(ons[oi++]);
-    const v = opl.generate();
-    out[s] = v;
-    const a = v < 0 ? -v : v;
-    if (a > peak) peak = a;
-  }
-  // normalise to avoid clipping while keeping headroom, then apply master gain
-  const g = (0.85 / peak) * params.gain;
-  for (let s = 0; s < total; s++) out[s] *= g;
-  return out;
+  if (info.tracks.length === 0) return new Float32Array(0);
+  const stream = new HeradStream(info, insts, sampleRate, params, startSec, maxSeconds);
+  return stream.next(stream.endSec - startSec + 1);
 }

@@ -57,10 +57,9 @@ export function midiToFreq(note: number): number {
 /** Per-voice tuning knobs (the Music-tab sliders the WebAudio engine honors). */
 export interface FmTuning {
   fmDepth: number; // FM modulation index scale
-  carrierLiteral: boolean; // apply carrier MULT to pitch (hardware) vs. keep it at the written pitch
   egMode: "faithful" | "sustain" | "pluck"; // envelope-type override
 }
-const DEFAULT_FM_TUNING: FmTuning = { fmDepth: 1, carrierLiteral: false, egMode: "faithful" };
+const DEFAULT_FM_TUNING: FmTuning = { fmDepth: 1, egMode: "faithful" };
 
 /**
  * Schedule one FM note. Returns the time (s) at which it finishes.
@@ -76,14 +75,11 @@ export function playFmNote(
   t1: number,
   tuning: FmTuning = DEFAULT_FM_TUNING,
 ): number {
-  // By default the carrier sounds at the note's written pitch and the modulator
-  // keeps the patch's modulator:carrier MULT ratio (timbre unchanged) — Dune's
-  // carMul≠1 voices scramble octaves if applied literally (see opl2 noteToFreqReg).
-  // `carrierLiteral` restores the raw hardware behaviour. carMul 0 → OPL 0.5×.
-  const carMulV = OPL_MULT[inst.carMul] ?? 1;
-  const modMulV = OPL_MULT[inst.modMul] ?? 1;
-  const carFreq = tuning.carrierLiteral ? freq * carMulV : freq;
-  const modFreq = tuning.carrierLiteral ? freq * modMulV : freq * (modMulV / (carMulV || 1));
+  // `freq` is the channel base frequency from the driver's pitch mapping
+  // (opl2.ts noteBaseHz); each operator then sounds at base × its MULT, exactly
+  // as on the chip (carMul 0 → 0.5×).
+  const carFreq = freq * (OPL_MULT[inst.carMul] ?? 1);
+  const modFreq = freq * (OPL_MULT[inst.modMul] ?? 1);
   const carEg = tuning.egMode === "sustain" ? true : tuning.egMode === "pluck" ? false : inst.carEgType;
   const carBase = 1 - inst.carOut / 63;
   const velScale = inst.carOutVel !== 0 ? 0.3 + 0.7 * (vel / 127) : 1;

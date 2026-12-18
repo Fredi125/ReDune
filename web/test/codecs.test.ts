@@ -22,8 +22,9 @@ import { parseDat, extractFile, buildDat, rebuildDat } from "../src/codecs/dat";
 import { loadGradientTables, loadGlobe } from "../src/codecs/globdata";
 import { parseTablat } from "../src/codecs/tablat";
 import { HnmFile } from "../src/codecs/hnm";
-import { loadHerad, parseTrackEvents, parseHerad, encodeHerad, writeInstrument, parseInstruments, OPL_MULT, type HeradInstrument } from "../src/codecs/herad";
-import { OPL2, programChannel, noteOn, renderHeradOpl2 } from "../src/audio/opl2";
+import { loadHerad, parseTrackEvents, parseHerad, encodeHerad, writeInstrument, parseInstruments, heradMidiTempo, type HeradInfo, type HeradInstrument } from "../src/codecs/herad";
+import { OPL2, HeradStream, programChannel, noteOn, renderHeradOpl2, heradSongSeconds, DEFAULT_SYNTH_PARAMS } from "../src/audio/opl2";
+import { HeradDriver, bendPitchRegs, notePitchRegs } from "../src/audio/heradDriver";
 import { decodeVoc, encodeVoc, vocToWav, wavToSamples } from "../src/codecs/voc";
 import { heatmapColor, detectMapWidth, planetColor, planetPaletteIndex, decodeMap } from "../src/codecs/map";
 import { parseLop, encodeLop, decodePackbits, encodePackbits } from "../src/codecs/lop";
@@ -757,28 +758,6 @@ for (const f of ["ARRAKIS.HSQ", "ARRAKIS.AGD", "ARRAKIS.M32"]) {
   } else skip(`HERAD ${f} vs Python`, "python3 unavailable");
 }
 
-// OPL2/AGD event-parse regression guard: NOTE_ON/NOTE_OFF must stay balanced
-// (~equal) and substantial. This locks Cryo's restricted status set in place —
-// adopting adplug's current dispatch collapses these to a handful of notes
-// (verified: ~1.5k of ~24k, 20 tracks killed). See is_status_byte_opl2.
-for (const f of ["ARRAKIS.HSQ", "ARRAKIS.AGD"]) {
-  const path = join(GD, f);
-  if (!existsSync(path)) {
-    skip(`HERAD ${f} note balance`, "file missing");
-    continue;
-  }
-  const L = loadHerad(read(path), f);
-  let on = 0;
-  let off = 0;
-  for (const t of L.info.tracks)
-    for (const e of parseTrackEvents(t.data, L.info.format)) {
-      if (e.type === "NOTE_ON") on++;
-      else if (e.type === "NOTE_OFF") off++;
-    }
-  const balanced = on >= off && on - off <= L.info.tracks.length && on > 1000;
-  ok(`HERAD ${f} note on/off balanced`, balanced, `on=${on} off=${off} tracks=${L.info.tracks.length}`);
-}
-
 // HERAD re-encoder: byte-identical rebuild across all variants + instrument patch
 console.log("\nHERAD re-encoder:");
 for (const f of ["ARRAKIS.HSQ", "ARRAKIS.AGD", "ARRAKIS.M32", "WATER.HSQ", "SIETCHM.AGD"]) {
@@ -811,21 +790,93 @@ for (const f of ["ARRAKIS.HSQ", "ARRAKIS.AGD", "ARRAKIS.M32", "WATER.HSQ", "SIET
   }
 }
 
+// A plain sine patch (carrier only; modulator attack rate 0 so it never sounds —
+// at the chip's real FM depth even TL 63 leaves audible sidebands) for synth/driver tests.
+const BASE_INST: HeradInstrument = {
+  index: 0, mode: 0, voice: 0, modKsl: 0, modMul: 1, feedback: 0, modA: 0, modS: 0, modEgType: true, modD: 0, modR: 5,
+  modOut: 63, modAm: false, modVib: false, modKsr: false, con: 1, carKsl: 0, carMul: 1, panning: 0, carA: 15, carS: 0,
+  carEgType: true, carD: 0, carR: 5, carOut: 0, carAm: false, carVib: false, carKsr: false, fbAftertouch: 0,
+  modWave: 0, carWave: 0, modOutVel: 0, carOutVel: 0, fbVel: 0, slideCoarse: 0, transpose: 0, slideDur: 0,
+  slideRange: 0, modLvlAT: 0, carLvlAT: 0,
+};
+
+// HERAD container + event model (driver-faithful). The three songs the old
+// parser left unbalanced must balance; tracks open with a program change (track
+// offsets are relative to file+2, so track 0 no longer swallows the speed word).
+console.log("\nHERAD container + driver:");
+for (const f of ["ARRAKIS.HSQ", "ARRAKIS.AGD", "SEKENCE.HSQ", "WORMINTR.HSQ", "WORMSUIT.HSQ"]) {
+  const path = join(GD, f);
+  if (!existsSync(path)) {
+    skip(`HERAD ${f} note balance`, "file missing");
+    continue;
+  }
+  const L = loadHerad(read(path), f);
+  let on = 0;
+  let off = 0;
+  let progFirst = 0;
+  for (const t of L.info.tracks) {
+    const ev = parseTrackEvents(t.data, L.info.format);
+    if (ev[0]?.type === "PROG_CHG") progFirst++;
+    for (const e of ev) {
+      if (e.type === "NOTE_ON") on++;
+      else if (e.type === "NOTE_OFF") off++;
+    }
+  }
+  ok(`HERAD ${f} note on/off balanced`, on === off && on > 1000, `on=${on} off=${off}`);
+  ok(`HERAD ${f} tracks open with a program change`, progFirst >= L.info.tracks.length - 1, `${progFirst}/${L.info.tracks.length}`);
+}
+{
+  const path = join(GD, "ARRAKIS.HSQ");
+  if (existsSync(path)) {
+    const L = loadHerad(read(path), "ARRAKIS.HSQ");
+    const i = L.midi.findIndex((_, k) => L.midi[k] === 0xff && L.midi[k + 1] === 0x51 && L.midi[k + 2] === 0x03);
+    const us = i >= 0 ? (L.midi[i + 3] << 16) | (L.midi[i + 4] << 8) | L.midi[i + 5] : 0;
+    ok("HERAD header tempo + loop fields", L.info.speed === 1067 && Math.abs(L.info.ticksPerSecond - 48.06) < 0.01 && L.info.loopStart === 13 && L.info.loopEnd === 87 && L.info.loopCount === 2, `speed ${L.info.speed} → ${L.info.ticksPerSecond.toFixed(2)} ticks/s, loop bars ${L.info.loopStart}-${L.info.loopEnd} ×${L.info.loopCount}`);
+    ok("HERAD MIDI carries the real tempo", us === heradMidiTempo(1067) && Math.abs(60e6 / us - 120.14) < 0.05, `${us} µs/quarter = ${(60e6 / us).toFixed(2)} BPM`);
+    const withLoop = heradSongSeconds(L.info, L.instruments);
+    const noLoop = heradSongSeconds(L.info, L.instruments, { ...DEFAULT_SYNTH_PARAMS, loops: false });
+    ok("HERAD driver song length (bar loop)", Math.abs(withLoop - 337.6) < 1 && Math.abs(noLoop - 189.8) < 1, `${withLoop.toFixed(1)}s with loop, ${noLoop.toFixed(1)}s without`);
+  } else skip("HERAD tempo/loop", "ARRAKIS.HSQ missing");
+}
+{
+  // Driver pitch: (note − 24) → octave/key → F-number; bends step whole semitones
+  // at 32 units (fine) / 5 units (coarse), crossing octaves correctly.
+  const reg = notePitchRegs(69);
+  ok("driver pitch mapping (note − 24)", (reg & 0x3ff) === 579 && ((reg >> 10) & 7) === 3, `note 69 → fnum ${reg & 0x3ff} block ${(reg >> 10) & 7}`);
+  const fine = bendPitchRegs(69, 0x5f, false) === notePitchRegs(70) && bendPitchRegs(69, 0x20, false) === notePitchRegs(68) && bendPitchRegs(71, 0x5f, false) === notePitchRegs(72);
+  ok("driver fine bend = ±1 semitone at ±32", fine);
+  const coarse = bendPitchRegs(69, 0x45, true) === notePitchRegs(70) && bendPitchRegs(69, 0x3b, true) === notePitchRegs(68);
+  ok("driver coarse bend = ±1 semitone at ±5", coarse);
+
+  // One-note synthetic song: transpose macro, velocity → carrier level, note-off timing.
+  const data = Uint8Array.from([0x00, 0xc0, 0x00, 0x00, 0x90, 60, 64, 0x0a, 0x80, 60, 0, 0x00, 0xff, 0x00]);
+  const info: HeradInfo = { format: "OPL2", fileSize: data.length, instOffset: 0, trackOffsets: [0], tracks: [{ index: 0, offset: 0, size: data.length, data }], loopStart: 0, loopEnd: 0, loopCount: 0, speed: 1067, ticksPerSecond: 48 };
+  const patch: HeradInstrument = { ...BASE_INST, transpose: 12, carOutVel: 2, carOut: 0 };
+  const writes: { tick: number; reg: number; val: number }[] = [];
+  const drv: HeradDriver = new HeradDriver(info, [patch], { write: (reg, val) => writes.push({ tick: drv.tick, reg, val }) });
+  drv.open();
+  for (let k = 0; k < 2000 && !drv.done; k++) drv.irq();
+  const keyOn = writes.find((w) => w.reg === 0xb0 && w.val & 0x20);
+  const keyOff = writes.find((w) => w.reg === 0xb0 && !(w.val & 0x20) && w.tick > 0);
+  const carTl = writes.filter((w) => w.reg === 0x43).pop();
+  ok("driver applies the instrument transpose", keyOn?.val === 0x31 && writes.some((w) => w.reg === 0xa0 && w.val === 0x57), `B0=0x${keyOn ? keyOn.val.toString(16) : "-"} (note 60+12 → fnum 343, block 4)`);
+  ok("driver velocity → carrier level", carTl?.val === 16, `vel 64, sens 2 → TL +${carTl?.val}`);
+  ok("driver note-off after the delay", !!keyOn && !!keyOff && keyOff.tick - keyOn.tick === 10 && drv.done, `on@${keyOn?.tick} off@${keyOff?.tick}`);
+}
+
 // ---------------------------------------------------------------------------
-// OPL2 software synth: correct pitch/tuning, audible feedback, real-song render
+// OPL2 core: driver pitch with the literal carrier MULT, feedback, KSL, envelopes,
+// streamed rendering
 // ---------------------------------------------------------------------------
 console.log("\nOPL2 synth:");
 {
   const SR = 44100;
-  const mkInst = (over: Partial<HeradInstrument>): HeradInstrument => ({
-    index: 0, mode: 0, feedback: 0, con: 1, modMul: 1, carMul: 1, modOut: 63, carOut: 0,
-    modA: 15, modD: 0, modS: 0, modR: 5, carA: 15, carD: 0, carS: 0, carR: 5, modWave: 0, carWave: 0,
-    modOutVel: 0, carOutVel: 0, modEgType: true, carEgType: true, modKsr: false, carKsr: false, ...over,
-  });
-  const renderNote = (it: HeradInstrument, note: number) => {
+  const mkInst = (over: Partial<HeradInstrument>): HeradInstrument => ({ ...BASE_INST, ...over });
+  const renderNote = (it: HeradInstrument, note: number, fmDepth = 1) => {
     const opl = new OPL2(SR);
+    opl.fmDepth = fmDepth;
     programChannel(opl, 0, it);
-    noteOn(opl, 0, note, OPL_MULT[it.carMul] ?? 1);
+    noteOn(opl, 0, note);
     const n = Math.floor(SR * 0.4);
     const out = new Float32Array(n);
     for (let i = 0; i < n; i++) out[i] = opl.generate();
@@ -845,75 +896,80 @@ console.log("\nOPL2 synth:");
     for (let i = 1; i < b.length; i++) d += (b[i] - b[i - 1]) ** 2;
     return Math.sqrt(d / b.length);
   };
-  const a4 = renderNote(mkInst({}), 69); // MIDI A4 = 440 Hz (note 69, not 57)
+  const a3 = renderNote(mkInst({}), 69);
   let rms = 0;
-  for (const v of a4) rms += v * v;
-  rms = Math.sqrt(rms / a4.length);
-  ok("OPL2 pure tone non-silent @ ~440Hz", rms > 0.05 && Math.abs(f0(a4) - 440) < 12, `f0=${f0(a4).toFixed(1)}Hz rms=${rms.toFixed(2)}`);
-  const a5 = renderNote(mkInst({}), 81); // A5 = 880 Hz
-  ok("OPL2 octave ratio == 2", Math.abs(f0(a5) / f0(a4) - 2) < 0.05, `A4=${f0(a4).toFixed(0)} A5=${f0(a5).toFixed(0)}`);
-  // carMul normalisation: a carrier MULT≠1 must NOT transpose the voice (it would
-  // scramble Dune's arrangement). Note 69 still sounds ~440 Hz with carMul=4.
-  const a4m4 = renderNote(mkInst({ carMul: 4 }), 69);
-  ok("OPL2 carMul!=1 stays at written pitch", Math.abs(f0(a4m4) - 440) < 14, `carMul4 f0=${f0(a4m4).toFixed(1)}Hz (not ${(440 * 4)}Hz)`);
-  // EG-type: with the key held, a percussive voice (carEgType=false) decays to
-  // silence; a sustaining one (true) holds at its sustain level. Most Dune
-  // instruments are percussive — forcing them sustaining made them drone.
-  const renderHeld = (it: HeradInstrument) => {
-    const opl = new OPL2(SR);
-    programChannel(opl, 0, it);
-    noteOn(opl, 0, 69, OPL_MULT[it.carMul] ?? 1);
-    const n = Math.floor(SR * 0.6);
-    const out = new Float32Array(n);
-    for (let i = 0; i < n; i++) out[i] = opl.generate(); // key never released
-    return out;
-  };
+  for (const v of a3) rms += v * v;
+  rms = Math.sqrt(rms / a3.length);
+  ok("OPL2 driver pitch: note 69 @ MULT 1 ≈ 220 Hz", rms > 0.05 && Math.abs(f0(a3) - 220) < 6, `f0=${f0(a3).toFixed(1)}Hz rms=${rms.toFixed(2)}`);
+  const a4 = renderNote(mkInst({}), 81);
+  ok("OPL2 octave ratio == 2", Math.abs(f0(a4) / f0(a3) - 2) < 0.05, `${f0(a3).toFixed(0)} → ${f0(a4).toFixed(0)} Hz`);
+  const m2 = renderNote(mkInst({ carMul: 2 }), 69);
+  ok("OPL2 carrier MULT applied literally (×2)", Math.abs(f0(m2) - 440) < 12, `carMul 2 → f0=${f0(m2).toFixed(1)}Hz`);
+  // EG-type: with the key held, a percussive voice decays to silence; a sustaining one holds.
   const tailRms = (b: Float32Array) => {
     let s = 0;
     const st = Math.floor(b.length * 0.85);
     for (let i = st; i < b.length; i++) s += b[i] * b[i];
     return Math.sqrt(s / (b.length - st));
   };
+  const renderHeld = (it: HeradInstrument, egMode: "faithful" | "sustain" | "pluck" = "faithful", envScale = 1, secs = 2) => {
+    const opl = new OPL2(SR);
+    opl.envScale = envScale;
+    programChannel(opl, 0, it, egMode);
+    noteOn(opl, 0, 81);
+    const n = Math.floor(SR * secs);
+    const out = new Float32Array(n);
+    for (let i = 0; i < n; i++) out[i] = opl.generate(); // key never released
+    return out;
+  };
   const egp = { modOut: 63, carD: 6, carS: 4, carR: 6 };
   const perc = tailRms(renderHeld(mkInst({ ...egp, carEgType: false })));
   const sust = tailRms(renderHeld(mkInst({ ...egp, carEgType: true })));
   ok("OPL2 EG-type: percussive decays, sustaining holds", perc < sust * 0.5, `perc tail=${perc.toFixed(4)} sust tail=${sust.toFixed(4)}`);
-  // Tuning knobs: egMode override forces a sustaining patch to decay; envScale
-  // stretches the envelope so a percussive voice holds energy longer.
-  const renderHeldT = (it: HeradInstrument, egMode: "faithful" | "sustain" | "pluck", envScale = 1) => {
-    const opl = new OPL2(SR);
-    opl.envScale = envScale;
-    programChannel(opl, 0, it, egMode);
-    noteOn(opl, 0, 69, OPL_MULT[it.carMul] ?? 1);
-    const n = Math.floor(SR * 0.6);
-    const out = new Float32Array(n);
-    for (let i = 0; i < n; i++) out[i] = opl.generate();
-    return out;
+  const forcedPluck = tailRms(renderHeld(mkInst({ ...egp, carEgType: true }), "pluck"));
+  ok("OPL2 egMode 'pluck' overrides a sustaining patch", forcedPluck < sust * 0.5, `pluck=${forcedPluck.toFixed(4)} faithful=${sust.toFixed(4)}`);
+  const envShort = tailRms(renderHeld(mkInst({ ...egp, carEgType: false }), "faithful", 1));
+  const envLong = tailRms(renderHeld(mkInst({ ...egp, carEgType: false }), "faithful", 4));
+  ok("OPL2 envScale stretches the envelope", envLong > envShort * 2 + 1e-4, `1x=${envShort.toFixed(4)} 4x=${envLong.toFixed(4)}`);
+  // Decay timing follows the Yamaha table: DR 6 + key-scale offset 2 = effective
+  // rate 26 → 96 dB in 39.28 s·2^(−22/4) ≈ 0.87 s, so 0.3 s in is ≈ 33 dB down
+  // (a 2× rate error would read ≈ 16 or ≈ 66 dB).
+  const dec = renderHeld(mkInst({ carD: 6, carS: 15, carEgType: false }), "faithful", 1, 1.6);
+  const rmsAt = (t: number) => {
+    const a = dec.subarray(Math.floor(t * SR) - 1000, Math.floor(t * SR) + 1000);
+    let s = 0;
+    for (const v of a) s += v * v;
+    return Math.sqrt(s / a.length);
   };
-  const forcedPluck = tailRms(renderHeldT(mkInst({ ...egp, carEgType: true }), "pluck"));
-  const keptSust = tailRms(renderHeldT(mkInst({ ...egp, carEgType: true }), "faithful"));
-  ok("OPL2 egMode 'pluck' overrides a sustaining patch", forcedPluck < keptSust * 0.5, `pluck=${forcedPluck.toFixed(4)} faithful=${keptSust.toFixed(4)}`);
-  const envShort = tailRms(renderHeldT(mkInst({ ...egp, carEgType: false }), "faithful", 1));
-  const envLong = tailRms(renderHeldT(mkInst({ ...egp, carEgType: false }), "faithful", 3));
-  ok("OPL2 envScale stretches the envelope", envLong > envShort * 2, `1x=${envShort.toFixed(4)} 3x=${envLong.toFixed(4)}`);
-  const noFb = bright(renderNote(mkInst({ modOut: 0, feedback: 0 }), 57));
-  const fb7 = bright(renderNote(mkInst({ modOut: 0, feedback: 7 }), 57));
-  ok("OPL2 feedback brightens timbre", fb7 > noFb * 1.5, `no-fb=${noFb.toFixed(2)} fb7=${fb7.toFixed(2)}`);
+  const dbAt03 = 20 * Math.log10(rmsAt(0.3) / Math.SQRT1_2);
+  ok("OPL2 decay timing (Yamaha rate table)", dbAt03 < -25 && dbAt03 > -45 && rmsAt(1.4) < 1e-4, `−${(-dbAt03).toFixed(1)} dB at 0.3 s, silent by 1.4 s`);
+  const noFb = bright(renderNote(mkInst({ modOut: 0, modA: 15, feedback: 0 }), 69));
+  const fb7 = bright(renderNote(mkInst({ modOut: 0, modA: 15, feedback: 7 }), 69));
+  ok("OPL2 feedback brightens timbre", fb7 > noFb * 1.3, `no-fb=${noFb.toFixed(2)} fb7=${fb7.toFixed(2)}`);
+  const fm0 = bright(renderNote(mkInst({ modOut: 0, modA: 15 }), 69, 0));
+  const fm1 = bright(renderNote(mkInst({ modOut: 0, modA: 15 }), 69, 1));
+  ok("OPL2 FM depth scales modulation", fm1 > fm0 * 1.5, `depth0=${fm0.toFixed(2)} depth1=${fm1.toFixed(2)}`);
+  const ksl0 = bright(renderNote(mkInst({ modOut: 0, modA: 15, modKsl: 0 }), 93));
+  const ksl3 = bright(renderNote(mkInst({ modOut: 0, modA: 15, modKsl: 3 }), 93));
+  ok("OPL2 key-scale level softens high notes", ksl3 < ksl0 * 0.8, `KSL0=${ksl0.toFixed(2)} KSL3=${ksl3.toFixed(2)}`);
 
-  // Render a real song to a buffer and assert it produces sustained output.
+  // Real songs: full render, seek window, and streamed chunks == offline render.
   const songPath = ["ARRAKIS.HSQ", "WATER.HSQ"].map((f) => join(GD, f)).find((p) => existsSync(p));
   if (songPath) {
     const L = loadHerad(read(songPath), basename(songPath));
-    const buf = renderHeradOpl2(L.info.tracks, L.info.format, L.instruments, 120, SR, 120, 8);
-    let energy = 0;
-    for (const v of buf) energy += v * v;
-    ok("OPL2 renders a real HERAD song", buf.length > SR && energy / buf.length > 1e-4, `${(buf.length / SR).toFixed(1)}s, rms=${Math.sqrt(energy / buf.length).toFixed(3)}`);
-    // Windowed live-tune render: seek 4 s in, render a bounded 3 s window. Must be
-    // ~3 s long (not the whole song) and non-silent (the seek re-keys active notes).
-    const rms = (b: Float32Array) => { let s = 0; for (const v of b) s += v * v; return Math.sqrt(s / Math.max(1, b.length)); };
-    const win = renderHeradOpl2(L.info.tracks, L.info.format, L.instruments, 120, SR, 120, 3, undefined, 4);
-    const winLen = win.length / SR;
-    ok("OPL2 windowed re-render seeks + bounds length", winLen > 2.5 && winLen < 3.6 && rms(win) > 0.01, `${winLen.toFixed(1)}s window, rms=${rms(win).toFixed(3)}`);
+    const rmsOf = (b: Float32Array) => { let s = 0; for (const v of b) s += v * v; return Math.sqrt(s / Math.max(1, b.length)); };
+    const buf = renderHeradOpl2(L.info, L.instruments, SR, 8);
+    ok("OPL2 renders a real HERAD song", buf.length >= SR * 7.9 && rmsOf(buf) > 0.02 && buf.every((v) => Math.abs(v) <= 1), `${(buf.length / SR).toFixed(1)}s, rms=${rmsOf(buf).toFixed(3)}`);
+    const sk = renderHeradOpl2(L.info, L.instruments, SR, 3, undefined, 30);
+    ok("OPL2 seek window renders mid-song", Math.abs(sk.length / SR - 3) < 0.05 && rmsOf(sk) > 0.02, `${(sk.length / SR).toFixed(2)}s from 30 s, rms=${rmsOf(sk).toFixed(3)}`);
+    const stream = new HeradStream(L.info, L.instruments, SR, DEFAULT_SYNTH_PARAMS, 0, 3);
+    const parts: Float32Array[] = [];
+    while (!stream.done) parts.push(stream.next(0.37));
+    const joined = new Float32Array(parts.reduce((n, p) => n + p.length, 0));
+    let o = 0;
+    for (const p of parts) { joined.set(p, o); o += p.length; }
+    const whole = renderHeradOpl2(L.info, L.instruments, SR, 3);
+    ok("OPL2 streamed chunks == offline render", joined.length === whole.length && joined.every((v, k) => v === whole[k]), `${parts.length} chunks, ${joined.length} samples`);
   } else {
     skip("OPL2 song render", "no HERAD file present");
   }

@@ -287,7 +287,10 @@ def extract_herad(path: str, name: str, out_root: str) -> dict:
     herad_decoder.export_midi(name, bytes(data), os.path.join(out_root, rel))
     info = herad_decoder.parse_herad(bytes(data), name)
     return {'source': name, 'type': 'music', 'output': rel,
-            'format': info['format'], 'tracks': info['n_tracks']}
+            'format': info['format'], 'tracks': info['n_tracks'],
+            'speed': info['speed'],
+            'bpm': round(info['ticks_per_second'] * 60 / herad_decoder.TICKS_PER_BEAT, 1),
+            'loop': [info['loop_start'], info['loop_end'], info['loop_count']]}
 
 
 def extract_lop(path: str, name: str, out_root: str) -> dict:

@@ -729,107 +729,120 @@ Reference: `tools/lop_decoder.py`
 
 ## HERAD (Music)
 
-Cryo's proprietary music format ("Hérault") with three hardware variants:
-- **HSQ** (OPL2/AdLib): 9 tracks, fixed status bytes, FM synthesis instruments
-- **AGD** (Tandy/PCjr): same as HSQ + 32-byte extra header for channel config
-- **M32** (Roland MT-32): single track with standard MIDI channelized events
+Cryo's music format ("Hérault"), in three hardware variants of each of the 10
+songs (30 files). Layout and event semantics below are ground-truthed against the
+shipped sound drivers (`DNADL`/`DNADP` for AdLib, `DNMID` for MT-32) via the
+Cryogenic port, not a third-party player.
 
-Each of the 10 music tracks exists in all 3 variants (30 total files).
+- **HSQ** (OPL2/AdLib): up to 9 monophonic tracks + 40-byte FM patches
+- **AGD** (Tandy/PCjr): same event model + 32 bytes of Tandy params in the header
+- **M32** (Roland MT-32): one track carrying channelized MIDI-like events
 
-### Common Header (bytes 0x00-0x31, all variants)
+### Header
 ```
 Offset  Size  Field
-0x00    2     Instrument block offset (uint16 LE)
-0x02    2     Track 0 offset (signature: 0x0032 for HSQ/M32, 0x0052 for AGD)
-0x04    2+    Track 1..N offsets (uint16 LE, 0x0000 = end)
-...           Zero padding to 0x2C
-0x2C    2     Number of instruments (uint16 LE)
-0x2E    2     Param2 — tempo/speed related (uint16 LE)
-0x30    2     Param3 — loop count (uint16 LE)
+0x00    2     Instrument block offset (ABSOLUTE, uint16 LE)
+0x02    2×N   Track offsets, up to 21, 0x0000-terminated — RELATIVE TO FILE+2
+0x2C    2     loopStart bar
+0x2E    2     loopEnd bar
+0x30    2     loopCount (number of passes; 0/1 = no repeat)
+0x32    2     speed (timer-accumulator step; see Timing)
+0x34    32    AGD only: Tandy parameters (first track then starts at 0x52)
 ```
+Track *i* occupies `[off_i + 2, off_{i+1} + 2)`; the last track ends at the
+instrument block. (Slicing at the raw offsets — 2 bytes early — makes track 0
+start inside the speed word and was the cause of earlier mis-parses.)
 
-**Identification**: Word at offset 2 is `0x0032` (HSQ/M32) or `0x0052` (AGD).
-Exception: `CRYOMUS.AGD` uses `0x0032` (identical header to HSQ variant).
+**Identification**: the first track offset is `0x0032` (HSQ/M32) or `0x0052` (AGD).
+Exception: `CRYOMUS.AGD` uses `0x0032` (identical to its HSQ).
 
-### AGD Extra Header (bytes 0x32-0x51, AGD only)
+### Timing
+The game sets PIT channel 0 to divisor `0x1745` (5957, `mov ax,1745h` in
+`DNCDPRG.EXE`) → **200.299 Hz**. Each interrupt decrements the high byte of a
+16-bit accumulator; when it underflows one *song tick* runs and `speed` is added
+back. So:
 
-When signature = `0x0052`, 32 extra bytes at 0x32-0x51 contain Tandy/PCjr-specific
-channel configuration. Track data starts at 0x52 instead of 0x32. All track offsets
-in the header are shifted +0x20 relative to HSQ. Some AGD files have more tracks
-than their HSQ counterparts (e.g., WORMINTR: 13 tracks vs 9, WORMSUIT: 15 vs 9).
+```
+ticks/s = 200.299 × 256 / speed        (24 ticks per beat, 96 per bar)
+ARRAKIS speed 1067 → 48.06 ticks/s → 120.1 BPM
+```
+(An older assumption of a fixed 240 ticks/s played everything ~5× too fast.)
 
-### Track Data (offset data_start to instrument_offset)
+| Song | speed | BPM | loop bars × passes |
+|------|-------|-----|--------------------|
+| ARRAKIS | 1067 | 120.1 | 13–87 ×2 |
+| BAGDAD | 1133 | 113.1 | 14–38 ×2 |
+| CRYOMUS | 1033 | 124.1 | 1–2 ×1 |
+| MORNING | 1117 | 114.8 | 122–125 ×1 |
+| SEKENCE | 1350 | 95.0 | none |
+| SIETCHM | 917 | 139.8 | 20–33 ×1 |
+| WARSONG | 1067 | 120.1 | 9–23 ×1 |
+| WATER | 1067 | 120.1 | 1–9 ×2 |
+| WORMINTR | 1033 | 124.1 | 42–45 ×1 |
+| WORMSUIT | 1033 | 124.1 | 13–106 ×2 |
 
-Each track begins with a 2-byte header:
-- Byte 0: initial delay (single byte, typically 0x00-0x7F)
-- Byte 1: voice assignment (0x04 on track 0, 0xFF on tracks 1-8)
+(HSQ values; AGD matches except WORMINTR 43–49 and WORMSUIT 73–74 ×1; the
+CRYOMUS/MORNING M32 headers use speed 1067, loop 1–2.)
 
-### Event Stream — HSQ/AGD (OPL2, no channel in status byte)
+### Event stream (driver model)
+A track is an initial VLQ delay, then repeated `[status][data1](data2)[VLQ delay]`.
+The VLQ uses MIDI bit-7 continuation and saturates at 0xFFFF. The driver
+dispatches on `(status >> 4) & 7`, so the high bit is ignored:
 
-| Status | Name | Data | Description |
-|--------|------|------|-------------|
-| 0x90 | Note On | note, velocity | Start playing note |
-| 0x80 | Note Off | note, velocity | Stop playing note |
-| 0xC0 | Program Change | instrument | Select OPL2 instrument |
-| 0xD0 | Control | param, value | Parameter change |
-| 0xFF | Voice/Sync | — | Channel marker |
+| kind | AdLib/Tandy (HSQ/AGD) | MT-32 (M32, channel = status & 0x0F) |
+|------|-----------------------|--------------------------------------|
+| 0 | note off: note, vel | note off: note, vel |
+| 1 | note on: note, vel | note on: note, vel |
+| 2 | ignored (2 bytes) | ignored (2 bytes) |
+| 3 | ignored (2 bytes) | control change: cc, value |
+| 4 | program change: patch | program change |
+| 5 | aftertouch: value (scales levels) | channel pressure |
+| 6 | pitch bend: value (0x40 = centre) | pitch bend: lsb, msb |
+| 7 | end of track | end of track |
 
-### Event Stream — M32 (standard MIDI channelized)
+AdLib semantics (from `DNADL`): each track drives **one monophonic OPL channel**
+(a new note-on retriggers); the patch's `transpose` byte is added to the note;
+pitch = `note − 24` → octave/key into the F-number table; velocity and
+aftertouch scale the carrier/modulator levels and feedback per the patch's
+sensitivity bytes; bends are 32 units/semitone (fine) or 5 units/semitone
+(coarse patches) and only affect the sounding note; the `slide` bytes sweep the
+pitch after a note-on. When track 0 ends, the song ends. See
+`docs/adlib_driver.md` and `web/src/audio/heradDriver.ts`.
 
-| Status | Name | Data | Description |
-|--------|------|------|-------------|
-| 0x9N | Note On | note, velocity | Note on, channel N |
-| 0x8N | Note Off | note, velocity | Note off, channel N |
-| 0xBN | Control Change | cc, value | Control change, channel N |
-| 0xCN | Program Change | program | Patch select, channel N |
-| 0xEN | Pitch Bend | LSB, MSB | Pitch wheel, channel N |
-| 0xDN | Aftertouch | pressure | Channel pressure, channel N |
+### Instrument block (HSQ/AGD)
+40-byte records at the instrument offset. The driver reads the OPL fields from
+record + 2:
 
-M32 files always have 1 track containing a multiplexed stream across up to 8 MIDI
-channels. Note counts are typically higher than OPL2 (e.g., ARRAKIS: 7,182 M32
-notes vs 3,637 OPL2 — the Roland arrangement is more detailed).
+```
++0 mode   +1 voice  +2 modKSL +3 modMULT +4 feedback +5 modA +6 modS +7 modEG
++8 modD   +9 modR   +10 modTL +11 modAM  +12 modVIB  +13 modKSR +14 con
++15 carKSL +16 carMULT +17 pan +18 carA +19 carS +20 carEG +21 carD +22 carR
++23 carTL +24 carAM +25 carVIB +26 carKSR +27 fbAftertouch +28 modWave
++29 carWave +30 modLvlVel +31 carLvlVel +32 fbVel +33 slideCoarse
++34 transpose (signed) +35 slideDur +36 slideRange (signed) +37 unused
++38 modLvlAftertouch +39 carLvlAftertouch
+```
+Measured across the 10 HSQ songs: 158 patches, `transpose` nonzero in 53
+(−12, +12, −7, −5, +3), velocity sensitivity in 137. M32 files carry MT-32 patch
+data instead.
 
-### Delta Time Encoding (all variants)
+### Files
 
-If next byte is a status byte (>= 0x80), implicit delta = 0. Otherwise, read
-VLQ-encoded delta time before the status byte. VLQ uses standard MIDI bit-7
-continuation encoding.
+| Song | HSQ: tracks / notes / patches | AGD: tracks / notes / patches | M32: notes / channels |
+|------|------------------|------------------|-------------|
+| ARRAKIS | 9 / 3,637 / 29 | 9 / 3,637 / 29 | 3,591 / 8 |
+| BAGDAD | 9 / 3,954 / 24 | 9 / 3,954 / 24 | 3,178 / 8 |
+| CRYOMUS | 5 / 10 / 1 | 5 / 10 / 1 | 10 / 1 |
+| MORNING | 9 / 1,934 / 21 | 9 / 1,934 / 21 | 1,934 / 8 |
+| SEKENCE | 9 / 4,305 / 21 | 9 / 4,305 / 21 | 4,293 / 8 |
+| SIETCHM | 9 / 2,106 / 9 | 9 / 2,106 / 9 | 2,077 / 6 |
+| WARSONG | 9 / 1,451 / 10 | 9 / 1,451 / 10 | 1,422 / 9 |
+| WATER | 9 / 759 / 7 | 9 / 759 / 7 | 1,229 / 5 |
+| WORMINTR | 9 / 2,194 / 21 | 13 / 2,637 / 41 | 2,210 / 8 |
+| WORMSUIT | 9 / 4,000 / 15 | 15 / 4,356 / 26 | 1,565 / 8 |
 
-### Instrument Definitions (at instrument_offset)
-
-OPL2/FM synthesis register data, 11+ bytes per instrument:
-modulator registers, carrier registers, feedback/connection byte.
-M32 files contain MT-32 patch definitions instead.
-
-### Music Files — OPL2/AdLib (HSQ)
-
-| File | Size | Tracks | Notes | Instruments | Description |
-|------|------|--------|-------|-------------|-------------|
-| ARRAKIS.HSQ | 6,330 | 9 | 3,637 | 6 | Main Arrakis theme |
-| BAGDAD.HSQ | 6,764 | 9 | 3,954 | 8 | Smuggler theme |
-| CRYOMUS.HSQ | 786 | 9 | 308 | 3 | Cryo logo jingle |
-| MORNING.HSQ | 6,378 | 9 | 3,466 | 6 | Dawn theme |
-| SEKENCE.HSQ | 7,036 | 9 | 3,656 | 8 | Cutscene music |
-| SIETCHM.HSQ | 3,804 | 9 | 2,254 | 5 | Sietch interior |
-| WARSONG.HSQ | 4,126 | 9 | 2,748 | 6 | Battle music |
-| WATER.HSQ | 5,740 | 9 | 2,788 | 6 | Ecology theme |
-| WORMINTR.HSQ | 3,052 | 9 | 1,766 | 5 | Worm encounter |
-| WORMSUIT.HSQ | 7,476 | 9 | 4,056 | 6 | Worm riding |
-
-### Variant Comparison
-
-| Track | HSQ Notes | AGD Notes | AGD Tracks | M32 Notes | M32 Channels |
-|-------|-----------|-----------|------------|-----------|--------------|
-| ARRAKIS | 3,637 | 3,637 | 9 | 7,182 | 8 |
-| BAGDAD | 3,954 | 3,954 | 9 | 5,916 | 8 |
-| CRYOMUS | 308 | 308 | 9 | 532 | 4 |
-| MORNING | 3,466 | 3,466 | 9 | 5,744 | 7 |
-| SEKENCE | 3,656 | 3,656 | 9 | 5,924 | 8 |
-| SIETCHM | 2,254 | 2,254 | 9 | 3,768 | 6 |
-| WARSONG | 2,748 | 2,748 | 9 | 4,492 | 7 |
-| WATER | 2,788 | 2,788 | 9 | 5,016 | 7 |
-| WORMINTR | 1,766 | 1,766 | 13 | 2,668 | 7 |
-| WORMSUIT | 4,056 | 4,056 | 15 | 6,988 | 8 |
+Note counts are note-ons with velocity > 0. (Counts published here before the
+container fix were inflated by mis-sliced tracks.)
 
 Reference: `tools/herad_decoder.py` (analysis + MIDI export via `--midi DIR`)
 
@@ -875,7 +888,7 @@ are auto-detected by the 6-byte header checksum (sum ≡ 0xAB mod 256).
 | Voice files (VOC) | ~2300 | Character dialogue (PA\, PB\, etc. subdirs) |
 | Sprite graphics | 133 | Portraits, backgrounds, UI |
 | HNM video | 36 | Cutscenes, animations |
-| HERAD music | 30 | Music (10 tracks × HSQ/AGD/M32) |
+| HERAD music | 30 | Music (10 songs × HSQ/AGD/M32) |
 | SAL scenes | 4 | Room layouts |
 | LOP animations | 6 | Ambient loops |
 | Game data | ~30 | BIN, MAP, CONDIT, DIALOGUE, COMMAND |
