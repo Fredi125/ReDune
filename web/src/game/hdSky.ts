@@ -12,19 +12,17 @@
  *
  * 1. `currentColours`: the colour each palette index shows in this frame
  *    (majority over the whole view, so people and the cursor don't count).
- * 2. Per HD pixel, the ratio between the game's colours now and at the
- *    picture's light, from the 3×3 original pixels around it, each weighted
- *    by distance and by how close its colour at the picture's light is to the
- *    HD pixel's colour: a sky pixel takes the sky's change, a rock pixel next
- *    to it the rock's, so edges don't halo (a joint bilateral upsample).
- * 3. HD pixel × ratio.
+ * 2. `colourTransfer`: around each original pixel, the affine colour map
+ *    from the view's colours at the picture's light to its colours now (see
+ *    below). Worked out on the CPU when the colours change (~8 ms).
+ * 3. Each HD pixel goes through the map of where it is (TINT_GLSL in the
+ *    Game tab's output shader; `tintPicture`, its CPU twin, for the Rooms
+ *    tab's preview and the tests).
  *
- * At the picture's own light every ratio is 1 and it shows as painted. More
- * pictures of the same view, painted for other lights (a sunset version,
- * `@0A`), are keyframes: the one closest to the current colours is used, and
- * recoloured the rest of the way. The same code runs on the GPU (TINT_FS, in
- * the Game tab, only when the colours change) and on the CPU (`tintPicture`,
- * the Rooms tab's preview and the tests).
+ * At the picture's own light the map is the identity and it shows as
+ * painted. More pictures of the same view, painted for other lights (a
+ * sunset version, `@0A`), are keyframes: the one closest to the current
+ * colours is used, and recoloured the rest of the way.
  */
 import type { RGB, SpriteFile } from "../codecs/sprite";
 import { skyPalette } from "../codecs/sky";
@@ -82,6 +80,8 @@ export interface SkyKey {
   ref: Uint8Array;
   /** The palette at this light, 6-bit packed `r<<12|g<<6|b` per index (-1 = unknown). */
   pal: Int32Array;
+  /** What the colour transfer needs from `ref` (see colourTransfer). */
+  stats: RefStats;
 }
 
 /** A palette as 6-bit packed colours per index (-1 where it has none). */
@@ -235,74 +235,269 @@ export function pickKey<K extends { pal: Int32Array }>(keys: readonly K[], votes
   return best;
 }
 
-// The recolouring's constants, shared by tintPicture and TINT_FS.
-/** How fast a neighbour's weight falls as its colour differs from the HD pixel's (per unit of squared RGB distance, 0–1 scale). */
-const GUIDE = 20;
-/** A neighbour's least weight, so a repainted pixel unlike all of them still gets their average change. */
-const FLOOR = 0.002;
-/** Added to both sides of the ratio (× total weight), so near-black pixels don't blow up. */
-const EPS = 0.03;
-/** The largest ratio (a dark-painted pixel under a bright light). */
-const MAX_RATIO = 8;
+// ---------------------------------------------------------------------------
+// The recolouring: a local colour transfer.
+//
+// Around each original pixel (a 9×9 window), fit the affine colour map that
+// takes the view's colours at the painted light (`ref`) to its colours now
+// (`cur`): cur ≈ A·ref + b, by least squares, pulled towards "the same change
+// in brightness" (A = k·I, k = the window's brightness ratio) so a window
+// with few colours (a sky gradient) keeps the picture's own detail. An HD
+// pixel's new colour is A·hd + b with the map interpolated between original
+// pixels.
+//
+// The map is a function of colour, not of position: in a window holding sky
+// and rock, sky colours take the sky's change and rock colours the rock's, so
+// a repaint that isn't exactly on the original's pixels (an image generator's
+// spire a pixel or two off) doesn't take its neighbour's change, and nothing
+// is divided by a near-black channel. At the picture's own light A = I, b = 0:
+// it shows exactly as painted.
+
+/** The window: (2·R+1)² original pixels. */
+const R = 4;
+/** Pull towards a plain brightness change (per unit of colour variance, 0–1 scale). */
+const LAMBDA = 0.0005;
+/** Keeps the brightness ratio finite in near-black windows. */
+const LUM_EPS = 0.02;
+
+/** What the transfer needs from a picture's light, worked out once per picture. */
+export interface RefStats {
+  /** Per original pixel: the window's pixel count, mean colour (3) and (covariance + λI)⁻¹ (9). */
+  n: Float32Array;
+  mean: Float32Array;
+  inv: Float32Array;
+}
+
+const SW = ROOM_W + 1;
+const SN = SW * (ROOM_H + 1);
+/** Per-pixel values and their summed-area tables (interleaved, `count` per pixel), reused between calls. */
+const bufs = new Map<number, { vals: Float64Array; sat: Float64Array }>();
+function satBufs(count: number) {
+  let b = bufs.get(count);
+  if (!b) bufs.set(count, (b = { vals: new Float64Array(N * count), sat: new Float64Array(SN * count) }));
+  return b;
+}
+
+/** Summed-area tables of `vals` (`count` values per pixel, row-major) into `sat`. */
+function buildSat(count: number, vals: Float64Array, sat: Float64Array) {
+  const row = new Float64Array(count);
+  const line = SW * count;
+  sat.fill(0, 0, line);
+  for (let y = 0; y < ROOM_H; y++) {
+    row.fill(0);
+    const o0 = (y + 1) * line;
+    for (let k = 0; k < count; k++) sat[o0 + k] = 0;
+    let v = y * ROOM_W * count;
+    for (let x = 0; x < ROOM_W; x++) {
+      const o = o0 + (x + 1) * count;
+      for (let k = 0; k < count; k++, v++) {
+        row[k] += vals[v];
+        sat[o + k] = sat[o - line + k] + row[k];
+      }
+    }
+  }
+}
+
+/** Each original pixel's window sums (`count` values) into `win` (N·count). */
+function windowSums(count: number, sat: Float64Array, win: Float64Array) {
+  for (let y = 0; y < ROOM_H; y++) {
+    const y0 = Math.max(0, y - R) * SW;
+    const y1 = Math.min(ROOM_H, y + R + 1) * SW;
+    for (let x = 0; x < ROOM_W; x++) {
+      const x0 = Math.max(0, x - R);
+      const x1 = Math.min(ROOM_W, x + R + 1);
+      const a = (y1 + x1) * count;
+      const b = (y0 + x1) * count;
+      const c = (y1 + x0) * count;
+      const d = (y0 + x0) * count;
+      const o = (y * ROOM_W + x) * count;
+      for (let k = 0; k < count; k++) win[o + k] = sat[a + k] - sat[b + k] - sat[c + k] + sat[d + k];
+    }
+  }
+}
+
+/** Window sums of per-pixel values: fills the values with `fill(vals)`, returns N·count sums (reused buffer). */
+function boxSums(count: number, fill: (vals: Float64Array) => void): Float64Array {
+  const { vals, sat } = satBufs(count);
+  fill(vals);
+  buildSat(count, vals, sat);
+  windowSums(count, sat, vals); // the values are no longer needed: reuse their buffer
+  return vals;
+}
+
+/** The view at a picture's light (RGBA 320×152, alpha 0 = unknown) → its RefStats. */
+export function refStats(ref: Uint8Array): RefStats {
+  const w = boxSums(10, (v) => {
+    for (let i = 0, o = 0, q = 0; i < N; i++, o += 4, q += 10) {
+      if (ref[o + 3] < 128) {
+        v.fill(0, q, q + 10);
+        continue;
+      }
+      const r = ref[o] / 255;
+      const g = ref[o + 1] / 255;
+      const b = ref[o + 2] / 255;
+      v[q] = 1;
+      v[q + 1] = r;
+      v[q + 2] = g;
+      v[q + 3] = b;
+      v[q + 4] = r * r;
+      v[q + 5] = r * g;
+      v[q + 6] = r * b;
+      v[q + 7] = g * g;
+      v[q + 8] = g * b;
+      v[q + 9] = b * b;
+    }
+  });
+  const n = new Float32Array(N);
+  const mean = new Float32Array(N * 3);
+  const inv = new Float32Array(N * 9);
+  for (let i = 0, s = 0; i < N; i++, s += 10) {
+    const cnt = w[s];
+    n[i] = cnt;
+    if (cnt < 1) continue;
+    const m0 = w[s + 1] / cnt;
+    const m1 = w[s + 2] / cnt;
+    const m2 = w[s + 3] / cnt;
+    mean[i * 3] = m0;
+    mean[i * 3 + 1] = m1;
+    mean[i * 3 + 2] = m2;
+    // M = covariance + λI (symmetric), then its inverse.
+    const a00 = w[s + 4] / cnt - m0 * m0 + LAMBDA;
+    const a01 = w[s + 5] / cnt - m0 * m1;
+    const a02 = w[s + 6] / cnt - m0 * m2;
+    const a11 = w[s + 7] / cnt - m1 * m1 + LAMBDA;
+    const a12 = w[s + 8] / cnt - m1 * m2;
+    const a22 = w[s + 9] / cnt - m2 * m2 + LAMBDA;
+    const c00 = a11 * a22 - a12 * a12;
+    const c01 = a02 * a12 - a01 * a22;
+    const c02 = a01 * a12 - a02 * a11;
+    const c12 = a01 * a02 - a00 * a12;
+    const det = a00 * c00 + a01 * c01 + a02 * c02;
+    const q = i * 9;
+    inv[q] = c00 / det;
+    inv[q + 1] = c01 / det;
+    inv[q + 2] = c02 / det;
+    inv[q + 3] = c01 / det;
+    inv[q + 4] = (a00 * a22 - a02 * a02) / det;
+    inv[q + 5] = c12 / det;
+    inv[q + 6] = c02 / det;
+    inv[q + 7] = c12 / det;
+    inv[q + 8] = (a00 * a11 - a01 * a01) / det;
+  }
+  return { n, mean, inv };
+}
 
 /**
- * Recolour an HD picture (RGBA, `w`×`h`) from the empty view at its light
- * (`ref`) to the frame's colours (`cur`), into `out` (RGBA, same size). The
- * CPU twin of TINT_FS.
+ * The colour map per original pixel from the picture's light to the frame's
+ * colours (`cur`, RGBA 320×152 as coloursImage gives): 3 planes of RGBA
+ * floats, plane i = output channel i: (A_i0, A_i1, A_i2, b_i) per pixel (the
+ * layout the renderer uploads as three textures).
  */
-export function tintPicture(hd: Uint8Array | Uint8ClampedArray, w: number, h: number, ref: Uint8Array, cur: Uint8Array, out: Uint8Array | Uint8ClampedArray = new Uint8ClampedArray(w * h * 4)) {
-  for (let y = 0; y < h; y++) {
-    const sy = ((y + 0.5) / h) * ROOM_H - 0.5;
-    const cy = Math.floor(sy + 0.5);
-    for (let x = 0; x < w; x++) {
-      const sx = ((x + 0.5) / w) * ROOM_W - 0.5;
-      const cx = Math.floor(sx + 0.5);
-      const o = (y * w + x) * 4;
-      const hr = hd[o] / 255;
-      const hg = hd[o + 1] / 255;
-      const hb = hd[o + 2] / 255;
-      let nr = 0,
-        ng = 0,
-        nb = 0,
-        dr = 0,
-        dg = 0,
-        db = 0,
-        wt = 0;
-      for (let dy = -1; dy <= 1; dy++) {
-        const ty = cy + dy;
-        const wy = Math.max(0, 1.5 - Math.abs(ty - sy));
-        const ry = Math.min(ROOM_H - 1, Math.max(0, ty));
-        for (let dx = -1; dx <= 1; dx++) {
-          const tx = cx + dx;
-          const rx = Math.min(ROOM_W - 1, Math.max(0, tx));
-          const t = (ry * ROOM_W + rx) * 4;
-          if (ref[t + 3] < 128) continue;
-          const ws = wy * Math.max(0, 1.5 - Math.abs(tx - sx));
-          const rr = ref[t] / 255;
-          const rg = ref[t + 1] / 255;
-          const rb = ref[t + 2] / 255;
-          const er = hr - rr;
-          const eg = hg - rg;
-          const eb = hb - rb;
-          const wgt = ws * (Math.exp(-(er * er + eg * eg + eb * eb) * GUIDE) + FLOOR);
-          nr += wgt * (cur[t] / 255);
-          ng += wgt * (cur[t + 1] / 255);
-          nb += wgt * (cur[t + 2] / 255);
-          dr += wgt * rr;
-          dg += wgt * rg;
-          db += wgt * rb;
-          wt += wgt;
-        }
+export function colourTransfer(stats: RefStats, ref: Uint8Array, cur: Uint8Array, out: Float32Array = new Float32Array(N * 12)): Float32Array {
+  const w = boxSums(12, (v) => {
+    for (let i = 0, o = 0, q = 0; i < N; i++, o += 4, q += 12) {
+      if (ref[o + 3] < 128 || cur[o + 3] < 128) {
+        v.fill(0, q, q + 12);
+        continue;
       }
-      if (wt > 0) {
-        const e = EPS * wt;
-        out[o] = Math.round(Math.min(1, hr * Math.min(MAX_RATIO, (nr + e) / (dr + e))) * 255);
-        out[o + 1] = Math.round(Math.min(1, hg * Math.min(MAX_RATIO, (ng + e) / (dg + e))) * 255);
-        out[o + 2] = Math.round(Math.min(1, hb * Math.min(MAX_RATIO, (nb + e) / (db + e))) * 255);
-      } else {
-        out[o] = hd[o];
-        out[o + 1] = hd[o + 1];
-        out[o + 2] = hd[o + 2];
+      const r = ref[o] / 255;
+      const g = ref[o + 1] / 255;
+      const b = ref[o + 2] / 255;
+      for (let c = 0; c < 3; c++) {
+        const u = cur[o + c] / 255;
+        const k = q + c * 4;
+        v[k] = u;
+        v[k + 1] = u * r;
+        v[k + 2] = u * g;
+        v[k + 3] = u * b;
+      }
+    }
+  });
+  const { n, mean, inv } = stats;
+  const plane = N * 4;
+  for (let i = 0, s = 0; i < N; i++, s += 12) {
+    const cnt = n[i];
+    const o = i * 4;
+    if (cnt < 1) {
+      for (let ch = 0; ch < 3; ch++) {
+        const q = ch * plane + o;
+        out[q] = out[q + 1] = out[q + 2] = out[q + 3] = 0;
+        out[q + ch] = 1;
+      }
+      continue;
+    }
+    const m0 = mean[i * 3];
+    const m1 = mean[i * 3 + 1];
+    const m2 = mean[i * 3 + 2];
+    const u0 = w[s] / cnt;
+    const u1 = w[s + 4] / cnt;
+    const u2 = w[s + 8] / cnt;
+    const k = LAMBDA * (((u0 + u1 + u2) / 3 + LUM_EPS) / ((m0 + m1 + m2) / 3 + LUM_EPS));
+    const q9 = i * 9;
+    const i0 = inv[q9], i1 = inv[q9 + 1], i2 = inv[q9 + 2];
+    const i3 = inv[q9 + 3], i4 = inv[q9 + 4], i5 = inv[q9 + 5];
+    const i6 = inv[q9 + 6], i7 = inv[q9 + 7], i8 = inv[q9 + 8];
+    for (let ch = 0; ch < 3; ch++) {
+      const t = s + ch * 4;
+      const mc = ch === 0 ? u0 : ch === 1 ? u1 : u2;
+      // P = cov(cur, ref) + λ·k·I, row ch; A_ch = P_ch · M⁻¹
+      const p0 = w[t + 1] / cnt - mc * m0 + (ch === 0 ? k : 0);
+      const p1 = w[t + 2] / cnt - mc * m1 + (ch === 1 ? k : 0);
+      const p2 = w[t + 3] / cnt - mc * m2 + (ch === 2 ? k : 0);
+      const A0 = p0 * i0 + p1 * i3 + p2 * i6;
+      const A1 = p0 * i1 + p1 * i4 + p2 * i7;
+      const A2 = p0 * i2 + p1 * i5 + p2 * i8;
+      const q = ch * plane + o;
+      out[q] = A0;
+      out[q + 1] = A1;
+      out[q + 2] = A2;
+      out[q + 3] = mc - A0 * m0 - A1 * m1 - A2 * m2;
+    }
+  }
+  return out;
+}
+
+/** The colour map that leaves a picture as it is (for tests, and before the first frame). */
+export function identityTransfer(out: Float32Array = new Float32Array(N * 12)): Float32Array {
+  out.fill(0);
+  for (let i = 0; i < N; i++) for (let ch = 0; ch < 3; ch++) out[ch * N * 4 + i * 4 + ch] = 1;
+  return out;
+}
+
+/**
+ * Recolour an HD picture (RGBA, `w`×`h`) with a colour map from
+ * colourTransfer, into `out`: the CPU twin of the renderer's TINT_GLSL (the
+ * same bilinear interpolation between original pixels).
+ */
+export function tintPicture(hd: Uint8Array | Uint8ClampedArray, w: number, h: number, coeffs: Float32Array, out: Uint8Array | Uint8ClampedArray = new Uint8ClampedArray(w * h * 4)) {
+  const P = N * 4;
+  for (let y = 0; y < h; y++) {
+    const sy = Math.min(ROOM_H - 1, Math.max(0, ((y + 0.5) / h) * ROOM_H - 0.5));
+    const y0 = Math.floor(sy);
+    const y1 = Math.min(ROOM_H - 1, y0 + 1);
+    const fy = sy - y0;
+    for (let x = 0; x < w; x++) {
+      const sx = Math.min(ROOM_W - 1, Math.max(0, ((x + 0.5) / w) * ROOM_W - 0.5));
+      const x0 = Math.floor(sx);
+      const x1 = Math.min(ROOM_W - 1, x0 + 1);
+      const fx = sx - x0;
+      const o = (y * w + x) * 4;
+      const r = hd[o] / 255;
+      const g = hd[o + 1] / 255;
+      const b = hd[o + 2] / 255;
+      const w00 = (1 - fx) * (1 - fy);
+      const w10 = fx * (1 - fy);
+      const w01 = (1 - fx) * fy;
+      const w11 = fx * fy;
+      const q00 = (y0 * ROOM_W + x0) * 4;
+      const q10 = (y0 * ROOM_W + x1) * 4;
+      const q01 = (y1 * ROOM_W + x0) * 4;
+      const q11 = (y1 * ROOM_W + x1) * 4;
+      for (let ch = 0; ch < 3; ch++) {
+        const base = ch * P;
+        const at = (q: number) => coeffs[base + q] * r + coeffs[base + q + 1] * g + coeffs[base + q + 2] * b + coeffs[base + q + 3];
+        const v = at(q00) * w00 + at(q10) * w10 + at(q01) * w01 + at(q11) * w11;
+        out[o + ch] = Math.round(Math.max(0, Math.min(1, v)) * 255);
       }
       out[o + 3] = 255;
     }
@@ -311,41 +506,28 @@ export function tintPicture(hd: Uint8Array | Uint8ClampedArray, w: number, h: nu
 }
 
 /**
- * The GPU twin of tintPicture: drawn into a texture the size of the picture
- * (uOut), from the picture (uHd), the empty view at its light (uRef) and the
- * frame's colours (uCur), both 320×152.
+ * The GPU twin of tintPicture, for the renderer's output shader: `tintHd(c,
+ * r)` recolours the HD colour `c` at room position `r` (0–1) with the colour
+ * map in uT0–uT2 (RGBA32F, 320×152, read texel by texel).
  */
-export const TINT_FS = `#version 300 es
-precision highp float;
-uniform sampler2D uHd;
-uniform sampler2D uRef;
-uniform sampler2D uCur;
-uniform vec2 uOut;
-out vec4 o;
-const vec2 SRC = vec2(${ROOM_W}.0, ${ROOM_H}.0);
-void main() {
-  vec2 uv = gl_FragCoord.xy / uOut;
-  vec3 h = textureLod(uHd, uv, 0.0).rgb;
-  vec2 s = uv * SRC - 0.5;
-  vec2 c = floor(s + 0.5);
-  vec3 num = vec3(0.0);
-  vec3 den = vec3(0.0);
-  float wt = 0.0;
-  for (int dy = -1; dy <= 1; dy++) {
-    for (int dx = -1; dx <= 1; dx++) {
-      vec2 t = c + vec2(float(dx), float(dy));
-      ivec2 ti = ivec2(clamp(t, vec2(0.0), SRC - 1.0));
-      vec4 r = texelFetch(uRef, ti, 0);
-      if (r.a < 0.5) continue;
-      vec2 d = abs(t - s);
-      float ws = max(0.0, 1.5 - d.x) * max(0.0, 1.5 - d.y);
-      vec3 e = h - r.rgb;
-      float w = ws * (exp(-dot(e, e) * ${GUIDE.toFixed(1)}) + ${FLOOR});
-      num += w * texelFetch(uCur, ti, 0).rgb;
-      den += w * r.rgb;
-      wt += w;
-    }
-  }
-  vec3 ratio = wt > 0.0 ? min((num + ${EPS} * wt) / (den + ${EPS} * wt), vec3(${MAX_RATIO.toFixed(1)})) : vec3(1.0);
-  o = vec4(clamp(h * ratio, 0.0, 1.0), 1.0);
+export const TINT_GLSL = `
+uniform sampler2D uT0;
+uniform sampler2D uT1;
+uniform sampler2D uT2;
+vec3 tintAt(ivec2 p, vec3 c) {
+  vec4 a = texelFetch(uT0, p, 0);
+  vec4 b = texelFetch(uT1, p, 0);
+  vec4 d = texelFetch(uT2, p, 0);
+  return vec3(dot(a.xyz, c) + a.w, dot(b.xyz, c) + b.w, dot(d.xyz, c) + d.w);
+}
+vec3 tintHd(vec3 c, vec2 r) {
+  const vec2 SRC = vec2(${ROOM_W}.0, ${ROOM_H}.0);
+  vec2 s = clamp(r * SRC - 0.5, vec2(0.0), SRC - 1.0);
+  vec2 i0 = floor(s);
+  vec2 f = s - i0;
+  ivec2 p0 = ivec2(i0);
+  ivec2 p1 = min(p0 + 1, ivec2(SRC) - 1);
+  vec3 top = mix(tintAt(p0, c), tintAt(ivec2(p1.x, p0.y), c), f.x);
+  vec3 bot = mix(tintAt(ivec2(p0.x, p1.y), c), tintAt(p1, c), f.x);
+  return clamp(mix(top, bot, f.y), 0.0, 1.0);
 }`;

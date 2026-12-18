@@ -347,10 +347,14 @@ python3 tools/condit_decompiler.py samples/CONDIT.HSQ --chains
   view, `HD/VIEW/DS1@09.PNG` (balcony `HD/ROOM/PALACE/0X4B@09.PNG`), painted
   for the sky palette in its name (SKYDN: 9 = daytime on all 8 days; mornings,
   sunsets, nights differ per day: 25 looks), recoloured every time the game's
-  colours change: per-index colours now (majority vote) ÷ at the painted light,
-  joint-bilateral over the 3×3 original pixels (GPU `TINT_FS`, CPU twin
-  `tintPicture` for the Rooms preview + tests: ~5/255 off the game's own
-  sunset/night/morning). Extra pictures for other lights = keyframes (closest
+  colours change: per-index colours now (majority vote), then per original
+  pixel a **local affine colour map** (9×9 window, ridge least squares
+  `now ≈ A·painted + b`, pulled towards a plain brightness change;
+  summed-area tables, ~8 ms), applied to each HD pixel by colour, so a
+  repaint a few pixels off doesn't fringe (the earlier per-channel ratio did:
+  red/blue edges at night). GPU in the output shader (`TINT_GLSL`, 3 RGBA32F
+  maps), CPU twin `tintPicture` for the Rooms preview + tests: ~1.5/255 off
+  the game's own sunset/night/morning, the same 2 px off). Extra pictures for other lights = keyframes (closest
   used). Views are recognised in all 736 view×light frames; a light shown
   exactly relights every sky plate (`lightOf`/`relightPlate`) so dissolves are
   followed from the first pass (the first dissolve into a new light shows the

@@ -36,7 +36,7 @@ import type { RGB } from "../src/codecs/sprite";
 import { evalExpr, evalCondit, type VarStore } from "../src/codecs/conditVM";
 import { buildDosboxConf, checkArgs, fitRect, KEY_CODES, mouseButton, pointerToDos } from "../src/game/config";
 import { buildPlate, buildMask, findRoom, matchFrame, ENTER, hdRoomId, hdRoomPath, parseHdRoomPath, isHdPath, hdViewPath, parseHdPath, pictureLight, transitionMatch, ROOM_W, ROOM_H, SCREEN_H, type Plate } from "../src/game/hdOverlay";
-import { coloursImage, frameVotes, lightOf, packPalette, pickKey, refImage, relightPlate, skyLitPalette, SKY_IDS, tintPicture, indexHistogram } from "../src/game/hdSky";
+import { colourTransfer, coloursImage, frameVotes, lightOf, packPalette, pickKey, refImage, refStats, relightPlate, skyLitPalette, SKY_IDS, tintPicture, indexHistogram } from "../src/game/hdSky";
 import { checkGameFiles, collectGameFiles, hideDatEntries, readZip, writeZip } from "../src/game/files";
 import {
   MANIFEST,
@@ -2044,13 +2044,42 @@ console.log("\nHD views from outside (lit by the sky):");
       for (let i = 0; i < a.length; i++) if ((i & 3) !== 3) e += Math.abs(a[i] - b[i]);
       return e / ((a.length / 4) * 3);
     };
-    const same = tintPicture(hd, W, H, refDay, refDay);
-    const errs = [10, 11, NIGHT, 8].map((l) => {
+    // A repaint is rarely exactly on the original's pixels: the same picture 2 pixels right, 1 down.
+    const shift = (a: Uint8Array) => {
+      const o = new Uint8Array(a.length);
+      for (let y = 0; y < H; y++)
+        for (let x = 0; x < W; x++) {
+          const q = (Math.max(0, y - 2) * W + Math.max(0, x - 4)) * 4;
+          o.set(a.subarray(q, q + 4), (y * W + x) * 4);
+        }
+      return o;
+    };
+    // The share of pixels off by more than 40 of 255 in a channel: fringes.
+    const fringe = (a: ArrayLike<number>, b: ArrayLike<number>) => {
+      let n = 0;
+      for (let i = 0; i < a.length; i += 4) if (Math.max(Math.abs(a[i] - b[i]), Math.abs(a[i + 1] - b[i + 1]), Math.abs(a[i + 2] - b[i + 2])) > 40) n++;
+      return n / (a.length / 4);
+    };
+    const stats = refStats(refDay);
+    const same = tintPicture(hd, W, H, colourTransfer(stats, refDay, refDay));
+    const lights = [10, 11, NIGHT, 8];
+    const res = lights.map((l) => {
       const cur = coloursImage(r1.plate, r1.pals.get(l)!, new Uint8Array(ROOM_W * ROOM_H * 4));
-      return err(tintPicture(hd, W, H, refDay, cur), up(cur));
+      const map = colourTransfer(stats, refDay, cur);
+      const off = tintPicture(shift(hd), W, H, map);
+      return { e: err(tintPicture(hd, W, H, map), up(cur)), off: err(off, shift(up(cur))), fringe: fringe(off, shift(up(cur))) };
     });
     ok("sky HD: at its own light a picture shows as painted", err(same, hd) < 0.5, err(same, hd).toFixed(2));
-    ok("sky HD: recoloured to sunset / night / another night / morning ≈ the game's view (mean error < 8 of 255)", errs.every((e) => e < 8), errs.map((e) => e.toFixed(1)).join(" / "));
+    ok("sky HD: recoloured to sunset / night / another night / morning ≈ the game's view (mean error < 4 of 255)", res.every((r) => r.e < 4), res.map((r) => r.e.toFixed(1)).join(" / "));
+    ok(
+      "sky HD: a picture 2 pixels off is recoloured as well, without fringes (< 0.5 % of pixels off by > 40)",
+      res.every((r) => r.off < 4 && r.fringe < 0.005),
+      res.map((r) => `${r.off.toFixed(1)}, ${(r.fringe * 100).toFixed(2)} %`).join(" / "),
+    );
+    const t0 = performance.now();
+    for (let k = 0; k < 5; k++) colourTransfer(stats, refDay, refDay);
+    const ms = (performance.now() - t0) / 5;
+    ok("sky HD: working out the colour map takes a few milliseconds (< 25 ms)", ms < 25, `${ms.toFixed(1)} ms`);
 
     const keys = [9, 11].map((l) => ({ sky: l, pal: r1.pals.get(l)! }));
     const pick = (l: number) => pickKey(keys, r1.pals.get(l)!, r1.hist).sky;

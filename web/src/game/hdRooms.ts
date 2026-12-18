@@ -16,7 +16,7 @@ import { decodeSprite, loadSpriteFile, type RGB, type Sprite, type SpriteFile } 
 import { roomView } from "../codecs/roomGraph";
 import type { AssetSource } from "./assetSource";
 import { buildPlate, hdMime, isSkyLitRef, parseHdPath, pictureLight, type HdRef, type Plate } from "./hdOverlay";
-import { indexHistogram, packPalette, REF_SKY, refImage, SKY_IDS, skyLitPalette, skyName, type SkyKey } from "./hdSky";
+import { indexHistogram, packPalette, REF_SKY, refImage, refStats, SKY_IDS, skyLitPalette, skyName, type SkyKey } from "./hdSky";
 
 /** A sky-lit room or view: its pictures (one per light painted) and its lights. */
 export interface HdSkyRoom {
@@ -121,7 +121,8 @@ export async function loadHdRooms(files: { path: string; blob: Blob }[], source:
         problems.push({ path: file.path, reason: `there's already a picture of this view for the ${skyName(sky)}` });
         continue;
       }
-      keys.push({ sky, key: skyKeyOf(id, sky), path: file.path, image: await decodeImage(file), ref: refImage(plate, pal), pal });
+      const view = refImage(plate, pal);
+      keys.push({ sky, key: skyKeyOf(id, sky), path: file.path, image: await decodeImage(file), ref: view, pal, stats: refStats(view) });
     }
     if (!keys.length) return;
     keys.sort((a, b) => a.sky - b.sky);

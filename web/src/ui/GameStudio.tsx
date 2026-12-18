@@ -45,7 +45,7 @@ import { isVoicePath } from "../game/resources";
 import { FILTERS, GameRenderer, type FilterId, type FrameOverlay } from "../game/renderer";
 import { buildMask, findRoom, isHdPath, ROOM_H, ROOM_W, SCREEN_H, type Plate } from "../game/hdOverlay";
 import { hdPictures, loadHdRooms, type HdRoomsLoaded } from "../game/hdRooms";
-import { coloursImage, frameVotes, lightOf, pickKey, REF_SKY, relightPlate, skyName } from "../game/hdSky";
+import { colourTransfer, coloursImage, frameVotes, lightOf, pickKey, REF_SKY, relightPlate, skyName } from "../game/hdSky";
 import { assetSourceOver } from "../game/assetSource";
 import { DosAudio } from "../game/audio";
 import { clearGameFiles, deleteGameFile, loadGameFiles, putGameFiles, saveGameFiles } from "../game/store";
@@ -157,6 +157,9 @@ export function GameStudio(props: { active?: boolean }) {
     votes: Int32Array;
     lastVotes: Int32Array;
     cur: Uint8Array;
+    /** The colour map from the picture in use (`tintKey`) to the frame's colours. */
+    coeffs: Float32Array;
+    tintKey: string;
     curVersion: number;
   }>({
     on: true,
@@ -170,6 +173,8 @@ export function GameStudio(props: { active?: boolean }) {
     votes: new Int32Array(256),
     lastVotes: new Int32Array(256).fill(-2),
     cur: new Uint8Array(ROOM_W * ROOM_H * 4),
+    coeffs: new Float32Array(ROOM_W * ROOM_H * 12),
+    tintKey: "",
     curVersion: 0,
   });
   const lastFrame = useRef<{ w: number; h: number; rgb: Uint8Array | null; rgba: Uint8Array | null } | null>(null);
@@ -227,6 +232,7 @@ export function GameStudio(props: { active?: boolean }) {
     hdRef.current.last = null;
     hdRef.current.light = REF_SKY; // the loader colours sky-lit plates for daytime
     hdRef.current.lastVotes.fill(-2);
+    hdRef.current.tintKey = "";
   }
 
   const update = (patch: Partial<Settings>) =>
@@ -570,13 +576,15 @@ export function GameStudio(props: { active?: boolean }) {
         changed = true;
         break;
       }
-    if (changed) {
+    const key = pickKey(sky.keys, votes, sky.hist);
+    if (changed || key.key !== hd.tintKey) {
       hd.lastVotes.set(votes);
       coloursImage(found.plate, votes, hd.cur);
+      colourTransfer(key.stats, key.ref, hd.cur, hd.coeffs);
+      hd.tintKey = key.key;
       hd.curVersion++;
     }
-    const key = pickKey(sky.keys, votes, sky.hist);
-    return { key: key.key, image: key.image, rect, mask, gain: 1, tint: { ref: key.ref, cur: hd.cur, version: hd.curVersion } };
+    return { key: key.key, image: key.image, rect, mask, gain: 1, tint: { coeffs: hd.coeffs, version: hd.curVersion } };
   };
 
   // Upload the pictures to the GPU as soon as they're loaded, not on first sight.

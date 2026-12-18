@@ -17,7 +17,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import type { RGB } from "../codecs/sprite";
 import type { RoomRender } from "../game/roomRender";
 import { hdMime, hdRoomId, hdRoomPath, hdViewId, hdViewPath, parseHdPath, pictureLight, ROOM_H, ROOM_W } from "../game/hdOverlay";
-import { canonicalLight, packPalette, pickKey, skyName, tintPicture } from "../game/hdSky";
+import { canonicalLight, colourTransfer, packPalette, pickKey, refStats, skyName, tintPicture } from "../game/hdSky";
 import { useProfiles } from "./ProfileContext";
 
 /** What a picture replaces: an indoor room, or a sky-lit view (a backdrop, or the balcony). */
@@ -164,7 +164,8 @@ export function useHdShown(
       ctx.drawImage(img, 0, 0, w, h);
       img.close();
       const data = ctx.getImageData(0, 0, w, h);
-      tintPicture(data.data, w, h, paletteImage(render, ref), paletteImage(render, now), data.data);
+      const refImg = paletteImage(render, ref);
+      tintPicture(data.data, w, h, colourTransfer(refStats(refImg), refImg, paletteImage(render, now)), data.data);
       ctx.putImageData(data, 0, 0);
       const blob = await new Promise<Blob | null>((res) => c.toBlob(res, "image/png"));
       if (!blob || !live) return;
