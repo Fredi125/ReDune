@@ -18,7 +18,7 @@ Usage:
   python save_editor.py DUNE37S1.SAV --set spice=9999  # Set spice (raw value; ×10 = kg)
   python save_editor.py DUNE37S1.SAV --set charisma=255
   python save_editor.py DUNE37S1.SAV --set day=100 --set hour=8
-  python save_editor.py DUNE37S1.SAV --set-troop 5 job=4 equip=0xFF
+  python save_editor.py DUNE37S1.SAV --set-troop 5 job=4 population=200 equip=0x80
   python save_editor.py DUNE37S1.SAV --set-sietch 3 water=255 spice=255
   python save_editor.py DUNE37S1.SAV -o modified.SAV   # Write to new file
 """
@@ -35,7 +35,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from lib.compression import sav_decode, sav_encode
 from lib.constants import (
     SAVE_OFFSETS as OFF, SIETCH_COUNT, SIETCH_SIZE, TROOP_COUNT, TROOP_SIZE,
-    GAME_STAGES, TROOP_JOBS, equipment_str,
+    GAME_STAGES, TROOP_JOBS, TROOP_OCCUPATION_FLAGS, TROOP_HARKONNEN, LOCATION_DS, equipment_str,
     location_name, sietch_status_str, SIETCH_STATUS_FLAGS,
 )
 
@@ -103,35 +103,59 @@ class DuneSave:
     def troop_offset(self, idx):
         return OFF["troop_block"] + idx * TROOP_SIZE
 
+    @staticmethod
+    def troop_location(ptr):
+        """A troop's +4 (the DS address of its location's record) as a location number, else 0."""
+        n, r = divmod(ptr - LOCATION_DS, SIETCH_SIZE)
+        return n if r == 0 and 1 <= n <= SIETCH_COUNT else 0
+
     def troop(self, idx):
+        """Troop record `idx` (0-based; its id is idx + 1). Layout: docs/save_format.md."""
         off = self.troop_offset(idx)
         raw = self.data[off:off + TROOP_SIZE]
+        w = lambda o: struct.unpack_from('<H', raw, o)[0]
+        occ = raw[3]
+        flags = w(0x10)
+        loc = self.troop_location(w(4))
         return {
             'index': idx,
-            'troop_id': raw[0], 'next_troop': raw[1], 'prev_troop': raw[2],
-            'job': raw[3], 'unknown_04': raw[4], 'sietch_id': raw[5],
-            'unknown_06': raw[6], 'unknown_07': raw[7],
-            'spice_skill': raw[8], 'army_skill': raw[9], 'eco_skill': raw[10],
-            'equipment': raw[11],
-            'population': struct.unpack_from('<H', raw, 12)[0],
-            'motivation': raw[14], 'spice_mining_rate': raw[15],
-            'dissatisfaction': raw[25],
+            'troop_id': raw[0], 'next_troop': raw[1], 'position': raw[2],
+            'occupation': occ, 'job': occ & 0x0F,
+            'job_name': TROOP_JOBS.get(occ & 0x0F, f"?{occ & 0x0F}"),
+            'yours': not (flags & TROOP_HARKONNEN) and not (occ & 0x80),
+            'harkonnen': bool(flags & TROOP_HARKONNEN),
+            'moving': bool(occ & 0x40), 'uncounted': bool(occ & 0x20),
+            'location_ptr': w(4), 'location': loc,
+            'location_name': self.sietch(loc - 1)['name'] if loc else '',
+            'map_x': w(6), 'map_y': w(8), 'joined_time': w(0x0A),
+            'counter_a': w(0x0C), 'counter_b': w(0x0E),
+            'flags': flags, 'dissatisfaction': w(0x12), 'joined_day': raw[0x14],
+            'motivation': raw[0x15], 'spice_skill': raw[0x16], 'army_skill': raw[0x17],
+            'eco_skill': raw[0x18], 'equipment': raw[0x19],
+            'equipment_str': equipment_str(raw[0x19]),
+            'population': raw[0x1A],
         }
 
+    # field -> (offset, size); 'job' writes the occupation's low 4 bits only.
     TROOP_FIELDS = {
-        'troop_id': (0, 1), 'job': (3, 1), 'sietch_id': (5, 1),
-        'spice_skill': (8, 1), 'army_skill': (9, 1), 'eco_skill': (10, 1),
-        'equipment': (11, 1), 'equip': (11, 1),
-        'population': (12, 2), 'motivation': (14, 1),
-        'spice_mining_rate': (15, 1), 'dissatisfaction': (25, 1),
+        'troop_id': (0, 1), 'next_troop': (1, 1), 'position': (2, 1),
+        'occupation': (3, 1), 'job': (3, 1), 'location_ptr': (4, 2),
+        'map_x': (6, 2), 'map_y': (8, 2), 'joined_time': (0x0A, 2),
+        'counter_a': (0x0C, 2), 'counter_b': (0x0E, 2), 'flags': (0x10, 2),
+        'dissatisfaction': (0x12, 2), 'joined_day': (0x14, 1),
+        'motivation': (0x15, 1), 'spice_skill': (0x16, 1), 'army_skill': (0x17, 1),
+        'eco_skill': (0x18, 1), 'equipment': (0x19, 1), 'equip': (0x19, 1),
+        'population': (0x1A, 1),
     }
 
     def set_troop_field(self, idx, field, value):
         if field not in self.TROOP_FIELDS:
-            print(f"  Unknown troop field: {field}")
+            print(f"  Unknown troop field: {field} (known: {', '.join(self.TROOP_FIELDS)})")
             return False
         foff, fsize = self.TROOP_FIELDS[field]
         off = self.troop_offset(idx) + foff
+        if field == 'job':
+            value = (self.data[off] & 0xF0) | (value & 0x0F)
         if fsize == 1: self.w8(off, value)
         else: self.w16(off, value)
         return True
@@ -269,32 +293,35 @@ def show_globals(sav):
 def show_troops(sav, detail_idx=None):
     if detail_idx is not None:
         t = sav.troop(detail_idx)
-        print(f"\n=== Troop #{detail_idx} Detail ===")
-        print(f"  Troop ID:    {t['troop_id']}")
-        print(f"  Job:         {t['job']} = {TROOP_JOBS.get(t['job'], '?')}")
-        print(f"  Sietch:      {t['sietch_id']}")
-        print(f"  Population:  {t['population']:,}")
+        side = 'Harkonnen' if t['harkonnen'] else ('yours' if t['yours'] else 'Fremen, not working for you yet')
+        print(f"\n=== Troop #{detail_idx} Detail (id {t['troop_id']}) ===")
+        print(f"  Troop ID:    {t['troop_id']}  (next at the same place: {t['next_troop'] or '-'})")
+        print(f"  At:          {t['location_name'] or '-'} (location {t['location']}, record DS:0x{t['location_ptr']:04X})")
+        print(f"  Side:        {side}")
+        flags = [n for b, n in TROOP_OCCUPATION_FLAGS.items() if t['occupation'] & b]
+        print(f"  Job:         {t['job']} = {t['job_name']}  (occupation 0x{t['occupation']:02X}{': ' + ', '.join(flags) if flags else ''})")
+        print(f"  Population:  {t['population']}")
         print(f"  Motivation:  {t['motivation']}")
         print(f"  Skills:      Spice={t['spice_skill']}  Army={t['army_skill']}  Eco={t['eco_skill']}")
-        print(f"  Equipment:   0x{t['equipment']:02X} = {equipment_str(t['equipment'])}")
-        print(f"  Mining Rate: {t['spice_mining_rate']}")
-        print(f"  Dissatisf:   {t['dissatisfaction']}")
+        print(f"  Equipment:   0x{t['equipment']:02X} = {t['equipment_str']}")
+        print(f"  Counters:    {t['counter_a']} / {t['counter_b']}")
+        print(f"  Dissatisf:   0x{t['dissatisfaction']:04X}")
+        print(f"  Joined:      day {t['joined_day']}, time 0x{t['joined_time']:04X}")
         off = sav.troop_offset(detail_idx)
         raw = ' '.join(f'{sav.data[off + i]:02X}' for i in range(TROOP_SIZE))
         print(f"  Raw bytes:   {raw}")
         return
 
     print(f"\n=== Troops ({TROOP_COUNT} records) ===")
-    fmt = "{:>3}  {:>3}  {:<20}  {:>6}  {:>6}  {:>5}  {}"
-    print(fmt.format("#", "ID", "Job", "Sietch", "Pop", "Motiv", "Equipment"))
-    print(fmt.format("---", "---", "---", "---", "---", "---", "---"))
+    fmt = "{:>3}  {:>3}  {:<22}  {:<20}  {:<9}  {:>4}  {:>5}  {}"
+    print(fmt.format("#", "ID", "Job", "At", "Side", "Pop", "Motiv", "Equipment"))
+    print(fmt.format("---", "---", "---", "---", "---", "---", "---", "---"))
     for i in range(TROOP_COUNT):
         t = sav.troop(i)
-        if t['troop_id'] == 0 and t['population'] == 0:
+        if t['troop_id'] == 0:
             continue
-        job = TROOP_JOBS.get(t['job'], f"?{t['job']}")
-        eq = equipment_str(t['equipment'])
-        print(fmt.format(i, t['troop_id'], job, t['sietch_id'], t['population'], t['motivation'], eq))
+        side = 'Harkonnen' if t['harkonnen'] else ('yours' if t['yours'] else 'Fremen')
+        print(fmt.format(i, t['troop_id'], t['job_name'], t['location_name'] or '-', side, t['population'], t['motivation'], t['equipment_str']))
 
 
 def _equip_summary(s):
@@ -415,7 +442,7 @@ Examples:
   %(prog)s DUNE37S1.SAV --globals
   %(prog)s DUNE37S1.SAV --troops
   %(prog)s DUNE37S1.SAV --set stage=0x50 --set spice=9999 -o modified.SAV
-  %(prog)s DUNE37S1.SAV --set-troop 5 job=4 equip=0xFF
+  %(prog)s DUNE37S1.SAV --set-troop 5 job=4 population=200 equip=0x80
   %(prog)s DUNE37S1.SAV --hex 0x4448
         """)
     p.add_argument('file', help='Save file path (e.g. DUNE37S1.SAV)')

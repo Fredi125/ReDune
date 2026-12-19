@@ -1,8 +1,16 @@
 import { useRef, useState } from "react";
 import { DuneSave, NPC_FIELD } from "../codecs/save";
-import { CHARACTER_NAMES, EQUIPMENT_FLAGS, GAME_STAGES, SIETCH_STATUS_FLAGS, TROOP_JOBS } from "../codecs/constants";
+import { CHARACTER_NAMES, EQUIPMENT_FLAGS, GAME_STAGES, SIETCH_STATUS_FLAGS, TROOP_JOBS, TROOP_OCCUPATION_FLAGS } from "../codecs/constants";
+import type { Troop } from "../codecs/save";
 import { downloadBytes, hex, LoadBar, NumberField, Panel, Tag } from "./shared";
 import { useIncoming, useOpenIn } from "./routing";
+
+const sideOf = (t: Troop) => (t.harkonnen ? "harkonnen" : t.yours ? "yours" : "fremen");
+const SIDE = {
+  yours: { label: "yours", color: "var(--green)" },
+  fremen: { label: "Fremen", color: "var(--amber)" },
+  harkonnen: { label: "Harkonnen", color: "var(--red)" },
+} as const;
 
 export function SaveEditor() {
   const savRef = useRef<DuneSave | null>(null);
@@ -13,7 +21,7 @@ export function SaveEditor() {
   const [sietchSel, setSietchSel] = useState(0);
   const [npcSel, setNpcSel] = useState(0);
   const [smugSel, setSmugSel] = useState(0);
-  const [showAllTroops, setShowAllTroops] = useState(false);
+  const [troopShow, setTroopShow] = useState<"all" | "yours" | "fremen" | "harkonnen">("all");
 
   const sav = savRef.current;
   const sendTo = useOpenIn();
@@ -106,31 +114,36 @@ export function SaveEditor() {
                 <Panel
                   title="Troops"
                   right={
-                    <label className="small muted">
-                      <input type="checkbox" checked={showAllTroops} onChange={(e) => setShowAllTroops(e.target.checked)} /> show all
-                    </label>
+                    <select className="small" value={troopShow} onChange={(e) => setTroopShow(e.target.value as typeof troopShow)} data-testid="troop-filter">
+                      <option value="all">all</option>
+                      <option value="yours">yours</option>
+                      <option value="fremen">Fremen, not with you yet</option>
+                      <option value="harkonnen">Harkonnen</option>
+                    </select>
                   }
                 >
                   <div className="scroll">
-                    <table>
+                    <table data-testid="troop-table">
                       <thead>
                         <tr>
-                          <th>#</th>
+                          <th>ID</th>
+                          <th>At</th>
+                          <th>Side</th>
                           <th>Job</th>
                           <th>Pop</th>
-                          <th>Sietch</th>
                           <th>Equip</th>
                         </tr>
                       </thead>
                       <tbody>
                         {sav.allTroops()
-                          .filter((t) => showAllTroops || t.population > 0 || t.troop_id !== 0)
+                          .filter((t) => t.troop_id !== 0 && (troopShow === "all" || troopShow === sideOf(t)))
                           .map((t) => (
                             <tr key={t.index} className={"clickable" + (t.index === troopSel ? " sel" : "")} onClick={() => setTroopSel(t.index)}>
-                              <td className="muted">{t.index}</td>
+                              <td className="muted">{t.troop_id}</td>
+                              <td>{t.location_name || "-"}</td>
+                              <td style={{ color: SIDE[sideOf(t)].color }}>{SIDE[sideOf(t)].label}</td>
                               <td>{t.job_name}</td>
-                              <td style={{ color: t.population ? "var(--amber)" : "var(--dim)" }}>{t.population || "-"}</td>
-                              <td className="muted">{t.sietch_id}</td>
+                              <td style={{ color: "var(--amber)" }}>{t.population}</td>
                               <td className="small muted">{t.equipment_str === "None" ? "-" : t.equipment_str}</td>
                             </tr>
                           ))}
@@ -139,32 +152,37 @@ export function SaveEditor() {
                   </div>
                 </Panel>
               </div>
-              <div style={{ width: 300, flexShrink: 0 }}>
+              <div style={{ width: 320, flexShrink: 0 }}>
                 {(() => {
                   const t = sav.troop(troopSel);
+                  const flags = TROOP_OCCUPATION_FLAGS.filter(([b]) => t.occupation & b).map(([, n]) => n);
                   return (
-                    <Panel title={`Edit troop #${troopSel}`} accent="var(--red)">
-                      <div className="col">
+                    <Panel title={`Edit troop ${t.troop_id}${t.location_name ? ` at ${t.location_name}` : ""}`} accent="var(--red)">
+                      <div className="col" data-testid="troop-edit">
+                        <div className="small muted">
+                          <span style={{ color: SIDE[sideOf(t)].color }}>{SIDE[sideOf(t)].label}</span> · occupation {hex(t.occupation)}
+                          {flags.length ? ` (${flags.join(", ")})` : ""}
+                          {t.next_troop ? ` · next troop here: ${t.next_troop}` : ""}
+                        </div>
                         <div className="field">
                           <label>Job</label>
-                          <select value={t.job} onChange={(e) => edit((s) => s.setTroopField(troopSel, "job", +e.target.value))}>
-                            {Object.entries(TROOP_JOBS).map(([v, n]) => (
-                              <option key={v} value={v}>
-                                {v} — {n}
-                              </option>
-                            ))}
+                          <select value={t.job} onChange={(e) => edit((s) => s.setTroopField(troopSel, "job", +e.target.value))} data-testid="troop-job">
+                            {Array.from({ length: 16 }, (_, v) => v)
+                              .filter((v) => v in TROOP_JOBS || v === t.job)
+                              .map((v) => (
+                                <option key={v} value={v}>
+                                  {v} — {TROOP_JOBS[v] ?? "?"}
+                                </option>
+                              ))}
                           </select>
                         </div>
-                        <NumberField label="Population" value={t.population} max={65535} onChange={(v) => edit((s) => s.setTroopField(troopSel, "population", v))} />
+                        <NumberField label="Population" value={t.population} max={255} onChange={(v) => edit((s) => s.setTroopField(troopSel, "population", v))} />
                         <div className="row">
                           <NumberField label="Spice skill" value={t.spice_skill} max={255} onChange={(v) => edit((s) => s.setTroopField(troopSel, "spice_skill", v))} style={{ width: 88 }} />
                           <NumberField label="Army skill" value={t.army_skill} max={255} onChange={(v) => edit((s) => s.setTroopField(troopSel, "army_skill", v))} style={{ width: 88 }} />
                           <NumberField label="Eco skill" value={t.eco_skill} max={255} onChange={(v) => edit((s) => s.setTroopField(troopSel, "eco_skill", v))} style={{ width: 88 }} />
                         </div>
-                        <div className="row">
-                          <NumberField label="Motivation" value={t.motivation} max={255} onChange={(v) => edit((s) => s.setTroopField(troopSel, "motivation", v))} style={{ width: 110 }} />
-                          <NumberField label="Dissatisf." value={t.dissatisfaction} max={255} onChange={(v) => edit((s) => s.setTroopField(troopSel, "dissatisfaction", v))} style={{ width: 110 }} />
-                        </div>
+                        <NumberField label="Motivation" value={t.motivation} max={255} onChange={(v) => edit((s) => s.setTroopField(troopSel, "motivation", v))} style={{ width: 110 }} />
                         <div className="field">
                           <label>Equipment ({hex(t.equipment)})</label>
                           <div className="row" style={{ gap: 4 }}>
@@ -181,6 +199,10 @@ export function SaveEditor() {
                               </label>
                             ))}
                           </div>
+                        </div>
+                        <div className="small muted">
+                          counters {t.counter_a} / {t.counter_b} · dissatisfaction {hex(t.dissatisfaction)}
+                          {t.yours || t.joined_day ? ` · joined on day ${t.joined_day}` : ""}
                         </div>
                       </div>
                     </Panel>

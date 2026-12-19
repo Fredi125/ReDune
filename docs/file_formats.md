@@ -290,7 +290,7 @@ byte early before, and the old encoder wrote a header the game misreads).
 | 0x44BF | 2 | Spice stockpile (DS:0xA0, uint16 LE, ×10 = displayed kg) |
 | 0x4448 | 1 | Charisma (DS:0x29; raw, GUI shows value/2) |
 | 0x451E | 1960 | Sietch block: 70 × 28 bytes (records start at 0x451F = DS:0x100) |
-| 0x4CC8 | 1836 | Troop block: 68 × 27 bytes |
+| 0x4CC9 | 1836 | Troop block DS:0x8AA: 68 × 27 bytes (layout in docs/save_format.md) |
 | 0x53F7 | 256 | Characters (DS:0xFD8): 16 × 16 bytes |
 | 0x54F6 | ~156 | Smuggler block: 6 × 26 bytes |
 

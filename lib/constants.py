@@ -26,7 +26,7 @@ SAVE_OFFSETS = {
     "spice":            0x44BF,   # DS:0xA0, uint16 LE: spice stockpile (×10 = displayed kg)
     "sietch_block":     0x451E,   # 70 × 28 bytes; the game's records (DS:0xE4 + 28n) start 1 byte later
     "troop_sentinel":   0x4CC6,   # FF FF sentinel before troop block
-    "troop_block":      0x4CC8,   # 68 × 27 bytes: troop records
+    "troop_block":      0x4CC9,   # DS:0x8AA, 68 × 27 bytes: troop records (docs/save_format.md)
     "npc_data":         0x53F7,   # DS:0xFD8, the 16 characters (16 bytes each)
     "smuggler_data":    0x54F6,   # not yet checked against the game's code
     "datetime":         0x4421,   # DS:2, uint16 LE: hour = t & 15, day = (t + 3) >> 4
@@ -35,6 +35,7 @@ SAVE_OFFSETS = {
 
 SIETCH_COUNT = 70
 SIETCH_SIZE  = 28
+LOCATION_DS  = 0xE4   # location n's record is at DS:0xE4 + 28n (n = 1..70; save sietch index n - 1)
 TROOP_COUNT  = 68
 TROOP_SIZE   = 27
 
@@ -77,32 +78,53 @@ GAME_STAGES = {
 # TROOP JOB CODES
 # =============================================================================
 
+# A troop's job = occupation (+3) & 0x0F: bits 2-3 the speciality (0 spice,
+# 4 army, 8 ecology: SPECIALIZE IN ... @0x6A71 / @0x6A83 / @0x6A87), bits 0-1
+# the task (1 @0x6A2B/@0x6A45, 2 @0x6A2F attack, 3 @0x6A33 search for
+# equipment); the game dispatches on it @0x6C15. Names: COMMAND1 strings 35-46.
+# 12 is what the Harkonnen troops have (occupation 0x8C).
 TROOP_JOBS = {
-    0: "None/Idle",
-    1: "Spice Mining",
-    2: "Spice Mining (alt)",
-    3: "Military Training",
-    4: "Military (Army)",
-    5: "Ecology (Vegetation)",
-    6: "Equipment Manufacturing",
-    7: "Spice Prospecting",
-    8: "Espionage",
+    0: "Spice Mining",
+    1: "Spice Prospecting",
+    2: "Awaiting orders",
+    3: "Search for Equipment",
+    4: "Military Training",
+    5: "Espionage",
+    6: "Attacks",
+    7: "Search for Equipment",
+    8: "Irrigation & Tree Care",
+    9: "Wind-trap Assembly",
+    10: "Bulb growing",
+    11: "Search for Equipment",
+    12: "(Harkonnen)",
 }
+
+# The rest of the occupation byte.
+TROOP_OCCUPATION_FLAGS = {
+    0x80: "not working for you yet",
+    0x40: "on the move",
+    0x20: "not counted",
+    0x10: "bit 0x10",
+}
+
+# A troop's flags word (+0x10).
+TROOP_HARKONNEN = 0x80
 
 
 # =============================================================================
 # EQUIPMENT FLAGS (troop bitfield)
 # =============================================================================
 
+# A troop's equipment (+0x19): bit 0x80 first, in the order of a location's
+# equipment counts (+0x14..0x1A), as loc_07F27 @0x7F27 walks them.
 EQUIPMENT_FLAGS = {
-    0x01: "Knives",
-    0x02: "Krysknives",
-    0x04: "LaserGuns",
+    0x80: "Harvesters",
+    0x40: "Ornithopters",
+    0x20: "Krysknives",
+    0x10: "LaserGuns",
     0x08: "Weirding",
-    0x10: "Atomics",
-    0x20: "Bulbs",
-    0x40: "Harvesters",
-    0x80: "Ornis",
+    0x04: "Atomics",
+    0x02: "Bulbs",
 }
 
 

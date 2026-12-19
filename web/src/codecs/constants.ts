@@ -28,7 +28,7 @@ export const SAVE_OFFSETS = {
   spice: 0x44bf,
   /** location records, documented 1 byte early: memory record = this + 1 */
   sietch_block: 0x451e,
-  troop_block: 0x4cc8,
+  troop_block: 0x4cc9, // DS:0x8AA (docs/save_format.md)
   /** DS:0xFD8, the 16 characters (16 bytes each) */
   npc_data: 0x53f7,
   /** not yet checked against the game's code */
@@ -104,27 +104,55 @@ export const GAME_STAGES: Record<number, string> = {
   0xc8: "Ending / Victory",
 };
 
+/**
+ * A troop's job = occupation (+3) & 0x0F: bits 2-3 the speciality (0 spice,
+ * 4 army, 8 ecology: SPECIALIZE IN ... @0x6A71 / @0x6A83 / @0x6A87), bits 0-1
+ * the task (1 @0x6A2B/@0x6A45, 2 @0x6A2F attack, 3 @0x6A33 search for
+ * equipment); the game dispatches on it @0x6C15. Names: COMMAND1 strings
+ * 35-46. 12 is what the Harkonnen troops have (occupation 0x8C).
+ */
 export const TROOP_JOBS: Record<number, string> = {
-  0: "None/Idle",
-  1: "Spice Mining",
-  2: "Spice Mining (alt)",
-  3: "Military Training",
-  4: "Military (Army)",
-  5: "Ecology (Vegetation)",
-  6: "Equipment Manufacturing",
-  7: "Spice Prospecting",
-  8: "Espionage",
+  0: "Spice Mining",
+  1: "Spice Prospecting",
+  2: "Awaiting orders",
+  3: "Search for Equipment",
+  4: "Military Training",
+  5: "Espionage",
+  6: "Attacks",
+  7: "Search for Equipment",
+  8: "Irrigation & Tree Care",
+  9: "Wind-trap Assembly",
+  10: "Bulb growing",
+  11: "Search for Equipment",
+  12: "(Harkonnen)",
 };
 
+/** The rest of the occupation byte. */
+export const TROOP_OCCUPATION_FLAGS: [number, string][] = [
+  [0x80, "not working for you yet"],
+  [0x40, "on the move"],
+  [0x20, "not counted"],
+  [0x10, "bit 0x10"],
+];
+
+/** A troop's flags word (+0x10): a Harkonnen troop. */
+export const TROOP_HARKONNEN = 0x80;
+
+/** Location n's record is at DS:0xE4 + 28n (n = 1..70; save sietch index n - 1). */
+export const LOCATION_DS = 0xe4;
+
+/**
+ * A troop's equipment (+0x19): bit 0x80 first, in the order of a location's
+ * equipment counts (+0x14..0x1A), as loc_07F27 @0x7F27 walks them.
+ */
 export const EQUIPMENT_FLAGS: [number, string][] = [
-  [0x01, "Knives"],
-  [0x02, "Krysknives"],
-  [0x04, "LaserGuns"],
+  [0x80, "Harvesters"],
+  [0x40, "Ornithopters"],
+  [0x20, "Krysknives"],
+  [0x10, "LaserGuns"],
   [0x08, "Weirding"],
-  [0x10, "Atomics"],
-  [0x20, "Bulbs"],
-  [0x40, "Harvesters"],
-  [0x80, "Ornis"],
+  [0x04, "Atomics"],
+  [0x02, "Bulbs"],
 ];
 
 export function equipmentStr(val: number): string {

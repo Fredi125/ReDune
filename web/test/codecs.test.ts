@@ -3112,6 +3112,76 @@ console.log("\nThe desert on foot:");
   } else skip("the desert on foot", "needs MAP.HSQ, TABLAT.BIN, CONDIT.HSQ and a save");
 }
 
+// The Save editor's troops (codecs/save.ts, tools/save_editor.py): the real layout at DS:0x8AA.
+console.log("\nSave editor troops:");
+{
+  const savs = ["SampleSave.SAV", "Stilgar.SAV", "ModMe.SAV"].map((f) => join(ROOT, f)).filter((p) => existsSync(p));
+  if (!savs.length) skip("save editor troops", "no .SAV present");
+  else {
+    // The same troops as the engine reads them, every location's chain included.
+    let same = 0;
+    let differ = 0;
+    for (const f of savs) {
+      const sav = new DuneSave(read(f));
+      const mem = new GameMemory(sav.data);
+      const byId = new Map(allTroops(mem).map((t) => [t.id, t]));
+      for (const t of sav.allTroops()) {
+        const e = byId.get(t.troop_id);
+        if (!e) continue;
+        if (e.population === t.population && e.harkonnen === t.harkonnen && e.yours === t.yours && e.location?.n === t.location && e.occupation === t.occupation) same++;
+        else differ++;
+      }
+    }
+    ok("Save editor: troops read where the game keeps them (as the engine reads them, every chained troop)", same > 150 && differ === 0, `${same} troops`);
+    const s0 = new DuneSave(read(savs[0]));
+    const t1 = s0.troop(0);
+    ok(
+      "Save editor: troop 1 of SampleSave.SAV is the Carthag-Tuek troop, 190 Fremen mining spice; the Harkonnen troops are 27 on, with job 12",
+      t1.troop_id === 1 && t1.location_name === "Carthag-Tuek" && t1.population === 190 && t1.job_name === "Spice Mining" && t1.yours &&
+        s0.allTroops().filter((t) => t.harkonnen).every((t) => t.troop_id >= 27 && t.job === 12),
+      `${t1.location_name} ${t1.population} ${t1.job_name}`,
+    );
+    // Editing writes the right bytes: population at +0x1A (a byte), job only the low 4 bits of +3.
+    const s1 = new DuneSave(read(savs[0]));
+    const before = s1.data.slice();
+    const harkIdx = s1.allTroops().find((t) => t.harkonnen)!.index;
+    s1.setTroopField(0, "population", 222);
+    s1.setTroopField(harkIdx, "job", 4);
+    s1.setTroopField(0, "equipment", 0x80);
+    const changed = [...s1.data.keys()].filter((i) => s1.data[i] !== before[i]);
+    const off0 = s1.troopOffset(0);
+    const offH = s1.troopOffset(harkIdx);
+    const back = new DuneSave(s1.serialize());
+    ok(
+      "Save editor: an edit changes only its byte (population +0x1A, job keeps the occupation's flags, equipment +0x19), and the save reads back",
+      off0 === 0x441f + 0x8aa && changed.length === 3 && changed.includes(off0 + 0x1a) && changed.includes(off0 + 0x19) && changed.includes(offH + 3) &&
+        back.troop(0).population === 222 && back.troop(0).equipment_str === "Harvesters" && back.troop(harkIdx).occupation === 0x84,
+      changed.map((i) => "0x" + i.toString(16)).join(" "),
+    );
+    if (PY) {
+      try {
+        const out = "/tmp/redune_troops.json";
+        py(
+          `import sys,json,io,contextlib;sys.path.insert(0,'tools')\nfrom save_editor import DuneSave\nr={}\nfor f in ${JSON.stringify(savs)}:\n  with contextlib.redirect_stdout(io.StringIO()): s=DuneSave(f)\n  r[f]=[s.troop(i) for i in range(68)]\nopen(${JSON.stringify(out)},'w').write(json.dumps(r))`,
+        );
+        const pyT = JSON.parse(new TextDecoder().decode(read(out))) as Record<string, Record<string, unknown>[]>;
+        const bad: string[] = [];
+        for (const f of savs) {
+          const ts = new DuneSave(read(f)).allTroops();
+          pyT[f].forEach((p, i) => {
+            const t = ts[i] as unknown as Record<string, unknown>;
+            const keys = new Set([...Object.keys(p), ...Object.keys(t)]);
+            for (const k of keys) if (JSON.stringify(p[k]) !== JSON.stringify(t[k])) bad.push(`${basename(f)} #${i}.${k}: py ${JSON.stringify(p[k])} ts ${JSON.stringify(t[k])}`);
+          });
+        }
+        ok("Save editor: troops match tools/save_editor.py field for field", bad.length === 0, bad.slice(0, 3).join(" | ") || `${savs.length} saves × 68`);
+      } catch (e) {
+        skip("save editor troops vs Python", String(e));
+      }
+    }
+  }
+}
+
 // Meetings in the desert (engine/encounters.ts, rebuilt game only): stray Fremen join the nearest Fremen troop.
 console.log("\nMeetings in the desert:");
 {

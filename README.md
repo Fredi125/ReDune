@@ -18,7 +18,7 @@ python3 tools/save_editor.py DUNE37S1.SAV
 python3 tools/save_editor.py DUNE37S1.SAV --set stage=0x50 --set spice=9999 -o modified.SAV
 
 # Edit troops and sietches
-python3 tools/save_editor.py DUNE37S1.SAV --set-troop 5 job=4 equip=0xFF
+python3 tools/save_editor.py DUNE37S1.SAV --set-troop 5 job=4 population=200 equip=0x80
 python3 tools/save_editor.py DUNE37S1.SAV --set-sietch 3 water=255 spice=255
 
 # Inspect data
@@ -29,7 +29,7 @@ python3 tools/save_editor.py DUNE37S1.SAV --hex 0x4449
 
 **Editable fields:**
 - Globals: `stage`, `spice`, `charisma`, `rallied`, `day`, `hour`, `contact`
-- Troops: `job`, `population`, `motivation`, `spice_skill`, `army_skill`, `eco_skill`, `equipment`, `dissatisfaction`
+- Troops (DS:0x8AA, see `docs/save_format.md`): `job` (0–11, only the low nibble of the occupation is changed), `population` (0–255), `motivation`, `spice_skill`, `army_skill`, `eco_skill`, `equipment` (bits 0x80 harvesters … 0x02 bulbs), `occupation`, `flags`, `dissatisfaction`, `map_x`, `map_y`
 - Sietches: `status`, `equipment`, `water`, `spice`, `spice_density`, `region`
 
 ### CONDIT Decompiler (`tools/condit_decompiler.py`)

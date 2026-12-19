@@ -129,12 +129,15 @@ Source: Cryogenic `TimeCode.cs`, DNCDPRG.EXE `sub_1AD1` / `sub_1AE0`
 
 ## Troop Record (27 bytes)
 
-68 records at DS:0x8AA (save offset 0x4CC9; the 0x4CC8 in the table above is
-one byte early, like the sietch block). Layout from the Swift rebuild
+68 records at DS:0x8AA (save offset 0x4CC9; older notes and the old Save
+editor used 0x4CC8, one byte early). Layout from the Swift rebuild
 (swift-dune `Troop.swift`), checked against the sample saves: every troop in
 a location's chain points back at it, and the totals below match the saved
 DS:0xAA / DS:0xAC. (An older layout here had the population as a word at
-+0x0C; that was wrong.)
++0x0C; that was wrong, and the Save editor used it until Dec 2026, so a
+troop edited with it then may have damaged bytes: its counters or flags.)
+Edited with `tools/save_editor.py --troops / --set-troop` and the web Save
+editor's TROOPS tab.
 
 ```
 Offset  Size  Field
@@ -155,7 +158,7 @@ Offset  Size  Field
 +0x16   1     Spice skill
 +0x17   1     Army skill
 +0x18   1     Ecology skill
-+0x19   1     Equipment held (bit 0x80 harvesters ... 0x02 bulbs, per swift-dune; not re-checked)
++0x19   1     Equipment held (bits below)
 +0x1A   1     Population
 ```
 
@@ -164,32 +167,43 @@ DS:0xAA = your troops' populations (occupation bit 0x80 clear, not
 Harkonnen), DS:0xAC = the Harkonnen's (flags bit 0x80); troops with
 occupation bit 0x20 are skipped. Read with `web/src/engine/troops.ts`.
 
-### Job Codes (not re-checked)
+### Jobs (occupation & 0x0F)
+
+Bits 2–3 are the speciality (0 spice, 4 army, 8 ecology), bits 0–1 the task:
+the game's change-job handlers set 1 (@0x6A2B / @0x6A45), 2 = attack
+(@0x6A2F), 3 = search for equipment (@0x6A33) on top of the speciality
+(@0x6A71 spice, @0x6A83 army, @0x6A87 ecology), and dispatch on the result
+@0x6C15. The names are COMMAND1 strings 35–46.
 
 | Value | Job |
 |-------|-----|
-| 0 | None/Idle |
-| 1 | Spice Mining |
-| 2 | Spice Mining (alt) |
-| 3 | Military Training |
-| 4 | Military (Army) |
-| 5 | Ecology (Vegetation) |
-| 6 | Equipment Manufacturing |
-| 7 | Spice Prospecting |
-| 8 | Espionage |
+| 0 | Spice Mining |
+| 1 | Spice Prospecting |
+| 2 | Awaiting orders |
+| 3 | Search for Equipment |
+| 4 | Military Training |
+| 5 | Espionage |
+| 6 | Attacks |
+| 7 | Search for Equipment |
+| 8 | Irrigation & Tree Care |
+| 9 | Wind-trap Assembly |
+| 10 | Bulb growing |
+| 11 | Search for Equipment |
+| 12 | (Harkonnen troops: occupation 0x8C) |
 
-### Equipment Bitfield (an older reading, not re-checked; see +0x19 above)
+### Equipment bits (+0x19)
+
+From the bits the game tests when you take what a troop holds (loc_07F27):
 
 | Bit | Equipment |
 |-----|-----------|
-| 0x01 | Knives |
-| 0x02 | Krysknives |
-| 0x04 | Laser Guns |
+| 0x80 | Harvesters |
+| 0x40 | Ornithopters |
+| 0x20 | Krysknives |
+| 0x10 | Laser Guns |
 | 0x08 | Weirding Modules |
-| 0x10 | Atomics |
-| 0x20 | Bulbs |
-| 0x40 | Harvesters |
-| 0x80 | Ornithopters |
+| 0x04 | Atomics |
+| 0x02 | Bulbs |
 
 ## Sietch Record (28 bytes)
 

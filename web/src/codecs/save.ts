@@ -18,6 +18,8 @@ import {
   CHARACTER_NAMES,
   GAME_STAGES,
   TROOP_JOBS,
+  TROOP_HARKONNEN,
+  LOCATION_DS,
   equipmentStr,
   locationName,
   sietchStatusStr,
@@ -61,23 +63,44 @@ export interface Smuggler {
   priceWeirding: number;
 }
 
+/** A troop record (DS:0x8AA + 27·index; its id is index + 1). Layout: docs/save_format.md. */
 export interface Troop {
   index: number;
   troop_id: number;
+  /** the next troop at the same location (0 = none) */
   next_troop: number;
-  prev_troop: number;
+  position: number;
+  /** +3: job (& 0x0F) and flags (TROOP_OCCUPATION_FLAGS) */
+  occupation: number;
   job: number;
   job_name: string;
-  sietch_id: number;
+  /** a Fremen troop working for you (occupation bit 0x80 clear) */
+  yours: boolean;
+  harkonnen: boolean;
+  moving: boolean;
+  uncounted: boolean;
+  /** +4: the DS address of its location's record, and that location's number (0 = none) */
+  location_ptr: number;
+  location: number;
+  location_name: string;
+  map_x: number;
+  map_y: number;
+  joined_time: number;
+  /** +0x0C / +0x0E: the job's two counters (spice: harvest rate and total) */
+  counter_a: number;
+  counter_b: number;
+  /** +0x10 (TROOP_HARKONNEN) */
+  flags: number;
+  dissatisfaction: number;
+  joined_day: number;
+  motivation: number;
   spice_skill: number;
   army_skill: number;
   eco_skill: number;
   equipment: number;
   equipment_str: string;
+  /** +0x1A, a byte */
   population: number;
-  motivation: number;
-  spice_mining_rate: number;
-  dissatisfaction: number;
 }
 
 export interface Sietch {
@@ -113,14 +136,24 @@ export interface Sietch {
   bulbs: number;
 }
 
-// field name -> [offset within record, size]
+// field name -> [offset within record, size]; "job" writes the occupation's low 4 bits only
 const TROOP_FIELDS: Record<string, [number, number]> = {
-  troop_id: [0, 1], job: [3, 1], sietch_id: [5, 1],
-  spice_skill: [8, 1], army_skill: [9, 1], eco_skill: [10, 1],
-  equipment: [11, 1], equip: [11, 1],
-  population: [12, 2], motivation: [14, 1],
-  spice_mining_rate: [15, 1], dissatisfaction: [25, 1],
+  troop_id: [0, 1], next_troop: [1, 1], position: [2, 1],
+  occupation: [3, 1], job: [3, 1], location_ptr: [4, 2],
+  map_x: [6, 2], map_y: [8, 2], joined_time: [0x0a, 2],
+  counter_a: [0x0c, 2], counter_b: [0x0e, 2], flags: [0x10, 2],
+  dissatisfaction: [0x12, 2], joined_day: [0x14, 1],
+  motivation: [0x15, 1], spice_skill: [0x16, 1], army_skill: [0x17, 1],
+  eco_skill: [0x18, 1], equipment: [0x19, 1], equip: [0x19, 1],
+  population: [0x1a, 1],
 };
+
+/** A troop's +4 (the DS address of its location's record) as a location number, else 0. */
+export function troopLocation(ptr: number): number {
+  const d = ptr - LOCATION_DS;
+  const n = d / SIETCH_SIZE;
+  return d >= 0 && Number.isInteger(n) && n >= 1 && n <= SIETCH_COUNT ? n : 0;
+}
 
 const SIETCH_FIELDS: Record<string, [number, number]> = {
   byte0: [0x00, 1], region: [0x01, 1], subregion: [0x02, 1],
@@ -200,18 +233,25 @@ export class DuneSave {
   troop(idx: number): Troop {
     const off = this.troopOffset(idx);
     const d = this.data;
-    const job = d[off + 3];
-    const equipment = d[off + 11];
+    const w = (o: number) => d[off + o] | (d[off + o + 1] << 8);
+    const occupation = d[off + 3];
+    const flags = w(0x10);
+    const harkonnen = !!(flags & TROOP_HARKONNEN);
+    const location = troopLocation(w(4));
+    const equipment = d[off + 0x19];
     return {
       index: idx,
-      troop_id: d[off + 0], next_troop: d[off + 1], prev_troop: d[off + 2],
-      job, job_name: TROOP_JOBS[job] ?? `?${job}`,
-      sietch_id: d[off + 5],
-      spice_skill: d[off + 8], army_skill: d[off + 9], eco_skill: d[off + 10],
-      equipment, equipment_str: equipmentStr(equipment),
-      population: d[off + 12] | (d[off + 13] << 8),
-      motivation: d[off + 14], spice_mining_rate: d[off + 15],
-      dissatisfaction: d[off + 25],
+      troop_id: d[off], next_troop: d[off + 1], position: d[off + 2],
+      occupation, job: occupation & 0x0f, job_name: TROOP_JOBS[occupation & 0x0f] ?? `?${occupation & 0x0f}`,
+      yours: !harkonnen && !(occupation & 0x80), harkonnen,
+      moving: !!(occupation & 0x40), uncounted: !!(occupation & 0x20),
+      location_ptr: w(4), location, location_name: location ? this.sietch(location - 1).name : "",
+      map_x: w(6), map_y: w(8), joined_time: w(0x0a),
+      counter_a: w(0x0c), counter_b: w(0x0e),
+      flags, dissatisfaction: w(0x12), joined_day: d[off + 0x14],
+      motivation: d[off + 0x15], spice_skill: d[off + 0x16], army_skill: d[off + 0x17],
+      eco_skill: d[off + 0x18], equipment, equipment_str: equipmentStr(equipment),
+      population: d[off + 0x1a],
     };
   }
 
@@ -224,6 +264,7 @@ export class DuneSave {
     if (!f) return false;
     const [foff, fsize] = f;
     const off = this.troopOffset(idx) + foff;
+    if (field === "job") value = (this.data[off] & 0xf0) | (value & 0x0f);
     if (fsize === 1) this.w8(off, value);
     else this.w16(off, value);
     return true;
