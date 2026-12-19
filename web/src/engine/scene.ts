@@ -25,6 +25,8 @@ import { roomSky, skyPalette, skyPaletteId, skyTiles, type SkyFile } from "../co
 import { OUTSIDE_BACKDROPS } from "../codecs/roomGraph";
 import { blitSprite, drawBackdrop, drawLine, fillPolygon, type PixelSink, ROOM_H, ROOM_W } from "../game/roomRender";
 import { lookSize, type CharSlot } from "../game/hdChars";
+import { harvesterAnchor, harvesterPlume, ornyAnchors, PLUME_KEY, vehicleArtOf, vehicleInfo, type VehicleArt, type VehicleKind } from "../game/hdVehicles";
+import { parkedOrnithopters } from "./vehicles";
 import type { GameMemory } from "./memory";
 import { inRoom, location, place, roomInfo } from "./world";
 
@@ -71,6 +73,31 @@ export class SceneFiles {
 
 export const OWNER_ROOM = -1;
 export const OWNER_NONE = -2;
+/** Owner of a vehicle's pixels: OWNER_VEHICLE − n for the parked ornithopters, − 20 the harvester, − 21 its dust plume. */
+export const OWNER_VEHICLE = -200;
+
+/**
+ * Draw a vehicle's frame at (x, y) as one figure of the scene (its pixels
+ * owned by `who`, kept apart from the empty room).
+ */
+function drawVehicle(art: VehicleArt, frame: number, x: number, y: number, look: number, who: number, put: (x: number, y: number, v: number, who: number) => number[]): SceneFigure {
+  const f = art.frames[frame] ?? art.frames[0];
+  const pix: number[] = [];
+  for (let j = 0; j < f.length; j++) {
+    if (f[j] < 0) continue;
+    pix.push(...put(x + art.box.x + (j % art.box.w), y + art.box.y + Math.floor(j / art.box.w), f[j], who));
+  }
+  return {
+    owner: who,
+    look,
+    slot: null,
+    box: { x: x + art.box.x, y: y + art.box.y, w: art.box.w, h: art.box.h },
+    mirror: false,
+    flipY: false,
+    pix: Int32Array.from(pix),
+    ...(look === PLUME_KEY ? {} : { vehicle: art.kind }),
+  };
+}
 
 /** Someone drawn in a scene: a character in its slot, or a figure standing in a view. */
 export interface SceneFigure {
@@ -85,6 +112,8 @@ export interface SceneFigure {
   flipY: boolean;
   /** Room pixel indices its sprites drew (hidden ones too: furniture drawn later covers some). */
   pix: Int32Array;
+  /** A vehicle (`look` = its atlas key, hdVehicles.ts), not a person. */
+  vehicle?: VehicleKind;
 }
 
 export interface Scene {
@@ -288,6 +317,26 @@ export async function renderScene(mem: GameMemory, files: SceneFiles): Promise<S
       shown.push(rec);
     });
   }
+  // The ornithopters parked outside (loc_03A24, after draw_SAL): in front of everything.
+  const parked = !info.sheet ? parkedOrnithopters(mem) : null;
+  if (parked) {
+    const orny = await files.sheet(vehicleInfo("ORNY").sheet);
+    const art = orny ? vehicleArtOf("ORNY", orny.file) : null;
+    if (!orny) missing.push(vehicleInfo("ORNY").sheet);
+    if (art)
+      ornyAnchors(parked.sietch, parked.count).forEach((a, n) => {
+        figures.push(
+          drawVehicle(art, 0, a.x, a.y, vehicleInfo("ORNY").key, OWNER_VEHICLE - n, (x, y, v, w) => {
+            who = w;
+            figPix = [];
+            put(x, y, v);
+            const got = figPix;
+            figPix = null;
+            return got;
+          }),
+        );
+      });
+  }
   const unplaced = inRoom(mem)
     .list.filter((c) => inRoom(mem).drawn & (1 << c.id))
     .map((c) => c.index)
@@ -354,7 +403,17 @@ const SHRINK = [0x100, 0x120, 0x140, 0x160, 0x180, 0x1c0, 0x200, 0x280];
  * afar): the sky's colours for the hour (set_sky_palette @0x388D), then the
  * picture's own (the green dunes have some), as loc_0380C draws it.
  */
-export async function renderView(mem: GameMemory, files: SceneFiles, name: string, figures: ViewFigure[] = []): Promise<Scene> {
+export async function renderView(
+  mem: GameMemory,
+  files: SceneFiles,
+  name: string,
+  figures: ViewFigure[] = [],
+  opts: {
+    harvester?: { k: number; working: boolean } | null;
+    /** Ornithopters parked in front of a place's first view (as its first room draws them). */
+    ornithopters?: { count: number; sietch: boolean } | null;
+  } = {},
+): Promise<Scene> {
   const missing: string[] = [];
   const file = await files.sheet(name);
   if (!file) missing.push(name);
@@ -412,8 +471,36 @@ export async function renderView(mem: GameMemory, files: SceneFiles, name: strin
   if (pic) drawBackdrop(pic, put);
   const room = index.slice();
   const roomDrawn = drawn.slice();
-  // figures standing in the view (rebuilt game only: someone met in the desert)
   const shown: SceneFigure[] = [];
+  const sinkAs = (x: number, y: number, v: number, w: number) => {
+    who = w;
+    figPix = [];
+    put(x, y, v);
+    const got = figPix;
+    figPix = null;
+    return got;
+  };
+  if (opts.ornithopters?.count) {
+    const orny = await files.sheet(vehicleInfo("ORNY").sheet);
+    if (!orny) missing.push(vehicleInfo("ORNY").sheet);
+    const art = orny ? vehicleArtOf("ORNY", orny.file) : null;
+    if (art)
+      ornyAnchors(opts.ornithopters.sietch, opts.ornithopters.count).forEach((a, n) =>
+        shown.push(drawVehicle(art, 0, a.x, a.y, vehicleInfo("ORNY").key, OWNER_VEHICLE - n, sinkAs)),
+      );
+  }
+  // the harvester near the place you left (loc_04D06), its dust plume behind it while it works
+  const hv = opts.harvester;
+  if (hv) {
+    const mois = await files.sheet(vehicleInfo("HARVESTER").sheet);
+    if (!mois) missing.push(vehicleInfo("HARVESTER").sheet);
+    const art = mois ? vehicleArtOf("HARVESTER", mois.file) : null;
+    const plume = hv.working && mois ? harvesterPlume(mois.file) : null;
+    const a = harvesterAnchor(hv.k);
+    if (plume) shown.push(drawVehicle(plume, 0, a.x, a.y, PLUME_KEY, OWNER_VEHICLE - 21, sinkAs));
+    if (art) shown.push(drawVehicle(art, 0, a.x, a.y, vehicleInfo("HARVESTER").key, OWNER_VEHICLE - 20, sinkAs));
+  }
+  // figures standing in the view (rebuilt game only: someone met in the desert)
   figures.forEach((fig, n) => {
     const sp = pers?.sprites[2 * fig.look];
     if (!sp) return;

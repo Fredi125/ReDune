@@ -531,6 +531,16 @@ python3 tools/condit_decompiler.py samples/CONDIT.HSQ --chains
   → 🌄 Desert views, `ui/DesertViews.tsx`) take HD pictures like the
   outside views (`HD/VIEW/DN24@09.PNG`); the VG views bring 31 colours of
   their own (0x11–0xEF), now also used to recognise them in the Game tab.
+  **Vehicles** (`HD/VEHICLE/ORNY.PNG`, `HARVESTER.PNG`,
+  `game/hdVehicles.ts`, `engine/vehicles.ts`, Rooms tab → 🚁 Vehicles:
+  template, prompt, previews over the place views at any hour): the
+  ornithopters parked outside a place (loc_03A24, get_orni_position
+  @0x3A95, draw_orni @0x3AA9) and the harvester in its views (loc_04E12 /
+  loc_04D06, MOIS.HSQ; its dust plume stays the game's); one colour map
+  from daylight per light; drawn by the Play tab, found in the frame and
+  swapped in over HD views by the Game tab (character layer, slot 31,
+  shader tint; a view's light is found even with machines over it).
+  `parsePortrait` now reads the last piece group (it was dropped).
   Everything else (sprites, UI, fonts, video) still needs the own-core hooks.
 
 ### Medium Priority

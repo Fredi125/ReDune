@@ -26,6 +26,7 @@ import { characters, gameTime, inRoom, location, place, roomInfo, type Way } fro
 import { ACTION_NAMES, bookPages, conditionHolds, DIALOGUE_ENTRIES, entryPtr, ITEMS, kg, phraseIndex, SMUGGLER, smugglers, Talk, type Effect, type Line } from "../engine/talk";
 import { tryWalk, type RoomEvent } from "../engine/events";
 import { renderScene, renderView, sceneRgba, SceneFiles, type Scene } from "../engine/scene";
+import { harvesterShown } from "../engine/vehicles";
 import { hdTargetOf, indexPlayHd, placePicturePath, PlayHd, type HdFrame } from "../game/playHd";
 import { drawEventPicture, EVENT_MAX_W, eventFiles, eventHeight, eventTint } from "../game/hdEvents";
 import { browserQuestStore } from "../game/questStore";
@@ -302,7 +303,8 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
     const dv = out ? desertView(mem, travel.map, rules) : null;
     const fm = dv && isOriginalDesert(rules) ? footMapOf(mem) : null;
     const c = fm && !meeting ? trailClue(fm, dv!.green) : null;
-    const job = dv ? renderView(mem, files, dv.file, meeting?.figures ?? []) : renderScene(mem, files);
+    const harvester = dv && !meeting ? harvesterShown(mem, dv, isOriginalDesert(rules)) : null;
+    const job = dv ? renderView(mem, files, dv.file, meeting?.figures ?? [], { harvester }) : renderScene(mem, files);
     job.then((s) => {
       if (!live) return;
       setScene(s);
@@ -365,7 +367,9 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
       return;
     }
     let live = true;
-    files.sheet("PERS.HSQ").then((p) => live && setHd(new PlayHd(hdIndex, p?.file ?? null)));
+    Promise.all(["PERS.HSQ", "ORNY.HSQ", "MOIS.HSQ"].map((n) => files.sheet(n))).then(
+      ([p, orny, mois]) => live && setHd(new PlayHd(hdIndex, p?.file ?? null, new Map([["ORNY.HSQ", orny?.file ?? null], ["MOIS.HSQ", mois?.file ?? null]]))),
+    );
     return () => {
       live = false;
     };

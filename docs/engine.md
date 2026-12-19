@@ -545,6 +545,21 @@ sprite apart (`figures`: slot, look, box, mirrored or flipped).
   draws it over the paused game's room area (`GameLive`, the renderer's
   view rect), the meeting's text and choices below.
 
+* **Vehicles** (`engine/vehicles.ts`, `game/hdVehicles.ts`): the
+  ornithopters parked in front of a place's first view (loc_03A24 after
+  draw_SAL: room 1, one per ornithopter the troops don't use, [46FFh] from
+  loc_07F27; `get_orni_position` @0x3A95: (149, 57) at a sietch, else
+  (202, 73), each next one +70, +10 and in front; `draw_orni` @0x3AA9:
+  body sprite 0, cockpit 1 at +6,+30, legs 2+ at +4,+50, wings 8+ at
+  −81,−3) and the harvester (loc_04E12 → loc_04D06: in the place's views
+  while DS:4 / DS:6 are its longitude and row, k = DS:7 steps away up to its
+  harvesters [di+0x14], at x 5 + 4k, y 41, MOIS animation 1; mining, with
+  VOC 5 and the plume, animation 0, when k ≤ the troops there mining with a
+  harvester, +3 = 0 and +0x19 bit 7, loc_04E04). `renderScene` draws the
+  ornithopters, `renderView(…, { harvester, ornithopters })` the harvester
+  (owners `OWNER_VEHICLE` − n); with HD/VEHICLE pictures the Play tab draws
+  them recoloured for the hour (`vehicleMap`).
+
 ## In the original game (the Game tab's live link)
 
 The desert mini-map and the meetings also work on top of the original game

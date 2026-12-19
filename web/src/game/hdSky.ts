@@ -170,22 +170,30 @@ export function coloursImage(plate: Plate, votes: Int32Array, cur: Uint8Array): 
 }
 
 /**
- * Which light the frame shows, if it shows one exactly: every palette index
- * the view uses has that light's colour (a fade between two lights, or from
+ * Which light the frame shows, if it shows one exactly: the palette indices
+ * the view uses have that light's colours (a fade between two lights, or from
  * black, shows none). `pals` are the lights (packPalette of skyLitPalette).
+ * Things the game draws over the view (parked ornithopters, a harvester,
+ * people) can win an index's vote where they cover most of its pixels, so
+ * the light whose colours agree on the most view pixels is taken when they
+ * are at least `minShare` of them; a light agreeing everywhere wins at once.
  */
-export function lightOf(votes: Int32Array, hist: Uint32Array, pals: ReadonlyMap<number, Int32Array>): number | null {
+export function lightOf(votes: Int32Array, hist: Uint32Array, pals: ReadonlyMap<number, Int32Array>, minShare = 0.85): number | null {
+  let total = 0;
+  for (let ix = 0; ix < 256; ix++) if (hist[ix] && votes[ix] >= 0) total += hist[ix];
+  if (!total) return null;
+  let best: number | null = null;
+  let bestW = -1;
   for (const [id, pal] of pals) {
-    let ok = true;
-    let seen = 0;
-    for (let ix = 0; ix < 256 && ok; ix++) {
-      if (!hist[ix] || votes[ix] < 0) continue;
-      seen++;
-      if (pal[ix] !== votes[ix]) ok = false;
+    let w = 0;
+    for (let ix = 0; ix < 256; ix++) if (hist[ix] && votes[ix] >= 0 && pal[ix] === votes[ix]) w += hist[ix];
+    if (w === total) return id;
+    if (w > bestW) {
+      bestW = w;
+      best = id;
     }
-    if (ok && seen) return id;
   }
-  return null;
+  return bestW >= minShare * total ? best : null;
 }
 
 /**

@@ -426,6 +426,24 @@ brushwork but not its layout, so the clues look like the rest of your
 remaster. The footprints are old and wind-filled on purpose, so a trail
 square doesn't look like the Tracks meeting.
 
+## Vehicles (the ornithopter, the harvester)
+
+Rooms tab → place cards → **🚁 Vehicles**: ⤓ template (the game's machine
+blown up 6 × 7.2 on a transparent background: the ornithopter 1026×655, the
+harvester 924×540) and 📋 prompt (`vehiclePrompt`, `game/hdVehicles.ts`).
+The prompt asks to keep the machine's shape, pose, size and angle exactly
+(the game draws the picture where it draws its sprite: ornithopters parked
+two or three in a row, each in front of the one before; the harvester at
+the bottom left, cut by the menu bar), the game's quirks (the ornithopter's
+insect look, its long swept-back wing and spindly legs; the harvester's
+segmented tanks, tracks and scoop), the remaster's painted style, full
+daylight (it's recoloured for other hours), the whole machine with nothing
+around it (no ground, shadow or sky), a transparent background or flat
+#00FF00, and no dust for the harvester (the game draws its own plume). A
+plain background is taken out when the picture is added; a picture of
+another shape is fitted into the machine's box whole, standing on its
+bottom.
+
 ## The views on foot (DN20–38, VG01–10)
 
 Away from any place, each square on foot shows one of the 19 dune views or,

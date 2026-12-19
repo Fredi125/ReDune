@@ -202,7 +202,7 @@ export interface CharHit {
 export const CHAR_SHOWN = 0.6;
 
 /** Does the frame pixel at `o` show the 6-bit colour `c` (dimmed by `gain` while the room fades)? */
-function shows(frame: Uint8Array, o: number, c: number, gain: number): boolean {
+export function showsColour(frame: Uint8Array, o: number, c: number, gain: number): boolean {
   if (gain === 1) return frame[o] >> 2 === c >> 12 && frame[o + 1] >> 2 === ((c >> 6) & 63) && frame[o + 2] >> 2 === (c & 63);
   return (
     Math.abs((frame[o] >> 2) - Math.round((c >> 12) * gain)) <= 1 &&
@@ -222,11 +222,11 @@ export function findCharacters(frame: Uint8Array, stride: number, stamps: CharSt
     let p = 0;
     for (let k = 0; k < st.probe.length; k++) {
       const j = st.probe[k];
-      if (shows(frame, st.pix[j] * stride, st.col[j], gain)) p++;
+      if (showsColour(frame, st.pix[j] * stride, st.col[j], gain)) p++;
     }
     if (p < st.probe.length * 0.4) continue;
     let n = 0;
-    for (let j = 0; j < st.pix.length; j++) if (shows(frame, st.pix[j] * stride, st.col[j], gain)) n++;
+    for (let j = 0; j < st.pix.length; j++) if (showsColour(frame, st.pix[j] * stride, st.col[j], gain)) n++;
     const score = n / st.pix.length;
     if (score >= CHAR_SHOWN) cands.push({ stamp: st, score });
   }
@@ -240,7 +240,7 @@ export function findCharacters(frame: Uint8Array, stride: number, stamps: CharSt
     looks.add(c.stamp.look);
     slots.add(sk);
     const seen = new Uint8Array(c.stamp.pix.length);
-    for (let j = 0; j < seen.length; j++) seen[j] = shows(frame, c.stamp.pix[j] * stride, c.stamp.col[j], gain) ? 1 : 0;
+    for (let j = 0; j < seen.length; j++) seen[j] = showsColour(frame, c.stamp.pix[j] * stride, c.stamp.col[j], gain) ? 1 : 0;
     hits.push({ stamp: c.stamp, score: c.score, seen });
   }
   // The game draws the slots in their order in the section; views mix
@@ -360,6 +360,8 @@ export interface PlacedChar {
   slot: number;
   mirror: boolean;
   flipY: boolean;
+  /** Recolour its picture (a vehicle lit by the sky, hdVehicles.ts vehicleColourMap: 3 rows of r, g, b, offset); none for characters. */
+  tint?: Float32Array | null;
 }
 
 export interface CharLayer {

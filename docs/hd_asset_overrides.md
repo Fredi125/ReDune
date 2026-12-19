@@ -186,6 +186,21 @@ screen), sharp, on transparency, e.g. `CHAR_02_Thufir_Hawat_162x540.png`.
 - **The views on foot** (DN20–38, VG01–10) are views like the outside ones,
   `HD/VIEW/<VIEW>@<light>.PNG`, recoloured per light; Rooms tab → 🌄 Desert
   views.
+- **Vehicles** (`HD/VEHICLE/ORNY.PNG`, `HD/VEHICLE/HARVESTER.PNG`,
+  `game/hdVehicles.ts`; Rooms tab → 🚁 Vehicles): the ornithopters parked
+  in front of a place's first view (ORNY.HSQ, draw_orni's four pieces in
+  one 171×91 box) and the harvester in a place's views (MOIS.HSQ, its body
+  154×75; the dust plume stays the game's). Painted in daylight; one 3×4
+  colour map fitted on the machine's own colours recolours it for the light
+  shown. Play tab: drawn where the engine draws them. Game tab: over an HD
+  view, each machine is found in the frame like a character (stamps per
+  parked position / harvester step, last-drawn first), its pixels handed to
+  the picture and drawn in the character layer (slot 31, nothing in front)
+  with a per-figure colour map in the shader (`uCharTint`). Rooms look for
+  characters only when the profile has character pictures; the vehicles
+  don't count. The light of a view is now found even when machines cover
+  part of it (`lightOf` takes the light agreeing on ≥ 85 % of the view's
+  pixels).
 
 **Consequence:** frame matching covers rooms already, but sprites, UI chrome,
 fonts and video frames need IDs the frames don't carry. Those need

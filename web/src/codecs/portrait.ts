@@ -11,7 +11,8 @@
  *   +6   u16  width, +8 u16 height   its box (height 152: the room area)
  *   +10  u16  where the animation table starts, from +12, + 2
  *   +12  the group table: u16 offsets (from +12) of the groups; the first
- *        offset is also the table's size. A group is a list of 3-byte
+ *        offset is also the table's size (every entry is a group: the last
+ *        one too, MOIS.HSQ's ninth dust cloud). A group is a list of 3-byte
  *        pieces [sprite + 1, x, y] (bytes, from the box's corner) ended by 0.
  *        Sprite byte 0xFF (index 254 here) draws nothing.
  *   then the animation table: u16 offsets (from the table) of the
@@ -65,7 +66,7 @@ export function parsePortrait(file: SpriteFile): Portrait | null {
   const tableBytes = u16(d, t);
   if (tableBytes < 4 || tableBytes & 1 || t + tableBytes > d.length) return null;
   const groups: PortraitPiece[][] = [];
-  for (let g = 0; g < tableBytes / 2 - 1; g++) {
+  for (let g = 0; g < tableBytes / 2; g++) {
     let p = t + u16(d, t + g * 2);
     const pieces: PortraitPiece[] = [];
     while (p + 2 < d.length && d[p] !== 0) {

@@ -24,7 +24,7 @@ import { useProfiles } from "./ProfileContext";
 import { downloadBytes } from "./shared";
 
 /** The hours to preview at (day 1): their sky lights are daylight, the evening, the night and the morning. */
-const HOURS: { hour: number; name: string }[] = [
+export const HOURS: { hour: number; name: string }[] = [
   { hour: 6, name: "day" },
   { hour: 11, name: "evening" },
   { hour: 14, name: "night" },
@@ -362,7 +362,7 @@ function EventPreview(props: { files: SceneFiles; kind: EventKind; hour: number;
 }
 
 /** A card's name and buttons: template, prompt, add / replace, download, remove. */
-function PictureButtons(props: {
+export function PictureButtons(props: {
   name: string;
   id: string;
   path: string | null;

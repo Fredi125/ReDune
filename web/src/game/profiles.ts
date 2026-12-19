@@ -122,8 +122,10 @@ export const isWorldFile = (path: string) => WORLD_FILES.includes(keyOf(path));
 const isEventPicture = (path: string) => /^HD\/EVENT\/[A-Z]+\.(PNG|JPG|JPEG|WEBP)$/.test(keyOf(path));
 /** A quest trail's picture (HD/TRAIL/<PHASE>_<KIND>.PNG, game/trailClues.ts). */
 const isTrailPicture = (path: string) => /^HD\/TRAIL\/[A-Z]+_[A-Z]+\.(PNG|JPG|JPEG|WEBP)$/.test(keyOf(path));
+/** The vehicles' pictures (hdVehicles.ts): HD/VEHICLE/ORNY.PNG, HARVESTER.PNG. */
+const isVehiclePicture = (path: string) => /^HD\/VEHICLE\/(ORNY|HARVESTER)\.(PNG|JPG|JPEG|WEBP)$/.test(keyOf(path));
 export const isHdFile = (path: string) =>
-  parseHdPath(path) !== null || parseSpotsPath(path) !== null || parseCharPath(path) !== null || isEventPicture(path) || isTrailPicture(path);
+  parseHdPath(path) !== null || parseSpotsPath(path) !== null || parseCharPath(path) !== null || isEventPicture(path) || isTrailPicture(path) || isVehiclePicture(path);
 
 /** The same for files already unpacked (a pack folder picked in the browser, or the repo's packs/). */
 export async function importProfileEntries(entries: { path: string; blob: Blob }[], fallbackName: string, now = Date.now()): Promise<ImportedProfile> {

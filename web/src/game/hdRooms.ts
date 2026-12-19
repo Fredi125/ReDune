@@ -31,11 +31,28 @@ import {
   parseSpotsPath,
   slotsOf,
   type AtlasRect,
+  type CharFit,
   type CharStamp,
   type Outline,
+  type Rgba,
   type Spots,
 } from "./hdChars";
 import { indexHistogram, packPalette, REF_SKY, refImage, refStats, SKY_IDS, skyLitPalette, skyName, type SkyKey } from "./hdSky";
+import {
+  fitVehiclePicture,
+  harvesterAnchor,
+  ornyAnchors,
+  parseVehiclePath,
+  vehicleArtOf,
+  vehicleHistogram,
+  vehicleInfo,
+  vehicleOutline,
+  vehicleStamps,
+  viewVehicles,
+  VEHICLES,
+  type VehicleArt,
+  type VehicleStamp,
+} from "./hdVehicles";
 
 /** A sky-lit room or view: its pictures (one per light painted) and its lights. */
 export interface HdSkyRoom {
@@ -55,6 +72,16 @@ export interface HdRoomChars {
   path: string;
   /** Where the furniture hides each slot's figure (hdChars.ts slotCovers). */
   cover: Uint8Array;
+}
+
+/** A view the Game tab draws the vehicles in (hdVehicles.ts): their stamps everywhere the game can draw them there. */
+export interface HdRoomVehicles {
+  stamps: VehicleStamp[];
+  /** Pixels per palette index, per vehicle key (for the colour map). */
+  hists: Map<number, Uint32Array>;
+  /** The light `stamps` are coloured for (-1: not yet), and each vehicle's colour map from daylight to it. */
+  light: number;
+  maps: Map<number, Float32Array | null>;
 }
 
 /** The HD pictures of the characters, packed into one texture (hdChars.ts packAtlas). */
@@ -78,6 +105,7 @@ export interface HdRoom {
   image: ImageBitmap;
   sky?: HdSkyRoom;
   chars?: HdRoomChars;
+  vehicles?: HdRoomVehicles;
 }
 
 export interface HdRoomsLoaded {
@@ -120,7 +148,15 @@ export async function loadHdRooms(files: { path: string; blob: Blob }[], source:
   const groups = new Map<string, { ref: HdRef; file: { path: string; blob: Blob } }[]>();
   const spotFiles = new Map<string, { path: string; blob: Blob }>();
   const charFiles = new Map<number, { path: string; blob: Blob }>();
+  const vehicleKeys = new Set<number>();
   for (const f of files) {
+    const veh = parseVehiclePath(f.path);
+    if (veh) {
+      const key = vehicleInfo(veh).key;
+      if (!charFiles.has(key)) charFiles.set(key, f);
+      vehicleKeys.add(key);
+      continue;
+    }
     const sid = parseSpotsPath(f.path);
     if (sid) {
       spotFiles.set(sid, f);
@@ -199,7 +235,7 @@ export async function loadHdRooms(files: { path: string; blob: Blob }[], source:
     keys.sort((a, b) => a.sky - b.sky);
     // A room (the balcony, the garden) has character slots: spots and HD pictures work as indoors.
     const sp = spotFiles.get(id);
-    const chars = sheetPalette && sprites && (sp || charAtlas) ? await loadChars(sp, section, sheetPalette, plate) : undefined;
+    const chars = sheetPalette && sprites && (sp || charPics) ? await loadChars(sp, section, sheetPalette, plate) : undefined;
     rooms.push({ id, path: keys[0].path, plate, image: keys[0].image, sky: { keys, hist: indexHistogram(plate), pals }, chars });
   };
 
@@ -229,16 +265,51 @@ export async function loadHdRooms(files: { path: string; blob: Blob }[], source:
     return { stamps: makeStamps(pers.looks, palette, slots, plate.owner), spots, path: file?.path ?? "", cover: slotCovers(plate.owner, slots) };
   };
 
+  // The vehicles' pixels (from the sheets the game will use), for their pictures' fit and for finding them.
+  const arts = new Map<number, VehicleArt>();
+  for (const v of VEHICLES) {
+    if (!vehicleKeys.has(v.key)) continue;
+    const f = await source.find(v.sheet);
+    const art = f ? vehicleArtOf(v.kind, loadSpriteFile(f.bytes)) : null;
+    if (art) arts.set(v.key, art);
+    else problems.push({ path: charFiles.get(v.key)!.path, reason: `${v.sheet} (the ${v.name.toLowerCase()}'s sprites) isn't in your game files` });
+  }
+
   let charAtlas: CharAtlas | null = null;
   if (charFiles.size) {
-    const p = await loadPers();
+    const p = vehicleKeys.size < charFiles.size ? await loadPers() : null;
     const outlines = new Map<number, Outline>();
+    const fits = new Map<number, typeof fitVehiclePicture>();
     for (const l of p?.looks ?? []) {
       const o = lookOutline(l.sprites);
       if (o) outlines.set(l.look, o);
     }
-    charAtlas = await buildCharAtlas(charFiles, outlines, problems);
+    for (const [key, art] of arts) {
+      outlines.set(key, vehicleOutline(art));
+      fits.set(key, fitVehiclePicture);
+    }
+    charAtlas = await buildCharAtlas(charFiles, outlines, problems, fits);
   }
+  // Characters' pictures (not only the vehicles'): the rooms find their figures.
+  const charPics = !!charAtlas && charFiles.size > vehicleKeys.size;
+  /** The vehicles a view can show, as stamps (none without their pictures). */
+  const viewStamps = (view: string): HdRoomVehicles | undefined => {
+    if (!arts.size) return undefined;
+    const vv = viewVehicles(view);
+    const stamps: VehicleStamp[] = [];
+    const hists = new Map<number, Uint32Array>();
+    const orny = arts.get(vehicleInfo("ORNY").key);
+    if (vv.orny && orny) {
+      stamps.push(...vehicleStamps(orny, vehicleInfo("ORNY").key, ornyAnchors(vv.orny === "sietch")));
+      hists.set(vehicleInfo("ORNY").key, vehicleHistogram(orny));
+    }
+    const hv = arts.get(vehicleInfo("HARVESTER").key);
+    if (vv.harvester !== null && hv) {
+      stamps.push(...vehicleStamps(hv, vehicleInfo("HARVESTER").key, [harvesterAnchor(vv.harvester)], 100));
+      hists.set(vehicleInfo("HARVESTER").key, vehicleHistogram(hv));
+    }
+    return stamps.length ? { stamps, hists, light: -1, maps: new Map() } : undefined;
+  };
 
   for (const [id, group] of groups) {
     const first = group[0];
@@ -254,6 +325,8 @@ export async function loadHdRooms(files: { path: string; blob: Blob }[], source:
         }
         // the green dunes (VG01–10) bring colours of their own (0x11–0xEF) over the sky's; the others have none
         await loadSky(id, group, EMPTY_SECTION, null, vf!.palette.size ? vf!.palette : null, bd, "SKYDN.HSQ");
+        const room = rooms.find((r) => r.id === id);
+        if (room) room.vehicles = viewStamps(name);
         continue;
       }
       const room = first.ref.room!;
@@ -292,7 +365,7 @@ export async function loadHdRooms(files: { path: string; blob: Blob }[], source:
       for (const g of group) if (g !== pick) problems.push({ path: g.file.path, reason: `${pick.file.path} is used for this room (an indoor room has one picture)` });
       const plate = buildPlate(id, section, sprites, sf.palette);
       const sp = spotFiles.get(id);
-      const chars = sp || charAtlas ? await loadChars(sp, section, sf.palette, plate) : undefined;
+      const chars = sp || charPics ? await loadChars(sp, section, sf.palette, plate) : undefined;
       rooms.push({ id, path: pick.file.path, plate, image: await decodeImage(pick.file), chars });
     } catch (e) {
       for (const g of group) problems.push({ path: g.file.path, reason: `couldn't be read (${e instanceof Error ? e.message : e})` });
@@ -301,7 +374,17 @@ export async function loadHdRooms(files: { path: string; blob: Blob }[], source:
   for (const [id, f] of spotFiles)
     if (!rooms.some((r) => r.id === id && r.chars)) problems.push({ path: f.path, reason: "the characters' spots are only used with an HD picture of this indoor room" });
   if (charAtlas && !rooms.some((r) => r.chars))
-    for (const p of charAtlas.paths.values()) problems.push({ path: p, reason: "characters' pictures are only drawn in indoor rooms that have an HD picture" });
+    for (const [key, p] of charAtlas.paths)
+      if (!vehicleKeys.has(key)) problems.push({ path: p, reason: "characters' pictures are only drawn in indoor rooms that have an HD picture" });
+  for (const key of vehicleKeys)
+    if (charAtlas?.paths.has(key) && !rooms.some((r) => r.vehicles?.hists.has(key)))
+      problems.push({
+        path: charAtlas.paths.get(key)!,
+        reason:
+          key === vehicleInfo("ORNY").key
+            ? "the ornithopter is only drawn over a place's first view that has an HD picture (HD/VIEW/DS0, DP1, DF1, DH0, VIL1–6)"
+            : "the harvester is only drawn over a place's views that have an HD picture (HD/VIEW/DS0–4 …)",
+      });
   return { rooms, charAtlas, problems };
 }
 
@@ -317,6 +400,8 @@ export async function buildCharAtlas(
   files: Map<number, { path: string; blob: Blob }>,
   outlines: ReadonlyMap<number, Outline>,
   problems: HdRoomsLoaded["problems"],
+  /** How to fit a picture of another shape, per key (default: a character's, fitCharPicture). */
+  fits?: ReadonlyMap<number, (img: Rgba, outline: Outline) => CharFit | null>,
 ): Promise<CharAtlas | null> {
   const pics: { look: number; path: string; image: ImageBitmap | HTMLCanvasElement | OffscreenCanvas }[] = [];
   for (const [look, f] of files) {
@@ -330,7 +415,7 @@ export async function buildCharAtlas(
       const keyed = keyBackground(img) > 0;
       if (keyed) ctx.putImageData(img, 0, 0);
       const outline = outlines.get(look);
-      const fit = outline ? fitCharPicture(img, outline) : null;
+      const fit = outline ? (fits?.get(look) ?? fitCharPicture)(img, outline) : null;
       if (fit) {
         // Not the template's shape: laid over the figure by its outline.
         const out = makeCanvas(fit.width, fit.height);

@@ -49,6 +49,7 @@ import { FILTERS, GameRenderer, type FilterId, type FrameOverlay } from "../game
 import { buildMask, findRoom, isHdPath, ROOM_H, ROOM_W, SCREEN_H, type Plate } from "../game/hdOverlay";
 import { hdPictures, loadHdRooms, type CharAtlas, type HdRoomsLoaded } from "../game/hdRooms";
 import { findCharacters, placeCharacters, type CharLayer } from "../game/hdChars";
+import { colourStamps, findVehicles, placeVehicles, vehicleColourMap } from "../game/hdVehicles";
 import { colourTransfer, coloursImage, frameVotes, lightOf, pickKey, REF_SKY, relightPlate, skyName } from "../game/hdSky";
 import { assetSourceOver } from "../game/assetSource";
 import { DosAudio } from "../game/audio";
@@ -598,6 +599,27 @@ export function GameStudio(props: { active?: boolean }) {
       if (light !== null && sky.pals.get(light) !== sky.pals.get(hd.light)) {
         hd.light = light;
         for (const r of hd.rooms) if (r.sky) relightPlate(r.plate, r.sky.pals.get(light)!);
+      }
+    }
+    // The vehicles in this view (hdVehicles.ts): parked ornithopters, the
+    // harvester. Their pictures are painted in daylight, recoloured for the light shown.
+    const veh = room.vehicles;
+    const vehPal = veh && hd.charAtlas && found.match.mode !== "reveal" ? sky.pals.get(hd.light) : undefined;
+    if (veh && vehPal) {
+      if (veh.light !== hd.light) {
+        colourStamps(veh.stamps, vehPal);
+        const day = sky.pals.get(REF_SKY)!;
+        veh.maps = new Map([...veh.hists].map(([k, h]) => [k, vehicleColourMap(h, day, vehPal)]));
+        veh.light = hd.light;
+      }
+      const hits = findVehicles(frame, stride, veh.stamps);
+      if (hits.length) {
+        const layer = chars ?? hd.chars;
+        if (!chars) {
+          layer.idx.fill(0);
+          layer.list.length = 0;
+        }
+        if (placeVehicles(mask, hd.raw, hits, layer, hd.charAtlas!.rects, veh.maps)) chars = layer;
       }
     }
     let changed = false;

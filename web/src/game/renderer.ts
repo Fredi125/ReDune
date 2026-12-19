@@ -87,6 +87,9 @@ uniform sampler2D uCharPic;
 uniform highp usampler2D uCharCov;
 uniform vec4 uCharUv[MAX_CHARS];
 uniform int uCharSlot[MAX_CHARS];
+// A picture lit by the sky (a vehicle, hdVehicles.ts): its colour map from
+// daylight to the light shown, 3 rows of (r, g, b, offset); identity otherwise.
+uniform vec4 uCharTint[MAX_CHARS * 3];
 in vec2 vUv;
 out vec4 o;
 vec3 sharp(vec2 uv) {
@@ -159,6 +162,9 @@ void main() {
             vec2 pq = vec2(pu.z < 0.0 ? 1.0 - q.x : q.x, pu.w < 0.0 ? 1.0 - q.y : q.y);
             vec2 g = abs(pu.zw) / d.zw;
             vec4 t = textureGrad(uCharPic, pu.xy + pq * abs(pu.zw), rpDx * g, rpDy * g);
+            // premultiplied: the offset scales with the alpha
+            vec4 r0 = uCharTint[k * 3], r1 = uCharTint[k * 3 + 1], r2 = uCharTint[k * 3 + 2];
+            t.rgb = clamp(vec3(dot(r0.xyz, t.rgb) + r0.w * t.a, dot(r1.xyz, t.rgb) + r1.w * t.a, dot(r2.xyz, t.rgb) + r2.w * t.a), 0.0, t.a);
             c = c * (1.0 - t.a * keep) + t.rgb * keep * uHdGain;
             continue;
           }
@@ -182,6 +188,8 @@ void main() {
   }
   o = vec4(c, 1.0);
 }`;
+
+const IDENTITY_TINT = new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0]);
 
 /** An HD picture shown in this frame (see game/hdOverlay.ts). */
 export interface FrameOverlay {
@@ -582,6 +590,7 @@ export class GameRenderer {
         const cut = new Float32Array(MAX_PLACED * 2);
         const uv = new Float32Array(MAX_PLACED * 4);
         const slot = new Int32Array(MAX_PLACED);
+        const tint = new Float32Array(MAX_PLACED * 12);
         const pics = !!this.charPicKey;
         chars.slice(0, MAX_PLACED).forEach((ch, k) => {
           src.set([ch.src.x, ch.src.y, ch.src.w, ch.src.h], k * 4);
@@ -589,12 +598,14 @@ export class GameRenderer {
           cut.set([Number.isFinite(ch.cut) ? ch.cut : 1e6, ch.tilt], k * 2);
           if (pics && ch.pic) uv.set([ch.pic.x, ch.pic.y, ch.mirror ? -ch.pic.w : ch.pic.w, ch.flipY ? -ch.pic.h : ch.pic.h], k * 4);
           slot[k] = Math.min(31, ch.slot);
+          tint.set(ch.tint && ch.tint.length >= 12 ? ch.tint.subarray(0, 12) : IDENTITY_TINT, k * 12);
         });
         gl.uniform4fv(u("uCharSrc"), src);
         gl.uniform4fv(u("uCharDst"), dst);
         gl.uniform2fv(u("uCharCut"), cut);
         gl.uniform4fv(u("uCharUv"), uv);
         gl.uniform1iv(u("uCharSlot"), slot);
+        gl.uniform4fv(u("uCharTint"), tint);
         gl.activeTexture(gl.TEXTURE6);
         gl.bindTexture(gl.TEXTURE_2D, this.charTex);
         gl.uniform1i(u("uCharIdx"), 6);

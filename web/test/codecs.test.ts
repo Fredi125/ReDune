@@ -4578,6 +4578,161 @@ console.log("\nTrail clue pictures and desert views:");
   } else skip("desert view files", "needs gamedata");
 }
 
+console.log("\nVehicles (ornithopter, harvester):");
+{
+  const { hdVehiclePath, parseVehiclePath, vehicleFiles, vehicleArt, vehicleTemplateSize, vehicleTemplate, fitVehiclePicture, vehicleOutline, ornyAnchors, harvesterAnchor, viewVehicles, vehicleStamps, colourStamps, findVehicles, vehicleHistogram, vehicleColourMap, applyColourMap, vehicleRgba, vehiclePrompt, placeVehicles, VEHICLE_SLOT, harvesterPlume } = await import("../src/game/hdVehicles");
+  const { parkedOrnithopters, harvesterShown, miningWithHarvester } = await import("../src/engine/vehicles");
+  const { packPalette } = await import("../src/game/hdSky");
+  const { sceneRgba } = await import("../src/engine/scene");
+  const { currentRecord } = await import("../src/engine/travel");
+  ok(
+    "vehicle pictures: HD/VEHICLE/ORNY.PNG and HARVESTER.PNG, read back, kept as HD files; one per vehicle in a profile",
+    hdVehiclePath("ORNY") === "HD/VEHICLE/ORNY.PNG" && hdVehiclePath("HARVESTER", "jpeg") === "HD/VEHICLE/HARVESTER.JPG" &&
+      parseVehiclePath("hd/vehicle/orny.webp") === "ORNY" && parseVehiclePath("HD/VEHICLE/HARVESTER.PNG") === "HARVESTER" &&
+      parseVehiclePath("HD/VEHICLE/ORNY.GIF") === null && parseVehiclePath("HD/VEHICLE/WORM.PNG") === null &&
+      isHdFile("HD/VEHICLE/ORNY.PNG") && isHdFile("HD/VEHICLE/HARVESTER.WEBP") && !isHdFile("HD/VEHICLE/NOTES.TXT") &&
+      vehicleFiles([{ path: "HD/VEHICLE/ORNY.WEBP" }, { path: "HD/VEHICLE/ORNY.PNG" }, { path: "HD/CHAR/0X00.PNG" }]).size === 1,
+  );
+  const a = ornyAnchors(true);
+  const b = ornyAnchors(false, 2);
+  ok(
+    "ornithopters parked (get_orni_position @0x3A95): the first at (149, 57) at a sietch, (202, 73) elsewhere, each next one 70 right and 10 down, while it's on the screen",
+    a[0].x === 149 && a[0].y === 57 && a[1].x === 219 && a[1].y === 67 && a.every((p) => p.x - 81 < 320) && b.length === 2 && b[0].x === 202 && b[0].y === 73,
+  );
+  ok(
+    "harvester (loc_04D06): at x 5 + 4·steps, y 41; the place views it shows in (sietch, palace, village, fortress), not the open dunes",
+    harvesterAnchor(0).x === 5 && harvesterAnchor(3).x === 17 && harvesterAnchor(2).y === 41 &&
+      viewVehicles("DS2.HSQ").harvester === 2 && viewVehicles("VIL3.HSQ").harvester === 0 && viewVehicles("DV2.HSQ").harvester === 2 &&
+      viewVehicles("DN24.HSQ").harvester === null && viewVehicles("DS0.HSQ").orny === "sietch" && viewVehicles("DF1.HSQ").orny === "other" && viewVehicles("DS2.HSQ").orny === null,
+  );
+  const pr = vehiclePrompt("HARVESTER", { width: 924, height: 540 });
+  ok("vehicle prompts: the template's size, daylight, the game's quirks; the harvester's dust left to the game", pr.includes("924×540") && /daylight/.test(pr) && /quirks/.test(pr) && /dust/.test(pr) && !/dust/.test(vehiclePrompt("ORNY", { width: 1, height: 1 }).replace(/sand dust/g, "")));
+  if (HAS_GD) {
+    const ornyFile = loadSpriteFile(read(join(GD, "ORNY.HSQ")));
+    const moisFile = loadSpriteFile(read(join(GD, "MOIS.HSQ")));
+    const orny = vehicleArt("ORNY", ornyFile)!;
+    const mois = vehicleArt("HARVESTER", moisFile)!;
+    const mp = parsePortrait(moisFile);
+    ok("MOIS.HSQ: its last piece group is read too (11 groups; group 10 = sprite 5, the plume's last puff)", mp?.groups.length === 11 && mp.groups[10]?.[0]?.sprite === 5, `${mp?.groups.length} groups`);
+    ok(
+      "vehicle art: the ornithopter = draw_orni's four pieces in one box, the harvester = its body (groups 1 and 3) without the plume",
+      !!orny && !!mois && orny.frames.length === 1 && mois.frames.length === 2 && orny.box.w > 150 && orny.box.h > 80 && mois.box.w > 140 && mois.box.h > 60 &&
+        !!harvesterPlume(moisFile),
+      `orny ${JSON.stringify(orny?.box)} mois ${JSON.stringify(mois?.box)}`,
+    );
+    const ts = vehicleTemplateSize(orny);
+    ok("vehicle template: its box at 6 × 7.2, a picture that shape is used as it is, another shape fitted into it whole", ts.width === Math.round(orny.box.w * 6) && ts.height === Math.round(orny.box.h * 7.2) &&
+      fitVehiclePicture({ width: ts.width, height: ts.height, data: new Uint8ClampedArray(ts.width * ts.height * 4).fill(255) }, vehicleOutline(orny)) === null &&
+      fitVehiclePicture({ width: 1024, height: 1024, data: new Uint8ClampedArray(1024 * 1024 * 4).fill(255) }, vehicleOutline(orny)) !== null);
+
+    const sample = join(ROOT, "SampleSave.SAV");
+    if (existsSync(sample)) {
+      const files = new SceneFiles(async (n) => (existsSync(join(GD, n)) ? read(join(GD, n)) : null));
+      const mem = new GameMemory(new DuneSave(read(sample)).data);
+      const di = currentRecord(mem);
+      mem.set16(4, (mem.u16(4) & 0xff00) | 1);
+      mem.set8(di + 0x15, 3);
+      const parked = parkedOrnithopters(mem);
+      ok("parked ornithopters (loc_03A24): in a place's first room, one per ornithopter its troops don't use", !!parked && parked.count >= 3, JSON.stringify(parked));
+      const tpl = vehicleTemplate(orny, (await renderView(memoryAt(6), files, "DS0.HSQ", [], { ornithopters: { count: 1, sietch: true } })).palette);
+      ok("vehicle template: the ornithopter in daylight colours on a transparent background", tpl.width === ts.width && tpl.data.some((v, i) => (i & 3) === 3 && v === 0) && tpl.data.some((v, i) => (i & 3) === 3 && v === 255));
+      const found: number[] = [];
+      let errNight = 0;
+      let dayIdentity = false;
+      let emptyFinds = 0;
+      for (const hour of [6, 12, 15]) {
+        mem.set16(2, (mem.u16(2) & 0xfff0) | hour);
+        const sc = (await renderScene(mem, files))!;
+        const stamps = vehicleStamps(orny, 0x100, ornyAnchors(true));
+        colourStamps(stamps, packPalette(sc.palette));
+        const rgba = sceneRgba(sc, 152);
+        const hits = findVehicles(new Uint8Array(rgba.buffer), 4, stamps);
+        found.push(hits.filter((h) => h.score > 0.95).length);
+        if (sc.paletteAt && hour !== 6) {
+          // the light shown, with three ornithopters over a good part of the view (their pixels win some indices' votes)
+          const hist = new Uint32Array(256);
+          const cnt = new Int32Array(256);
+          const col = new Int32Array(256);
+          const pal = packPalette(sc.palette);
+          for (let i = 0; i < 320 * 152; i++) {
+            if (!sc.roomDrawn[i]) continue;
+            const ix = sc.room[i];
+            hist[ix]++;
+            const c = pal[sc.drawn[i] ? sc.index[i] : 0];
+            if (cnt[ix] === 0) {
+              col[ix] = c;
+              cnt[ix] = 1;
+            } else cnt[ix] += col[ix] === c ? 1 : -1;
+          }
+          const votes = Int32Array.from(col, (c, ix) => (cnt[ix] > 0 ? c : -1));
+          const pals = new Map(SKY_IDS.map((id) => [id, packPalette(sc.paletteAt!(id))] as const));
+          const l = lightOf(votes, hist, pals);
+          if (l === null || pals.get(l)!.some((c, ix) => hist[ix] > 0 && c !== packPalette(sc.palette)[ix])) found.push(-1000 - hour);
+        }
+        emptyFinds += findVehicles(new Uint8Array(sceneRgba(sc, 152, true).buffer), 4, stamps).length;
+        if (hour === 6) {
+          const figs = sc.figures.filter((f) => f.vehicle === "ORNY").length;
+          if (figs !== Math.min(parked!.count, 3)) found.push(-figs);
+          // placed as characters for the Game tab: slot 31 (nothing in front), the picture's key
+          const layer = { idx: new Uint8Array(320 * 152), list: [] as unknown[] };
+          const mask = new Uint8Array(320 * 152);
+          const n = placeVehicles(mask, new Uint8Array(rgba.buffer), hits, layer as never, new Map([[0x100, { x: 0, y: 0, w: 10, h: 10 }]]) as never, new Map());
+          if (!(n && (layer.list[0] as { slot: number }).slot === VEHICLE_SLOT)) found.push(-100);
+        }
+        if (sc.paletteAt) {
+          const map = vehicleColourMap(vehicleHistogram(orny), sc.paletteAt(9), sc.palette);
+          if (hour === 6) dayIdentity = map === null;
+          const day = vehicleRgba(orny, sc.paletteAt(9));
+          const now = vehicleRgba(orny, sc.palette);
+          applyColourMap(day.data, map);
+          let err = 0;
+          let cnt = 0;
+          for (let o = 0; o < day.data.length; o += 4)
+            if (now.data[o + 3]) {
+              for (let c = 0; c < 3; c++) err += Math.abs(day.data[o + c] - now.data[o + c]);
+              cnt += 3;
+            }
+          if (hour === 15) errNight = err / Math.max(1, cnt);
+        }
+      }
+      ok("ornithopters in the Game tab's frames: all three found at day, evening and night, none in the empty view; the light shown is still found with them over the view", found.join() === "3,3,3" && emptyFinds === 0, `${found} / empty ${emptyFinds}`);
+      ok("vehicle recolour: daylight = as painted; the night's colours within 8/255 of the game's own (one colour map for the machine)", dayIdentity && errNight < 8, `night ${errNight.toFixed(2)}`);
+
+      // the harvester: in the views near the place, mining when a troop there mines with one
+      const pl = locations(mem).find((l) => l.ds === di)!;
+      mem.set16(4, mem.u16(di + 2));
+      mem.set16(6, (mem.u16(6) & 0xff00) | mem.u8(di + 4));
+      mem.set8(di + 0x14, 2);
+      const view = (k: number) => ({ file: `DS${k}.HSQ`, place: pl, distance: k, green: false });
+      let id = mem.u8(di + 9);
+      const chain: number[] = [];
+      while (id && chain.length < 68) {
+        chain.push(id);
+        id = mem.u8(0x8aa + 27 * (id - 1) + 1);
+      }
+      for (const t of chain) mem.set8(0x8aa + 27 * (t - 1) + 0x19, mem.u8(0x8aa + 27 * (t - 1) + 0x19) & 0x7f);
+      const idle = harvesterShown(mem, view(1));
+      if (chain.length) {
+        const si = 0x8aa + 27 * (chain[0] - 1);
+        mem.set8(si + 3, 0);
+        mem.set8(si + 0x19, mem.u8(si + 0x19) | 0x80);
+      }
+      const near = harvesterShown(mem, view(1));
+      const far = harvesterShown(mem, view(3));
+      ok(
+        "harvester (loc_04E12): shown up to as many steps away as the place has harvesters, mining (its plume) within as many steps as troops mine with one",
+        !!idle && idle.k === 1 && !idle.working && (!chain.length || (near?.working === true && miningWithHarvester(mem, di) === 1)) && far === null,
+        `${JSON.stringify(idle)} ${JSON.stringify(near)} ${JSON.stringify(far)} chain ${chain.length}`,
+      );
+      const hv = await renderView(mem, files, "DS0.HSQ", [], { harvester: { k: 0, working: true } });
+      const hs = vehicleStamps(mois, 0x101, [harvesterAnchor(0)], 100);
+      colourStamps(hs, packPalette(hv.palette));
+      const hh = findVehicles(new Uint8Array(sceneRgba(hv, 152).buffer), 4, hs);
+      ok("harvester in a frame: drawn with its dust plume, found by its body (the plume is never replaced)", hh.length === 1 && hh[0].score > 0.95 && hv.figures.some((f) => f.vehicle === "HARVESTER") && hv.figures.some((f) => f.look === 0x102 && !f.vehicle));
+    } else skip("vehicles in a save", "needs SampleSave.SAV");
+  } else skip("vehicle sheets", "needs gamedata");
+}
+
 // ---------------------------------------------------------------------------
 console.log(`\n${passed} passed, ${failed} failed, ${skipped} skipped`);
 assert.equal(failed, 0, `${failed} codec test(s) failed`);

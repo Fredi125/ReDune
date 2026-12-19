@@ -36,6 +36,8 @@ import { SpotsControls, SpotsLayer, useSpotsEditor } from "./CharSpots";
 import { useProfiles } from "./ProfileContext";
 import { hdDone, hdIdsOf, PlacePicker } from "./RoomPlaces";
 import { EventPictures } from "./EventPictures";
+import { VehiclePictures } from "./VehiclePictures";
+import { VEHICLES, vehicleFiles } from "../game/hdVehicles";
 import { DESERT_VIEWS, DesertViews, desertViewsDone } from "./DesertViews";
 import { EVENT_PICTURES, eventFiles } from "../game/hdEvents";
 import { hdRoomId, hdViewId } from "../game/hdOverlay";
@@ -296,9 +298,11 @@ export function RoomStudio(props: { active?: boolean } = {}) {
 
   // One click per place: the room file comes from the files the game will use.
   const [placeBusy, setPlaceBusy] = useState("");
-  const [meetingsOpen, setMeetingsOpen] = useState(false);
-  const [desertOpen, setDesertOpen] = useState(false);
+  /** A section open in place of a place's rooms (desert views, meetings, vehicles). */
+  const [extra, setExtra] = useState<"desert" | "meetings" | "vehicles" | null>(null);
+  const toggleExtra = (k: NonNullable<typeof extra>) => () => setExtra((v) => (v === k ? null : k));
   const meetingPics = useMemo(() => eventFiles(pf.active?.files ?? []).size, [pf.active?.files]);
+  const vehiclePics = useMemo(() => vehicleFiles(pf.active?.files ?? []).size, [pf.active?.files]);
   const [placeMsg, setPlaceMsg] = useState("");
   const openPlace = async (name: string) => {
     setPlaceBusy(name);
@@ -595,38 +599,24 @@ export function RoomStudio(props: { active?: boolean } = {}) {
         busy={placeBusy}
         msg={placeMsg}
         onOpen={(n) => {
-          setMeetingsOpen(false);
-          setDesertOpen(false);
+          setExtra(null);
           void openPlace(n);
         }}
-        desert={{
-          done: desertViewsDone(hdIds),
-          of: DESERT_VIEWS.length,
-          open: desertOpen,
-          onToggle: () => {
-            setMeetingsOpen(false);
-            setDesertOpen((v) => !v);
-          },
-        }}
-        meetings={{
-          done: meetingPics,
-          of: EVENT_PICTURES.length,
-          open: meetingsOpen,
-          onToggle: () => {
-            setDesertOpen(false);
-            setMeetingsOpen((v) => !v);
-          },
-        }}
+        desert={{ done: desertViewsDone(hdIds), of: DESERT_VIEWS.length, open: extra === "desert", onToggle: toggleExtra("desert") }}
+        meetings={{ done: meetingPics, of: EVENT_PICTURES.length, open: extra === "meetings", onToggle: toggleExtra("meetings") }}
+        vehicles={{ done: vehiclePics, of: VEHICLES.length, open: extra === "vehicles", onToggle: toggleExtra("vehicles") }}
       />
-      {desertOpen ? (
+      {extra === "desert" ? (
         <DesertViews source={source} />
-      ) : meetingsOpen ? (
+      ) : extra === "meetings" ? (
         <EventPictures source={source} />
+      ) : extra === "vehicles" ? (
+        <VehiclePictures source={source} />
       ) : (
         <LoadBar accept=".SAL,.sal" hint="…or load any .SAL room file (a modded copy, say)." onLoad={loadSalFile} />
       )}
 
-      {sal && !meetingsOpen && !desertOpen && (
+      {sal && !extra && (
         <>
           <div className="row">
             <div className="grow small muted">

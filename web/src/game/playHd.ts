@@ -39,6 +39,7 @@ import {
   type Spots,
 } from "./hdChars";
 import { buildCharAtlas, type CharAtlas } from "./hdRooms";
+import { applyColourMap, fitVehiclePicture, parseVehiclePath, vehicleArtOf, vehicleColourMap, vehicleInfo, vehicleOutline, VEHICLES } from "./hdVehicles";
 import { bandTransfer, colourTransfer, packPalette, pickKey, refStats, tintPicture, type RefStats } from "./hdSky";
 
 type HdFile = { path: string; blob: Blob };
@@ -70,6 +71,7 @@ export const MAX_W = 1920;
 export interface PlayHdIndex {
   pictures: Map<string, { ref: HdRef; file: HdFile }[]>;
   spots: Map<string, HdFile>;
+  /** The characters' pictures by look, and the vehicles' by their key (hdVehicles.ts). */
   chars: Map<number, HdFile>;
   /** Changes whenever the files do. */
   key: string;
@@ -83,6 +85,13 @@ export function indexPlayHd(files: readonly HdFile[]): PlayHdIndex {
   for (const f of files) {
     const k = keyOf(f.path);
     if (!k.startsWith("HD/")) continue;
+    const veh = parseVehiclePath(k);
+    if (veh) {
+      const vk = vehicleInfo(veh).key;
+      if (!chars.has(vk)) chars.set(vk, f);
+      key.push(`${k}:${f.blob.size}`);
+      continue;
+    }
     const pl = parsePlacePath(k);
     const sid = pl ? (pl.spots ? placeId(pl.folder, pl.room) : null) : parseSpotsPath(k);
     const look = sid || pl ? null : parseCharPath(k);
@@ -259,6 +268,8 @@ export class PlayHd {
   constructor(
     readonly index: PlayHdIndex,
     private pers: SpriteFile | null,
+    /** The vehicles' sheets (ORNY.HSQ, MOIS.HSQ), for fitting their pictures. */
+    private vehicleSheets: ReadonlyMap<string, SpriteFile | null> = new Map(),
   ) {}
 
   /** Is there a picture for this scene (`folder`: a new place's own pictures)? */
@@ -293,12 +304,22 @@ export class PlayHd {
     if (!this.index.chars.size) return Promise.resolve(null);
     if (!this.atlas) {
       const outlines = new Map<number, Outline>();
-      if (this.pers)
-        for (const look of this.index.chars.keys()) {
-          const o = lookOutline(lookSprites(this.pers, look));
-          if (o) outlines.set(look, o);
+      const fits = new Map<number, typeof fitVehiclePicture>();
+      for (const look of this.index.chars.keys()) {
+        const v = VEHICLES.find((x) => x.key === look);
+        if (v) {
+          const sheet = this.vehicleSheets.get(v.sheet);
+          const art = sheet ? vehicleArtOf(v.kind, sheet) : null;
+          if (art) {
+            outlines.set(look, vehicleOutline(art));
+            fits.set(look, fitVehiclePicture);
+          }
+          continue;
         }
-      this.atlas = buildCharAtlas(this.index.chars, outlines, this.problems).catch(() => null);
+        const o = this.pers ? lookOutline(lookSprites(this.pers, look)) : null;
+        if (o) outlines.set(look, o);
+      }
+      this.atlas = buildCharAtlas(this.index.chars, outlines, this.problems, fits).catch(() => null);
     }
     return this.atlas;
   }
@@ -363,7 +384,7 @@ export class PlayHd {
     const s = width / ROOM_W;
     let hdFigures = 0;
     for (const f of placed) {
-      const layer = f.pic && atlas ? this.figurePicture(f, atlas, cover, s) : this.figurePixels(scene, f, s);
+      const layer = f.pic && atlas ? this.figurePicture(f, atlas, cover, s, f.fig.vehicle ? vehicleMap(scene, f.fig) : null) : this.figurePixels(scene, f, s);
       if (!layer) continue;
       if (f.pic) hdFigures++;
       ctx.drawImage(layer.canvas as CanvasImageSource, layer.x, layer.y);
@@ -435,7 +456,7 @@ export class PlayHd {
   }
 
   /** A figure's HD picture over its whole box, hidden by the furniture in front where the game's figure was. */
-  private figurePicture(f: PlacedFigure, atlas: CharAtlas, cover: Uint8Array | null, s: number) {
+  private figurePicture(f: PlacedFigure, atlas: CharAtlas, cover: Uint8Array | null, s: number, tint: Float32Array | null = null) {
     const r = atlas.rects.get(f.fig.look);
     if (!r) return null;
     const src = f.fig.box;
@@ -448,6 +469,12 @@ export class PlayHd {
       cx.scale(f.fig.mirror ? -1 : 1, f.fig.flipY ? -1 : 1);
       cx.drawImage(im, r.x * atlas.width, r.y * atlas.height, r.w * atlas.width, r.h * atlas.height, 0, 0, w, h);
       cx.restore();
+      if (tint) {
+        // painted in daylight: the colours of the hour (a vehicle)
+        const img = cx.getImageData(0, 0, w, h);
+        applyColourMap(img.data, tint);
+        cx.putImageData(img, 0, 0);
+      }
       if (!cover || !f.fig.slot) return;
       // What the furniture leaves visible, in the figure's own box, scaled smoothly.
       const k = f.fig.slot.index;
@@ -496,6 +523,14 @@ export class PlayHd {
     }
     return { canvas: c, x, y };
   }
+}
+
+/** A vehicle's colour map from daylight (its picture's light) to the scene's, on its own colours. */
+function vehicleMap(scene: Scene, fig: SceneFigure): Float32Array | null {
+  if (!scene.paletteAt) return null;
+  const hist = new Uint32Array(256);
+  for (const i of fig.pix) hist[scene.index[i]]++;
+  return vehicleColourMap(hist, scene.paletteAt(REF_SKY), scene.palette);
 }
 
 function hashPal(p: Int32Array): number {

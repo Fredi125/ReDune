@@ -513,6 +513,12 @@ SpriteAnimation.swift, checked on all 18 files):
 | +12 | u16 … | group table: offsets (from +12) of the groups, the first also the table's size. A group = 3-byte pieces `[sprite + 1, x, y]` (from the box's corner), ended by 0; sprite byte 0xFF draws nothing |
 | … | u16 … | animation table: offsets (from the table) of the animations; frames are bytes = group + 2, 0 ends a frame, 0xFF ends the animation |
 
+The group table's last offset is a group too (fixed Dec 2026: it was
+dropped; MOIS.HSQ's group 10 = sprite 5, the last puff of the harvester's
+dust). MOIS.HSQ (the harvester) and ORNYTK.HSQ (an ornithopter taking off)
+carry the same block: MOIS animation 0 = working (plume groups 0, 2, 4–10
++ body groups 1 | 3), animation 1 = parked.
+
 Frame 0 of animation 0 is the character at rest. Box widths: LETO 148, JESS
 175, HAWA 179, IDAH 205, GURN 173, STIL 186, KYNE 256, CHAN 175, HARA 202,
 BARO 154, FEYD 187, EMPR 175, HARK 133, SMUG 143, FRM1 198, FRM2 188, FRM3
