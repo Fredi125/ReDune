@@ -47,7 +47,7 @@ dune1992-re/
 │   ├── src/codecs/         ← TS ports: compression, sprite, sal, text, voc, map, font, dialogue, condit, conditVM, save, globdata, dat, hnm, herad, tablat, palette, lop (validated vs Python)
 │   ├── src/ui/             ← Game, Sprites, Rooms, Map, Font, Text, Audio, Music, Video, Story, Play, SaveEditor, ConditStudio, Archive
 │   ├── src/game/           ← Game tab: DOSBox boot (emulators pkg), WebGL filters, audio, input, file loading
-│   ├── src/engine/         ← the game's logic rebuilt (Play tab): memory, world (walk), events (leave/arrive), talk, lines, actions, story (chapters, book), scene, text
+│   ├── src/engine/         ← the game's logic rebuilt (Play tab): memory, world (walk), events (leave/arrive), talk, lines, actions, story (chapters, book), smuggler (shop, bills), random, scene, text
 │   └── test/codecs.test.ts ← Byte-for-byte cross-check against lib/ using gamedata (83 checks)
 ├── docs/               ← Technical documentation
 │   ├── save_format.md      ← Complete save file map
@@ -348,9 +348,16 @@ python3 tools/condit_decompiler.py samples/CONDIT.HSQ --chains
   doors, locations found, characters moving, charisma, messages, news), the
   Water of Life, Jessica's powers, Duncan's news; "come with me" / "stay
   here" (entries +5/+6, flag 0x40, DS:0x10); **the book** = the saved CS
-  block CS:0xAA (page words, end DS:0x11BD), shown in the Play tab. Not yet
-  (shown as "not rebuilt"): scripted scenes, the smuggler's shop, the
-  Emperor's shipments, the final attack, pictures, the map, the desert, time.
+  block CS:0xAA (page words, end DS:0x11BD), shown in the Play tab.
+  **The smuggler's shop** (`engine/smuggler.ts`, records DS:0x10D8 × 17 B:
+  region, patience, flags, stock/prices of 5 items, bill): meeting him
+  (loc_02318), his offers (loc_02388), haggling with the game's own RNG
+  (`engine/random.ts`, rand_masked @0xE3B7), buying (bill, stock, the item
+  at the location), Duncan finding/paying/putting off bills and the
+  Emperor's shipment amounts (loc_02239/022B1/024EE); 🛒 panel in the Play
+  tab. Text after a page break (0xFE) is kept. Not yet (shown as "not
+  rebuilt"): scripted scenes, the shipment leaving the comms room, daily
+  restocking, the final attack, pictures, the map, the desert, time.
 - [ ] Stage 2: own emulator core with replacement gfx/music/sound drivers + a
   harness that diffs against the original. Stage 3: HD presentation. Stage 4:
   gradual logic port.

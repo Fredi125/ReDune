@@ -24,6 +24,8 @@ import { bookPages, entryPtr, makeCtx, phraseIndex, Talk } from "../src/engine/t
 import { sayLine } from "../src/engine/lines";
 import { setGamePhase } from "../src/engine/story";
 import { tryWalk } from "../src/engine/events";
+import { GameRandom, setSeed } from "../src/engine/random";
+import { emperorOptions, smugglers } from "../src/engine/smuggler";
 import { renderScene, SceneFiles } from "../src/engine/scene";
 import { formatString } from "../src/engine/text";
 import { decodeDnchar, encodeDnchar } from "../src/codecs/font";
@@ -2323,6 +2325,150 @@ console.log("\nWalk & talk engine:");
     ok("stay here: Stilgar stops following you (flag 0x40, DS:0x10 bit 5)", st5.yes && !(mf.u8(stil5 + 0x0f) & 0x40) && !(mf.u16(0x10) & 0x20) && mf.u16(stil5 + 0x0a) === mf.u16(2));
     const fo5 = new Talk(cf, mf, 5).follow();
     ok("come with me: and follows you again", fo5.yes && (mf.u8(stil5 + 0x0f) & 0x40) !== 0 && (mf.u16(0x10) & 0x20) !== 0);
+
+    // The smuggler's shop (engine/smuggler.ts), in Sihaya-Pyons (location 66, the patient smuggler of region 11).
+    const r = new GameRandom(1);
+    const rs = [0, 1, 2, 3].map(() => r.masked(0xffff));
+    const r2 = new GameRandom(0, 0x1234).rand();
+    ok("random: rand_masked @0xE3B7 and rand @0xE3CC, the game's sequences", rs.join(",") === [0xe5, 0x9d15, 0x929f, 0xfc2a].join(",") && r2 === 0x7e18, rs.map((v) => v.toString(16)).join(","));
+    const village = (loc = 66) => {
+      const m = fresh();
+      m.set16(4, 0x2101);
+      m.set16(6, 0x80 | (loc << 8));
+      m.set16(0x114e, 0xe4 + 28 * loc);
+      m.set16(0x10a8, 0x2101);
+      m.set16(0x10aa, 0x80 | (loc << 8));
+      return m;
+    };
+    const SIHAYA = 0x112d;
+    /** Talk to the smuggler until he asks (or is done); the lines said. */
+    const toOffer = (t: Talk) => {
+      const said: number[] = [];
+      for (let i = 0; i < 12 && !t.asking && !t.done; i++) {
+        const l = t.step();
+        if (l) said.push(l.condition);
+      }
+      return said;
+    };
+    const mv = village();
+    const tv = new Talk(cf, mv, 13);
+    ok(
+      "smuggler: walking in meets him (loc_02318): DS:0x10B4, met flag, first visit, his patience, no offer",
+      tv.met && mv.u16(0x10b4) === SIHAYA && (mv.u8(SIHAYA + 2) & 8) !== 0 && mv.u8(0x1e) === 1 && mv.u8(0x1d) === 6 && mv.u8(0x9d) === 0 && mv.u16(0x11f1) === 0xe8 + ((mv.u16(0) & 7) % 3),
+    );
+    setSeed(1);
+    const offered = toOffer(tv);
+    const it = mv.u16(0x11f1) - 0xe8;
+    ok(
+      "smuggler: \"let me see\" (action 8, loc_02388) offers the next item he has, at its price, and the story reaches 0x3C",
+      offered.join(",") === "1,447,448" && tv.asking && it === 1 && mv.u8(0x9d) === (mv.u8(SIHAYA + 9 + 1) & 0x7f) << 1 && mv.u8(0x2a) === 0x3c && mv.u8(SIHAYA + 3) === mv.u16(2) >> 4,
+      offered.join(","),
+    );
+    const p0 = mv.u8(0x9d);
+    const argue: { p: number; mood: number; said: number }[] = [];
+    for (let i = 0; i < 3 && tv.asking; i++) {
+      tv.choose(3);
+      const l = tv.step();
+      argue.push({ p: mv.u8(0x9d), mood: mv.u8(0x9e), said: l?.condition ?? 0 });
+    }
+    let pp = p0;
+    const argueOk = argue.every((a) => {
+      const ok1 = a.mood & 0x10 ? a.p === pp && a.said === 453 : a.p === pp - (pp >> 3) && a.said === 449 + a.mood;
+      pp = a.p;
+      return ok1;
+    });
+    ok("smuggler: ARGUE takes 1/8 off (or he insists, \"of the highest quality\"), and his next line follows his mood", argueOk && argue.length === 3, JSON.stringify(argue));
+    const price = mv.u8(0x9d);
+    const stock = mv.u8(SIHAYA + 4 + it);
+    const atLoc = mv.u8(0xe4 + 28 * 66 + 0x14 + it);
+    const buyFx = tv.choose(1);
+    const deal = tv.step();
+    ok(
+      "smuggler: ACCEPT buys it: on your bill with him, one less in his stock, one more at the location",
+      mv.u16(SIHAYA + 0x0e) === price && mv.u16(0x20) === price && mv.u8(0x22) === 1 && mv.u8(SIHAYA + 4 + it) === stock - 1 && mv.u8(0xe4 + 28 * 66 + 0x14 + it) === atLoc + 1 && mv.u8(0x9d) === 0 && buyFx.length === 2 && !!deal && [455, 456, 457].includes(deal.condition) && tv.done,
+      deal?.condition + "",
+    );
+    const dealText = deal ? formatString(ph2.entries[phraseIndex(deal)].raw, mv, { command: cmd, phrase: ph2 }) : "";
+    ok("text: a page break (0xFE) goes on with the next page instead of cutting the line", /isn't it\?|bargain\./.test(dealText) && /It's yours now/.test(dealText), dealText.slice(0, 120));
+    // REFUSE: one time in 8 he insists (DS:0x9F = 3), otherwise he takes the offer back.
+    const refused = new Set<number>();
+    for (let seed = 0; seed < 40; seed++) {
+      const m = village();
+      setSeed(seed);
+      const t = new Talk(cf, m, 13);
+      toOffer(t);
+      if (!t.asking) continue;
+      const p1 = m.u8(0x9d);
+      t.choose(2);
+      const a = m.u8(0x9f);
+      if (a === 2 && m.u8(0x9d) === 0) refused.add(2);
+      else if (a === 3 && m.u8(0x9d) === p1 && m.u8(0x9e) & 0x10) refused.add(3);
+      else refused.add(-1);
+    }
+    ok("smuggler: REFUSE takes the offer back, or now and then he insists", refused.has(2) && refused.has(3) && !refused.has(-1), [...refused].join(","));
+    const ma0 = village(10);
+    setSeed(5);
+    const ta0 = new Talk(cf, ma0, 13);
+    toOffer(ta0);
+    let never = 0;
+    for (let i = 0; i < 4 && ta0.asking; i++) {
+      ta0.choose(3);
+      const l = ta0.step();
+      if (l?.condition === 454) never++;
+    }
+    ok("smuggler: Arrakeen's smuggler (patience 0) never haggles", never === 1 && ta0.done && ma0.u8(0x9d) === 0);
+
+    // Duncan brings up the bill (action 8, loc_02239) and pays it (action 9, loc_024EE).
+    const spice = mv.u16(0xa0);
+    const dn = new Talk(cf, mv, 3);
+    const dsaid: number[] = [];
+    for (let i = 0; i < 20 && !dn.asking && !dn.done; i++) dsaid.push(dn.step()?.condition ?? 0);
+    ok("Duncan: finds the smuggler's bill and asks whether to pay it (an offer, action 5)", dn.asking && dsaid.includes(198) && dsaid[dsaid.length - 1] === 203 && mv.u16(0x20) === price && mv.u16(0x11f7) === 11, dsaid.join(","));
+    dn.choose(1);
+    const paid = dn.step();
+    ok(
+      "Duncan: ACCEPT pays it from your spice",
+      paid?.condition === 204 && mv.u16(0xa0) === spice - price && mv.u16(SIHAYA + 0x0e) === 0 && mv.u8(0x22) === 0 && mv.u16(0x1172) === price,
+      `${paid?.condition} ${mv.u16(0xa0)}`,
+    );
+    for (const [ans, flag, line] of [[3, 0x20, 206], [2, 0x40, 205]] as const) {
+      const m = village();
+      m.set16(SIHAYA + 0x0e, 50);
+      m.set8(SIHAYA + 0x10, m.u16(2) >> 4);
+      m.set8(0x22, 1);
+      const d = new Talk(cf, m, 3);
+      for (let i = 0; i < 20 && !d.asking && !d.done; i++) d.step();
+      d.choose(ans);
+      const l = d.step();
+      ok(`Duncan: ${ans === 3 ? "ARGUE puts the bill off" : "REFUSE refuses to pay"} (flag 0x${flag.toString(16)})`, l?.condition === line && (m.u8(SIHAYA + 2) & 0x60) === flag && m.u16(SIHAYA + 0x0e) === 50, `${l?.condition}`);
+    }
+    const opt = (bx: number, ax: number) => {
+      const m = fresh();
+      m.set16(0xbc, bx);
+      const o = emperorOptions(m, ax);
+      return o.join(",") + "/" + ((m.u8(0xbf) >> 1) & 3);
+    };
+    ok(
+      "Emperor's options (loc_022B1): the demand, all your stock, and amounts in between or beyond",
+      opt(100, 80) === "80,60,40,20/0" && opt(100, 120) === "100,120,90,60/1" && opt(100, 180) === "100,180,135,150/2" && opt(100, 300) === "100,300,150,200/3",
+      [opt(100, 80), opt(100, 120), opt(100, 180), opt(100, 300)].join(" "),
+    );
+    const me = fresh();
+    me.set8(0xbf, me.u8(0xbf) | 0x30);
+    const de = new Talk(cf, me, 3);
+    const esaid: number[] = [];
+    for (let i = 0; i < 30 && !de.done; i++) {
+      if (de.asking) {
+        de.choose(esaid.filter((c) => c >= 179 && c <= 190).length < 3 ? 3 : 1);
+        continue;
+      }
+      esaid.push(de.step()?.condition ?? 0);
+    }
+    ok(
+      "Duncan: the Emperor's shipment, ACCEPT after two ARGUEs picks the third amount (DS:0xC0)",
+      esaid.includes(176) && esaid.includes(193) && me.u16(0xc0) === me.u16(0xb8) && me.u16(0xc0) > 0 && me.u16(0x1158) === 0xffff && smugglers(me).length === 6,
+      esaid.join(","),
+    );
 
     // The throne room at the start: Leto in the slot the game puts him in.
     const pal = join(GD, "PALACE.SAL");

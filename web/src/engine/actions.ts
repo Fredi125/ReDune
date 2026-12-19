@@ -11,9 +11,10 @@
  *   5  @0xA248  the same, an offer ([476Dh] = 1)
  *   6  @0xA1E8  the conversation ends after this line
  *   7  @0xA1DC  [47A5h] = 0x80 (a troop's report)
- *   8  @0xA125  the speaker's own: Jessica's powers, Duncan's shipment, Stilgar's
- *               Water of Life, the captain's fortress, the smuggler's shop
- *   9  @0xA157  the speaker's second: Duncan sends the spice, Stilgar's attack
+ *   8  @0xA125  the speaker's own: Jessica's powers, Duncan's shipment and
+ *               bills, Stilgar's Water of Life, the captain's fortress, the
+ *               smuggler's offer (smuggler.ts)
+ *   9  @0xA157  the speaker's second: Duncan acts on your answer, Stilgar's attack
  *  10  @0xA25B  a picture for the phrase (spice stocks, the Emperor's demand)  not rebuilt
  *  11  @0xA219  GameStage + 1 (the first time)
  *  12  @0xA235  the next chapter: GameStage → (GameStage & 0xFC) + 4 (the first time)
@@ -25,6 +26,7 @@
 import type { Ctx, Line } from "./lines";
 import { addMessage, increaseCharisma, scene, setGamePhase, nextStage } from "./story";
 import { locationName } from "../codecs/constants";
+import { duncanDecides, duncanSetup, smugglerOffer } from "./smuggler";
 
 export const ACTION_NAMES: Record<number, string> = {
   1: "answers yes",
@@ -69,8 +71,8 @@ export function runAction(ctx: Ctx, line: Line, first: boolean): void {
     case 5:
       // loc_0A24A: the ACCEPT / REFUSE / ARGUE / WHAT? menu (DS:0x1FFE); the choice goes to DS:0x9F
       state.question = { kind: line.action === 4 ? 0 : 1 };
+      state.offer = line.action === 4 ? 0 : 1;
       mem.set8(0x9f, 0);
-      if (id === 0x0d) not(ctx, "the smuggler haggles over the price (his side of it isn't rebuilt yet)");
       return;
     case 6:
       state.end = true;
@@ -78,7 +80,7 @@ export function runAction(ctx: Ctx, line: Line, first: boolean): void {
     case 8:
       return ownAction(ctx, id);
     case 9:
-      if (id === 3) not(ctx, "Duncan sends the spice shipment to the Emperor");
+      if (id === 3) duncanDecides(ctx, state.offer === 1);
       else if (id === 5) not(ctx, "the troops converge on the palace for the final attack");
       return;
     case 10:
@@ -114,8 +116,7 @@ function ownAction(ctx: Ctx, id: number): void {
     case 1:
       return jessicaPowers(ctx);
     case 3:
-      not(ctx, "Duncan works out the spice shipment the Emperor asks for");
-      return;
+      return duncanSetup(ctx);
     case 5:
       // [227Eh] = 0x2CCF: once the line is shown, the Water of Life
       state.after = () => waterOfLife(ctx);
@@ -131,9 +132,7 @@ function ownAction(ctx: Ctx, id: number): void {
     }
     case 0x0d:
       // loc_02388: dealing with the smuggler moves the story to 0x3C, then his offer
-      setGamePhase(ctx, 0x3c);
-      not(ctx, "the smuggler makes an offer (what he sells and his price aren't rebuilt yet)");
-      return;
+      return smugglerOffer(ctx);
   }
 }
 

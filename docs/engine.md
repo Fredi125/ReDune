@@ -21,6 +21,9 @@ would have saved, and loads in it.
 | Saying a line: its action, its page in the book, the said flag | `engine/lines.ts` `sayLine` | loc_09FF7 @0x9FF7, loc_0A03F @0xA03F |
 | Line actions (byte 0 & 15) | `engine/actions.ts` `runAction` | the table @0xA107 (below) |
 | ACCEPT / REFUSE / ARGUE | `Talk.choose` | menu DS:0x1FFE, loc_0241A / loc_02432 / loc_02453 → loc_02496 |
+| The smuggler's shop: meeting him, his offers, haggling, buying | `engine/smuggler.ts` | loc_02318, loc_0235F, loc_02388, loc_0241A / loc_0243E / loc_0245F, loc_023E6, loc_023D5 (below) |
+| Duncan's bills and the Emperor's shipment amounts | `duncanSetup`, `duncanDecides`, `emperorOptions` | loc_02239 @0x2239, loc_022B1, loc_024EE @0x24EE |
+| The random numbers | `engine/random.ts` | `rand_masked` @0xE3B7, `rand` @0xE3CC |
 | "Come with me" / "Stay here" | `Talk.follow` / `Talk.stay` | loc_095C1 @0x95C1, loc_09533 @0x9533, loc_0956D, loc_01E01 |
 | The story's chapters (GameStage, what each new stage changes) | `engine/story.ts` `setGamePhase` | `set_game_phase` @0x121F, its table @0x11E7 |
 | The book | `bookPages`, `addBookPage` | page list at CS:0xAA, end DS:0x11BD; shown by loc_0B039 @0xB039 |
@@ -74,15 +77,72 @@ said bit.
 |---|---|---|---|
 | 1 / 2 / 7 | @0xA1D0 / A1D6 / A1DC | the answer [47A5h] = yes 0xFF / no 0 / 0x80: "no" keeps you in the room, or the follower where they are | ✓ |
 | 3 | @0xA1F7 | a scripted scene, picked by the stage | not rebuilt |
-| 4 / 5 | @0xA244 / A248 | a question: the ACCEPT / REFUSE / ARGUE menu, the choice goes to DS:0x9F (1/2/3) and DS:0x1A + 1 | ✓ (the smuggler's haggling isn't) |
+| 4 / 5 | @0xA244 / A248 | a question: the ACCEPT / REFUSE / ARGUE menu, the choice goes to DS:0x9F (1/2/3) and DS:0x1A + 1; [476Dh] = 0 / 1 (an offer); the smuggler haggles | ✓ |
 | 6 | @0xA1E8 | ends the conversation | ✓ |
-| 8 | @0xA125 | by speaker: Jessica's powers (charisma, DS:0x1176, DS:0xD5); Stilgar's Water of Life once the line is shown (DS:0x0A bits 3 and 1, DS:0xD5 = 0xFF; charisma under 100 = death); the captain reveals a fortress; the smuggler opens shop (stage 0x3C); Duncan works out the Emperor's shipment | ✓ but the shop, the shipment, the vision and the game over |
-| 9 | @0xA157 | Duncan sends the shipment; Stilgar starts the final attack | not rebuilt |
+| 8 | @0xA125 | by speaker: Jessica's powers (charisma, DS:0x1176, DS:0xD5); Stilgar's Water of Life once the line is shown (DS:0x0A bits 3 and 1, DS:0xD5 = 0xFF; charisma under 100 = death); the captain reveals a fortress; the smuggler's next offer (stage 0x3C); Duncan works out the Emperor's options and finds a bill | ✓ but the vision and the game over |
+| 9 | @0xA157 | Duncan acts on your answer: the amount for the Emperor, or paying, refusing or putting off a bill; Stilgar starts the final attack | ✓ but the attack (the shipment itself leaves from the comms room, not rebuilt) |
 | 10 / 13 | @0xA25B / A28E | a picture for the phrase / the map on a location | not rebuilt |
 | 11 | @0xA219 | the first time: GameStage + 1, the book's message (and Duncan comes to the palace at stage 1) | ✓ |
 | 12 | @0xA235 | the first time: the next chapter, `set_game_phase((stage & 0xFC) + 4)` | ✓ |
 | 14 | @0xA1ED | the first time: DS:0xC2 + 1 (the attack on the Harkonnen palace; 7 is the end) | ✓ |
 | 15 | @0xA172 | Jessica: DS:0xF5 + 1 ("you look so tired"); Duncan: the Emperor's answer (messages 0x70B–0xC0B by DS:0xBE) | ✓ |
+
+### The smuggler's shop
+
+Six smugglers, one per Pyons village (appearance 0x21), each a 17-byte
+record from DS:0x10D8 (ends at a byte 0xFF):
+
+| Offset | Field |
+|---|---|
+| +0 | region (matched against the village's) |
+| +1 | patience: answers before he stops haggling |
+| +2 | flags: 8 met, 0x20 bill put off, 0x40 bill refused (a purchase clears both) |
+| +3 | the day you last dealt with him |
+| +4..+8 | stock of items 0..4 (harvester, ornithopter, krys knives, laser guns, weirding modules) |
+| +9..+0x0D | prices: (p & 0x7F)·2 in DS:0xA0 units (×10 kg); bit 7 = restocked daily |
+| +0x0E | word: what you owe him |
+| +0x10 | the day of that bill |
+
+* **Walking in** (loc_03127 → loc_02318, every room entry in a 0x21
+  location): he stands where you are ([10A8h] = DS:4 / DS:6), his record is
+  copied to DS:0x1C (flags), 0x1D (patience), 0x1F (days since the bill),
+  0x20 (the bill), DS:0x10B4 points at it, DS:0x1E = days since your last
+  deal (1 the first time, and he's marked met), no offer (DS:0x9D = 0), and
+  the item to start from is (DS:0 & 7) mod [1141h]. The Play tab does this
+  when you talk to him and DS:0x10B4 isn't his yet.
+* **"Let me see if I have something for you"** (action 8, loc_02388): the
+  story moves to 0x3C, his mood DS:0x9E = rand & 3, the day is noted, and he
+  offers the next item he has in stock among the first [1141h] kinds (3;
+  chapters 0x4C and 0x5C add laser guns and weirding modules): DS:0x11F1 =
+  string 0xE8 + item (text code 0x83), DS:0x9D = its price. None left: DS:0x9D
+  stays 0 ("I have nothing to trade at the moment").
+* **Your answer** (the menu's handlers check [47C4h] = 13, the smuggler):
+  * ACCEPT (loc_023E6): the price goes on his bill (+0x0E, DS:0x20; DS:0x22
+    counts smugglers you owe), the day is noted, his stock − 1, and the
+    location you're at ([114Eh]) gets the item (+0x14 + item).
+  * REFUSE: one time in 8 (rand & 7 = 0) he insists, DS:0x9E |= 0x10 ("of
+    the highest quality!") and the answer counts as ARGUE; otherwise he takes
+    the offer back.
+  * ARGUE: one time in 4 he insists; otherwise his mood moves on (+1 & 3,
+    which picks his next line) and, unless (rand & 1) + answers so far ≥ his
+    patience, he takes 1/8 off (loc_023D5: p − p >> 3); past his patience he
+    takes the offer back ("Forget it!", or "I never haggle" at patience 0).
+* **Duncan** (action 8, loc_02239): DS:0x1A and DS:0x20 = 0, DS:0x9F = 3 if
+  you have spice; the Emperor's options (loc_022B1) at DS:0xB4..0xBA from
+  his demand DS:0xBC (bx) and your spice (ax): ax < bx → ax, ¾ax, ½ax, ¼ax;
+  else bx, ax and two of ¾ax, ½ax, 1.5bx, 2bx, with DS:0xBF bits 1–2 = how
+  far above the demand you can go. Then a bill: the oldest one you haven't put
+  off or refused, otherwise the next unpaid one after DS:0x113F (round
+  robin); DS:0x11F7 = its smuggler's region (text code 0x86).
+* **After your answer** (action 9, loc_024EE): for the Emperor (a question,
+  [476Dh] = 0) ACCEPT sets DS:0xC0 = option ([1Ah] − 1) & 3 and DS:0x1158 =
+  0xFFFF; the shipment leaves when you walk into the comms room (loc_035AD
+  → loc_02566, not rebuilt). For a bill (an offer, [476Dh] = 1) ACCEPT pays
+  it (DS:0xA0 − bill, DS:0x1172 + bill, DS:0x22 − 1), REFUSE sets flag 0x40,
+  ARGUE flag 0x20.
+* **Random numbers** aren't saved (DS:0xD824 / 0xD826, seeded from the clock
+  at start-up), so a haggle goes differently from the original's; tests fix
+  the seed (`setSeed`).
 
 ### The book
 
@@ -116,10 +176,13 @@ changes and the same happens once more on arrival (DS:0x1A = 1).
 
 * Scripted scenes (action 3, some chapters), pictures and the map (actions
   10 and 13), the chapter of stage 0x64.
-* The smuggler's shop and haggling, Duncan's spice shipments to the Emperor,
-  the final attack, the chief's troop joining you, the troop count Thufir
+* Daily restocking of the smugglers (loc_01CAE), the Emperor's shipment
+  leaving from the comms room (loc_02566) and his answer, the final attack, the chief's troop joining you, the troop count Thufir
   makes before talking at DS:0xC2 = 4 (loc_09F40 → loc_01243).
 * The vision after the Water of Life (3 hours, then an arrival event with
   DS:0x23 = 0x11) and the game over.
 * Autosaves, the desert, the map and globe, flying, troops, spice, time passing.
 * Phrase voices (WHAT? replays one) and the talking heads.
+* Lines with byte 0 bit 4 (0x10) note a value in DS:0x47E0 while the text is
+  made (@0x89D3, loc_08ACC → loc_08AC3; a random one if nothing is inserted).
+  What reads it isn't traced yet.

@@ -83,15 +83,17 @@ export interface TalkState {
   answer: number;
   /** [47A8h]: the conversation ends after this line (action 6) */
   end: boolean;
-  /** [476Dh]: a question waits for ACCEPT / REFUSE / ARGUE (actions 4 and 5) */
+  /** a question waits for ACCEPT / REFUSE / ARGUE (actions 4 and 5) */
   question: null | { kind: 0 | 1 };
+  /** [476Dh]: the last question was an offer (action 5): Duncan's bills */
+  offer: 0 | 1;
   /** [227Eh]: run once the line has been shown */
   after: null | (() => void);
   /** [4774h]: a scripted scene started (not rebuilt yet) */
   scene: boolean;
 }
 
-export const newTalkState = (): TalkState => ({ answer: 0xff, end: false, question: null, after: null, scene: false });
+export const newTalkState = (): TalkState => ({ answer: 0xff, end: false, question: null, offer: 0, after: null, scene: false });
 
 export interface Ctx {
   cf: ConditFile;

@@ -9,7 +9,9 @@
  *   0x90..0x9F a  print the number at DS:a in decimal (a word for 0x92, else a byte)
  *   0xA0..0xCF    formatting for the font, kept but not printed here
  *   0xD0..0xEF    the same with arguments (0xD0: 2 bytes, 0xD1: 4, others 1)
- *   0xF0..0xFF    end of the string (or of an inserted one)
+ *   0xF0..0xFF    end of the string (or of an inserted one); in the line
+ *                 itself 0xFE is a page break: the rest shows after a click
+ *                 (the position is kept in [47B6h], @0x89C1), here a space
  *
  * String numbers count from 1 (get_phrase_or_command_string_si @0xCF70): with
  * bit 0x800 set it's a PHRASE string, otherwise a COMMAND<lang>.HSQ one.
@@ -44,7 +46,14 @@ export function formatString(raw: Uint8Array, mem: GameMemory | null, s: Strings
       out += String.fromCharCode(b);
       continue;
     }
-    if (b >= 0xf0) break;
+    if (b >= 0xf0) {
+      if (!depth && b !== 0xff && i < raw.length) {
+        out += " ";
+        while (i < raw.length && raw[i] === 0x20) i++;
+        continue;
+      }
+      break;
+    }
     if (b >= 0xd0) {
       i += b === 0xd0 ? 2 : b === 0xd1 ? 4 : 1;
       continue;

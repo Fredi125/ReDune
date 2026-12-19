@@ -15,7 +15,7 @@ import { createAssetSource } from "../game/assetSource";
 import { loadGameFiles } from "../game/store";
 import { GameMemory } from "../engine/memory";
 import { characters, gameTime, inRoom, location, place, roomInfo, type Way } from "../engine/world";
-import { ACTION_NAMES, bookPages, conditionHolds, DIALOGUE_ENTRIES, entryPtr, phraseIndex, Talk, type Effect, type Line } from "../engine/talk";
+import { ACTION_NAMES, bookPages, conditionHolds, DIALOGUE_ENTRIES, entryPtr, ITEMS, kg, phraseIndex, SMUGGLER, smugglers, Talk, type Effect, type Line } from "../engine/talk";
 import { tryWalk, type RoomEvent } from "../engine/events";
 import { renderScene, sceneRgba, SceneFiles, type Scene } from "../engine/scene";
 import { formatString } from "../engine/text";
@@ -178,13 +178,13 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
     const t = new Talk(texts.cf, mem, id, { format: phraseText });
     setTalk(t);
     setScript(id);
-    setLog([]);
+    setLog(t.met ? [{ who: nameOf(id), text: "", note: "you meet him: his village's setup runs first, as on walking in (loc_02318)" }] : []);
     say(t);
   };
   /** ACCEPT / REFUSE / ARGUE (actions 4 and 5): DS:0x9F, then the talk goes on. */
   const answer = (t: Talk, n: 1 | 2 | 3) => {
-    t.choose(n);
-    setLog((g) => [...g, { who: "Paul", text: [cmd(0xee, "ACCEPT"), cmd(0xef, "REFUSE"), cmd(0xf0, "ARGUE")][n - 1], you: true }]);
+    const effects = t.choose(n);
+    setLog((g) => [...g, { who: "Paul", text: [cmd(0xee, "ACCEPT"), cmd(0xef, "REFUSE"), cmd(0xf0, "ARGUE")][n - 1], you: true, effects }]);
     say(t);
   };
   /** "Come with me" / "Stay here" (the talk menu's commands): their answer, then whether they follow you. */
@@ -426,6 +426,7 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
               )}
               </div>
             </Panel>
+            <SmugglerPanel mem={mem} rev={rev} cmd={cmd} here={!!here?.list.some((c) => c.id === SMUGGLER)} />
             <BookPanel mem={mem} rev={rev} cmd={cmd} text={(l) => phraseText(l)} />
             {script !== null && texts?.cf && <ScriptPanel id={script} mem={mem} cf={texts.cf} text={(l) => phraseText(l)} name={nameOf(script)} rev={rev} />}
             <Panel title="Game state" accent="var(--purple)">
@@ -500,6 +501,74 @@ function BookPanel(props: { mem: GameMemory; rev: number; cmd: (i: number, fallb
           {!pages.length && <span className="muted">No pages yet.</span>}
         </div>
       )}
+    </Panel>
+  );
+}
+
+/**
+ * The smugglers (engine/smuggler.ts): what the one you're dealing with
+ * offers, every smuggler's stock and prices, and what you owe them.
+ */
+function SmugglerPanel(props: { mem: GameMemory; rev: number; cmd: (i: number, fallback: string) => string; here: boolean }) {
+  const { mem, cmd } = props;
+  const list = smugglers(mem);
+  const [open, setOpen] = useState(false);
+  if (!list.length) return null;
+  const cur = list.find((s) => s.ds === mem.u16(0x10b4));
+  const kinds = mem.u8(0x1141);
+  const item = (mem.u16(0x11f1) - 0xe8) & 0xff;
+  const name = (i: number) => cmd(0xe7 + i, ITEMS[i]);
+  const owed = list.filter((s) => s.bill);
+  const show = open || props.here;
+  return (
+    <Panel
+      title={`🛒 Smugglers${owed.length ? ` · you owe ${owed.length}` : ""}`}
+      accent="var(--amber)"
+      right={!props.here && <button className="btn small" onClick={() => setOpen((o) => !o)}>{open ? "hide" : "show"}</button>}
+    >
+      <div className="small" data-testid="walk-shop">
+        <div className="muted">
+          Your spice: {kg(mem.u16(0xa0))} · unpaid bills: {mem.u8(0x22)}
+          {mem.u16(0x1172) ? ` · paid today: ${kg(mem.u16(0x1172))}` : ""}
+        </div>
+        {cur && (
+          <div style={{ margin: "4px 0" }} data-testid="walk-offer">
+            Dealing with the smuggler of <b>{cur.village}</b>:{" "}
+            {mem.u8(0x9d) ? (
+              <>
+                <b style={{ color: "var(--amber)" }}>{name(item)}</b> for <b>{kg(mem.u8(0x9d))}</b>
+                <span className="muted"> · answers {mem.u8(0x1a)} of his patience {cur.patience}{mem.u8(0x9e) & 0x10 ? " · insisting" : ""}</span>
+              </>
+            ) : (
+              <span className="muted">no offer on the table</span>
+            )}
+          </div>
+        )}
+        {show &&
+          list.map((s) => (
+            <div key={s.ds} style={{ padding: "3px 0", borderTop: "1px solid #1e1a14" }}>
+              <div>
+                <b>{s.village}</b>
+                <span className="muted"> · patience {s.patience}{s.flags & 8 ? "" : " · not met yet"}</span>
+                {s.bill > 0 && (
+                  <>
+                    {" "}
+                    <Tag color="var(--red, #d66)">owes {kg(s.bill)}</Tag>
+                    {s.flags & 0x20 ? <Tag color="var(--dim)">put off</Tag> : null}
+                    {s.flags & 0x40 ? <Tag color="var(--dim)">refused</Tag> : null}
+                  </>
+                )}
+              </div>
+              <div className="muted">
+                {s.stock.map((n, i) => (
+                  <span key={i} style={{ marginRight: 8, opacity: i < kinds ? 1 : 0.45 }} title={i < kinds ? (s.restocks[i] ? "restocked every day" : "") : "not sold yet: a later chapter adds it"}>
+                    {name(i)} {n}×{kg(s.prices[i])}
+                  </span>
+                ))}
+              </div>
+            </div>
+          ))}
+      </div>
     </Panel>
   );
 }

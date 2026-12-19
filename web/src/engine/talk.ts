@@ -14,11 +14,13 @@
  */
 import type { ConditFile } from "../codecs/condit";
 import { runAction } from "./actions";
-import { characterRecord, type Ctx, DIALOGUE_ENTRIES, entryPtr, type Line, newTalkState, sayLine, scanLines, SMUGGLER, type TalkState } from "./lines";
+import { characterRecord, type Ctx, DIALOGUE_ENTRIES, type Effect, entryPtr, type Line, newTalkState, sayLine, scanLines, SMUGGLER, type TalkState } from "./lines";
 import type { GameMemory } from "./memory";
+import { ensureMet, smugglerAnswer } from "./smuggler";
 
 export { conditionHolds, DIALOGUE_ENTRIES, entryPtr, PHRASE_SPLIT_ENTRY, SMUGGLER, bookPages, type BookPage, type Effect, type Line, type TalkState } from "./lines";
 export { ACTION_NAMES } from "./actions";
+export { ITEMS, kg, smugglers, type SmugglerRec } from "./smuggler";
 
 /** The line's text, made when it's said (before its action changes anything). */
 export type Format = (line: Line) => string;
@@ -71,6 +73,8 @@ export class Talk {
   private next: number | null = null;
   private mask = 0x80;
   done = false;
+  /** the smuggler: his village's setup had to be run first (loc_02318, which the game runs on walking in) */
+  readonly met: boolean = false;
 
   constructor(
     cf: ConditFile,
@@ -85,6 +89,7 @@ export class Talk {
     mem.set16(0x0e, mem.u16(0x0e) | bit);
     mem.set16(0x14, mem.u16(0x14) | bit);
     mem.set8(0x19, 0);
+    if (id === SMUGGLER) this.met = ensureMet(mem)?.met ?? false;
   }
 
   get state(): TalkState {
@@ -138,14 +143,23 @@ export class Talk {
   /**
    * The answer to a question (actions 4/5): 1 ACCEPT, 2 REFUSE, 3 ARGUE
    * (loc_0241A / loc_02432 / loc_02453 → loc_02496: DS:0x9F, then DS:0x1A + 1,
-   * and the conversation goes on).
+   * and the conversation goes on). To the smuggler it's a deal
+   * (smugglerAnswer). Returns what the answer did.
    */
-  choose(choice: 1 | 2 | 3): void {
-    if (!this.asking) return;
-    const mem = this.ctx.mem;
-    mem.set8(0x9f, choice);
+  choose(choice: 1 | 2 | 3): Effect[] {
+    if (!this.asking) return [];
+    const ctx = this.ctx;
+    const mem = ctx.mem;
+    const outer = ctx.effects;
+    const effects: Effect[] = (ctx.effects = []);
+    try {
+      mem.set8(0x9f, this.id === SMUGGLER ? smugglerAnswer(ctx, choice) : choice);
+    } finally {
+      ctx.effects = outer;
+    }
     mem.set8(0x1a, mem.u8(0x1a) + 1);
-    this.ctx.state.question = null;
+    ctx.state.question = null;
+    return effects;
   }
 
   /**
