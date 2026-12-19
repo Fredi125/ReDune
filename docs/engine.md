@@ -42,7 +42,8 @@ would have saved, and loads in it.
 | What you see out there (the place's own views, dunes, green dunes) | `desertView` | loc_0380C @0x380C, the table DS:0x1972 |
 | The desert's menu: WAIT FOR EVENING / MORNING, CALL A WORM | `waitCommand`, `waitFor`, `canCallWorm` | loc_02FAA @0x2FAA, @0x0F48, @0x0F67 |
 | Troops: who is at a location, Fremen or Harkonnen, their population; DS:0xAA / DS:0xAC | `engine/troops.ts`, `refreshPopulations` | DS:0x8AA, the chain from location +9; swift-dune `Troop.swift`, `refreshResultsPopulations` |
-| Meetings in the desert (WORLD/EVENTS.JSON): stray Fremen, tracks to a place not on your map; the mini-map's quests | `engine/encounters.ts` `rollEncounter`, `tracksTarget`, `followTracks`, `questMarks` | — (the rebuilt game only; which places tracks find: the rule of loc_04101) |
+| Meetings in the desert (WORLD/EVENTS.JSON): stray Fremen, tracks to a place not on your map; the mini-map's quests | `engine/encounters.ts` `rollEncounter`, `tracksTarget`, `followTracks`, `questMarks` | — (not in the original; which places tracks find: the rule of loc_04101). Also in the Game tab, below |
+| The mini-map and meetings on top of the original game (Game tab) | `game/memLink.ts`, `game/memLinkWorker.js`, `ui/GameLive.tsx` | — (the running program's memory, below) |
 | HD pictures of rooms, views and characters; new places' own pictures | `game/playHd.ts` `PlayHd`, `ui/PlacePictures.tsx` | — (the profile's `HD/` files, below) |
 
 ### Numbering
@@ -418,6 +419,53 @@ sprite apart (`figures`: slot, look, box, mirrored or flipped).
   layout's rooms with a template, a prompt for an image generator, add /
   replace / remove. These files are for the Play tab only: the Game tab
   never sees new places, and keeps `HD/PLACE/` off the game's drive.
+
+## In the original game (the Game tab's live link)
+
+The desert mini-map and the meetings also work on top of the original game
+in the Game tab, without rebuilding anything: the page reads and writes the
+running program's memory (`game/memLink.ts`, `ui/GameLive.tsx`).
+
+* **The link.** `vite.config.ts` appends `game/memLinkWorker.js` to the
+  emulator's worker script (`wdosbox.js`, served by us, never from a CDN).
+  There DOSBox's memory is the wasm heap, `self.Module.HEAPU8`. The script
+  says hello at start; `catchWorkers` (wrapped round `bootDos`) watches the
+  workers the emulator creates and keeps the one that does. Messages carry
+  `redune: "mem"` and no `name`, and a capture listener stops them before
+  the emulator's own handler (which would log each as unknown).
+* **Finding the game.** By the table DS:0x2774, the sprite shrink divisors
+  `00 01 20 01 … 80 02` (read by draw_sprite @0xC271), which the data
+  segment always holds and the save doesn't. A copy counts only if DOS
+  memory lies under it on the same 16-byte grid within 640 KB: the BIOS data
+  area says 640 KB at 0x413 and at least 8 of the first 32 interrupt
+  vectors point at a segment ≥ 0xC000. That rules out the copies in files
+  (the EXE in the emulator's file system). The result is the data segment
+  (`MemLink.ds`); if the table goes (the program quits), reads say `lost`
+  and it is looked for again.
+* **Reading.** A snapshot four times a second: DS:0..0x1261 and the
+  dialogue table DS:0xAA76 (as the save holds them, `GameMemory.fromLive`),
+  plus DS:0x4735, the steps since you left (not saved). The Live panel under
+  the game shows where you are, the day, hour and chapter.
+* **On foot** (`onFoot`): the mini-map over the game screen (top right; ✕
+  puts it away, 🗺 brings it back, remembered per browser) and in full under
+  it (`ui/DesertMiniMap.tsx`, the Play tab's, with the same zooms). The trail
+  is DS:4 / DS:6 read after each step, from the place you left (DS:0x1150).
+* **Meetings** (the profile's WORLD/EVENTS.JSON, the same switches as in the
+  Play tab): after each step the game counts, `rollEncounter` (not on the
+  sun's steps 20, 36, 52, 68). The game is paused (`ci.pause()`), the
+  meeting shown over it; GIVE THEM WATER / ACCEPT work on a fresh snapshot
+  and `writeChanges` writes back the bytes the engine changed (the troop's
+  population at +0x1A) before ▶ Back to the game resumes it. Tracks can't
+  take you anywhere in the original: 👣 NOTE THE WAY puts the place on the
+  mini-map (magenta ?) for you to walk or fly to.
+* **Not here:** new places (the original has its 70 location records) and
+  longer walks. Those stay in the Play tab.
+
+Checked in headless Chromium with a stand-in DNCDPRG.EXE (a COM program that
+loads a data segment built from SampleSave.SAV and replays the engine's own
+steps out of Carthag-Tuek on a key): found at segment 0x1192, the where line,
+both mini-maps, a meeting on the second step, ACCEPT → the population in the
+program's own memory dump (190 → 255). Not yet with the real game.
 
 ## Not rebuilt yet
 

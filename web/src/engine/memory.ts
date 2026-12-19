@@ -51,6 +51,22 @@ export class GameMemory {
     if (data.length < SAV_HEADER + IMG_DS + DS_SAVED) throw new Error("not a decoded save");
   }
 
+  /**
+   * The running game's memory (the Game tab's live link): DS:0..0x1261 and
+   * the dialogue table, as read from the emulator; the book stays empty.
+   */
+  static fromLive(ds: Uint8Array, dialogue?: Uint8Array): GameMemory {
+    const m = new GameMemory(new Uint8Array(SAV_HEADER + IMG_DS + DS_SAVED));
+    m.data.set(ds.subarray(0, DS_SAVED), SAV_HEADER + IMG_DS);
+    if (dialogue) m.data.set(dialogue.subarray(0, DIALOGUE_SIZE), SAV_HEADER + IMG_DIALOGUE);
+    return m;
+  }
+
+  /** DS:0..0x1261 as the game holds it (a view: what the live link writes back). */
+  liveImage(): Uint8Array {
+    return this.data.subarray(SAV_HEADER + IMG_DS, SAV_HEADER + IMG_DS + DS_SAVED);
+  }
+
   /** A copy to change without touching this one (the pack places too). */
   clone(): GameMemory {
     const m = new GameMemory(this.data.slice());

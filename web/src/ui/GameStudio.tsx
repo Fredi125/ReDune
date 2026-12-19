@@ -43,6 +43,7 @@ import {
   type GameFileSet,
 } from "../game/files";
 import { bootDos, findFiles } from "../game/emulator";
+import { catchWorkers, type MemLink } from "../game/memLink";
 import { isVoicePath } from "../game/resources";
 import { FILTERS, GameRenderer, type FilterId, type FrameOverlay } from "../game/renderer";
 import { buildMask, findRoom, isHdPath, ROOM_H, ROOM_W, SCREEN_H, type Plate } from "../game/hdOverlay";
@@ -53,6 +54,7 @@ import { assetSourceOver } from "../game/assetSource";
 import { DosAudio } from "../game/audio";
 import { clearGameFiles, deleteGameFile, loadGameFiles, putGameFiles, saveGameFiles } from "../game/store";
 import { isWorldFile, MANIFEST, ORIGINAL, profileOverrides } from "../game/profiles";
+import { GameLive } from "./GameLive";
 
 type RunState = "idle" | "booting" | "running" | "paused";
 
@@ -143,6 +145,9 @@ export function GameStudio(props: { active?: boolean }) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const rendererRef = useRef<GameRenderer | null>(null);
   const ciRef = useRef<CommandInterface | null>(null);
+  // The live link into the running game's memory (GameLive: mini-map, meetings).
+  const [link, setLink] = useState<MemLink | null>(null);
+  const [meetingOpen, setMeetingOpen] = useState(false);
   const audioRef = useRef<DosAudio | null>(null);
   const keysDown = useRef<Set<number>>(new Set());
   const frames = useRef(0);
@@ -652,12 +657,15 @@ export function GameStudio(props: { active?: boolean }) {
         const { blob, hidden } = await hideDatEntries(datFile.blob, check.loose.map((f) => f.path));
         if (hidden.length) list = list.map((f) => (f === datFile ? { path: f.path, blob } : f));
       }
-      const ci = await bootDos(list, conf, (p) => {
-        if (p.stage === "loading-emulator") setProgress("Loading the DOS emulator…");
-        else if (p.stage === "reading-files") setProgress(`Reading game files… ${formatSize(p.done || 0)} / ${formatSize(p.total || 0)}`);
-        else setProgress("Starting DOSBox…");
-      });
+      const { result: ci, link: linkP } = await catchWorkers(() =>
+        bootDos(list, conf, (p) => {
+          if (p.stage === "loading-emulator") setProgress("Loading the DOS emulator…");
+          else if (p.stage === "reading-files") setProgress(`Reading game files… ${formatSize(p.done || 0)} / ${formatSize(p.total || 0)}`);
+          else setProgress("Starting DOSBox…");
+        }),
+      );
       ciRef.current = ci;
+      linkP.then((l) => ciRef.current === ci && setLink(l));
       const r = rendererRef.current!;
       ci.events().onFrame((rgb, rgba) => {
         frames.current++;
@@ -669,6 +677,8 @@ export function GameStudio(props: { active?: boolean }) {
       ci.events().onSoundPush((s) => audioRef.current?.push(s));
       ci.events().onExit(() => {
         ciRef.current = null;
+        setLink(null);
+        setMeetingOpen(false);
         setRun("idle");
       });
       const freq = ci.soundFrequency();
@@ -766,6 +776,8 @@ export function GameStudio(props: { active?: boolean }) {
     for (const k of keysDown.current) ci.sendKeyEvent(k, false);
     keysDown.current.clear();
     ciRef.current = null;
+    setLink(null);
+    setMeetingOpen(false);
     await ci.exit().catch(() => {});
     audioRef.current?.close();
     audioRef.current = null;
@@ -793,6 +805,23 @@ export function GameStudio(props: { active?: boolean }) {
     if (run === "running") togglePause();
     const bytes = new Uint8Array(await pick.blob.arrayBuffer());
     openIn("play", pick.path, bytes);
+  };
+
+  /** Pause / resume for a meeting in the desert (GameLive); no-ops when already so. */
+  const pauseGame = () => {
+    const ci = ciRef.current;
+    if (!ci) return;
+    ci.pause();
+    audioRef.current?.ctx.suspend();
+    setRun((r) => (r === "running" ? "paused" : r));
+  };
+  const resumeGame = () => {
+    const ci = ciRef.current;
+    if (!ci) return;
+    ci.resume();
+    audioRef.current?.ctx.resume();
+    setRun((r) => (r === "paused" ? "running" : r));
+    stageRef.current?.focus();
   };
 
   const togglePause = () => {
@@ -999,7 +1028,7 @@ export function GameStudio(props: { active?: boolean }) {
             </div>
           )}
           {run === "booting" && <div className="game-overlay muted">{progress || "Starting…"}</div>}
-          {run === "paused" && (
+          {run === "paused" && !meetingOpen && (
             <div className="game-overlay">
               <button className="btn primary big" onClick={togglePause}>
                 ▶ Resume
@@ -1022,9 +1051,18 @@ export function GameStudio(props: { active?: boolean }) {
           )}
         </div>
 
+        <GameLive
+          link={link}
+          on={run === "running" || run === "paused"}
+          pause={pauseGame}
+          resume={resumeGame}
+          overlayHost={stageRef.current}
+          onMeeting={setMeetingOpen}
+        />
         <div className="small muted" style={{ marginTop: 6 }} data-testid="game-play-note">
-          This is the original game: the desert mini-map, the meetings in the desert and new places are only in the{" "}
-          <b>Play tab</b> (the rebuilt game). Save in the game (Others… → SAVE GAME), then <b>🚶 Continue in Play tab</b>.
+          The desert mini-map and the meetings in the desert work here, read from the game's memory (Live, above). New
+          places are only in the <b>Play tab</b> (the rebuilt game): save in the game (Others… → SAVE GAME), then{" "}
+          <b>🚶 Continue in Play tab</b>.
         </div>
         <div className="row small muted" style={{ marginTop: 8 }}>
           {run !== "idle" && (

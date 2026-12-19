@@ -44,6 +44,7 @@ import {
 import { loadTextTable, encodeTextTable, exportTextHsq, bytesToEditable, editableToBytes } from "../src/codecs/text";
 import { loadDialogue, encodeDialogue, conditEntry, phrasePart, phraseRef, phraseSibling } from "../src/codecs/dialogue";
 import { GameMemory } from "../src/engine/memory";
+import { MemLink } from "../src/game/memLink";
 import { inRoom, location, locations, markPresent, place, roomRecord, walk } from "../src/engine/world";
 import {
   cellsTo,
@@ -3703,6 +3704,74 @@ console.log("\nHD in the Play tab:");
       );
     }
   } else skip("HD in the Play tab", "needs Stilgar.SAV and gamedata");
+}
+
+// The live link to the original game (game/memLinkWorker.js in the emulator's
+// worker, game/memLink.ts on the page): on a made-up emulator heap.
+console.log("\nLive link to the original game:");
+{
+  const savPath = join(ROOT, "SampleSave.SAV");
+  if (existsSync(savPath)) {
+    // A heap: DOS memory at 0x40000 (640 KB in the BIOS data area, the
+    // interrupt table pointing into the BIOS), the game's data segment at
+    // segment 0x1192, and two copies of the shrink table that aren't it.
+    const heap = new Uint8Array(0x200000);
+    const DOS = 0x40000;
+    heap[DOS + 0x413] = 640 & 0xff;
+    heap[DOS + 0x414] = 640 >> 8;
+    for (let v = 0; v < 32; v++) heap.set([v, 0, 0x00, 0xf0], DOS + v * 4);
+    const SEG = 0x1192;
+    const ds = DOS + SEG * 16;
+    const sig = [0x00, 0x01, 0x20, 0x01, 0x40, 0x01, 0x60, 0x01, 0x80, 0x01, 0xc0, 0x01, 0x00, 0x02, 0x80, 0x02];
+    const mem = new GameMemory(new DuneSave(read(savPath)).data);
+    heap.set(mem.liveImage(), ds);
+    heap.set(sig, ds + 0x2774);
+    heap.set(sig, 0x20000 + 0x2774); // below DOS memory (a file in the emulator's file system, say)
+    heap.set(sig, 0x180000 + 0x2774); // far above it
+    // The worker script in a made-up worker scope.
+    type Listener = (e: { data: unknown; stopImmediatePropagation(): void }) => void;
+    const listeners: Listener[] = [];
+    const toPage: unknown[] = [];
+    let pageListener: ((e: { data: unknown }) => void) | null = null;
+    const scope = {
+      Module: { HEAPU8: heap },
+      addEventListener: (_: string, f: Listener) => listeners.push(f),
+    };
+    const post = (m: unknown) => {
+      toPage.push(m);
+      const l = pageListener;
+      if (l) setTimeout(() => l({ data: m }), 0);
+    };
+    let stopped = 0;
+    const toWorker = (m: unknown) => setTimeout(() => listeners.forEach((f) => f({ data: m, stopImmediatePropagation: () => stopped++ })), 0);
+    new Function("self", "importScripts", "postMessage", readFileSync(join(here, "..", "src", "game", "memLinkWorker.js"), "utf8"))(scope, () => {}, post);
+    ok("live link: the worker says hello at start, so the page knows it's the emulator's", (toPage[0] as { redune?: string })?.redune === "hello");
+    const fakeWorker = {
+      addEventListener: (_: string, f: (e: { data: unknown }) => void) => (pageListener = f),
+      postMessage: (m: unknown) => toWorker(m),
+    } as unknown as Worker;
+    const link = new MemLink(fakeWorker);
+    const found = await link.find();
+    ok("live link: finds the game's data segment by its shrink table, only where DOS memory lies under it", found && link.ds === SEG, `ds ${link.ds?.toString(16)}`);
+    ok("live link: its messages don't reach the emulator's own handler", stopped >= 1);
+    const snap = await link.snapshot([[0x4735, 1]]);
+    ok(
+      "live link: a snapshot reads like the save (where you are, the time, the troops) plus bytes the save doesn't hold",
+      !!snap && snap.mem.u16(4) === mem.u16(4) && snap.mem.u16(6) === mem.u16(6) && snap.mem.u16(2) === mem.u16(2) && eq(snap.mem.liveImage(), mem.liveImage()) && snap.extra[0].length === 1,
+    );
+    if (snap) {
+      const before = snap.mem.clone();
+      const after = snap.mem.clone();
+      const pop = 0x8aa + 0x1a;
+      after.set8(pop, (after.u8(pop) + 25) & 0xff);
+      after.set8(pop + 27, (after.u8(pop + 27) + 1) & 0xff);
+      const n = await link.writeChanges(before, after);
+      ok("live link: an engine change is written back into the game's memory, only the bytes that changed", n === 2 && heap[ds + pop] === after.u8(pop) && heap[ds + pop + 27] === after.u8(pop + 27) && heap[ds + 4] === mem.u8(4), `${n} bytes`);
+    }
+    heap[ds + 0x2774 + 3] = 0x99; // the program has gone (another one where it was)
+    const lost = await link.read([[0, 2]]);
+    ok("live link: once the game is gone it says so, and has to be found again", lost === null && link.ds === null);
+  } else skip("live link", "needs SampleSave.SAV");
 }
 
 // ---------------------------------------------------------------------------

@@ -187,6 +187,12 @@ function servePacks() {
 // build under emulators/.
 const emulatorsDir = resolve(here, "node_modules", "emulators", "dist");
 const EMULATOR_FILES = ["emulators.js", "wdosbox.js", "wdosbox.wasm", "wlibzip.js", "wlibzip.wasm"];
+/** The emulator's worker gets our live link to the game's memory (src/game/memLinkWorker.js) appended. */
+const MEM_LINK = resolve(here, "src", "game", "memLinkWorker.js");
+function emulatorFile(name: string): Buffer {
+  const bytes = readFileSync(resolve(emulatorsDir, name));
+  return name === "wdosbox.js" ? Buffer.concat([bytes, Buffer.from("\n;\n"), readFileSync(MEM_LINK)]) : bytes;
+}
 
 function serveEmulators() {
   return {
@@ -198,12 +204,13 @@ function serveEmulators() {
         if (!m || !EMULATOR_FILES.includes(m[1])) return next();
         res.statusCode = 200;
         res.setHeader("Content-Type", m[1].endsWith(".wasm") ? "application/wasm" : "text/javascript");
-        createReadStream(resolve(emulatorsDir, m[1])).pipe(res);
+        if (m[1] === "wdosbox.js") res.end(emulatorFile(m[1]));
+        else createReadStream(resolve(emulatorsDir, m[1])).pipe(res);
       });
     },
     generateBundle(this: { emitFile: (f: { type: "asset"; fileName: string; source: Uint8Array }) => void }) {
       for (const f of EMULATOR_FILES) {
-        this.emitFile({ type: "asset", fileName: `emulators/${f}`, source: readFileSync(resolve(emulatorsDir, f)) });
+        this.emitFile({ type: "asset", fileName: `emulators/${f}`, source: emulatorFile(f) });
       }
     },
   };

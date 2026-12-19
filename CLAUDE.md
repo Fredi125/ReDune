@@ -46,7 +46,7 @@ dune1992-re/
 ├── web/                ← Web Asset Studio (Vite + React + TypeScript)
 │   ├── src/codecs/         ← TS ports: compression, sprite, sal, text, voc, map, font, dialogue, condit, conditVM, save, globdata, dat, hnm, herad, tablat, palette, lop (validated vs Python)
 │   ├── src/ui/             ← Game, Sprites, Rooms, Map, Font, Text, Audio, Music, Video, Story, Play, SaveEditor, ConditStudio, Archive
-│   ├── src/game/           ← Game tab: DOSBox boot (emulators pkg), WebGL filters, audio, input, file loading
+│   ├── src/game/           ← Game tab: DOSBox boot (emulators pkg), WebGL filters, audio, input, file loading, live memory link
 │   ├── src/engine/         ← the game's logic rebuilt (Play tab): memory, world (walk), events (leave/arrive), talk, lines, actions, story (chapters, book), smuggler (shop, bills), travel (map, flying), places (new places from packs), desert (on foot), troops, encounters (desert meetings), random, scene, text
 │   └── test/codecs.test.ts ← Byte-for-byte cross-check against lib/ using gamedata (83 checks)
 ├── docs/               ← Technical documentation
@@ -393,7 +393,16 @@ python3 tools/condit_decompiler.py samples/CONDIT.HSQ --chains
   `"onFoot"` only). Desert mini-map: your trail (white, yellow towards a
   quest), where you came from (ring / edge arrow), quest cells (magenta);
   zooms close / region / all of Dune, names on hover (`ui/desertMapView.ts`).
-  Game tab → 🚶 Continue in Play tab opens its latest save there. `WORLD/` files keep
+  Game tab → 🚶 Continue in Play tab opens its latest save there.
+  **The mini-map and meetings in the original game** (Game tab, Dec 2026):
+  a live link reads/writes the running program's memory
+  (`game/memLinkWorker.js` appended to the emulator's worker by
+  `vite.config.ts`, `game/memLink.ts`, `ui/GameLive.tsx`): the data
+  segment is found by the shrink table DS:0x2774 with DOS memory under it;
+  snapshots 4×/s (where you are, DS:0x4735 steps); on foot the mini-map
+  over the game screen + in full below; meetings pause the game and write
+  the troop's population back. Checked with a stand-in DNCDPRG.EXE, not
+  yet the real game; new places stay Play-tab only. `WORLD/` files keep
   their folder in shared profiles and packs, never go on the game's drive. Not yet (shown as
   "not rebuilt"): scripted scenes, the shipment leaving the comms room,
   daily restocking, the final attack, pictures, worms, the hourly update.
