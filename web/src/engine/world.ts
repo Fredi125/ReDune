@@ -6,7 +6,7 @@
  *   DS:6  word  bl = 0x80 inside a location, bh = location number
  *   DS:0x114E   pointer to the location record, DS:0xE4 + 28 * number (0x8F0)
  *
- * Location records (28 bytes, DS:0x100 for number 1, up to a word 0x00FF):
+ * Location records (28 bytes, DS:0x100 for number 1, up to a byte 0xFF):
  *   +0 region, +1 subregion (the name), +2/+4 map position, +8 kind,
  *   +0x0A status (0x10 = visited).
  * Character records (16 × 16 bytes at DS:0xFD8):
@@ -14,7 +14,7 @@
  */
 import { CHARACTER_NAMES, locationName } from "../codecs/constants";
 import { decodeExit, DIRS, type Dir, roomRecordPtr, roomView, salFileForType, staticRoomRecord } from "../codecs/roomGraph";
-import { DS_SAVED, type GameMemory } from "./memory";
+import { DS_SAVED, EXTRA_FIRST, type GameMemory } from "./memory";
 
 export const LOCATION_BASE = 0xe4;
 export const LOCATION_SIZE = 28;
@@ -45,21 +45,40 @@ export interface LocationRec {
   status: number;
 }
 
+/** Location `n`: 1.. from the game's table, EXTRA_FIRST.. a place from a pack (engine/places.ts). */
 export function location(mem: GameMemory, n: number): LocationRec | null {
   const ds = LOCATION_BASE + LOCATION_SIZE * n;
-  if (n < 1 || !mem.has(ds, LOCATION_SIZE) || mem.u16(ds) === 0xff) return null;
+  const extra = n >= EXTRA_FIRST;
+  if (extra ? n - EXTRA_FIRST >= mem.extraNames.length : n < 1 || !mem.has(ds, LOCATION_SIZE) || mem.u8(ds) === 0xff) return null;
+  if (!extra && tableEnd(mem) <= n) return null;
   const region = mem.u8(ds);
   const subregion = mem.u8(ds + 1);
-  return { n, ds, region, subregion, name: locationName(region, subregion), kind: mem.u8(ds + 8), status: mem.u8(ds + 0x0a) };
+  const name = extra ? mem.extraNames[n - EXTRA_FIRST] : locationName(region, subregion);
+  return { n, ds, region, subregion, name, kind: mem.u8(ds + 8), status: mem.u8(ds + 0x0a) };
 }
 
+/**
+ * The number of the table's end marker, 71 in every game: the byte 0xFF
+ * (@0x01C3; elsewhere `cmp word ptr [si], 0FFh` with the byte sign-extended,
+ * i.e. the word 0xFFFF that DS:0x8A8 holds).
+ */
+function tableEnd(mem: GameMemory): number {
+  for (let n = 1; ; n++) {
+    const ds = LOCATION_BASE + LOCATION_SIZE * n;
+    if (!mem.has(ds, 2) || mem.u8(ds) === 0xff) return n;
+  }
+}
+
+/** The game's locations, then the packs' places. */
 export function locations(mem: GameMemory): LocationRec[] {
   const out: LocationRec[] = [];
-  for (let n = 1; ; n++) {
+  const end = tableEnd(mem);
+  for (let n = 1; n < end; n++) {
     const l = location(mem, n);
-    if (!l) return out;
-    out.push(l);
+    if (l) out.push(l);
   }
+  for (let n = EXTRA_FIRST; n < EXTRA_FIRST + mem.extraNames.length; n++) out.push(location(mem, n)!);
+  return out;
 }
 
 export interface Character {

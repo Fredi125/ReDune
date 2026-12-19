@@ -13,7 +13,15 @@ import { GAME_STAGES } from "../codecs/constants";
 import { DIRS, type Dir } from "../codecs/roomGraph";
 import { createAssetSource } from "../game/assetSource";
 import { loadGameFiles } from "../game/store";
-import { GameMemory } from "../engine/memory";
+import { EXTRA_DS, EXTRA_FIRST, GameMemory } from "../engine/memory";
+import { decodeMap } from "../codecs/map";
+import { canTakeOrnithopter, type Flight, WorldMap } from "../engine/travel";
+import { installPlaces, parsePlaces, PLACES_PATH } from "../engine/places";
+import { roomEvent } from "../engine/events";
+import { makeCtx } from "../engine/talk";
+import { keyOf } from "../game/files";
+import { useProfiles } from "./ProfileContext";
+import { TravelMap } from "./PlayMap";
 import { characters, gameTime, inRoom, location, place, roomInfo, type Way } from "../engine/world";
 import { ACTION_NAMES, bookPages, conditionHolds, DIALOGUE_ENTRIES, entryPtr, ITEMS, kg, phraseIndex, SMUGGLER, smugglers, Talk, type Effect, type Line } from "../engine/talk";
 import { tryWalk, type RoomEvent } from "../engine/events";
@@ -58,7 +66,7 @@ interface Texts {
 function wayTitle(w: Way): string {
   if (w.kind === "room") return `to room ${w.room}`;
   if (w.kind === "locked") return `room ${w.room}: a door the story opens later`;
-  if (w.kind === "outside") return "out into the desert (not rebuilt yet)";
+  if (w.kind === "outside") return "out into the desert on foot (not rebuilt yet: take an ornithopter from the map)";
   return "";
 }
 
@@ -80,6 +88,39 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
   const canvas = useRef<HTMLCanvasElement>(null);
   const picker = useRef<HTMLInputElement>(null);
   const bump = () => setRev((r) => r + 1);
+  const profiles = useProfiles();
+  const [world, setWorld] = useState<{ map: Uint8Array; tablat: Uint8Array } | null | "missing">(null);
+  const [placesText, setPlacesText] = useState<string | null>(null);
+  const [showMap, setShowMap] = useState(false);
+
+  // The map: MAP.HSQ and TABLAT.BIN.
+  useEffect(() => {
+    let live = true;
+    (async () => {
+      const m = (await source.find("MAP.HSQ"))?.bytes;
+      const t = (await source.find("TABLAT.BIN"))?.bytes;
+      if (!live) return;
+      try {
+        setWorld(m && t ? { map: decodeMap(m), tablat: t } : "missing");
+      } catch {
+        setWorld("missing");
+      }
+    })();
+    return () => {
+      live = false;
+    };
+  }, [source]);
+
+  // New places from the active profile (WORLD/PLACES.JSON).
+  const placesFile = profiles.active?.files.find((f) => keyOf(f.path) === PLACES_PATH) ?? null;
+  useEffect(() => {
+    let live = true;
+    if (!placesFile) setPlacesText(null);
+    else placesFile.blob.text().then((t) => live && setPlacesText(t));
+    return () => {
+      live = false;
+    };
+  }, [placesFile]);
 
   // The game's own text files, from the player's game files (or the repo's gamedata under npm run dev).
   useEffect(() => {
@@ -126,7 +167,8 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
       setTalk(null);
       setLog([]);
       setScript(null);
-      setError(place(mem).inside ? "" : "This save was made out in the desert or on the map: only places' insides are rebuilt so far.");
+      setShowMap(false);
+      setError(place(mem).inside ? "" : "This save was made out in the desert or on the way somewhere: the map shows where.");
       bump();
     } catch (e) {
       setError("Couldn't read that save: " + e);
@@ -137,6 +179,16 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
   });
 
   const mem = save?.mem ?? null;
+
+  // The map for this save, with the profile's places on it.
+  const travel = useMemo(() => {
+    if (!mem || !world || world === "missing") return null;
+    const map = new WorldMap(world.map, world.tablat);
+    map.mark(mem);
+    const parsed = placesText ? parsePlaces(placesText) : { places: [], problems: [] };
+    const problems = [...parsed.problems, ...installPlaces(mem, map, parsed.places)];
+    return { map, problems };
+  }, [mem, world, placesText]);
 
   useEffect(() => {
     if (!mem) return;
@@ -152,7 +204,7 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
     if (!c || !scene) return;
     const ctx = c.getContext("2d")!;
     ctx.putImageData(new ImageData(sceneRgba(scene, ROOM_ROWS), 320, ROOM_ROWS), 0, 0);
-  }, [scene]);
+  }, [scene, showMap]);
 
   const phraseText = (line: Line) => {
     const t = texts?.phrase[line.part] ?? null;
@@ -260,6 +312,35 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
   const loc = mem && p ? location(mem, p.location) : null;
   const stage = mem?.u8(0x2a) ?? 0;
   const stageName = GAME_STAGES[stage] ?? Object.entries(GAME_STAGES).filter(([k]) => +k <= stage).pop()?.[1];
+  const can = mem ? canTakeOrnithopter(mem) : null;
+  const flyingTo = mem && !p?.inside && mem.u8(0x11c9) & 3 ? location(mem, (mem.u16(0x11c5) - 0xe4) / 28) : null;
+  /** at, or on the way to, a place only the rebuilt game has */
+  const atPack = !!mem && !!p && (p.inside ? p.location >= EXTRA_FIRST : mem.u16(0x11c5) >= EXTRA_DS);
+  const packPlaces = useMemo(() => (placesText ? parsePlaces(placesText).places : []), [placesText]);
+  const savePlaces = (list: typeof packPlaces) => {
+    const blob = new Blob([JSON.stringify({ places: list }, null, 2) + "\n"], { type: "application/json" });
+    profiles.addFiles([{ path: PLACES_PATH, blob }], "play");
+  };
+  const onLanded = (flight: Flight) => {
+    if (!mem) return;
+    setShowMap(false);
+    const l = location(mem, place(mem).location);
+    const hours = Math.floor(flight.steps / 16);
+    const out: Said[] = [
+      { who: "Paul", text: "", you: true, note: `you land at ${l?.name ?? "?"} (${flight.steps} steps, ${hours} hour${hours === 1 ? "" : "s"})`, effects: flight.notes },
+    ];
+    if (texts?.cf) {
+      const e = roomEvent(texts.cf, mem, phraseText);
+      if (e) {
+        out.push(said(e.line, "arrive"));
+        setTalk(e.talk);
+        setScript(e.id);
+      }
+    }
+    setLog(out);
+    bump();
+  };
+  const mapOpen = !!p && (showMap || !p.inside);
 
   return (
     <div className="col walk-talk">
@@ -298,8 +379,16 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
           {save && (
             <>
               <span className="grow" />
-              <button className="btn" title="Download the save with what happened here; the original game loads it" onClick={() => downloadBytes(save.name, save.sav.serialize())}>⤓ {save.name}</button>
-              <button className="btn" onClick={() => sendTo("game", save.name, save.sav.serialize())}>▶ Play this save in the game</button>
+              <button
+                className="btn"
+                title={atPack ? "You're at (or flying to) a place from your profile: the original game can't open the save there" : "Download the save with what happened here; the original game loads it"}
+                onClick={() => (!atPack || confirm("You're at, or flying to, a place only the rebuilt game has. The original game can't open the save there. Download anyway?")) && downloadBytes(save.name, save.sav.serialize())}
+              >
+                ⤓ {save.name}
+              </button>
+              <button className="btn" disabled={atPack} title={atPack ? "Fly back to one of the game's own places first: the original can't open this save" : ""} onClick={() => sendTo("game", save.name, save.sav.serialize())}>
+                ▶ Play this save in the game
+              </button>
               <button className="btn" onClick={() => sendTo("save", save.name, save.sav.serialize())}>⚔ Save editor</button>
             </>
           )}
@@ -315,15 +404,59 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
         {error && <div className="small" style={{ color: "var(--red)", marginTop: 4 }}>{error}</div>}
       </Panel>
 
-      {mem && p && info && (
+      {mem && p && (info || !p.inside) && (
         <div className="row" style={{ alignItems: "flex-start" }}>
           <div className="col" style={{ flex: "0 0 auto" }}>
             <div className="row small" style={{ gap: 10, flexWrap: "wrap" }}>
-              <b>{loc?.name ?? `location ${p.location}`}</b>
-              <span className="muted">room {p.room}</span>
+              {p.inside ? (
+                <>
+                  <b>{loc?.name ?? `location ${p.location}`}</b>
+                  <span className="muted">room {p.room}</span>
+                </>
+              ) : (
+                <b>{flyingTo ? `On the way to ${flyingTo.name}` : "In the desert"}</b>
+              )}
               {time && <span className="muted">day {time.day}, hour {time.hour}</span>}
               <span className="muted" title={`GameStage ${hex(stage)}`}>{stageName}</span>
+              <span className="grow" />
+              {p.inside && (
+                <>
+                  <button
+                    className={"btn small" + (can?.ok ? " primary" : "")}
+                    data-testid="take-orni"
+                    disabled={!can?.ok || !travel || !texts?.cf}
+                    title={can && !can.ok ? can.why : "the map, to choose where to fly"}
+                    onClick={() => setShowMap(true)}
+                  >
+                    🚁 {cmd(166, "TAKE AN ORNITHOPTER")}
+                  </button>
+                  <button className="btn small" data-testid="show-map" onClick={() => setShowMap((m) => !m)} disabled={!travel}>
+                    🗺 {mapOpen ? "back to the room" : cmd(151, "SEE DUNE MAP")}
+                  </button>
+                </>
+              )}
             </div>
+            {mapOpen ? (
+              <div style={{ width: 960, maxWidth: "100%" }}>
+                {travel && texts?.cf ? (
+                  <TravelMap
+                    mem={mem}
+                    map={travel.map}
+                    rev={rev}
+                    ctx={() => makeCtx(texts.cf!, mem, phraseText)}
+                    cmd={cmd}
+                    problems={travel.problems}
+                    onChange={bump}
+                    onLanded={onLanded}
+                    onClose={p.inside ? () => setShowMap(false) : undefined}
+                    places={packPlaces}
+                    savePlaces={savePlaces}
+                  />
+                ) : (
+                  <div className="small muted">{world === "missing" ? "MAP.HSQ or TABLAT.BIN isn't in your game files." : !texts?.cf ? "CONDIT.HSQ isn't in your game files." : "Loading the map…"}</div>
+                )}
+              </div>
+            ) : (
             <div style={{ position: "relative", width: 960, maxWidth: "100%" }}>
               <canvas
                 ref={canvas}
@@ -343,7 +476,7 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
                   talk to {hover}
                 </div>
               )}
-              {DIRS.map((d) => {
+              {info && DIRS.map((d) => {
                 const w = info.ways[d];
                 const pos: React.CSSProperties =
                   d === "up" ? { top: 4, left: "50%", transform: "translateX(-50%)" } : d === "down" ? { bottom: 4, left: "50%", transform: "translateX(-50%)" } : d === "left" ? { left: 4, top: "50%", transform: "translateY(-50%)" } : { right: 4, top: "50%", transform: "translateY(-50%)" };
@@ -362,6 +495,7 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
                 );
               })}
             </div>
+            )}
             <div className="panel" style={{ minHeight: 92, width: 960, maxWidth: "100%", boxSizing: "border-box" }} data-testid="walk-dialogue">
               {log.length === 0 ? (
                 <div className="small muted">{here && here.drawn ? "Click someone to talk." : "Nobody to talk to here."}</div>

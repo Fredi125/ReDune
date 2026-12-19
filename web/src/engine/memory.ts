@@ -24,9 +24,24 @@ const IMG_CS = 0x317f;
 const IMG_DIALOGUE = IMG_CS + CS_SAVED_SIZE;
 const IMG_DS = IMG_DIALOGUE + DIALOGUE_SIZE;
 
+/**
+ * Places added by packs (engine/places.ts) have no room in the original's
+ * table of 70, so they live past the saved data: location 160 = DS:0x1264
+ * (0xE4 + 28 * 160), up to 255 (DS:6 holds the number in a byte). They exist
+ * only in the rebuilt game and aren't written to a save.
+ */
+export const EXTRA_FIRST = 160;
+export const EXTRA_DS = 0xe4 + 28 * EXTRA_FIRST;
+export const EXTRA_END = 0xe4 + 28 * 256;
+
 export const hexW = (n: number) => "0x" + n.toString(16).toUpperCase().padStart(4, "0");
 
 export class GameMemory {
+  /** The pack places' records (DS:0x1264..), not saved. */
+  readonly extra = new Uint8Array(EXTRA_END - EXTRA_DS);
+  /** How many pack places there are, and their names. */
+  extraNames: string[] = [];
+
   /** `data` is a decoded save (DuneSave.data); it is edited in place. */
   constructor(readonly data: Uint8Array) {
     if (data.length < SAV_HEADER + IMG_DS + DS_SAVED) throw new Error("not a decoded save");
@@ -39,6 +54,7 @@ export class GameMemory {
     return -1;
   }
   has(ds: number, n = 1): boolean {
+    if (ds >= EXTRA_DS && ds + n <= EXTRA_END) return true;
     return this.at(ds) >= 0 && this.at(ds + n - 1) >= 0;
   }
   private need(ds: number): number {
@@ -47,13 +63,15 @@ export class GameMemory {
     return i;
   }
   u8(ds: number): number {
+    if (ds >= EXTRA_DS && ds < EXTRA_END) return this.extra[ds - EXTRA_DS];
     return this.data[this.need(ds)];
   }
   u16(ds: number): number {
     return this.u8(ds) | (this.u8(ds + 1) << 8);
   }
   set8(ds: number, v: number): void {
-    this.data[this.need(ds)] = v & 0xff;
+    if (ds >= EXTRA_DS && ds < EXTRA_END) this.extra[ds - EXTRA_DS] = v & 0xff;
+    else this.data[this.need(ds)] = v & 0xff;
   }
   set16(ds: number, v: number): void {
     this.set8(ds, v);

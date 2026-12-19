@@ -32,6 +32,11 @@ would have saved, and loads in it.
 | Conditions | `conditionHolds` (CONDIT VM) | `evaluate_condition_ax` @0xA396 |
 | Text with names and numbers filled in | `engine/text.ts` `formatString` | `format_interpolated_string` @0x8944 |
 | Drawing the room with its characters | `engine/scene.ts` | `draw_SAL` @0x3B59, loc_03D12 @0x3D12, DN386 entry 35 @0x0C5D (shrunk sprites) |
+| The map: which cell a position is in, location cells marked | `engine/travel.ts` `WorldMap` | `map_func` @0xB58B, `tablat_lookup` @0xB5A0, start-up @0x00D1 / @0x0169 |
+| TAKE AN ORNITHOPTER, free equipment | `canTakeOrnithopter`, `freeEquipment` | menu 0x20F2 (@0x2F2B), loc_07F27 @0x7F27 |
+| Flying: take-off, steering, each step, landing | `takeOff`, `travelStep`, `step`, `fly`, `land`, `enterAt` | loc_042D9, loc_050DB, loc_04703, loc_04944, loc_05124 / loc_05133, loc_05198, loc_051CB, loc_05206, loc_04B3B, loc_04FFB, loc_04FC3, loc_04002 |
+| Companions spotting places on the way | `travelStep` → `spotPlaces` | loc_04101 @0x4101, loc_0B56C |
+| New places from packs (WORLD/PLACES.JSON) | `engine/places.ts` | — (the rebuilt game only) |
 
 ### Numbering
 
@@ -172,6 +177,86 @@ going so fast? I have to talk to you!", condition 28). Unless the answer is
 still yes you stay, and the conversation goes on. Then DS:0x23 = 5, the room
 changes and the same happens once more on arrival (DS:0x1A = 1).
 
+### Map and flying
+
+Positions are a longitude word (a full turn = 0x10000) and a latitude
+(−98..98, a map row each, south positive). Inside a location the position is
+the record's +2/+4 (`get_map_position` @0x407E); outside, DS:4 = longitude and
+DS:6 = latitude (a signed word; its low byte is never 0x80, which means
+inside).
+
+MAP.HSQ is one byte a cell in rows of different lengths, the equator row at
+0x62FC; TABLAT.BIN's words, byte-swapped on loading (@0x00D1), give per
+|latitude| the row's offset from the equator row and half its length. A
+position's cell is `0x62FC ± offset + round(length × longitude / 0x10000)`.
+At start-up every location's cell gets bit 0x40 and the record's +6 its cell,
+the longitude snapped to the cell's start (@0x0169); in all three sample saves
+all 70 locations' +6 and +2 are what that gives. The step table DS:0x4880
+holds `0x10000 / row length` (rounded) per |latitude|: a step is about a cell
+whatever the row.
+
+TAKE AN ORNITHOPTER is offered at a location (DS:8 ≠ 0xFF), in a sietch or
+the first two rooms elsewhere, when an ornithopter is free: the location's
++0x15 minus one for each of its troops (the chain from +9, next at troop +1)
+whose equipment bits (+0x19, bit 6) use one. Taking off you're put in the
+first room, DS:0x11C9 = 4, the route is set (DS:0x11C5 = the destination,
+DS:0x11C7 = the heading to it, DS:0x11CC = 0x80), the mode gets bit 0
+(`or [11C9h], mode >> 2`), DS:8 = 0xFF, the first step is taken, DS:0x114E =
+0 and the location you left (DS:0x1150) has an ornithopter less.
+
+The heading (loc_05133) is a byte, 0 north, 0x40 east, 0x80 south, 0xC0 west:
+the latitude difference counts 256 times the longitude one (both halved first
+if it doesn't fit a byte), and `0x20 × small / large` gives the angle within
+the octant. Each step (loc_04B3B) passes an hour every 16 steps (DS:2 + 1),
+steers for the destination (loc_051CB; on a route to a point, near a pole it
+turns east or west instead), turns the heading into a direction with one part
+±0x20 (loc_05198), moves `table × direction / 32` (latitude in 1/256 rows,
+carried in DS:0x11CC, at most a row a step: a longer latitude step shortens
+the longitude one to match) and takes the characters following you along.
+Past ±0x60 you've crossed a pole: heading + 0x80, longitude + 0x8000.
+
+Flying with someone (DS:0x10 ≠ 0), each location in the 9 × 9 cells around
+you that isn't on the map yet and whose chapter has come (+0x0B ≤ GameStage)
+is spotted if it's within ±0x60 of the heading: it's found (loc_0425B) and
+becomes the destination (loc_04101). That's how Stilgar.SAV's flights end at
+places nobody asked for.
+
+You land when the cell under you is the destination's (+6): a new random byte
+DS:0xC5 (where people stand), the ornithopter stays there (+0x15 + 1), and
+loc_04002 walks you in: DS:0x114E = DS:0x1150 = the record, DS:0x9A = DS:0x98
+= 0, the location is found, you're in its first room (DS:4 = kind << 8 | 1,
+DS:6 = number << 8 | 0x80, DS:8/9 = kind and number), a fortress or village
+is marked visited, and the characters following you come along.
+
+The Play tab shows the map flat (every row stretched to the same width; the
+original shows a globe): the places found, you, and the route as you fly.
+Flights from each sample save's location to every place on its map arrive
+(49 of 49, tested), with the time, the ornithopters and the followers as
+above.
+
+### New places
+
+The original keeps exactly 70 locations in a fixed table that ends with a
+byte 0xFF at DS:0x8A8 (the troops start right after; the code's
+`cmp word ptr [si], 0FFh` is a sign-extended byte, i.e. 0xFFFF), so new
+places can't go there. A profile's `WORLD/PLACES.JSON` adds places for the
+rebuilt game: each gets a record like the game's past the saved data
+(location 160 on, DS:0x1264: DS:6 holds the number in a byte, so up to 96),
+its cell is marked on the map, and everything above works for it (flying
+there, the first room, being spotted with someone along). Its rooms, outside
+view and HD pictures are those of the location it's "like".
+
+```json
+{ "places": [ { "name": "Oasis of the Lost", "lon": 30000, "lat": 22, "like": "Carthag-Tuek",
+               "found": "start", "ornithopters": 1 } ] }
+```
+
+`found` is `"start"` (on the map from the start) or a GameStage from which
+it's spotted. The Play tab's map has an editor for this file (📍 New places:
+＋, click the map, rooms like, found, ornithopters). The places aren't
+written to the save, and a save made at one won't open there in the
+original (the Play tab warns).
+
 ## Not rebuilt yet
 
 * Scripted scenes (action 3, some chapters), pictures and the map (actions
@@ -181,7 +266,10 @@ changes and the same happens once more on arrival (DS:0x1A = 1).
   makes before talking at DS:0xC2 = 4 (loc_09F40 → loc_01243).
 * The vision after the Water of Life (3 hours, then an arrival event with
   DS:0x23 = 0x11) and the game over.
-* Autosaves, the desert, the map and globe, flying, troops, spice, time passing.
+* Autosaves; walking in the desert, worms (CALL A WORM, from stage 0x4F), the
+  globe; the hourly update while time passes (loc_01B23: troops, spice, the
+  Harkonnen), dangers on the way (loc_04182: cells with bits 0x30), what
+  happens on arriving (loc_02170 characters moving, loc_0503C battles).
 * Phrase voices (WHAT? replays one) and the talking heads.
 * Lines with byte 0 bit 4 (0x10) note a value in DS:0x47E0 while the text is
   made (@0x89D3, loc_08ACC → loc_08AC3; a random one if nothing is inserted).

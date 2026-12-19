@@ -44,7 +44,9 @@ import {
 import { loadTextTable, encodeTextTable, exportTextHsq, bytesToEditable, editableToBytes } from "../src/codecs/text";
 import { loadDialogue, encodeDialogue, conditEntry, phrasePart, phraseRef, phraseSibling } from "../src/codecs/dialogue";
 import { GameMemory } from "../src/engine/memory";
-import { inRoom, location, markPresent, place, walk } from "../src/engine/world";
+import { inRoom, location, locations, markPresent, place, walk } from "../src/engine/world";
+import { canTakeOrnithopter, destinations, fly, headingTo, headingVector, takeOff, WorldMap } from "../src/engine/travel";
+import { installPlaces, parsePlaces } from "../src/engine/places";
 import { bookPages, entryPtr, makeCtx, phraseIndex, Talk } from "../src/engine/talk";
 import { sayLine } from "../src/engine/lines";
 import { setGamePhase } from "../src/engine/story";
@@ -2753,6 +2755,130 @@ console.log("\nWalk & talk engine:");
   const strs = { command: { entries: [{ raw: Uint8Array.from([0x41, 0xff]) }, { raw: Uint8Array.from([0x42, 0x43, 0xff]) }] } };
   const txt = formatString(Uint8Array.from([0x20, 0x81, 0x2d, 0x91, 0x3c, 0x80, 0x00, 0x01, 0xa5, 0xd2, 0x07, 0x21, 0xff]), m, strs);
   ok("text: codes 0x80/0x81/0x91 filled in, font codes skipped", txt === "BC-42A!", txt);
+}
+
+// Map and travel (engine/travel.ts): the map lookup, steering and flying, and pack places.
+console.log("\nMap and travel:");
+{
+  const mapPath = join(GD, "MAP.HSQ");
+  const tabPath = join(GD, "TABLAT.BIN");
+  const savs = ["SampleSave.SAV", "Stilgar.SAV", "ModMe.SAV"].map((f) => join(ROOT, f)).filter((p) => existsSync(p));
+  if (existsSync(mapPath) && existsSync(tabPath) && existsSync(join(GD, "CONDIT.HSQ")) && savs.length) {
+    const mapBytes = decodeMap(read(mapPath));
+    const tab = read(tabPath);
+    const cf = loadCondit(read(join(GD, "CONDIT.HSQ")));
+    const fresh = (f: string) => {
+      const mem = new GameMemory(new DuneSave(read(f)).data);
+      const map = new WorldMap(mapBytes, tab);
+      map.mark(mem);
+      return { mem, map, ctx: makeCtx(cf, mem) };
+    };
+    let cells = 0;
+    let snapped = 0;
+    let total = 0;
+    for (const f of savs) {
+      const mem = new GameMemory(new DuneSave(read(f)).data);
+      const map = new WorldMap(mapBytes, tab);
+      for (const l of locations(mem)) {
+        total++;
+        if (map.cell(mem.u16(l.ds + 2), mem.u16(l.ds + 4)) === mem.u16(l.ds + 6)) cells++;
+        if (map.snap(mem.u16(l.ds + 2), mem.u16(l.ds + 4)) === mem.u16(l.ds + 2)) snapped++;
+      }
+    }
+    ok("map_func: every location's +6 is the map cell of its +2/+4 (210 in 3 saves)", cells === total && total === 70 * savs.length, `${cells}/${total}`);
+    ok("loc_0B5C5: every location's longitude is its cell's start, as start-up leaves it", snapped === total, `${snapped}/${total}`);
+    const wm = new WorldMap(mapBytes, tab);
+    ok("step table DS:0x4880: 0x10000 / row length, rounded (165 at the equator, 10923 at ±98)", wm.stepTable.length === 99 && wm.stepTable[0] === 165 && wm.stepTable[98] === 10923, `${wm.stepTable[0]} ${wm.stepTable[98]}`);
+    ok(
+      "loc_05133: heading east 0x40, west 0xC0, south 0x80, north 0, none when there",
+      headingTo(0, 0, 1000, 0) === 0x40 && headingTo(0, 0, 0xfc18, 0) === 0xc0 && headingTo(0, 0, 0, 10) === 0x80 && headingTo(0, 0, 0, -10) === 0 && headingTo(5, 5, 5, 5) === null,
+    );
+    let vec = 0;
+    for (let a = 0; a < 256; a++) {
+      const v = headingVector(a);
+      const back = headingTo(0, 0, v.dx * 256, v.bx);
+      if ((Math.abs(v.dx) === 32 || Math.abs(v.bx) === 32) && Math.abs(v.dx) <= 32 && Math.abs(v.bx) <= 32 && back !== null && Math.abs(((back - a + 128) & 0xff) - 128) <= 1) vec++;
+    }
+    ok("loc_05198: every heading's direction points back along it", vec === 256, `${vec}/256`);
+
+    // Fly from the sample save's location to every place on the map.
+    let arrived = 0;
+    let right = 0;
+    let tries = 0;
+    for (const f of savs)
+    for (const d of destinations(fresh(f).mem)) {
+      tries++;
+      const { mem, map, ctx } = fresh(f);
+      const from = location(mem, place(mem).location)!;
+      const oFrom = mem.u8(from.ds + 0x15);
+      const oTo = mem.u8(d.ds + 0x15);
+      const t0 = mem.u16(2);
+      mem.set8(0xfd8 + 0x0f, mem.u8(0xfd8 + 0x0f) | 0x40);
+      const fl = takeOff(ctx, map, location(mem, d.n)!);
+      if (!fly(ctx, map, fl, 400)) continue;
+      arrived++;
+      const p = place(mem);
+      // companions along may spot a place on the way and take you there (loc_04101)
+      const to = fl.spotted.at(-1) ?? d;
+      if (to !== d) {
+        if (p.location === to.n && p.room === 1) right++;
+        continue;
+      }
+      if (
+        p.inside && p.room === 1 && p.location === d.n && p.kind === mem.u8(d.ds + 8) && mem.u8(8) === p.kind && mem.u8(9) === d.n &&
+        mem.u8(from.ds + 0x15) === oFrom - 1 && mem.u8(d.ds + 0x15) === oTo + 1 && mem.u16(2) - t0 === Math.floor(fl.steps / 16) &&
+        mem.u16(0xfd8) === mem.u16(4) && mem.u16(0xfda) === mem.u16(6) && mem.u8(0x11c9) === 0 && mem.u16(0x114e) === d.ds
+      )
+        right++;
+    }
+    ok("flying: from each save's location, every place on its map is reached", arrived === tries && tries > 20, `${arrived}/${tries}`);
+    ok("landing: room 1 of the place, DS:8/9, an hour every 16 steps, the ornithopter moves, followers come along", right === tries, `${right}/${tries}`);
+
+    {
+      const { mem } = fresh(savs[0]);
+      const here = location(mem, place(mem).location)!;
+      const yes = canTakeOrnithopter(mem).ok;
+      mem.set8(here.ds + 0x15, 0);
+      const no = canTakeOrnithopter(mem);
+      ok("TAKE AN ORNITHOPTER: offered with a free ornithopter, not without", yes && !no.ok);
+    }
+    {
+      // With someone along, an undiscovered place ahead is spotted and flown to (loc_04101).
+      const { mem, map, ctx } = fresh(savs[0]);
+      const hidden = locations(mem).find((l) => l.status & 0x80);
+      if (hidden) {
+        mem.set8(hidden.ds + 0x0b, 0);
+        mem.set16(0x10, 1);
+        const fl = takeOff(ctx, map, hidden);
+        const done = fly(ctx, map, fl, 600);
+        ok(`spotting: flying with someone, ${hidden.name} is found and reached`, done && !(mem.u8(hidden.ds + 0x0a) & 0x80) && place(mem).location === hidden.n && fl.notes.some((n) => n.text.includes("spot")));
+      } else skip("spotting", "no hidden place in the save");
+    }
+    {
+      // Places from a pack: on the map, flown to, walked into; the save is untouched.
+      const { mem, map, ctx } = fresh(savs[0]);
+      const sav = new DuneSave(read(savs[0]));
+      const here = location(mem, place(mem).location)!;
+      const lon = mem.u16(here.ds + 2);
+      const lat = (mem.u16(here.ds + 4) << 16) >> 16;
+      const parsed = parsePlaces(
+        JSON.stringify({ places: [{ name: "Oasis", lon: lon + 4000, lat: lat + 6, like: here.name, found: "start", ornithopters: 2 }, { name: "Clash", lon, lat }, { name: "Bad" }] }),
+      );
+      const problems = [...parsed.problems, ...installPlaces(mem, map, parsed.places)];
+      const oasis = locations(mem).find((l) => l.name === "Oasis");
+      ok("pack places: installed as location 160, a clash and a missing position reported", !!oasis && oasis.n === 160 && problems.length === 2 && destinations(mem).some((l) => l.n === 160), problems.join("; "));
+      if (oasis) {
+        const fl = takeOff(ctx, map, oasis);
+        const done = fly(ctx, map, fl, 400);
+        const p = place(mem);
+        ok("pack places: flown to and entered like the location they copy", done && p.location === 160 && p.room === 1 && p.kind === here.kind && mem.u8(oasis.ds + 0x15) === 3);
+      }
+      const m3 = new GameMemory(sav.data);
+      installPlaces(m3, new WorldMap(mapBytes, tab), parsed.places);
+      ok("pack places: not written to the save", eq(sav.serialize(), read(savs[0])));
+      ok("pack places: bad JSON is reported", parsePlaces("{").problems.length === 1 && parsePlaces("{}").problems.length === 1);
+    }
+  } else skip("map and travel", "needs MAP.HSQ, TABLAT.BIN, CONDIT.HSQ and a save");
 }
 
 // ---------------------------------------------------------------------------

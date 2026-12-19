@@ -47,7 +47,7 @@ dune1992-re/
 │   ├── src/codecs/         ← TS ports: compression, sprite, sal, text, voc, map, font, dialogue, condit, conditVM, save, globdata, dat, hnm, herad, tablat, palette, lop (validated vs Python)
 │   ├── src/ui/             ← Game, Sprites, Rooms, Map, Font, Text, Audio, Music, Video, Story, Play, SaveEditor, ConditStudio, Archive
 │   ├── src/game/           ← Game tab: DOSBox boot (emulators pkg), WebGL filters, audio, input, file loading
-│   ├── src/engine/         ← the game's logic rebuilt (Play tab): memory, world (walk), events (leave/arrive), talk, lines, actions, story (chapters, book), smuggler (shop, bills), random, scene, text
+│   ├── src/engine/         ← the game's logic rebuilt (Play tab): memory, world (walk), events (leave/arrive), talk, lines, actions, story (chapters, book), smuggler (shop, bills), travel (map, flying), places (new places from packs), random, scene, text
 │   └── test/codecs.test.ts ← Byte-for-byte cross-check against lib/ using gamedata (83 checks)
 ├── docs/               ← Technical documentation
 │   ├── save_format.md      ← Complete save file map
@@ -366,9 +366,20 @@ python3 tools/condit_decompiler.py samples/CONDIT.HSQ --chains
   (`engine/random.ts`, rand_masked @0xE3B7), buying (bill, stock, the item
   at the location), Duncan finding/paying/putting off bills and the
   Emperor's shipment amounts (loc_02239/022B1/024EE); 🛒 panel in the Play
-  tab. Text after a page break (0xFE) is kept. Not yet (shown as "not
-  rebuilt"): scripted scenes, the shipment leaving the comms room, daily
-  restocking, the final attack, pictures, the map, the desert, time.
+  tab. Text after a page break (0xFE) is kept. **The map and flying**
+  (`engine/travel.ts`, `ui/PlayMap.tsx`): MAP.HSQ + TABLAT (byte-swapped)
+  cell lookup (`map_func` @0xB58B; all 210 sample-save locations match),
+  TAKE AN ORNITHOPTER (loc_07F27 free ornithopters), take-off, the exact
+  steering/step routines (loc_05133/05198/051CB/05206), an hour per 16
+  steps, companions spotting places on the way (loc_04101), landing in the
+  first room (loc_04FC3/loc_04002); flat map in the Play tab. ⚠ The
+  location table ends with a byte 0xFF (word 0xFFFF), not 0x00FF: the engine
+  used to read 38 troop records as locations. **New places**: a profile's
+  `WORLD/PLACES.JSON` (`engine/places.ts`, editor on the Play tab's map),
+  records from location 160 past the saved data, rooms "like" a game
+  location; rebuilt game only. Not yet (shown as "not rebuilt"): scripted
+  scenes, the shipment leaving the comms room, daily restocking, the final
+  attack, pictures, the desert on foot, worms, the hourly update.
 - [ ] Stage 2: own emulator core with replacement gfx/music/sound drivers + a
   harness that diffs against the original. Stage 3: HD presentation. Stage 4:
   gradual logic port.
