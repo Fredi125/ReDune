@@ -1430,6 +1430,15 @@ console.log("\nGame tab (DOSBox config, input, file loading):");
     hdZip.files.some((f) => f.path === "HD/ROOM/PALACE/0X61.PNG" && f.from === "rooms") && hdPlain.files.length === 1 && hdPlain.files[0].path === "HD/ROOM/PALACE/0X61.PNG",
     [...hdZip.files, ...hdPlain.files].map((f) => f.path).join(","),
   );
+  const hdOthers = await importProfileEntries(
+    ["remastered/HD/ROOM/PALACE/0X26.JSON", "remastered/HD/CHAR/0X05.PNG", "remastered/HD/CHAR/0X13.PNG", "remastered/HD/NOTES.JSON"].map((path) => ({ path, blob: blob("x") })),
+    "remastered",
+  );
+  ok(
+    "packs keep their character spots and character pictures (not other HD files)",
+    hdOthers.files.map((f) => f.path).join(",") === "HD/CHAR/0X05.PNG,HD/ROOM/PALACE/0X26.JSON" && hdOthers.skipped.length === 2,
+    hdOthers.files.map((f) => f.path).join(",") + " | skipped " + hdOthers.skipped.join(","),
+  );
   ok("the manifest name is reserved", MANIFEST === "REDUNE-PROFILE.JSON" && PACK_MANIFEST === MANIFEST);
 
   // Saving a profile into the repo's packs/<folder>/ (dev server, vite.config.ts).

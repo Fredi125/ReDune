@@ -41,6 +41,13 @@ const hex2 = (n: number) => n.toString(16).toUpperCase().padStart(2, "0");
 export const hdCharId = (look: number) => `char/0x${hex2(look)}`;
 /** `HD/CHAR/0X05.PNG` */
 export const hdCharPath = (look: number, ext = "PNG") => `HD/CHAR/0X${hex2(look)}.${ext.replace(/^\./, "").toUpperCase().replace("JPEG", "JPG")}`;
+/** `HD/CHAR/0X05.PNG` (or .JPG/.WEBP) → 5; anything else → null. */
+export function parseCharPath(path: string): number | null {
+  const m = /^HD\/CHAR\/0X([0-9A-F]{1,2})\.(PNG|JPE?G|WEBP)$/.exec(path.replace(/\\/g, "/").replace(/^\/+/, "").toUpperCase());
+  if (!m) return null;
+  const look = parseInt(m[1], 16);
+  return CHAR_LOOKS.some((l) => l.look === look) ? look : null;
+}
 export const lookName = (look: number) => CHAR_LOOKS.find((l) => l.look === look)?.name ?? `look ${look}`;
 const dyOf = (look: number) => CHAR_LOOKS.find((l) => l.look === look)?.dy ?? 0;
 

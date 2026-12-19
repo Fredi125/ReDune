@@ -7,6 +7,7 @@
  */
 import { isGameResource, keyOf, readZip, writeZip, type GameFileSet } from "./files";
 import { parseHdPath, pictureLight } from "./hdOverlay";
+import { parseCharPath, parseSpotsPath } from "./hdChars";
 import { isVoicePath } from "./resources";
 
 export const ORIGINAL = "original";
@@ -105,6 +106,9 @@ export async function importProfileZip(zip: Blob, fallbackName: string, now = Da
   return importProfileEntries(await readZip(zip), fallbackName, now);
 }
 
+/** An HD file the Game tab uses: a room or view picture, a room's character spots, a character picture. */
+export const isHdFile = (path: string) => parseHdPath(path) !== null || parseSpotsPath(path) !== null || parseCharPath(path) !== null;
+
 /** The same for files already unpacked (a pack folder picked in the browser, or the repo's packs/). */
 export async function importProfileEntries(entries: { path: string; blob: Blob }[], fallbackName: string, now = Date.now()): Promise<ImportedProfile> {
   const man = entries.find((e) => e.path.replace(/\\/g, "/").split("/").pop()!.toUpperCase() === MANIFEST);
@@ -123,8 +127,8 @@ export async function importProfileEntries(entries: { path: string; blob: Blob }
     if (e === man || e.path.endsWith("/")) continue;
     const parts = e.path.replace(/\\/g, "/").split("/").filter(Boolean);
     const last2 = parts.slice(-2).join("/");
-    // HD pictures keep their HD/ROOM/<SAL>/ folders (hdOverlay.ts).
-    const hdAt = parts.findIndex((p, i) => p.toUpperCase() === "HD" && parseHdPath(parts.slice(i).join("/")) !== null);
+    // HD files keep their HD/ROOM/<SAL>/, HD/VIEW/ or HD/CHAR/ folders.
+    const hdAt = parts.findIndex((p, i) => p.toUpperCase() === "HD" && isHdFile(parts.slice(i).join("/")));
     const rel = hdAt >= 0 ? parts.slice(hdAt).join("/") : parts.length >= 2 && isVoicePath(last2) ? last2 : parts[parts.length - 1] || "";
     if (hdAt < 0 && !isGameResource(rel)) {
       skipped.push(e.path);
