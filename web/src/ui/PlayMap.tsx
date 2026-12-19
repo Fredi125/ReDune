@@ -422,9 +422,14 @@ function PlacesEditor(props: {
             <select value={p.found === "start" ? "start" : String(p.found ?? 0)} onChange={(e) => set(i, { found: e.target.value === "start" ? "start" : +e.target.value })}>
               <option value="start">on the map from the start</option>
               {Object.entries(GAME_STAGES).map(([v, n]) => (
-                <option key={v} value={v}>spotted from {hex(+v)} — {n}</option>
+                <option key={v} value={v}>{p.onFoot ? "found" : "spotted"} from {hex(+v)} — {n}</option>
               ))}
             </select>
+            {p.found !== "start" && (
+              <label className="row muted" style={{ gap: 3 }} title="Only found by following tracks in the desert (the tracks meeting must be on), never spotted from the air">
+                <input type="checkbox" checked={!!p.onFoot} onChange={(e) => set(i, { onFoot: e.target.checked || undefined })} data-testid="place-on-foot" /> 👣 only on foot
+              </label>
+            )}
             <label className="muted" title="Ornithopters there">🚁</label>
             <input type="number" min={0} max={255} value={p.ornithopters ?? 0} style={{ width: 52 }} onChange={(e) => set(i, { ornithopters: Math.max(0, Math.min(255, +e.target.value || 0)) })} />
             <button className="btn small" title="Remove it" onClick={() => props.save(places.filter((_, k) => k !== i))}>🗑</button>
@@ -432,7 +437,8 @@ function PlacesEditor(props: {
         ))}
       {open && places.length > 0 && (
         <div className="small muted" style={{ marginTop: 6 }}>
-          “Spotted” places appear when you fly near them with someone along once the story reaches that chapter, as the game's own sietches do. They
+          “Spotted” places appear when you fly near them with someone along once the story reaches that chapter, as the game's own sietches do;
+          “👣 only on foot” ones only when you follow tracks to them in the desert (or walk onto them). They
           use the rooms (and HD pictures) of the location they're like; nobody lives there yet. A save made at one won't open there in the original.
         </div>
       )}

@@ -42,7 +42,7 @@ would have saved, and loads in it.
 | What you see out there (the place's own views, dunes, green dunes) | `desertView` | loc_0380C @0x380C, the table DS:0x1972 |
 | The desert's menu: WAIT FOR EVENING / MORNING, CALL A WORM | `waitCommand`, `waitFor`, `canCallWorm` | loc_02FAA @0x2FAA, @0x0F48, @0x0F67 |
 | Troops: who is at a location, Fremen or Harkonnen, their population; DS:0xAA / DS:0xAC | `engine/troops.ts`, `refreshPopulations` | DS:0x8AA, the chain from location +9; swift-dune `Troop.swift`, `refreshResultsPopulations` |
-| Meetings in the desert (WORLD/EVENTS.JSON): stray Fremen | `engine/encounters.ts` | — (the rebuilt game only) |
+| Meetings in the desert (WORLD/EVENTS.JSON): stray Fremen, tracks to a place not on your map; the mini-map's quests | `engine/encounters.ts` `rollEncounter`, `tracksTarget`, `followTracks`, `questMarks` | — (the rebuilt game only; which places tracks find: the rule of loc_04101) |
 
 ### Numbering
 
@@ -305,9 +305,19 @@ hour 12) or WAIT FOR MORNING after (to the next day's hour 0).
 **Longer walks** (rebuilt game only): a profile's `WORLD/DESERT.JSON`
 `{ "cellsPerStep": 1, "collapseAfter": 400 }` makes a step a whole map cell
 (up to 8) and moves the collapse (`null` = never; the sun comes 48, 32 and
-16 steps before it). Walking onto a location's cell takes you in. The Play
-tab has a mini-map with the places you know and the way to the nearest one
-(not in the original), and the walking rules.
+16 steps before it). Walking onto a location's cell takes you in (also one
+not on your map yet: then it's found).
+
+**The mini-map** (Play tab, not in the original): 41 × 21 cells around
+you, the places you know, a dashed line to the nearest one; your **trail**
+since you left (`DesertWalk.trail`: DS:4 / DS:6 after each step, the place
+you left first) in white, **yellow** for a step towards a quest (within 45°
+of it); the place you came from (DS:0x1150) ringed, or an arrow on the edge
+when it's off the map, with its distance; **quests** (magenta "?" cells:
+places tracks you've seen lead to, solid, with the tracks' path dashed
+yellow from where you found them; places you sense nearby, dotted; an arrow
+on the edge for tracks off the map). With the original's steps (a 256th of
+a row) the trail stays inside the cell you left.
 
 ### Meetings in the desert
 
@@ -332,8 +342,36 @@ the bigger troop. REFUSE or WALK ON changes nothing.
 ```
 
 Lines that can be replaced: `meet`, `thanks`, `thanksAlone`, `joined`,
-`refused`, `left`. When they last met you isn't saved: reopening a save
-starts afresh.
+`refused`, `left`.
+
+The second: **tracks**. The same timing rules (one meeting at a time; stray
+Fremen are tried first), but only when a place that isn't on your map yet
+and whose chapter has come (+0x0B ≤ GameStage: the rule your companions use
+when they spot places from the air, loc_04101) lies within `range` cells;
+the nearest one. "Fremen feet" to a sietch or a pack place, "a vehicle's
+ruts" to the others, and which way they lead (not the place's name). 👣
+FOLLOW THE TRACKS: `hoursPerCell` hours a cell pass (at least one;
+loc_00FD9) and you walk into its first room (@0x401F: it's found, +0x0B = 0,
+DS:0x27 + 1 for a sietch); for a game location the save keeps it. WALK ON
+leaves them, but the mini-map keeps showing them until the place is found.
+Defaults from the game's own places: those a chapter opens lie 10–59 cells
+(median ~25) from the places known by then, so `range` 40; an ornithopter
+flies 16–20 cells an hour, following tracks a quarter of that
+(`hoursPerCell` 0.25, so at most 10 hours). In the sample saves only
+Stilgar.SAV / ModMe.SAV (GameStage 0x2C/0x2D) have such places (Oxtyn-Harg,
+Ergsun-Harg); SampleSave.SAV (0x10) has none, so tracks only lead to pack
+places there. `sense`: the mini-map shows such a place when you're that many
+cells from it (0 = never).
+
+```json
+{ "tracks": { "on": true, "chance": 0.05, "after": 5, "range": 40, "hoursPerCell": 0.25, "sense": 3, "everyHours": 16,
+              "text": { "meet": "... {direction}.", "meetRuts": "... {direction}.", "followed": "... {hours} ... {place}.", "left": "..." } } }
+```
+
+A pack place with `"onFoot": true` (WORLD/PLACES.JSON, the map's place
+editor: 👣 only on foot) is never spotted from the air, only found by its
+tracks or by walking onto it. When they last met you and the tracks you've
+seen aren't saved: reopening a save starts afresh.
 
 ## Not rebuilt yet
 

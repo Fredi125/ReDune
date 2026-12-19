@@ -399,7 +399,7 @@ function spotPlaces(ctx: Ctx, map: WorldMap, flight: Flight): void {
   for (const c of map.area(p.lon, p.lat, 9, 9)) {
     if (!(c.value & 0x40)) continue;
     const l = locationAtCell(mem, c.cell);
-    if (!l || !(mem.u8(l.ds + 0x0a) & 0x80) || mem.u8(0x2a) < mem.u8(l.ds + 0x0b)) continue;
+    if (!l || !(mem.u8(l.ds + 0x0a) & 0x80) || mem.u8(0x2a) < mem.u8(l.ds + 0x0b) || mem.extraOnFoot.has(l.n)) continue;
     const a = headingTo(p.lon, p.lat, mem.u16(l.ds + 2), s16(mem.u16(l.ds + 4)));
     if (a === null) continue;
     const rel = (a - mem.u8(0x11c7) + 0x60) & 0xff;

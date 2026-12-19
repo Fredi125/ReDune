@@ -388,7 +388,10 @@ python3 tools/condit_decompiler.py samples/CONDIT.HSQ --chains
   desert** (`engine/encounters.ts`, profile `WORLD/EVENTS.JSON`, rebuilt
   game only): stray Fremen, give water, ACCEPT → 25–75 join the nearest
   Fremen troop (`engine/troops.ts`: DS:0x8AA, +0x1A population, the real
-  layout, now also in both Save editors). `WORLD/` files keep
+  layout, now also in both Save editors); tracks → FOLLOW → a place not on
+  your map yet whose chapter has come (loc_04101's rule; pack places can be
+  `"onFoot"` only). Desert mini-map: your trail (white, yellow towards a
+  quest), where you came from (ring / edge arrow), quest cells (magenta). `WORLD/` files keep
   their folder in shared profiles and packs, never go on the game's drive. Not yet (shown as
   "not rebuilt"): scripted scenes, the shipment leaving the comms room,
   daily restocking, the final attack, pictures, worms, the hourly update.

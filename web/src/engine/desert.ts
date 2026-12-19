@@ -95,8 +95,14 @@ export const desertRulesJson = (r: DesertRules) => JSON.stringify({ cellsPerStep
 /** What the game keeps outside the save while you walk: DS:0x4735's count of steps. */
 export interface DesertWalk {
   steps: number;
+  /**
+   * Where you've been since you left (rebuilt game only, for the mini-map):
+   * DS:4 / DS:6 after each step, the place you left first.
+   */
+  trail: { dx: number; bx: number }[];
 }
-export const newDesertWalk = (): DesertWalk => ({ steps: 0 });
+export const newDesertWalk = (): DesertWalk => ({ steps: 0, trail: [] });
+export const MAX_TRAIL = 4096;
 
 /** Outside and not flying: standing in the desert. */
 export function onFoot(mem: GameMemory): boolean {
@@ -172,6 +178,7 @@ export function stepOut(ctx: Ctx, map: WorldMap, exit: number, walk: DesertWalk,
   const bx = mem.u16(si + 4) & 0xff;
   mem.set8(8, 0xff);
   mem.set8(9, 0xff);
+  walk.trail = [{ dx, bx }];
   return move(ctx, map, dx, bx, dir, walk, rules, false);
 }
 
@@ -205,6 +212,8 @@ function move(ctx: Ctx, map: WorldMap, dx0: number, bx0: number, dir: number, wa
     walk.steps = 0;
     return { entered, sun: 0, rescued: null, steps: 0, notes };
   }
+  walk.trail.push({ dx: mem.u16(4), bx: mem.u16(6) });
+  if (walk.trail.length > MAX_TRAIL) walk.trail.splice(1, walk.trail.length - MAX_TRAIL);
   let sun = 0;
   let rescued: DesertStep["rescued"] = null;
   const steps = walk.steps;

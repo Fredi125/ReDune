@@ -12,6 +12,8 @@
  *         "like": "Tuono-Tabr",           // rooms and outside view of this location (or "kind": 0x00..0x30)
  *         "found": "start",               // on the map from the start; or a GameStage: spotted
  *                                         // when you fly near with someone from that chapter on (default 0)
+ *         "onFoot": true,                 // only found by following tracks in the desert, not from
+ *                                         // the air (WORLD/EVENTS.JSON "tracks" must be on)
  *         "ornithopters": 1               // equipment there (also harvesters, knives, guns,
  *                                         // weirdingModules, atomics, bulbs)
  *       }
@@ -35,6 +37,8 @@ export interface PackPlace {
   kind?: number;
   region?: number;
   found?: "start" | number;
+  /** found only by following tracks on foot (encounters.ts), never spotted from the air */
+  onFoot?: boolean;
   harvesters?: number;
   ornithopters?: number;
   knives?: number;
@@ -86,6 +90,7 @@ export function installPlaces(mem: GameMemory, map: WorldMap, places: PackPlace[
   const problems: string[] = [];
   mem.extra.fill(0);
   mem.extraNames = [];
+  mem.extraOnFoot = new Set();
   const taken = new Map<number, string>();
   for (const l of locations(mem)) taken.set(mem.u16(l.ds + 6), l.name);
   const byName = new Map(locations(mem).map((l) => [l.name.toLowerCase(), l]));
@@ -116,6 +121,8 @@ export function installPlaces(mem: GameMemory, map: WorldMap, places: PackPlace[
     mem.set8(ds + 0x0a, start ? 0 : 0x80);
     mem.set8(ds + 0x0b, start ? 0 : Math.max(0, Math.min(0xff, typeof p.found === "number" ? p.found : 0)));
     EQUIPMENT.forEach((k, i) => mem.set8(ds + 0x14 + i, Math.max(0, Math.min(0xff, Number(p[k] ?? 0) || 0))));
+    if (p.onFoot === true && !start) mem.extraOnFoot.add(EXTRA_FIRST + n);
+    else if (p.onFoot !== undefined && typeof p.onFoot !== "boolean") problems.push(`${p.name}: "onFoot" should be true or false`);
     mem.extraNames.push(p.name);
     taken.set(cell, p.name);
     map.cells[cell] |= 0x40;

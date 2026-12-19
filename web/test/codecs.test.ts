@@ -66,18 +66,24 @@ import {
   type Encounter,
   EVENTS_PATH,
   eventRulesJson,
+  followTracks,
   giveWater,
+  meetText,
   nearestFremenTroop,
   newEventState,
   parseEventRules,
   refreshPopulations,
   refuseJoin,
   rollEncounter,
+  questMarks,
+  type StrayEncounter,
   strayFigures,
+  type TracksEncounter,
+  tracksTarget,
   walkOn,
 } from "../src/engine/encounters";
 import { addPopulation, allTroops, troopsAt } from "../src/engine/troops";
-import { canTakeOrnithopter, destinations, fly, headingTo, headingVector, takeOff, WorldMap } from "../src/engine/travel";
+import { canTakeOrnithopter, destinations, enterPlace, fly, headingTo, headingVector, moveTo, takeOff, WorldMap } from "../src/engine/travel";
 import { installPlaces, parsePlaces, PLACES_PATH } from "../src/engine/places";
 import { bookPages, entryPtr, makeCtx, phraseIndex, Talk } from "../src/engine/talk";
 import { sayLine } from "../src/engine/lines";
@@ -3247,7 +3253,7 @@ console.log("\nMeetings in the desert:");
       const again = rollEncounter(mem, plain(11), later, st);
       mem.set16(2, mem.u16(2) + 16);
       const nextDay = rollEncounter(mem, plain(12), later, newEventState());
-      const st2 = { lastMet: mem.u16(2) - 16 };
+      const st2 = { lastMet: { strayFremen: mem.u16(2) - 16 }, seen: [] };
       const dayLater = rollEncounter(mem, plain(12), later, st2);
       ok(
         "meetings: off by default, not before the `after`-th step, not with the sun, once a day",
@@ -3257,7 +3263,7 @@ console.log("\nMeetings in the desert:");
       const bonuses: number[] = [];
       for (let i = 0; i < 3000; i++) {
         const e = rollEncounter(mem, plain(50), ON, newEventState());
-        if (e) bonuses.push(e.bonus);
+        if (e?.kind === "strayFremen") bonuses.push(e.bonus);
       }
       let hits = 0;
       const five = parseEventRules('{"strayFremen": {"on": true, "chance": 0.05, "after": 0}}').rules;
@@ -3276,7 +3282,7 @@ console.log("\nMeetings in the desert:");
       const home = location(mem, place(mem).location)!;
       const w = newDesertWalk();
       const s1 = stepOut(ctx, map, 0xfe, w)!;
-      const e = rollEncounter(mem, { ...s1, steps: 12 }, ON, newEventState())!;
+      const e = rollEncounter(mem, { ...s1, steps: 12 }, ON, newEventState()) as StrayEncounter;
       const pick = nearestFremenTroop(mem, map)!;
       const thanks = giveWater(mem, map, e, ON);
       const before = mem.u8(pick.troop.ds + 0x1a);
@@ -3323,6 +3329,170 @@ console.log("\nMeetings in the desert:");
       const e: Encounter = { kind: "strayFremen", stage: "met", bonus: 30, figures: [], troop: null, named: false };
       const t = giveWater(mem, map, e, ON);
       ok("stray Fremen: with no troop to join they just thank you", e.stage === "done" && e.troop === null && t === ON.strayFremen.text.thanksAlone && acceptJoin(mem, e, ON) === null);
+    }
+
+    // Tracks: WORLD/EVENTS.JSON
+    {
+      const old = parseEventRules('{"strayFremen": {"on": true}}');
+      const tr = parseEventRules('{"tracks": {"on": true}}');
+      const both = parseEventRules('{"strayFremen": {"on": true}, "tracks": {"on": true, "range": 20, "hoursPerCell": 0.5, "text": {"left": "Bye."}}}').rules;
+      const back = parseEventRules(eventRulesJson(both));
+      const bad = parseEventRules('{"tracks": {"on": 1, "range": 0, "hoursPerCell": -1, "troops": [1, 2], "text": {"meet": "", "hi": "x"}}}');
+      ok(
+        "tracks: off unless turned on (an older file keeps them off), defaults, written back the same, bad values reported",
+        !old.rules.tracks.on && tr.rules.tracks.on && tr.rules.tracks.range === 40 && tr.rules.tracks.hoursPerCell === 0.25 && !tr.rules.strayFremen.on &&
+          JSON.stringify(back.rules) === JSON.stringify(both) && back.problems.length === 0 && back.rules.tracks.text.left === "Bye." && bad.problems.length === 6 && !bad.rules.tracks.on,
+        bad.problems.join(" | "),
+      );
+    }
+
+    // Tracks: where they lead. Only places not on your map whose chapter has come (as from the air), the nearest within range.
+    const TRACKS = parseEventRules('{"tracks": {"on": true, "chance": 1, "after": 0, "range": 64}}').rules;
+    const stilgar = savs.find((f) => basename(f) === "Stilgar.SAV");
+    {
+      const { mem, map } = fresh(savs[0]);
+      const none = tracksTarget(mem, map, 64);
+      const all = parseEventRules('{"tracks": {"on": true, "chance": 1, "after": 0, "range": 64}}').rules;
+      ok(
+        `tracks: in ${basename(savs[0])} (GameStage 0x${mem.u8(0x2a).toString(16)}) no place's chapter has come, so there are none, and no meeting`,
+        none === null && rollEncounter(mem, plain(5), all, newEventState(), map) === null,
+      );
+    }
+    if (stilgar) {
+      const { sav, mem, map, ctx } = fresh(stilgar);
+      const stage = mem.u8(0x2a);
+      const ready = locations(mem).filter((l) => l.status & 0x80 && mem.u8(l.ds + 0x0b) <= stage);
+      // Out of the found place nearest to a ready one.
+      const target = ready[0];
+      const found = locations(mem).filter((l) => !(l.status & 0x80) && l.n !== target.n);
+      const tl = mem.u16(target.ds + 2);
+      const tb = (mem.u16(target.ds + 4) << 16) >> 16;
+      const from = found.sort((a, b) => cellsTo(mem, map, a, tl, tb) - cellsTo(mem, map, b, tl, tb))[0];
+      enterPlace(ctx, from);
+      const w = newDesertWalk();
+      const s1 = stepOut(ctx, map, 0xfe, w)!;
+      const pos = position(mem);
+      const t = tracksTarget(mem, map, 64)!;
+      const near = ready.map((l) => cellsTo(mem, map, l, pos.lon, pos.lat));
+      const noMap = rollEncounter(mem, plain(5), TRACKS, newEventState());
+      const tooFar = rollEncounter(mem, plain(5), parseEventRules(`{"tracks": {"on": true, "chance": 1, "after": 0, "range": ${Math.max(1, t.cells - 1)}}}`).rules, newEventState(), map);
+      const st = newEventState();
+      const e = rollEncounter(mem, { ...s1, steps: 5 }, TRACKS, st, map) as TracksEncounter;
+      const again = rollEncounter(mem, { ...s1, steps: 6 }, TRACKS, st, map);
+      ok(
+        `tracks: from ${from.name} they lead to the nearest ready place, ${t?.place.name} (${t?.cells} cells, ${ready.length} ready), Fremen feet to a sietch, once a day, none out of range or without the map`,
+        !!t && ready.some((l) => l.n === t.place.n) && Math.min(...near) === t.cells && noMap === null && (t.cells <= 1 || tooFar === null) &&
+          e?.kind === "tracks" && e.place.n === t.place.n && e.hours === Math.max(1, Math.round(t.cells * TRACKS.tracks.hoursPerCell)) && e.ruts === t.place.kind >= 0x20 && again === null &&
+          meetText(e, TRACKS).includes(compass(e.heading)) && !meetText(e, TRACKS).includes(t.place.name),
+        meetText(e, TRACKS),
+      );
+      // FOLLOW THE TRACKS: the hours pass, you're in its first room, it's on the map, the save keeps it.
+      const hour0 = mem.u16(2);
+      const sietches0 = mem.u8(0x27);
+      const r = followTracks(ctx, e, TRACKS, w)!;
+      const p = place(mem);
+      const reread = new GameMemory(new DuneSave(sav.serialize()).data);
+      ok(
+        "tracks: following them passes the hours and walks you into the place, which is found (in the save too)",
+        e.stage === "done" && mem.u16(2) === hour0 + e.hours && p.inside && p.location === t.place.n && p.room === 1 && w.steps === 0 &&
+          !(mem.u8(t.place.ds + 0x0a) & 0x80) && !(reread.u8(t.place.ds + 0x0a) & 0x80) && mem.u8(0x27) === sietches0 + (t.place.kind < 0x20 ? 1 : 0) &&
+          r.text.includes(t.place.name) && followTracks(ctx, e, TRACKS, w) === null,
+        r.text,
+      );
+      // Walking on leaves them.
+      const e2: TracksEncounter = { ...e, stage: "met" };
+      ok("tracks: walking on changes nothing", walkOn(e2, TRACKS) === TRACKS.tracks.text.left && e2.stage === "done");
+    } else skip("tracks", "needs Stilgar.SAV");
+
+    // The mini-map's marks: the tracks you've seen until the place is found, the places you're close enough to sense.
+    if (stilgar) {
+      const { mem, map, ctx } = fresh(stilgar);
+      const stage = mem.u8(0x2a);
+      const target = locations(mem).find((l) => l.status & 0x80 && mem.u8(l.ds + 0x0b) <= stage)!;
+      const gated = locations(mem).find((l) => l.status & 0x80 && mem.u8(l.ds + 0x0b) > stage && mem.u8(l.ds + 0x0b) !== 0xff)!;
+      const st = newEventState();
+      const off = questMarks(mem, map, parseEventRules("{}").rules, st);
+      // In the desert two cells from it: sensed (sense 3), the gated one isn't even next to it.
+      const tl = mem.u16(target.ds + 2);
+      const tb = (mem.u16(target.ds + 4) << 16) >> 16;
+      const len = map.rowLength(tb);
+      moveTo(mem, (tl + Math.round((2 * 0x10000) / len)) & 0xffff, tb & 0xff);
+      mem.set8(8, 0xff);
+      const sensed = questMarks(mem, map, TRACKS, st);
+      const gl = mem.u16(gated.ds + 2);
+      const gb = (mem.u16(gated.ds + 4) << 16) >> 16;
+      moveTo(mem, (gl + Math.round((1 * 0x10000) / map.rowLength(gb))) & 0xffff, gb & 0xff);
+      const notGated = questMarks(mem, map, TRACKS, st);
+      // Far away: nothing sensed; tracks seen there are marked until the place is found.
+      moveTo(mem, (tl + Math.round((20 * 0x10000) / len)) & 0xffff, tb & 0xff);
+      const far = questMarks(mem, map, TRACKS, st);
+      const e = rollEncounter(mem, plain(5), TRACKS, st, map) as TracksEncounter;
+      const seen = questMarks(mem, map, TRACKS, st);
+      followTracks(ctx, e, TRACKS, newDesertWalk());
+      const after = questMarks(mem, map, TRACKS, st);
+      ok(
+        "mini-map quests: none while tracks are off; a ready place 2 cells away is sensed (a gated one never), tracks you saw are marked until it's found",
+        off.length === 0 && sensed.some((q) => q.place.n === target.n && q.sensed && !q.tracks && q.cells <= 3) &&
+          !notGated.some((q) => q.place.n === gated.n) && far.length === 0 && e?.place.n === target.n &&
+          seen.length === 1 && seen[0].place.n === target.n && !!seen[0].tracks && !seen[0].sensed && after.length === 0 && st.seen.length === 0,
+        `${target.name}: sensed ${sensed.map((q) => q.cells)}, seen ${seen.map((q) => q.cells)}`,
+      );
+    }
+
+    // The walk's trail: the place you left, then each step; walking in ends it, stepping out starts a new one.
+    {
+      const { mem, map, ctx } = fresh(savs[0]);
+      const home = location(mem, place(mem).location)!;
+      const longer = parseDesertRules('{"cellsPerStep": 1, "collapseAfter": 400}').rules;
+      const w = newDesertWalk();
+      stepOut(ctx, map, 0xfe, w, longer);
+      const first = w.trail.slice();
+      for (let i = 0; i < 4; i++) walkDesert(ctx, map, 2, w, longer);
+      const four = w.trail.length;
+      const last = w.trail[w.trail.length - 1];
+      ok(
+        "desert trail: starts at the place you left, one point a step, the last where you are",
+        first.length === 2 && first[0].dx === mem.u16(home.ds + 2) && (first[0].bx & 0xff) === (mem.u16(home.ds + 4) & 0xff) && four === 6 &&
+          last.dx === mem.u16(4) && last.bx === mem.u16(6),
+        `${four} points`,
+      );
+    }
+
+    // A pack place found only on foot: never spotted from the air, but tracks lead to it.
+    {
+      const flightTo = (onFoot: boolean) => {
+        const { mem, map, ctx } = fresh(savs[0]);
+        const here = location(mem, place(mem).location)!;
+        const lon = mem.u16(here.ds + 2);
+        const lat = (mem.u16(here.ds + 4) << 16) >> 16;
+        const parsed = parsePlaces(
+          JSON.stringify({
+            places: [
+              { name: "Hidden Oasis", lon: lon + 1500, lat: lat + 2, like: here.name, found: 0, onFoot },
+              { name: "Far Oasis", lon: lon + 6000, lat: lat + 8, like: here.name, found: "start" },
+            ],
+          }),
+        );
+        installPlaces(mem, map, parsed.places);
+        const hidden = locations(mem).find((l) => l.name === "Hidden Oasis")!;
+        const far = locations(mem).find((l) => l.name === "Far Oasis")!;
+        mem.set16(0x10, 1); // someone with you, who spots places
+        const fl = takeOff(ctx, map, far);
+        fly(ctx, map, fl, 600);
+        return { mem, map, ctx, hidden, spotted: !(mem.u8(hidden.ds + 0x0a) & 0x80) };
+      };
+      const air = flightTo(false);
+      const foot = flightTo(true);
+      // Then on foot next to it.
+      const { mem, map, ctx, hidden } = foot;
+      enterPlace(ctx, locations(mem).find((l) => l.name === "Far Oasis")!);
+      moveTo(mem, mem.u16(hidden.ds + 2) - 300, ((mem.u16(hidden.ds + 4) << 16) >> 16) & 0xff);
+      const t = tracksTarget(mem, map, 64);
+      ok(
+        "tracks: a pack place marked onFoot isn't spotted from the air (the same place is without it), but tracks lead to it",
+        air.spotted && !foot.spotted && foot.mem.extraOnFoot.has(hidden.n) && t?.place.n === hidden.n,
+        `from the air: ${air.spotted} / ${foot.spotted}; tracks → ${t?.place.name}`,
+      );
     }
   } else skip("meetings in the desert", "needs MAP.HSQ, TABLAT.BIN, CONDIT.HSQ and a save");
 }

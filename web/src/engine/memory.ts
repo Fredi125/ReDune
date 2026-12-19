@@ -41,6 +41,8 @@ export class GameMemory {
   readonly extra = new Uint8Array(EXTRA_END - EXTRA_DS);
   /** How many pack places there are, and their names. */
   extraNames: string[] = [];
+  /** Pack places found only by following tracks on foot (WORLD/PLACES.JSON "onFoot"), by number. */
+  extraOnFoot = new Set<number>();
 
   /** `data` is a decoded save (DuneSave.data); it is edited in place. */
   constructor(readonly data: Uint8Array) {
