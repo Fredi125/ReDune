@@ -1,6 +1,6 @@
 /**
- * HD pictures lit by the sky: the views from outside (the 22 backdrops
- * DS0–4, DP0–3, VIL6, DV1–4, DF1–4, DH0–3) and the palace balcony.
+ * HD pictures lit by the sky: the views from outside (the 27 backdrops
+ * DS0–4, DP0–3, VIL1–6, DV1–4, DF1–4, DH0–3) and the palace balcony.
  *
  * The game has one picture per view and recolours it with the time of day:
  * SKYDN.HSQ holds a palette per light (`skyPaletteId(hour, day)`, colours
@@ -452,6 +452,87 @@ export function colourTransfer(stats: RefStats, ref: Uint8Array, cur: Uint8Array
       out[q + 1] = A1;
       out[q + 2] = A2;
       out[q + 3] = mc - A0 * m0 - A1 * m1 - A2 * m2;
+    }
+  }
+  return out;
+}
+
+/**
+ * A colour map that follows only the height in the picture: one affine map
+ * per band of rows (`bands`, fitted over the whole width like colourTransfer
+ * over a window, the same pull towards a plain brightness change), blended
+ * between the bands' middles. For pictures that don't lie over the original
+ * pixel for pixel (a new place's own view, painted freely from a borrowed
+ * one): the sky's change at the top, the ground's at the bottom, none of the
+ * original's shapes. Same layout as colourTransfer.
+ */
+export function bandTransfer(ref: Uint8Array, cur: Uint8Array, bands = 8, out: Float32Array = new Float32Array(N * 12)): Float32Array {
+  const coef: Float64Array[] = [];
+  for (let b = 0; b < bands; b++) {
+    const y0 = Math.floor((b * ROOM_H) / bands);
+    const y1 = Math.floor(((b + 1) * ROOM_H) / bands);
+    const S = new Float64Array(22); // n, Σx(3), Σxxᵀ(6), Σu(3), Σu·x (9)
+    for (let y = y0; y < y1; y++)
+      for (let x = 0; x < ROOM_W; x++) {
+        const o = (y * ROOM_W + x) * 4;
+        if (ref[o + 3] < 128 || cur[o + 3] < 128) continue;
+        const r = ref[o] / 255, g = ref[o + 1] / 255, bl = ref[o + 2] / 255;
+        S[0]++;
+        S[1] += r; S[2] += g; S[3] += bl;
+        S[4] += r * r; S[5] += r * g; S[6] += r * bl; S[7] += g * g; S[8] += g * bl; S[9] += bl * bl;
+        for (let c = 0; c < 3; c++) {
+          const u = cur[o + c] / 255;
+          S[10 + c] += u;
+          S[13 + c * 3] += u * r;
+          S[14 + c * 3] += u * g;
+          S[15 + c * 3] += u * bl;
+        }
+      }
+    const k12 = new Float64Array(12);
+    const n = S[0];
+    if (n < 1) {
+      k12[0] = k12[5] = k12[10] = 1;
+      coef.push(k12);
+      continue;
+    }
+    const m0 = S[1] / n, m1 = S[2] / n, m2 = S[3] / n;
+    const a00 = S[4] / n - m0 * m0 + LAMBDA, a01 = S[5] / n - m0 * m1, a02 = S[6] / n - m0 * m2;
+    const a11 = S[7] / n - m1 * m1 + LAMBDA, a12 = S[8] / n - m1 * m2, a22 = S[9] / n - m2 * m2 + LAMBDA;
+    const c00 = a11 * a22 - a12 * a12, c01 = a02 * a12 - a01 * a22, c02 = a01 * a12 - a02 * a11;
+    const c12 = a01 * a02 - a00 * a12;
+    const det = a00 * c00 + a01 * c01 + a02 * c02;
+    const inv = [c00, c01, c02, c01, a00 * a22 - a02 * a02, c12, c02, c12, a00 * a11 - a01 * a01].map((v) => v / det);
+    const u = [S[10] / n, S[11] / n, S[12] / n];
+    const kk = LAMBDA * (((u[0] + u[1] + u[2]) / 3 + LUM_EPS) / ((m0 + m1 + m2) / 3 + LUM_EPS));
+    for (let ch = 0; ch < 3; ch++) {
+      const p0 = S[13 + ch * 3] / n - u[ch] * m0 + (ch === 0 ? kk : 0);
+      const p1 = S[14 + ch * 3] / n - u[ch] * m1 + (ch === 1 ? kk : 0);
+      const p2 = S[15 + ch * 3] / n - u[ch] * m2 + (ch === 2 ? kk : 0);
+      const A0 = p0 * inv[0] + p1 * inv[3] + p2 * inv[6];
+      const A1 = p0 * inv[1] + p1 * inv[4] + p2 * inv[7];
+      const A2 = p0 * inv[2] + p1 * inv[5] + p2 * inv[8];
+      k12.set([A0, A1, A2, u[ch] - A0 * m0 - A1 * m1 - A2 * m2], ch * 4);
+    }
+    coef.push(k12);
+  }
+  const plane = N * 4;
+  const row = new Float64Array(12);
+  for (let y = 0; y < ROOM_H; y++) {
+    // Between the middles of the two nearest bands.
+    const t = Math.max(0, Math.min(bands - 1, ((y + 0.5) * bands) / ROOM_H - 0.5));
+    const b0 = Math.floor(t);
+    const b1 = Math.min(bands - 1, b0 + 1);
+    const f = t - b0;
+    for (let k = 0; k < 12; k++) row[k] = coef[b0][k] * (1 - f) + coef[b1][k] * f;
+    for (let x = 0; x < ROOM_W; x++) {
+      const o = (y * ROOM_W + x) * 4;
+      for (let ch = 0; ch < 3; ch++) {
+        const q = ch * plane + o;
+        out[q] = row[ch * 4];
+        out[q + 1] = row[ch * 4 + 1];
+        out[q + 2] = row[ch * 4 + 2];
+        out[q + 3] = row[ch * 4 + 3];
+      }
     }
   }
   return out;

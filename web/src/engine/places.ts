@@ -39,6 +39,8 @@ export interface PackPlace {
   found?: "start" | number;
   /** found only by following tracks on foot (encounters.ts), never spotted from the air */
   onFoot?: boolean;
+  /** Its pictures' folder, HD/PLACE/<art>/ (default: from its name; set it to keep them when renaming). */
+  art?: string;
   harvesters?: number;
   ornithopters?: number;
   knives?: number;
@@ -47,6 +49,21 @@ export interface PackPlace {
   atomics?: number;
   bulbs?: number;
 }
+
+/** A folder name for a place's pictures: HD/PLACE/<this>/ (letters, digits and _, upper case). */
+export function artFolder(name: string): string {
+  const f = name
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toUpperCase()
+    .replace(/[^A-Z0-9]+/g, "_")
+    .replace(/^_+|_+$/g, "")
+    .slice(0, 32);
+  return f || "PLACE";
+}
+
+/** The picture folder a place uses. */
+export const placeFolder = (p: PackPlace) => artFolder(typeof p.art === "string" && p.art.trim() ? p.art : p.name);
 
 /** Read WORLD/PLACES.JSON; problems are reported, not thrown. */
 export function parsePlaces(text: string): { places: PackPlace[]; problems: string[] } {
@@ -91,6 +108,7 @@ export function installPlaces(mem: GameMemory, map: WorldMap, places: PackPlace[
   mem.extra.fill(0);
   mem.extraNames = [];
   mem.extraOnFoot = new Set();
+  mem.extraArt = [];
   const taken = new Map<number, string>();
   for (const l of locations(mem)) taken.set(mem.u16(l.ds + 6), l.name);
   const byName = new Map(locations(mem).map((l) => [l.name.toLowerCase(), l]));
@@ -123,7 +141,9 @@ export function installPlaces(mem: GameMemory, map: WorldMap, places: PackPlace[
     EQUIPMENT.forEach((k, i) => mem.set8(ds + 0x14 + i, Math.max(0, Math.min(0xff, Number(p[k] ?? 0) || 0))));
     if (p.onFoot === true && !start) mem.extraOnFoot.add(EXTRA_FIRST + n);
     else if (p.onFoot !== undefined && typeof p.onFoot !== "boolean") problems.push(`${p.name}: "onFoot" should be true or false`);
+    if (p.art !== undefined && typeof p.art !== "string") problems.push(`${p.name}: "art" should be a folder name`);
     mem.extraNames.push(p.name);
+    mem.extraArt.push(placeFolder(p));
     taken.set(cell, p.name);
     map.cells[cell] |= 0x40;
   }

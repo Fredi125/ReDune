@@ -288,7 +288,7 @@ const ATLAS_MAX_H = 512;
  * Decode the characters' pictures (taking a plain background out, see
  * keyBackground) and pack them into one texture.
  */
-async function buildCharAtlas(
+export async function buildCharAtlas(
   files: Map<number, { path: string; blob: Blob }>,
   outlines: ReadonlyMap<number, Outline>,
   problems: HdRoomsLoaded["problems"],

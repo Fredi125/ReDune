@@ -213,7 +213,9 @@ segment (DNCDPRG.EXE CD v3.7; `web/src/codecs/roomGraph.ts`):
   opposite way (checked for all 24 lists).
 - **Room 1** of every location is the view from outside: a full-screen 8-bit
   backdrop chosen by arrival direction (`loc_0380c` @0x380C; SIET DS0–DS4,
-  PALACE DP1/DP0/DP2/DP3, VILG VIL6/DV1–DV4, HARK DF1–DF4, 0x30 DH0–DH3),
+  PALACE DP1/DP0/DP2/DP3, VILG VIL1–VIL6 close by (by the village's
+  region: `VIL<min(6, (region >> 1) + 1)>`, Arrakeen 1 … Sihaya 6) then
+  DV1–DV4, HARK DF1–DF4, 0x30 DH0–DH3),
   coloured by a sky palette from `SKYDN.HSQ` (sub-resource
   `table[hour] + 4·(day & 7)`, table @DS:0x2280; colours 73–223 and 240–255;
   `web/src/codecs/sky.ts`). The palace balcony (room 5) uses it too.

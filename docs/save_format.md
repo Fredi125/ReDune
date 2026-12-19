@@ -303,6 +303,8 @@ decoration set to load when the player enters a location. Decoded from the
 
 An alternate sprite mode (DS:0x46EB bit 7) swaps decoration files to
 VIL1-5.HSQ instead of the normal set above.
+(For a village's outside view the close picture is VIL1–VIL6 by the
+village's region, see `docs/file_formats.md`, room graph.)
 
 The appearance byte does **not** directly select a section within the SAL file.
 Section selection (which room/view to render) is handled separately by the

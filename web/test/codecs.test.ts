@@ -84,14 +84,15 @@ import {
 } from "../src/engine/encounters";
 import { addPopulation, allTroops, troopsAt } from "../src/engine/troops";
 import { canTakeOrnithopter, destinations, enterPlace, fly, headingTo, headingVector, moveTo, takeOff, WorldMap } from "../src/engine/travel";
-import { installPlaces, parsePlaces, PLACES_PATH } from "../src/engine/places";
+import { artFolder, installPlaces, parsePlaces, PLACES_PATH } from "../src/engine/places";
 import { bookPages, entryPtr, makeCtx, phraseIndex, Talk } from "../src/engine/talk";
 import { sayLine } from "../src/engine/lines";
 import { setGamePhase } from "../src/engine/story";
 import { tryWalk } from "../src/engine/events";
 import { GameRandom, setSeed } from "../src/engine/random";
 import { emperorOptions, smugglers } from "../src/engine/smuggler";
-import { renderScene, SceneFiles } from "../src/engine/scene";
+import { emptyRoomAt, renderScene, renderView, SceneFiles, OWNER_FIGURE } from "../src/engine/scene";
+import { chooseLight, hdOwnerMap, hdPicturesFor, hdTargetOf, indexPlayHd, parsePlacePath, placeFigures, placePicturePath, roomImage } from "../src/game/playHd";
 import { formatString } from "../src/engine/text";
 import { decodeDnchar, encodeDnchar } from "../src/codecs/font";
 import { parseDat, extractFile, buildDat, rebuildDat } from "../src/codecs/dat";
@@ -111,7 +112,7 @@ import type { RGB } from "../src/codecs/sprite";
 import { evalExpr, evalCondit, type VarStore } from "../src/codecs/conditVM";
 import { buildDosboxConf, checkArgs, fitRect, KEY_CODES, mouseButton, pointerToDos } from "../src/game/config";
 import { buildPlate, buildMask, findRoom, matchFrame, ENTER, hdRoomId, hdRoomPath, parseHdRoomPath, isHdPath, hdViewPath, parseHdPath, pictureLight, transitionMatch, ROOM_W, ROOM_H, SCREEN_H, type Plate } from "../src/game/hdOverlay";
-import { colourTransfer, coloursImage, frameVotes, lightOf, packPalette, pickKey, refImage, refStats, relightPlate, skyLitPalette, SKY_IDS, tintPicture, indexHistogram } from "../src/game/hdSky";
+import { bandTransfer, colourTransfer, coloursImage, frameVotes, lightOf, packPalette, pickKey, refImage, refStats, relightPlate, skyLitPalette, SKY_IDS, tintPicture, indexHistogram } from "../src/game/hdSky";
 import { checkGameFiles, collectGameFiles, hideDatEntries, readZip, writeZip } from "../src/game/files";
 import {
   MANIFEST,
@@ -2078,7 +2079,7 @@ console.log("\nHD pictures in every place (palace, sietches, fortresses):");
   const info = (n: string) => placeInfo(n);
   ok("places: the palace has 13 indoor pictures (10 rooms, 3 later looks)", info("PALACE.SAL").interior.length === 13, String(info("PALACE.SAL").interior.length));
   ok("places: the sietches share 13 indoor pictures over 17 layouts", info("SIET.SAL").interior.length === 13 && info("SIET.SAL").layouts === 17);
-  ok("places: villages are outside views only", info("VILG.SAL").interior.length === 0 && info("VILG.SAL").outside === 5);
+  ok("places: villages are outside views only (VIL1–6 close up, DV1–4 from afar)", info("VILG.SAL").interior.length === 0 && info("VILG.SAL").outside === 10, String(info("VILG.SAL").outside));
   ok("places: the fortresses share 3 bunker rooms over 5 layouts", info("HARK.SAL").interior.length === 3 && info("HARK.SAL").layouts === 5);
   const ids = hdIdsOf([{ path: "HD/ROOM/PALACE/0X61.WEBP" }, { path: "HD/ROOM/SIET/0X72.PNG" }, { path: "COMMAND1.HSQ" }]);
   ok("places: HD progress counts a profile's pictures per place", hdDone("PALACE.SAL", ids) === 1 && hdDone("SIET.SAL", ids) === 1 && hdDone("HARK.SAL", ids) === 0);
@@ -2155,7 +2156,7 @@ console.log("\nHD views from outside (lit by the sky):");
   ok("sky HD: a new picture for the same light, or the same indoor room, replaces it", paths === "HD/ROOM/PALACE/0X61.PNG,HD/VIEW/DS1.JPG,HD/VIEW/DS1@0B.WEBP", paths);
   ok("sky HD: place progress counts views", hdIdsOf([{ path: "HD/VIEW/DS1@09.PNG" }]).has("view/DS1"));
 
-  const VIEWS = ["DS0", "DS1", "DS2", "DS3", "DS4", "DP0", "DP1", "DP2", "DP3", "VIL6", "DV1", "DV2", "DV3", "DV4", "DF1", "DF2", "DF3", "DF4", "DH0", "DH1", "DH2", "DH3"];
+  const VIEWS = ["DS0", "DS1", "DS2", "DS3", "DS4", "DP0", "DP1", "DP2", "DP3", "VIL1", "VIL2", "VIL3", "VIL4", "VIL5", "VIL6", "DV1", "DV2", "DV3", "DV4", "DF1", "DF2", "DF3", "DF4", "DH0", "DH1", "DH2", "DH3"];
   const need = ["SKYDN.HSQ", "PERS.HSQ", "PALACE.SAL", "BALCON.HSQ", "POR.HSQ", ...VIEWS.map((x) => x + ".HSQ")];
   if (need.every((n) => existsSync(join(GD, n)))) {
     const load = (n: string) => loadSpriteFile(new Uint8Array(readFileSync(join(GD, n))));
@@ -2215,7 +2216,7 @@ console.log("\nHD views from outside (lit by the sky):");
         const l = lightOf(frameVotes(fr, 4, r.plate, votes), r.hist, r.pals);
         if (l === null || r.pals.get(l)!.some((c, i) => r.hist[i] > 0 && c !== r.pals.get(light)![i])) lightWrong++;
       }
-    ok(`sky HD: all 23 sky-lit views recognised in every light (${tested} frames)`, wrong === 0, `${wrong} wrong`);
+    ok(`sky HD: all ${skyRooms.length} sky-lit pictures (${VIEWS.length} views and the balcony) recognised in every light (${tested} frames)`, wrong === 0, `${wrong} wrong`);
     ok("sky HD: the light each frame shows is found", lightWrong === 0, `${lightWrong} wrong`);
 
     // A dissolve in at night: 6 of the 16 passes drawn, the rest still black.
@@ -3495,6 +3496,177 @@ console.log("\nMeetings in the desert:");
       );
     }
   } else skip("meetings in the desert", "needs MAP.HSQ, TABLAT.BIN, CONDIT.HSQ and a save");
+}
+
+// HD pictures in the Play tab (game/playHd.ts): the scene says which picture, where the figures go.
+console.log("\nHD in the Play tab:");
+{
+  const stil = join(ROOT, "Stilgar.SAV");
+  const sample = join(ROOT, "SampleSave.SAV");
+  const need = ["PALACE.SAL", "POR.HSQ", "PERS.HSQ", "SKYDN.HSQ"].every((f) => existsSync(join(GD, f)));
+  if (existsSync(stil) && need) {
+    const files = new SceneFiles(async (n) => (existsSync(join(GD, n)) ? read(join(GD, n)) : null));
+    const ix = indexPlayHd(
+      ["HD/ROOM/PALACE/0X61.PNG", "HD/ROOM/PALACE/0X61.JSON", "HD/CHAR/0X00.PNG", "HD/VIEW/DS1@09.PNG", "HD/VIEW/DS1@0A.WEBP", "WORLD/PLACES.JSON", "DUNE37S1.SAV"].map((path) => ({
+        path,
+        blob: new Blob(["x"]),
+      })),
+    );
+    ok(
+      "play HD: a profile's files sorted into room/view pictures, spots and characters (other files ignored)",
+      ix.pictures.get("room/PALACE/0x61")?.length === 1 && ix.pictures.get("view/DS1")?.length === 2 && ix.spots.has("room/PALACE/0x61") && ix.chars.has(0) && ix.pictures.size === 2,
+      [...ix.pictures.keys()].join(", "),
+    );
+
+    // The throne room with Leto (as the walk & talk test sets it up).
+    const m2 = new GameMemory(new DuneSave(read(stil)).data);
+    m2.set16(4, 0x200a);
+    m2.set16(6, 0x0180);
+    m2.set16(0xfd8, 0x200a);
+    m2.set16(0xfda, 0x0180);
+    for (let i = 1; i < 16; i++) m2.set16(0xfd8 + 16 * i + 2, 0);
+    m2.set16(0x10, 0);
+    m2.set8(0xc5, 0);
+    markPresent(m2);
+    const sc = (await renderScene(m2, files))!;
+    const t = hdTargetOf(sc);
+    ok("play HD: the throne room asks for room/PALACE/0x61 (its section byte), not lit by the sky", t?.id === "room/PALACE/0x61" && !t.skyLit && sc.sectionByte === 0x61, `${t?.id} ${sc.sectionByte}`);
+    const leto = sc.figures.find((f) => f.owner === 0)!;
+    const section = loadSal(read(join(GD, "PALACE.SAL"))).sections[0];
+    const room = renderRoomIndexed(section, (await files.sheet("POR.HSQ"))!.sprites);
+    let same = 0;
+    let cmdSame = 0;
+    let total = 0;
+    for (let i = 0; i < 320 * 152; i++) {
+      if (!room.drawn[i]) continue;
+      total++;
+      if (sc.room[i] === room.index[i] && sc.roomDrawn[i]) same++;
+      if (room.owner[i] < 0 || sc.cmdOwner![i] === room.owner[i]) cmdSame++;
+    }
+    ok("play HD: the scene keeps the empty room (Leto's pixels too) and which command drew each pixel, as the Rooms tab renders it", same === total && cmdSame === total, `${same}/${cmdSame}/${total}`);
+    const vis = sc.owner.reduce((n, o) => n + (o === 0 ? 1 : 0), 0);
+    ok(
+      "play HD: Leto is a figure at the slot command that draws him, with his box and every pixel his sprites drew",
+      !!leto && !!leto.slot && slotsOf(section).some((s) => s.order === leto.slot!.order && s.x === leto.box.x) && leto.box.x === 186 && leto.box.w > 10 && leto.pix.length >= vis && vis > 100 && leto.look === 0,
+      `box ${JSON.stringify(leto?.box)} pix ${leto?.pix.length} visible ${vis}`,
+    );
+    const at = (m: Int16Array) => {
+      const xs: number[] = [];
+      const ys: number[] = [];
+      for (let i = 0; i < 320 * 152; i++) if (m[i] === 0) (xs.push(i % 320), ys.push(Math.floor(i / 320)));
+      return { n: xs.length, x0: Math.min(...xs), x1: Math.max(...xs), y1: Math.max(...ys) };
+    };
+    const still = at(hdOwnerMap(sc, placeFigures(sc, {}, null), null));
+    const orig = at(sc.owner);
+    ok("play HD: unmoved, Leto is clicked where the game draws him", still.n === orig.n && still.x0 === orig.x0 && still.x1 === orig.x1, JSON.stringify(still));
+    const key = `${leto.slot!.x},${leto.slot!.y},${leto.slot!.flags}`;
+    const moved = at(hdOwnerMap(sc, placeFigures(sc, { [key]: { dx: -40, dy: 0, scale: 1 } }, null), null));
+    ok("play HD: moved 40 px left by the room's spots, he's clicked there", moved.x0 === orig.x0 - 40 && moved.x1 === orig.x1 - 40 && moved.n === orig.n, JSON.stringify(moved));
+    const cutY = leto.box.y + Math.floor(leto.box.h / 2);
+    const cutMap = at(hdOwnerMap(sc, placeFigures(sc, { [key]: { dx: 0, dy: 0, scale: 1, cut: cutY, tilt: 0 } }, null), null));
+    ok("play HD: a cut line hides him below it", cutMap.y1 < cutY && cutMap.n < orig.n && cutMap.n > 0, `${cutMap.y1} < ${cutY}`);
+    const big = placeFigures(sc, { [key]: { dx: 0, dy: 0, scale: 1.5 } }, new Set([0]))[0];
+    const cover = slotCovers(sc.cmdOwner!, sc.slots);
+    const pic = at(hdOwnerMap(sc, [big], cover));
+    ok(
+      "play HD: with his HD picture, 1.5× around his feet, he's clicked over the bigger box (feet in place)",
+      big.pic && Math.abs(big.dst.y + big.dst.h - (leto.box.y + leto.box.h)) < 1e-9 && pic.n > orig.n * 1.8 && pic.x1 - pic.x0 > (orig.x1 - orig.x0) * 1.3,
+      JSON.stringify(pic),
+    );
+
+    // A view from outside: lit by the sky, the picture painted for the closest light.
+    if (existsSync(sample)) {
+      const m3 = new GameMemory(new DuneSave(read(sample)).data);
+      const view = (await renderScene(m3, files))!;
+      const vt = hdTargetOf(view);
+      ok("play HD: SampleSave starts outside Carthag-Tuek: a view lit by the sky, named after its backdrop", !!vt?.skyLit && vt.id === `view/${view.backdrop!.replace(/\.HSQ$/, "")}` && !!view.paletteAt, `${vt?.id}`);
+      const day = (h: number) => {
+        m3.set16(2, (m3.u16(2) & ~15) | h);
+        return renderScene(m3, files);
+      };
+      const noon = (await day(6))!;
+      const night = (await day(15))!;
+      const atNoon = chooseLight(noon, [9])!;
+      const atNight = chooseLight(night, [9])!;
+      const both = chooseLight(night, [9, night.sky!])!;
+      ok(
+        "play HD: at daytime (sky 9, or 9 + 4·day: the same colours) a picture painted for light 9 shows as painted; at night it's recoloured, unless there's a night picture",
+        ((noon.sky! - 8) & 3) === 1 && atNoon.same && !atNight.same && both.light === night.sky && both.same,
+        `noon sky ${noon.sky}, night sky ${night.sky}`,
+      );
+      const ref = roomImage(night, atNight.pal);
+      const now = roomImage(night, atNight.now);
+      let differ = 0;
+      for (let i = 0; i < ref.length; i += 4) if (ref[i + 3] && (ref[i] !== now[i] || ref[i + 2] !== now[i + 2])) differ++;
+      ok("play HD: the view's daytime and night colours differ (what the recolouring maps between)", differ > 10000, `${differ} pixels`);
+      // A new place's own view: recoloured by height only (bandTransfer).
+      const band = bandTransfer(ref, now);
+      const tinted = tintPicture(ref, 320, 152, band);
+      let err = 0;
+      let cnt = 0;
+      let flat = true;
+      for (let i = 0; i < 320 * 152; i++) {
+        if (!now[i * 4 + 3]) continue;
+        for (let c = 0; c < 3; c++) err += Math.abs(tinted[i * 4 + c] - now[i * 4 + c]);
+        cnt += 3;
+      }
+      for (let y = 0; y < 152 && flat; y++) for (let k = 0; k < 4; k++) if (band[y * 320 * 4 + k] !== band[(y * 320 + 319) * 4 + k]) flat = false;
+      ok("play HD: a new place's own view is recoloured by height only (the same map across each row), still close to the game's night", flat && err / cnt < 25, `mean error ${(err / cnt).toFixed(1)} of 255`);
+      // The desert: a dune view with someone standing in it.
+      const dune = await renderView(m3, files, "DN20.HSQ", [{ look: 14, x: 150, feet: 120, flags: 0 }]);
+      const dt = hdTargetOf(dune);
+      const f = dune.figures[0];
+      ok(
+        "play HD: a dune view takes HD/VIEW/DN20@LL pictures; a Fremen standing in it is a figure with its box (feet at 120)",
+        dt?.id === "view/DN20" && dt.skyLit && f?.owner === OWNER_FIGURE && f.box.y + f.box.h === 120 && f.pix.length > 50,
+        `${dt?.id} ${JSON.stringify(f?.box)}`,
+      );
+    }
+    // A new place's own pictures: HD/PLACE/<folder>/ROOM<n>, else the borrowed room's.
+    ok(
+      "place pictures: HD/PLACE/<FOLDER>/ROOM<n>[@LL] names, folders made from names",
+      placePicturePath("HIDDEN_OASIS", 1, "webp", 9) === "HD/PLACE/HIDDEN_OASIS/ROOM1@09.WEBP" &&
+        parsePlacePath("hd/place/hidden_oasis/room3.png")?.room === 3 &&
+        parsePlacePath("HD/PLACE/OASIS/ROOM2.JSON")?.spots === true &&
+        parsePlacePath("HD/PLACE/OASIS/ROOM1@09.JSON") === null &&
+        parseHdPath("HD/PLACE/OASIS/ROOM2.PNG") === null &&
+        artFolder("Sietch d'Été  2") === "SIETCH_D_ETE_2" &&
+        artFolder("!!!") === "PLACE",
+      artFolder("Sietch d'Été  2"),
+    );
+    const mapPath = join(GD, "MAP.HSQ");
+    if (existsSync(sample) && existsSync(mapPath) && existsSync(join(GD, "TABLAT.BIN"))) {
+      const mem = new GameMemory(new DuneSave(read(sample)).data);
+      const map = new WorldMap(decodeMap(read(mapPath)), read(join(GD, "TABLAT.BIN")));
+      map.mark(mem);
+      const here = location(mem, place(mem).location)!;
+      const lon = mem.u16(here.ds + 2);
+      const lat = (mem.u16(here.ds + 4) << 16) >> 16;
+      const parsed = parsePlaces(
+        JSON.stringify({ places: [{ name: "Oasis", lon: lon + 4000, lat: lat + 6, like: here.name, found: "start" }, { name: "Renamed", art: "Old name", lon: lon - 4000, lat: lat - 6, like: here.name, found: "start" }] }),
+      );
+      installPlaces(mem, map, parsed.places);
+      ok("place pictures: each new place has a folder (its name, or \"art\" kept from before a rename)", mem.extraArt.join() === "OASIS,OLD_NAME", mem.extraArt.join());
+      const e2 = emptyRoomAt(mem, 160, 2)!;
+      const r2 = (await renderScene(e2, files))!;
+      const r3 = (await renderScene(emptyRoomAt(mem, 160, 1)!, files))!; // room 1: the view from outside
+      const base3 = hdViewPath(r3.backdrop!, 9);
+      ok(
+        "place pictures: a room drawn empty for its template (room 2 of the place, nobody there, the place unchanged)",
+        r2.location === 160 && r2.roomNo === 2 && r2.figures.length === 0 && place(mem).location === here.n,
+        `${r2.salFile} 0x${r2.sectionByte?.toString(16)}`,
+      );
+      const ix2 = indexPlayHd(["HD/PLACE/OASIS/ROOM2.PNG", "HD/PLACE/OASIS/ROOM2.JSON", base3, hdRoomPath(r2.salFile, r2.sectionByte!, "PNG")].map((path) => ({ path, blob: new Blob(["x"]) })));
+      const own = hdPicturesFor(ix2, r2, "OASIS");
+      const borrowed = hdPicturesFor(ix2, r3, "OASIS");
+      const plain = hdPicturesFor(ix2, r2, null);
+      ok(
+        "place pictures: the place's own picture of a room wins (with its spots), other rooms borrow the room they copy, the copied place keeps its own",
+        own?.id === "place/OASIS/2" && ix2.spots.has("place/OASIS/2") && borrowed?.id === hdTargetOf(r3)!.id && plain?.id === hdTargetOf(r2)!.id,
+        `${own?.id} / ${borrowed?.id} / ${plain?.id}`,
+      );
+    }
+  } else skip("HD in the Play tab", "needs Stilgar.SAV and gamedata");
 }
 
 // ---------------------------------------------------------------------------

@@ -86,10 +86,30 @@ export const SHEET_BY_NIBBLE: readonly (string | null)[] = [
 export const OUTSIDE_BACKDROPS: Record<string, readonly string[]> = {
   "SIET.SAL": ["DS0.HSQ", "DS1.HSQ", "DS2.HSQ", "DS3.HSQ", "DS4.HSQ"],
   "PALACE.SAL": ["DP1.HSQ", "DP0.HSQ", "DP2.HSQ", "DP3.HSQ"],
-  "VILG.SAL": ["VIL6.HSQ", "DV1.HSQ", "DV2.HSQ", "DV3.HSQ", "DV4.HSQ"],
+  /** villages: VIL1–6 close up (the game picks one by region, loc_0380C), DV1–4 from afar */
+  "VILG.SAL": ["VIL1.HSQ", "VIL2.HSQ", "VIL3.HSQ", "VIL4.HSQ", "VIL5.HSQ", "VIL6.HSQ", "DV1.HSQ", "DV2.HSQ", "DV3.HSQ", "DV4.HSQ"],
   "HARK.SAL": ["DF1.HSQ", "DF2.HSQ", "DF3.HSQ", "DF4.HSQ"],
   /** location type 0x30 uses HARK.SAL with its own backdrops */
   "HARK.SAL#0x30": ["DH0.HSQ", "DH1.HSQ", "DH2.HSQ", "DH3.HSQ"],
+};
+
+/**
+ * What each outside view shows, for the Rooms tab's picker. A village's close
+ * view follows its region (VIL1 + region/2, scene.ts outsideBackdrop): one
+ * village each in the game's table. The others are the place seen from
+ * further and further away (desert.ts: by how many rows you are from it).
+ */
+export const VIEW_LABELS: Record<string, string> = {
+  "VIL1.HSQ": "Arrakeen-Pyons",
+  "VIL2.HSQ": "Tuono-Pyons",
+  "VIL3.HSQ": "Oxtyn-Pyons",
+  "VIL4.HSQ": "Tsympo-Pyons",
+  "VIL5.HSQ": "Haga-Pyons",
+  "VIL6.HSQ": "Sihaya-Pyons",
+  "DV1.HSQ": "from afar",
+  "DV2.HSQ": "further",
+  "DV3.HSQ": "further",
+  "DV4.HSQ": "furthest",
 };
 
 /** Index into a record's exits, in the game's order (bp = 1..4). */

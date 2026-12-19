@@ -26,6 +26,8 @@ import { characters, gameTime, inRoom, location, place, roomInfo, type Way } fro
 import { ACTION_NAMES, bookPages, conditionHolds, DIALOGUE_ENTRIES, entryPtr, ITEMS, kg, phraseIndex, SMUGGLER, smugglers, Talk, type Effect, type Line } from "../engine/talk";
 import { tryWalk, type RoomEvent } from "../engine/events";
 import { renderScene, renderView, sceneRgba, SceneFiles, type Scene } from "../engine/scene";
+import { hdTargetOf, indexPlayHd, placePicturePath, PlayHd, type HdFrame } from "../game/playHd";
+import { hdRoomPath, hdViewPath } from "../game/hdOverlay";
 import {
   canCallWorm,
   COLLAPSE_VIDEO,
@@ -122,6 +124,7 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
   const [gameSaves, setGameSaves] = useState<{ path: string; blob: Blob }[]>([]);
   const [error, setError] = useState("");
   const canvas = useRef<HTMLCanvasElement>(null);
+  const hdCanvas = useRef<HTMLCanvasElement>(null);
   const picker = useRef<HTMLInputElement>(null);
   const bump = () => setRev((r) => r + 1);
   const profiles = useProfiles();
@@ -303,6 +306,70 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
     if (s) ctx.putImageData(new ImageData(sceneRgba(s, ROOM_ROWS), 320, ROOM_ROWS), 0, 0);
   }, [scene, sunScene, sun, cut, cutAt, showMap]);
 
+  // HD pictures from the profile (game/playHd.ts): the room as the scene
+  // says, figures at their spots. The last picture stays up until the next
+  // one is drawn, so walking between HD rooms never shows the original.
+  const [hdOn, setHdOn] = useState(() => {
+    try {
+      return localStorage.getItem("redune.play.hd") !== "0";
+    } catch {
+      return true;
+    }
+  });
+  const toggleHd = () =>
+    setHdOn((v) => {
+      try {
+        localStorage.setItem("redune.play.hd", v ? "0" : "1");
+      } catch {
+        /* private window */
+      }
+      return !v;
+    });
+  const hdIndex = useMemo(() => indexPlayHd(profiles.active?.files ?? []), [profiles.active?.files]);
+  const [hd, setHd] = useState<PlayHd | null>(null);
+  useEffect(() => {
+    if (!hdIndex.pictures.size) {
+      setHd(null);
+      return;
+    }
+    let live = true;
+    files.sheet("PERS.HSQ").then((p) => live && setHd(new PlayHd(hdIndex, p?.file ?? null)));
+    return () => {
+      live = false;
+    };
+  }, [hdIndex, files]);
+  const showing = cut ? null : sun && sunScene && !sunScene.missing.includes(SUN_PICTURE) ? sunScene : scene;
+  const [hdFrame, setHdFrame] = useState<{ frame: HdFrame; scene: Scene } | null>(null);
+  const [hdBusy, setHdBusy] = useState(false);
+  // In a new place, its own pictures (HD/PLACE/<folder>/) come first.
+  const hdFolder = mem && showing?.location != null && showing.location >= EXTRA_FIRST ? mem.extraArt[showing.location - EXTRA_FIRST] ?? null : null;
+  useEffect(() => {
+    if (!hd || !hdOn || !showing || !hd.has(showing, hdFolder)) {
+      setHdFrame(null);
+      return;
+    }
+    let live = true;
+    setHdBusy(true);
+    hd.compose(showing, hdFolder)
+      .then((f) => live && setHdFrame(f ? { frame: f, scene: showing } : null))
+      .catch(() => live && setHdFrame(null))
+      .finally(() => live && setHdBusy(false));
+    return () => {
+      live = false;
+    };
+  }, [hd, hdOn, showing, hdFolder]);
+  const hdShown = !!hdFrame && hdOn && !cut;
+  useEffect(() => {
+    const c = hdCanvas.current;
+    if (!c || !hdFrame) return;
+    const f = hdFrame.frame;
+    if (c.width !== f.width) c.width = f.width;
+    if (c.height !== f.height) c.height = f.height;
+    const ctx = c.getContext("2d")!;
+    ctx.clearRect(0, 0, f.width, f.height);
+    ctx.drawImage(f.canvas as CanvasImageSource, 0, 0);
+  }, [hdFrame, hdShown]);
+
   const clearTimers = () => {
     timers.current.forEach((t) => clearTimeout(t));
     timers.current = [];
@@ -475,6 +542,9 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
       } else if ((e.key === " " || e.key === "Enter") && talk) {
         e.preventDefault();
         say(talk);
+      } else if (e.key === "`" && hd) {
+        e.preventDefault();
+        toggleHd();
       }
     };
     window.addEventListener("keydown", onKey);
@@ -485,7 +555,7 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
     const r = e.currentTarget.getBoundingClientRect();
     const x = Math.floor(((e.clientX - r.left) / r.width) * 320);
     const y = Math.floor(((e.clientY - r.top) / r.height) * ROOM_ROWS);
-    const o = scene?.owner[y * 320 + x] ?? -1;
+    const o = (hdShown ? hdFrame!.frame.owner : scene?.owner)?.[y * 320 + x] ?? -1;
     return o >= 0 && mem ? characters(mem)[o] : null;
   };
 
@@ -650,6 +720,16 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
               {time && <span className="muted">day {time.day}, hour {time.hour}</span>}
               <span className="muted" title={`GameStage ${hex(stage)}`}>{stageName}</span>
               <span className="grow" />
+              {hd && (
+                <button
+                  className={"btn small" + (hdOn ? " primary" : "")}
+                  data-testid="play-hd"
+                  onClick={(e) => (e.currentTarget.blur(), toggleHd())}
+                  title={`${hdOn ? "showing the profile's HD pictures" : "showing the original pictures"} (\` key)`}
+                >
+                  🖼 {hdOn ? "HD" : "Original"}
+                </button>
+              )}
               {p.inside && (
                 <>
                   <button
@@ -697,6 +777,7 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
                     onClose={p.inside ? () => setShowMap(false) : undefined}
                     places={packPlaces}
                     savePlaces={savePlaces}
+                    files={files}
                   />
                 ) : (
                   <div className="small muted">{world === "missing" ? "MAP.HSQ or TABLAT.BIN isn't in your game files." : !texts?.cf ? "CONDIT.HSQ isn't in your game files." : "Loading the map…"}</div>
@@ -709,7 +790,19 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
                 width={320}
                 height={ROOM_ROWS}
                 data-testid="walk-canvas"
-                style={{ width: "100%", imageRendering: "pixelated", display: "block", cursor: hover ? "pointer" : "default", background: "#000" }}
+                style={{ width: "100%", imageRendering: "pixelated", display: hdShown ? "none" : "block", cursor: hover ? "pointer" : "default", background: "#000" }}
+                onMouseMove={(e) => setHover(at(e)?.name ?? null)}
+                onMouseLeave={() => setHover(null)}
+                onClick={(e) => {
+                  const c = at(e);
+                  if (c) startTalk(c.id);
+                }}
+              />
+              <canvas
+                ref={hdCanvas}
+                data-testid="walk-hd"
+                data-path={hdFrame?.frame.path ?? ""}
+                style={{ width: "100%", aspectRatio: "320 / 152", display: hdShown ? "block" : "none", cursor: hover ? "pointer" : "default", background: "#000" }}
                 onMouseMove={(e) => setHover(at(e)?.name ?? null)}
                 onMouseLeave={() => setHover(null)}
                 onClick={(e) => {
@@ -919,12 +1012,37 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
                 {scene ? `${scene.salFile} room ${scene.salSection}${scene.sheet ? ` + ${scene.sheet}` : ""}${scene.backdrop ? ` · ${scene.backdrop}` : ""}${scene.sky !== null ? ` · sky ${scene.sky}` : ""}` : ""}
                 {scene?.missing.length ? ` · missing ${scene.missing.join(", ")}` : ""}
               </div>
+              {hd && showing && (
+                <div className="small muted" style={{ marginTop: 4 }} data-testid="play-hd-status">
+                  {hdLine(showing, hdOn, hdFrame?.scene === showing ? hdFrame.frame : null, hdBusy, hdFolder)}
+                </div>
+              )}
             </Panel>
           </div>
         </div>
       )}
     </div>
   );
+}
+
+/** What the HD switch is doing in this scene, and the file name a picture of it takes. */
+function hdLine(scene: Scene, on: boolean, frame: HdFrame | null, busy: boolean, folder: string | null): string {
+  const t = hdTargetOf(scene);
+  const base = !t
+    ? null
+    : scene.sheet && scene.sectionByte !== null
+      ? hdRoomPath(scene.salFile, scene.sectionByte, "PNG", t.skyLit ? 9 : null)
+      : scene.backdrop
+        ? hdViewPath(scene.backdrop, 9)
+        : null;
+  const name = folder && t && scene.roomNo !== null ? `${placePicturePath(folder, scene.roomNo, "PNG", t.skyLit ? 9 : null)}, or ${base} for every place like it` : base;
+  if (!on) return "HD: off, the original pictures";
+  if (frame) {
+    const figs = frame.hdFigures ? ` · ${frame.hdFigures} character${frame.hdFigures > 1 ? "s" : ""} in HD` : "";
+    return `HD: ${frame.path}${frame.tinted !== null ? ` (painted for sky ${frame.tinted}, recoloured to the hour)` : ""}${figs}`;
+  }
+  if (busy) return "HD: drawing…";
+  return name ? `HD: no picture for this ${scene.sheet ? "room" : "view"} in the profile (it would be ${name})` : "HD: this picture can't be replaced";
 }
 
 const ENTRY_ROLE: Record<number, string> = { 4: " (walk in / leave)", 5: " (come with me)", 6: " (stay here)" };

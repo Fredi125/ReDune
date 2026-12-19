@@ -216,7 +216,7 @@ export const ROOM_H = 200;
 
 /**
  * A full-screen backdrop under the room (the outside views DS0-4, DP0-3,
- * VIL6, DV1-4, DF1-4, DH0-3: one 320×152 8-bit image each), drawn opaque
+ * VIL1-6, DV1-4, DF1-4, DH0-3: one 320×152 8-bit image each), drawn opaque
  * from the top-left.
  */
 export function drawBackdrop(sp: Sprite, put: PixelSink) {

@@ -25,7 +25,11 @@ import {
   type WorldMap,
 } from "../engine/travel";
 import { location, locations, type LocationRec, place } from "../engine/world";
-import type { PackPlace } from "../engine/places";
+import { placeFolder, type PackPlace } from "../engine/places";
+import type { SceneFiles } from "../engine/scene";
+import { keyOf } from "../game/files";
+import { PlacePictures } from "./PlacePictures";
+import { useProfiles } from "./ProfileContext";
 import { GAME_STAGES } from "../codecs/constants";
 import { hex, Tag } from "./shared";
 
@@ -58,6 +62,8 @@ export interface TravelProps {
   /** the profile's places (WORLD/PLACES.JSON) and how to change them */
   places: PackPlace[];
   savePlaces: (list: PackPlace[]) => void;
+  /** the game's files, for drawing a new place's room templates */
+  files: SceneFiles;
 }
 
 export function TravelMap(props: TravelProps) {
@@ -341,6 +347,8 @@ export function TravelMap(props: TravelProps) {
       )}
       {!flyingNow && (
         <PlacesEditor
+          mem={mem}
+          files={props.files}
           places={props.places}
           names={all.filter((l) => !isPackPlace(l)).map((l) => l.name)}
           placing={placing}
@@ -366,6 +374,8 @@ export function TravelMap(props: TravelProps) {
 
 /** The profile's new places: name, where, which rooms, when they're found. */
 function PlacesEditor(props: {
+  mem: GameMemory;
+  files: SceneFiles;
   places: PackPlace[];
   names: string[];
   placing: number | null;
@@ -375,6 +385,10 @@ function PlacesEditor(props: {
   const { places, placing } = props;
   const [open, setOpen] = useState(places.length > 0);
   const set = (i: number, patch: Partial<PackPlace>) => props.save(places.map((p, k) => (k === i ? { ...p, ...patch } : p)));
+  const [pics, setPics] = useState<number | null>(null);
+  const profiles = useProfiles();
+  const hasPictures = (p: PackPlace) => !!profiles.active?.files.some((f) => keyOf(f.path).startsWith(`HD/PLACE/${placeFolder(p)}/`));
+  const numberOf = (p: PackPlace) => locations(props.mem).find((l) => isPackPlace(l) && l.name === p.name)?.n ?? null;
   return (
     <div className="panel" style={{ padding: 8 }} data-testid="places-editor">
       <div className="row small" style={{ gap: 8, alignItems: "center" }}>
@@ -405,7 +419,12 @@ function PlacesEditor(props: {
               key={p.name}
               style={{ width: 160 }}
               title="Its name"
-              onBlur={(e) => e.target.value.trim() && e.target.value !== p.name && set(i, { name: e.target.value.trim() })}
+              onBlur={(e) =>
+                e.target.value.trim() &&
+                e.target.value !== p.name &&
+                // Its pictures stay where they are: the folder is kept under the old name.
+                set(i, { name: e.target.value.trim(), ...(p.art === undefined && hasPictures(p) ? { art: placeFolder(p) } : {}) })
+              }
               onKeyDown={(e) => e.key === "Enter" && (e.target as HTMLInputElement).blur()}
             />
             <button className={"btn small" + (placing === i ? " primary" : "")} title={`lon ${p.lon}, lat ${p.lat}: click, then click the map`} onClick={() => props.setPlacing(placing === i ? null : i)}>
@@ -432,7 +451,20 @@ function PlacesEditor(props: {
             )}
             <label className="muted" title="Ornithopters there">🚁</label>
             <input type="number" min={0} max={255} value={p.ornithopters ?? 0} style={{ width: 52 }} onChange={(e) => set(i, { ornithopters: Math.max(0, Math.min(255, +e.target.value || 0)) })} />
+            <button
+              className={"btn small" + (pics === i ? " primary" : "")}
+              data-testid="place-pictures-open"
+              title={`Its own HD pictures (HD/PLACE/${placeFolder(p)}/), for the Play tab`}
+              onClick={() => setPics(pics === i ? null : i)}
+            >
+              🖼 pictures{hasPictures(p) ? " ✓" : ""}
+            </button>
             <button className="btn small" title="Remove it" onClick={() => props.save(places.filter((_, k) => k !== i))}>🗑</button>
+            {pics === i && (
+              <div style={{ flexBasis: "100%" }}>
+                <PlacePictures mem={props.mem} files={props.files} place={p} n={numberOf(p)} />
+              </div>
+            )}
           </div>
         ))}
       {open && places.length > 0 && (

@@ -13,6 +13,7 @@ import {
   roomName,
   roomView,
   SHEET_BY_NIBBLE,
+  VIEW_LABELS,
   usesSkyPalette,
   type Dir,
   type Layout,
@@ -702,10 +703,11 @@ export function RoomStudio(props: { active?: boolean } = {}) {
                   {backdrops.length > 1 && (
                     <div className="row small" style={{ gap: 4, marginTop: 6 }}>
                       <span className="muted">seen from:</span>
-                      <select value={Math.min(outsideIdx, backdrops.length - 1)} onChange={(e) => setOutsideIdx(+e.target.value)} title="The outside view depends on the way you arrived.">
+                      <select value={Math.min(outsideIdx, backdrops.length - 1)} onChange={(e) => setOutsideIdx(+e.target.value)} title={layout?.salFile === "VILG.SAL" ? "Each village has its own close view (VIL1–6, by its region); DV1–4 show a village from further away." : "The outside view depends on how far away you are."}>
                         {backdrops.map((b, i) => (
                           <option key={b} value={i}>
                             {b}
+                            {VIEW_LABELS[b] ? ` · ${VIEW_LABELS[b]}` : ""}
                           </option>
                         ))}
                       </select>

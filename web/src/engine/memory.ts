@@ -43,10 +43,22 @@ export class GameMemory {
   extraNames: string[] = [];
   /** Pack places found only by following tracks on foot (WORLD/PLACES.JSON "onFoot"), by number. */
   extraOnFoot = new Set<number>();
+  /** Each pack place's picture folder (HD/PLACE/<folder>/, WORLD/PLACES.JSON "art" or its name), by place index. */
+  extraArt: string[] = [];
 
   /** `data` is a decoded save (DuneSave.data); it is edited in place. */
   constructor(readonly data: Uint8Array) {
     if (data.length < SAV_HEADER + IMG_DS + DS_SAVED) throw new Error("not a decoded save");
+  }
+
+  /** A copy to change without touching this one (the pack places too). */
+  clone(): GameMemory {
+    const m = new GameMemory(this.data.slice());
+    m.extra.set(this.extra);
+    m.extraNames = [...this.extraNames];
+    m.extraOnFoot = new Set(this.extraOnFoot);
+    m.extraArt = [...this.extraArt];
+    return m;
   }
 
   /** Where DS:`ds` is in the save, or -1 if the save doesn't hold it. */

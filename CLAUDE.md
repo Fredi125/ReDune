@@ -457,7 +457,18 @@ python3 tools/condit_decompiler.py samples/CONDIT.HSQ --chains
   characters (template 6 × 7.2, plain background keyed out, other shapes
   fitted head to feet by outline); the Game tab draws them from one atlas,
   mirrored/shrunk like the sprite, hidden by the furniture in front (per-slot
-  cover bits) and below the cut. Not yet: the talking close-ups (LETO.HSQ…).
+  cover bits) and below the cut. **The Play tab shows them too**
+  (`web/src/game/playHd.ts`, 🖼 HD / Original, `` ` `` key): no matching, the
+  rebuilt renderer knows the room (`hdTargetOf`), draws it empty and each
+  character apart (`Scene.roomDrawn` / `cmdOwner` / `figures`), so the
+  picture is used whole, views are recoloured on the CPU, characters go to
+  their spots or HD pictures, and clicks follow them. **New places have
+  their own pictures** (`HD/PLACE/<folder>/ROOM<n>.PNG`, outside
+  `ROOM1@09.PNG`, Play tab only; map → 📍 New places → 🖼 pictures:
+  template, prompt, add; else the borrowed location's), outside views
+  recoloured by height (`bandTransfer`). **Villages: all six close views**
+  VIL1–6 (by region, Arrakeen … Sihaya) + DV1–4 from afar (27 sky-lit
+  backdrops; was VIL6 only). Not yet: the talking close-ups (LETO.HSQ…).
   Everything else (sprites, UI, fonts, video) still needs the own-core hooks.
 
 ### Medium Priority

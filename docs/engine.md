@@ -43,6 +43,7 @@ would have saved, and loads in it.
 | The desert's menu: WAIT FOR EVENING / MORNING, CALL A WORM | `waitCommand`, `waitFor`, `canCallWorm` | loc_02FAA @0x2FAA, @0x0F48, @0x0F67 |
 | Troops: who is at a location, Fremen or Harkonnen, their population; DS:0xAA / DS:0xAC | `engine/troops.ts`, `refreshPopulations` | DS:0x8AA, the chain from location +9; swift-dune `Troop.swift`, `refreshResultsPopulations` |
 | Meetings in the desert (WORLD/EVENTS.JSON): stray Fremen, tracks to a place not on your map; the mini-map's quests | `engine/encounters.ts` `rollEncounter`, `tracksTarget`, `followTracks`, `questMarks` | — (the rebuilt game only; which places tracks find: the rule of loc_04101) |
+| HD pictures of rooms, views and characters; new places' own pictures | `game/playHd.ts` `PlayHd`, `ui/PlacePictures.tsx` | — (the profile's `HD/` files, below) |
 
 ### Numbering
 
@@ -249,8 +250,10 @@ places can't go there. A profile's `WORLD/PLACES.JSON` adds places for the
 rebuilt game: each gets a record like the game's past the saved data
 (location 160 on, DS:0x1264: DS:6 holds the number in a byte, so up to 96),
 its cell is marked on the map, and everything above works for it (flying
-there, the first room, being spotted with someone along). Its rooms, outside
-view and HD pictures are those of the location it's "like".
+there, the first room, being spotted with someone along). Its rooms and
+outside view are those of the location it's "like"; it can have pictures of
+its own (`HD/PLACE/<folder>/`, see [HD pictures](#hd-pictures)), and borrows
+that location's HD pictures for rooms it has none for.
 
 ```json
 { "places": [ { "name": "Oasis of the Lost", "lon": 30000, "lat": 22, "like": "Carthag-Tuek",
@@ -372,6 +375,42 @@ A pack place with `"onFoot": true` (WORLD/PLACES.JSON, the map's place
 editor: 👣 only on foot) is never spotted from the air, only found by its
 tracks or by walking onto it. When they last met you and the tracks you've
 seen aren't saved: reopening a save starts afresh.
+
+### HD pictures
+
+The Play tab shows the active profile's HD pictures (`game/playHd.ts`,
+🖼 HD / Original in the header, or the `` ` `` key). Unlike the Game tab it
+doesn't have to recognise anything on screen: `renderScene` already knows
+the room (SAL file and section byte → `room/<SAL>/0x<NN>`, room 1 →
+`view/<backdrop>`), draws it once without characters (`roomDrawn`, with
+the command that drew each pixel, `cmdOwner`) and keeps each character's
+sprite apart (`figures`: slot, look, box, mirrored or flipped).
+
+* **Rooms and views** use the same files as the Game tab
+  (`HD/ROOM/<SAL>/0X<NN>.PNG`, `HD/VIEW/<backdrop>@<light>.PNG`). Views are
+  recoloured to the hour on the CPU with the Game tab's colour map
+  (`colourTransfer` + `tintPicture`; daytime, light 9 + 4·day, needs none),
+  cached per light.
+* **Characters** are put where the room's spots say
+  (`HD/ROOM/<SAL>/0X<NN>.JSON`, moved / resized / cut as in the Game tab),
+  as the game's pixels scaled up, or as their `HD/CHAR/0X<look>.PNG`
+  picture, mirrored like the sprite and hidden behind the furniture drawn
+  after their slot (`slotCovers`). Clicking a character works on the HD
+  picture where it is drawn.
+* **New places** (location 160 on) look for their own pictures first:
+  `HD/PLACE/<folder>/ROOM<n>.PNG` for room *n* of the layout, the outside
+  view `ROOM1@09.PNG` (painted in daylight), spots `ROOM<n>.JSON`. The folder
+  is `art` in WORLD/PLACES.JSON, else the name in capitals (`artFolder`:
+  accents dropped, other characters `_`, 32 at most); renaming a place in
+  the editor keeps its folder once it has pictures. Without one, a room
+  takes the picture of the location the place is like. A place's own view
+  is recoloured by height only (`bandTransfer`: one colour map per eighth of
+  the picture's height, blended between them), because its shapes needn't
+  match the borrowed view's and a local map would print those shapes onto
+  it. The map's place editor (📍 New places → 🖼 pictures) lists the
+  layout's rooms with a template, a prompt for an image generator, add /
+  replace / remove. These files are for the Play tab only: the Game tab
+  never sees new places, and keeps `HD/PLACE/` off the game's drive.
 
 ## Not rebuilt yet
 

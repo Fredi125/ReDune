@@ -62,7 +62,7 @@ export function hdRoomPath(sal: string, sectionByte: number, ext = "PNG", sky: n
   return keyOf(`${HD_DIR}ROOM/${salStem(sal)}/0x${sectionByte.toString(16).padStart(2, "0")}${skyTag(sky)}.${extOf(ext)}`);
 }
 
-/** `view/DS1`: a view from outside, named after its backdrop (DS0–4, DP0–3, VIL6, DV1–4, DF1–4, DH0–3). */
+/** `view/DS1`: a view from outside, named after its backdrop (DS0–4, DP0–3, VIL1–6, DV1–4, DF1–4, DH0–3). */
 export function hdViewId(backdrop: string): string {
   return `view/${backdrop.toUpperCase().replace(/\.HSQ$/, "")}`;
 }

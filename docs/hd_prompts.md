@@ -189,6 +189,41 @@ Output the same wide landscape format as the attachment (1920×1094, about
 1.75:1), with nothing cropped.
 ```
 
+## New places (the rebuilt game)
+
+A place you add on the Play tab's map borrows the rooms of a game location,
+so its pictures start from that location's rooms, but they don't have to
+match them: nothing needs recognising, the Play tab knows which room you're
+in. Keep the floor line and the openings where they are (the characters
+stand there and the exits lead that way) and change the rest freely.
+
+Play tab → map → 📍 New places → **🖼 pictures** next to the place: each room
+of its layout has **⤓ template**, **📋 prompt** (copies the prompt below with
+the place's name and the kind of room filled in) and **🖼 add picture**.
+
+```
+Paint the attached picture again as a high-resolution painting of a new place
+called "<name>", from the 1992 Dune video game: <a cave room inside a Fremen
+sietch / the desert outside a Fremen sietch / …>.
+
+Use the attached picture as the layout: keep the camera, the perspective, the
+horizon or floor line and where the openings are, so the game's characters
+still stand on the floor where they stood. Everything else can change to make
+this place its own: the rock, the materials, the light, the details.
+
+Style: detailed painted concept art in the spirit of the original game. Leave
+the floor clear: no people, no animals, because the game draws its characters
+in this picture. No text, frame, border, logo or interface. The bottom edge
+must stay floor: the game's menu bar sits right below it.
+
+Output the same wide landscape format as the attachment (1920×1094, about
+1.75:1), with nothing cropped.
+```
+
+For the outside view (room 1), paint it in daylight: the Play tab recolours
+it for mornings, sunsets and nights, by height (sky at the top, sand at the
+bottom), so keep the sky above and the ground below.
+
 ## Characters
 
 The figures standing or sitting in rooms. One picture per **look**: each of

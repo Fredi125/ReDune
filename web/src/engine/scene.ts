@@ -22,6 +22,7 @@ import { decodeSprite, loadSpriteFile, type RGB, type Sprite, type SpriteFile } 
 import { skyPalette, skyPaletteId } from "../codecs/sky";
 import { OUTSIDE_BACKDROPS } from "../codecs/roomGraph";
 import { blitSprite, drawBackdrop, drawLine, fillPolygon, type PixelSink, ROOM_H, ROOM_W } from "../game/roomRender";
+import { lookSize, type CharSlot } from "../game/hdChars";
 import type { GameMemory } from "./memory";
 import { inRoom, location, place, roomInfo } from "./world";
 
@@ -69,6 +70,21 @@ export class SceneFiles {
 export const OWNER_ROOM = -1;
 export const OWNER_NONE = -2;
 
+/** Someone drawn in a scene: a character in its slot, or a figure standing in a view. */
+export interface SceneFigure {
+  /** Its pixels' owner in Scene.owner (a character record index, or OWNER_FIGURE − n). */
+  owner: number;
+  look: number;
+  /** The section's slot it stands in (null: a figure in a view). */
+  slot: CharSlot | null;
+  /** The full shrunk box its sprites take (room pixels), as the Game tab's stamps (hdChars.ts makeStamp). */
+  box: { x: number; y: number; w: number; h: number };
+  mirror: boolean;
+  flipY: boolean;
+  /** Room pixel indices its sprites drew (hidden ones too: furniture drawn later covers some). */
+  pix: Int32Array;
+}
+
 export interface Scene {
   /** palette index per pixel, 320×200 (the room is the top 152 rows) */
   index: Uint8Array;
@@ -76,8 +92,24 @@ export interface Scene {
   /** which character (record index) drew a pixel, else OWNER_ROOM / OWNER_NONE */
   owner: Int16Array;
   palette: Map<number, RGB>;
+  /** The empty room: what's under the characters and figures. */
+  room: Uint8Array;
+  roomDrawn: Uint8Array;
+  /** Which SAL command drew each pixel of the empty room (roomRender.ts owner; -1 the backdrop, -2 nothing), null in a view. */
+  cmdOwner: Int16Array | null;
+  /** The section's character slots, and who's drawn in the scene. */
+  slots: CharSlot[];
+  figures: SceneFigure[];
+  /** Lit by the sky (views from outside, the palace balcony), and its colours at any light (sky palette 8–39). */
+  skyLit: boolean;
+  paletteAt: ((sky: number) => Map<number, RGB>) | null;
   /** files used, for the UI */
   salFile: string;
+  /** The room table's section byte (HD pictures are named after it), null in a view. */
+  sectionByte: number | null;
+  /** The location and room (null in a view). */
+  location: number | null;
+  roomNo: number | null;
   salSection: number;
   sheet: string | null;
   backdrop: string | null;
@@ -151,54 +183,97 @@ export async function renderScene(mem: GameMemory, files: SceneFiles): Promise<S
   pers?.file.palette.forEach((v, k) => palette.set(k, v));
   const skyLit = !info.sheet || (info.salFile === "PALACE.SAL" && p.room === 5);
   let sky: number | null = null;
+  let paletteAt: Scene["paletteAt"] = null;
   if (skyLit) {
     const skydn = await files.sheet("SKYDN.HSQ");
     if (!skydn) missing.push("SKYDN.HSQ");
     else {
       const t = mem.u16(2);
       sky = skyPaletteId(t & 15, (t >> 4) & 7);
+      const base = new Map(palette);
+      paletteAt = (id) => {
+        const m = new Map(base);
+        skyPalette(skydn.file, id)?.forEach((v, k) => m.set(k, v));
+        sheet?.file.palette.forEach((v, k) => m.set(k, v));
+        return m;
+      };
       skyPalette(skydn.file, sky)?.forEach((v, k) => palette.set(k, v));
     }
   }
   sheet?.file.palette.forEach((v, k) => palette.set(k, v));
 
-  const index = new Uint8Array(ROOM_W * ROOM_H);
-  const drawn = new Uint8Array(ROOM_W * ROOM_H);
-  const owner = new Int16Array(ROOM_W * ROOM_H).fill(OWNER_NONE);
+  const N = ROOM_W * ROOM_H;
+  const index = new Uint8Array(N);
+  const drawn = new Uint8Array(N);
+  const owner = new Int16Array(N).fill(OWNER_NONE);
+  const room = new Uint8Array(N);
+  const roomDrawn = new Uint8Array(N);
+  const cmdOwner = new Int16Array(N).fill(OWNER_NONE);
   let who = OWNER_ROOM;
+  let cmdNo = OWNER_ROOM;
+  let figPix: number[] | null = null;
   const put: PixelSink = (x, y, v) => {
     if (x < 0 || x >= ROOM_W || y < 0 || y >= ROOM_H) return;
     const i = y * ROOM_W + x;
     index[i] = v & 0xff;
     drawn[i] = 1;
     owner[i] = who;
+    if (figPix) figPix.push(i);
+    else {
+      room[i] = v & 0xff;
+      roomDrawn[i] = 1;
+      cmdOwner[i] = cmdNo;
+    }
   };
   const shown: number[] = [];
+  const figures: SceneFigure[] = [];
+  const slotList: CharSlot[] = [];
+  section?.commands.forEach((c, order) => {
+    if (c.type === "sprite" && c.spriteIndex === 0) slotList.push({ x: c.x, y: c.y, flags: c.flags, order, index: slotList.length });
+  });
   const slots = section ? characterSlots(mem, section.spriteSlots) : [];
   if (backdrop) drawBackdrop(backdrop, put);
   if (section) {
-    for (const cmd of section.commands) {
+    section.commands.forEach((cmd, order) => {
+      cmdNo = order;
       if (cmd.type === "polygon") fillPolygon(cmd, put);
       else if (cmd.type === "rect_fill") drawLine(cmd.x1, cmd.y1, cmd.x2, cmd.y2, cmd.header & 0xff, put);
-    }
+    });
     let next = slots.length - 1;
-    for (const cmd of section.commands) {
-      if (cmd.type !== "sprite") continue;
+    let slotNo = -1;
+    section.commands.forEach((cmd, order) => {
+      if (cmd.type !== "sprite") return;
       who = OWNER_ROOM;
+      cmdNo = order;
       if (cmd.spriteIndex > 0) {
         const sp = sheet?.sprites[cmd.spriteIndex];
         if (sp) blitSprite(sp, cmd.x, cmd.y, cmd.flags, cmd.paletteOffset, put);
-        continue;
+        return;
       }
+      slotNo++;
       const rec = next >= 0 ? slots[next] : null;
       next--;
-      if (rec === null || !pers) continue;
+      if (rec === null || !pers) return;
       const id = mem.u8(0xfd8 + 16 * rec + 0x0e);
       const { look, dy } = characterLook(mem, id);
       who = rec;
-      for (const s of [pers.sprites[2 * look], pers.sprites[2 * look + 1]]) if (s) blitSprite(s, cmd.x, cmd.y + dy, cmd.flags, cmd.paletteOffset, put);
+      figPix = [];
+      const sprites = [pers.sprites[2 * look], pers.sprites[2 * look + 1]].filter((s): s is Sprite => !!s);
+      for (const s of sprites) blitSprite(s, cmd.x, cmd.y + dy, cmd.flags, cmd.paletteOffset, put);
+      const { w, h } = lookSize(sprites);
+      const div = SHRINK[cmd.flags & 7];
+      figures.push({
+        owner: rec,
+        look,
+        slot: slotList[slotNo] ?? null,
+        box: { x: cmd.x, y: cmd.y + dy, w: cmd.flags & 7 ? Math.floor((w << 8) / div) : w, h: cmd.flags & 7 ? Math.floor((h << 8) / div) : h },
+        mirror: (cmd.flags & 0x10) !== 0,
+        flipY: (cmd.flags & 0x08) !== 0,
+        pix: Int32Array.from(figPix),
+      });
+      figPix = null;
       shown.push(rec);
-    }
+    });
   }
   const unplaced = inRoom(mem)
     .list.filter((c) => inRoom(mem).drawn & (1 << c.id))
@@ -209,7 +284,17 @@ export async function renderScene(mem: GameMemory, files: SceneFiles): Promise<S
     drawn,
     owner,
     palette,
+    room,
+    roomDrawn,
+    cmdOwner,
+    slots: slotList,
+    figures,
+    skyLit,
+    paletteAt,
     salFile: info.salFile,
+    sectionByte: info.sectionByte,
+    location: p.location,
+    roomNo: p.room,
     salSection: info.salSection,
     sheet: info.sheet,
     backdrop: backdropName,
@@ -218,6 +303,25 @@ export async function renderScene(mem: GameMemory, files: SceneFiles): Promise<S
     unplaced,
     missing,
   };
+}
+
+/**
+ * A copy of the game's memory with you in room `room` of location `n` at
+ * daytime and nobody else there: for drawing a room's template.
+ */
+export function emptyRoomAt(mem: GameMemory, n: number, room: number, hour = 6): GameMemory | null {
+  const loc = location(mem, n);
+  if (!loc) return null;
+  const m = mem.clone();
+  m.set16(4, (loc.kind << 8) | (room & 0xff));
+  m.set16(6, (n << 8) | 0x80);
+  m.set16(2, (m.u16(2) & ~15) | (hour & 15));
+  for (let i = 0; i < 16; i++) {
+    m.set16(0xfd8 + 16 * i, 0);
+    m.set16(0xfd8 + 16 * i + 2, 0);
+  }
+  m.set16(0x10, 0);
+  return m;
 }
 
 /** Someone standing in a view: a PERS look, feet at (x, feet), flags as a SAL sprite's (0x10 mirror, & 7 shrink). */
@@ -246,11 +350,18 @@ export async function renderView(mem: GameMemory, files: SceneFiles, name: strin
   if (figures.length && !pers) missing.push("PERS.HSQ");
   const skydn = await files.sheet("SKYDN.HSQ");
   let sky: number | null = null;
+  let paletteAt: Scene["paletteAt"] = null;
   if (!skydn) missing.push("SKYDN.HSQ");
   else {
     const t = mem.u16(2);
     sky = skyPaletteId(t & 15, (t >> 4) & 7);
     skyPalette(skydn.file, sky)?.forEach((v, k) => palette.set(k, v));
+    paletteAt = (id) => {
+      const m = new Map<number, RGB>([[0, [0, 0, 0]]]);
+      skyPalette(skydn.file, id)?.forEach((v, k) => m.set(k, v));
+      file?.file.palette.forEach((v, k) => m.set(k, v));
+      return m;
+    };
   }
   file?.file.palette.forEach((v, k) => palette.set(k, v));
   // The figures' 16 colours (PERS 0xE0..0xEF) go to a block the sky and the
@@ -270,28 +381,62 @@ export async function renderView(mem: GameMemory, files: SceneFiles, name: strin
       if (c) palette.set(figBlock + i, c);
     }
   }
-  const index = new Uint8Array(ROOM_W * ROOM_H);
-  const drawn = new Uint8Array(ROOM_W * ROOM_H);
-  const owner = new Int16Array(ROOM_W * ROOM_H).fill(OWNER_NONE);
+  const N = ROOM_W * ROOM_H;
+  const index = new Uint8Array(N);
+  const drawn = new Uint8Array(N);
+  const owner = new Int16Array(N).fill(OWNER_NONE);
   let who = OWNER_ROOM;
+  let figPix: number[] | null = null;
   const put: PixelSink = (x, y, v) => {
     if (x < 0 || x >= ROOM_W || y < 0 || y >= ROOM_H) return;
     const i = y * ROOM_W + x;
     index[i] = v & 0xff;
     drawn[i] = 1;
     owner[i] = who;
+    figPix?.push(i);
   };
   const pic = file?.sprites[0];
   if (pic) drawBackdrop(pic, put);
+  const room = index.slice();
+  const roomDrawn = drawn.slice();
   // figures standing in the view (rebuilt game only: someone met in the desert)
+  const shown: SceneFigure[] = [];
   figures.forEach((fig, n) => {
     const sp = pers?.sprites[2 * fig.look];
     if (!sp) return;
     const shrink = SHRINK[fig.flags & 7];
     who = OWNER_FIGURE - n;
-    blitSprite(sp, fig.x, fig.feet - Math.floor((sp.height * 256) / shrink), fig.flags, figBlock || 0xe0, put);
+    figPix = [];
+    const w = Math.floor((sp.width * 256) / shrink);
+    const h = Math.floor(((sp.height & 0xff) * 256) / shrink);
+    blitSprite(sp, fig.x, fig.feet - h, fig.flags, figBlock || 0xe0, put);
+    shown.push({ owner: who, look: fig.look, slot: null, box: { x: fig.x, y: fig.feet - h, w, h }, mirror: (fig.flags & 0x10) !== 0, flipY: (fig.flags & 0x08) !== 0, pix: Int32Array.from(figPix) });
+    figPix = null;
   });
-  return { index, drawn, owner, palette, salFile: "", salSection: -1, sheet: null, backdrop: name, sky, shown: [], unplaced: [], missing };
+  return {
+    index,
+    drawn,
+    owner,
+    palette,
+    room,
+    roomDrawn,
+    cmdOwner: null,
+    slots: [],
+    figures: shown,
+    skyLit: true,
+    paletteAt,
+    salFile: "",
+    sectionByte: null,
+    location: null,
+    roomNo: null,
+    salSection: -1,
+    sheet: null,
+    backdrop: name,
+    sky,
+    shown: [],
+    unplaced: [],
+    missing,
+  };
 }
 
 /** RGBA pixels of a scene (undrawn pixels black, as the game clears the room). */
