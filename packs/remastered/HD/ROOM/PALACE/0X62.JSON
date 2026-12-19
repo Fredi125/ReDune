@@ -1,0 +1,12 @@
+{
+ "redune": "character spots",
+ "version": 1,
+ "room": "room/PALACE/0x62",
+ "spots": {
+  "153,71,0": {
+   "dx": -8.5,
+   "dy": 0,
+   "scale": 1
+  }
+ }
+}

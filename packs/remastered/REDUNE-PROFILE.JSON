@@ -4,6 +4,106 @@
   "name": "Remastered",
   "files": [
     {
+      "path": "HD/CHAR/0X00.PNG",
+      "from": "rooms",
+      "updated": "2026-12-19T16:36:33.506Z"
+    },
+    {
+      "path": "HD/CHAR/0X01.PNG",
+      "from": "rooms",
+      "updated": "2026-12-19T16:37:20.467Z"
+    },
+    {
+      "path": "HD/CHAR/0X02.PNG",
+      "from": "rooms",
+      "updated": "2026-12-19T16:37:57.744Z"
+    },
+    {
+      "path": "HD/CHAR/0X03.PNG",
+      "from": "rooms",
+      "updated": "2026-12-19T16:38:36.982Z"
+    },
+    {
+      "path": "HD/CHAR/0X04.PNG",
+      "from": "rooms",
+      "updated": "2026-12-19T16:40:03.544Z"
+    },
+    {
+      "path": "HD/CHAR/0X05.PNG",
+      "from": "rooms",
+      "updated": "2026-12-19T16:40:54.253Z"
+    },
+    {
+      "path": "HD/CHAR/0X06.PNG",
+      "from": "rooms",
+      "updated": "2026-12-19T16:44:48.676Z"
+    },
+    {
+      "path": "HD/CHAR/0X07.PNG",
+      "from": "rooms",
+      "updated": "2026-12-19T16:45:50.350Z"
+    },
+    {
+      "path": "HD/CHAR/0X08.PNG",
+      "from": "rooms",
+      "updated": "2026-12-19T16:48:33.421Z"
+    },
+    {
+      "path": "HD/CHAR/0X09.PNG",
+      "from": "rooms",
+      "updated": "2026-12-19T17:37:05.353Z"
+    },
+    {
+      "path": "HD/CHAR/0X0A.PNG",
+      "from": "rooms",
+      "updated": "2026-12-19T17:39:29.699Z"
+    },
+    {
+      "path": "HD/CHAR/0X0B.PNG",
+      "from": "rooms",
+      "updated": "2026-12-19T17:38:23.573Z"
+    },
+    {
+      "path": "HD/CHAR/0X0C.PNG",
+      "from": "rooms",
+      "updated": "2026-12-19T16:54:34.881Z"
+    },
+    {
+      "path": "HD/CHAR/0X0D.PNG",
+      "from": "rooms",
+      "updated": "2026-12-19T17:33:47.670Z"
+    },
+    {
+      "path": "HD/CHAR/0X0E.PNG",
+      "from": "rooms",
+      "updated": "2026-12-19T16:49:20.005Z"
+    },
+    {
+      "path": "HD/CHAR/0X0F.PNG",
+      "from": "rooms",
+      "updated": "2026-12-19T16:50:11.968Z"
+    },
+    {
+      "path": "HD/CHAR/0X11.PNG",
+      "from": "rooms",
+      "updated": "2026-12-19T16:53:12.833Z"
+    },
+    {
+      "path": "HD/CHAR/0X12.PNG",
+      "from": "rooms",
+      "updated": "2026-12-19T16:55:50.949Z"
+    },
+    {
+      "path": "HD/EVENT/TRACKS.PNG",
+      "from": "rooms",
+      "updated": "2026-12-19T16:35:23.034Z"
+    },
+    {
+      "path": "HD/EVENT/WRECK.PNG",
+      "from": "rooms",
+      "updated": "2026-12-19T16:31:56.218Z"
+    },
+    {
       "path": "HD/ROOM/HARK/0XA6.PNG",
       "from": "rooms",
       "updated": "2026-12-18T22:38:05.419Z"
@@ -26,7 +126,7 @@
     {
       "path": "HD/ROOM/PALACE/0X26.JSON",
       "from": "rooms",
-      "updated": "2026-12-19T12:00:00.000Z",
+      "updated": "2026-12-19T01:47:23.822Z",
       "note": "character spots: who sits where in this picture"
     },
     {
@@ -35,21 +135,9 @@
       "updated": "2026-12-18T20:13:38.585Z"
     },
     {
-      "path": "HD/ROOM/PALACE/0X27.JSON",
-      "from": "rooms",
-      "updated": "2026-12-19T12:00:00.000Z",
-      "note": "character spots: who sits where in this picture"
-    },
-    {
       "path": "HD/ROOM/PALACE/0X27.PNG",
       "from": "rooms",
       "updated": "2026-12-18T20:14:00.256Z"
-    },
-    {
-      "path": "HD/ROOM/PALACE/0X28.JSON",
-      "from": "rooms",
-      "updated": "2026-12-19T12:00:00.000Z",
-      "note": "character spots: who sits where in this picture"
     },
     {
       "path": "HD/ROOM/PALACE/0X28.PNG",
@@ -82,9 +170,19 @@
       "updated": "2026-12-18T20:01:10.756Z"
     },
     {
+      "path": "HD/ROOM/PALACE/0X61.JSON",
+      "from": "rooms",
+      "updated": "2026-12-19T01:41:44.095Z"
+    },
+    {
       "path": "HD/ROOM/PALACE/0X61.PNG",
       "from": "rooms",
       "updated": "2026-12-18T19:25:54.863Z"
+    },
+    {
+      "path": "HD/ROOM/PALACE/0X62.JSON",
+      "from": "rooms",
+      "updated": "2026-12-19T01:43:33.177Z"
     },
     {
       "path": "HD/ROOM/PALACE/0X62.PNG",
@@ -100,6 +198,11 @@
       "path": "HD/ROOM/PALACE/0X64.PNG",
       "from": "rooms",
       "updated": "2026-12-18T19:59:27.893Z"
+    },
+    {
+      "path": "HD/ROOM/PALACE/0XCF.JSON",
+      "from": "rooms",
+      "updated": "2026-12-19T01:43:50.143Z"
     },
     {
       "path": "HD/ROOM/PALACE/0XCF.PNG",
@@ -275,6 +378,31 @@
       "path": "HD/VIEW/DV4@09.PNG",
       "from": "rooms",
       "updated": "2026-12-18T21:37:39.424Z"
+    },
+    {
+      "path": "HD/VIEW/VIL1@09.PNG",
+      "from": "rooms",
+      "updated": "2026-12-19T16:25:56.376Z"
+    },
+    {
+      "path": "HD/VIEW/VIL2@09.PNG",
+      "from": "rooms",
+      "updated": "2026-12-19T16:26:22.850Z"
+    },
+    {
+      "path": "HD/VIEW/VIL3@09.PNG",
+      "from": "rooms",
+      "updated": "2026-12-19T16:26:51.558Z"
+    },
+    {
+      "path": "HD/VIEW/VIL4@09.PNG",
+      "from": "rooms",
+      "updated": "2026-12-19T16:28:00.878Z"
+    },
+    {
+      "path": "HD/VIEW/VIL5@09.PNG",
+      "from": "rooms",
+      "updated": "2026-12-19T16:28:35.913Z"
     },
     {
       "path": "HD/VIEW/VIL6@09.PNG",
