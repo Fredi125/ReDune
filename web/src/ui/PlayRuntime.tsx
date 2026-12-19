@@ -14,8 +14,9 @@ import { DIRS, type Dir } from "../codecs/roomGraph";
 import { createAssetSource } from "../game/assetSource";
 import { loadGameFiles } from "../game/store";
 import { GameMemory } from "../engine/memory";
-import { characters, gameTime, inRoom, location, place, roomInfo, walk, type Way } from "../engine/world";
-import { conditionHolds, DIALOGUE_ENTRIES, entryPtr, greeting, phraseIndex, Talk, type Line } from "../engine/talk";
+import { characters, gameTime, inRoom, location, place, roomInfo, type Way } from "../engine/world";
+import { ACTION_NAMES, bookPages, conditionHolds, DIALOGUE_ENTRIES, entryPtr, phraseIndex, Talk, type Effect, type Line } from "../engine/talk";
+import { tryWalk, type RoomEvent } from "../engine/events";
 import { renderScene, sceneRgba, SceneFiles, type Scene } from "../engine/scene";
 import { formatString } from "../engine/text";
 import { downloadBytes, fetchGame, hex, Panel, Tag } from "./shared";
@@ -38,6 +39,12 @@ interface Said {
   who: string;
   text: string;
   line?: Line;
+  /** what saying the line did (actions, book pages) */
+  effects?: Effect[];
+  /** said as you tried to leave / on arrival */
+  when?: "leave" | "arrive";
+  /** Paul's answer */
+  you?: boolean;
   note?: string;
 }
 
@@ -153,30 +160,72 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
     return e ? formatString(e.raw, mem, { command: texts?.command, phrase: t }) : `(phrase ${line.phrase} of PHRASE${lang}${line.part}.HSQ)`;
   };
   const nameOf = (id: number) => characters(mem!).find((c) => c.id === id)?.name ?? `character ${id}`;
-  const lineNote = (l: Line) =>
-    [l.action ? `the game would now run action ${l.action} (not rebuilt yet)` : "", l.topic ? "adds a topic" : ""].filter(Boolean).join(" · ") || undefined;
+  /** A COMMAND string (menu words, the book's headings) in the chosen language. */
+  const cmd = (i: number, fallback: string) =>
+    (texts?.command?.entries[i]?.text ?? fallback).replace(/\{0D\}/g, " ").replace(/\|$/, "").replace(/^"\s*|\s*"$/g, "").trim() || fallback;
+  const said = (l: Line, when?: Said["when"]): Said => ({ who: nameOf(l.id), text: l.text ?? phraseText(l), line: l, effects: l.effects, when });
 
   const say = (t: Talk) => {
+    if (t.asking) return;
     const l = t.step();
-    setLog((g) => [...g, l ? { who: nameOf(t.id), text: phraseText(l), line: l, note: lineNote(l) } : { who: nameOf(t.id), text: "", note: "nothing more to say" }]);
-    if (!l) setTalk(null);
+    if (l) setLog((g) => [...g, t.done ? { ...said(l), note: "the conversation ends" } : said(l)]);
+    else if (!t.asking) setLog((g) => [...g, { who: nameOf(t.id), text: "", note: "nothing more to say" }]);
+    if (t.done) setTalk(null);
     bump();
   };
   const startTalk = (id: number) => {
     if (!mem || !texts?.cf) return;
-    const t = new Talk(texts.cf, mem, id);
+    const t = new Talk(texts.cf, mem, id, { format: phraseText });
     setTalk(t);
     setScript(id);
     setLog([]);
     say(t);
   };
+  /** ACCEPT / REFUSE / ARGUE (actions 4 and 5): DS:0x9F, then the talk goes on. */
+  const answer = (t: Talk, n: 1 | 2 | 3) => {
+    t.choose(n);
+    setLog((g) => [...g, { who: "Paul", text: [cmd(0xee, "ACCEPT"), cmd(0xef, "REFUSE"), cmd(0xf0, "ARGUE")][n - 1], you: true }]);
+    say(t);
+  };
+  /** "Come with me" / "Stay here" (the talk menu's commands): their answer, then whether they follow you. */
+  const ask = (id: number, follow: boolean) => {
+    if (!mem || !texts?.cf) return;
+    if (talk?.asking) return;
+    const t = talk?.id === id ? talk : new Talk(texts.cf, mem, id, { format: phraseText });
+    if (t !== talk) {
+      setLog([]);
+      setTalk(null);
+    }
+    setScript(id);
+    const r = follow ? t.follow() : t.stay();
+    const who = nameOf(t.id);
+    const result = follow ? (r.yes ? `${who} comes with you` : `${who} stays`) : r.yes ? `${who} stays here` : `${who} keeps following you`;
+    setLog((g) => [
+      ...g,
+      { who: "Paul", text: follow ? cmd(0x90, "COME WITH ME") : cmd(0x91, "STAY HERE"), you: true },
+      ...(r.line ? [said(r.line)] : []),
+      { who, text: "", note: [result, r.note].filter(Boolean).join(" · ") },
+    ]);
+    bump();
+  };
   const go = (d: Dir) => {
-    if (!mem || !texts?.cf || !walk(mem, d)) return;
-    setTalk(null);
+    if (!mem || !texts?.cf) return;
+    const r = tryWalk(texts.cf, mem, d, phraseText);
+    if (!r) return;
     setHover(null);
-    const first = inRoom(mem).list[0];
-    const g = first ? greeting(texts.cf, mem, first.id) : null;
-    setLog(g ? [{ who: first!.name, text: phraseText(g), line: g, note: lineNote(g) }] : []);
+    const out: Said[] = [];
+    const event = (e: RoomEvent | null, when: Said["when"]) => e && out.push(said(e.line, when));
+    event(r.leave, "leave");
+    if (!r.moved) {
+      out.push({ who: "Paul", text: "", note: "you stay in the room" });
+      setTalk(r.leave?.talk ?? null);
+    } else {
+      event(r.arrive, "arrive");
+      setTalk(r.arrive?.talk ?? null);
+    }
+    const speaker = r.moved ? r.arrive : r.leave;
+    if (speaker) setScript(speaker.id);
+    setLog(out);
     bump();
   };
 
@@ -319,16 +368,32 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
               ) : (
                 log.map((s, i) => (
                   <div key={i} style={{ marginBottom: 6 }}>
-                    <b style={{ color: "var(--amber)" }}>{s.who}</b>
-                    {s.line?.greeting && <span className="small muted"> (on arrival)</span>}
+                    <b style={{ color: s.you ? "var(--blue)" : "var(--amber)" }}>{s.who}</b>
+                    {s.when === "leave" && <span className="small muted"> (as you try to leave)</span>}
+                    {s.when === "arrive" && <span className="small muted"> (as you walk in)</span>}
                     {s.text && <span>: {s.text}</span>}
                     {s.note && <span className="small muted"> — {s.note}</span>}
+                    {s.effects?.map((e, k) => (
+                      <div key={k} className="small" style={{ marginLeft: 16, color: e.rebuilt ? "var(--green)" : "var(--dim)" }} data-testid="walk-effect">
+                        {e.rebuilt ? "✓ " : "… "}
+                        {e.text}
+                        {!e.rebuilt && <span className="muted"> (not rebuilt yet)</span>}
+                      </div>
+                    ))}
                   </div>
                 ))
               )}
               {talk && (
-                <div className="row small" style={{ gap: 6 }}>
-                  <button className="btn primary" onClick={() => say(talk)}>▶ next</button>
+                <div className="row small" style={{ gap: 6, flexWrap: "wrap" }}>
+                  {talk.asking ? (
+                    <>
+                      <button className="btn primary" onClick={() => answer(talk, 1)}>{cmd(0xee, "ACCEPT")}</button>
+                      <button className="btn" onClick={() => answer(talk, 2)}>{cmd(0xef, "REFUSE")}</button>
+                      <button className="btn" onClick={() => answer(talk, 3)}>{cmd(0xf0, "ARGUE")}</button>
+                    </>
+                  ) : (
+                    <button className="btn primary" onClick={() => say(talk)}>▶ next</button>
+                  )}
                   <button className="btn" onClick={() => setTalk(null)}>✕ stop</button>
                 </div>
               )}
@@ -347,6 +412,11 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
                       <button className="btn" onClick={() => startTalk(c.id)} disabled={!texts?.cf}>💬</button>
                       <span className="grow">{c.name}</span>
                       {following ? <Tag color="var(--blue)">with you</Tag> : !shown && <Tag color="var(--dim)">no place to stand</Tag>}
+                      {c.flags & 0x40 ? (
+                        <button className="btn small" title={`"${cmd(0x91, "STAY HERE")}": their answer is dialogue entry ${c.id * 8 + 6}`} onClick={() => ask(c.id, false)} disabled={!texts?.cf}>✋</button>
+                      ) : (
+                        <button className="btn small" title={`"${cmd(0x90, "COME WITH ME")}": their answer is dialogue entry ${c.id * 8 + 5}`} onClick={() => ask(c.id, true)} disabled={!texts?.cf}>🚶</button>
+                      )}
                       <button className="btn small" title="Their lines and conditions" onClick={() => setScript(c.id)}>📜</button>
                     </div>
                   );
@@ -356,6 +426,7 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
               )}
               </div>
             </Panel>
+            <BookPanel mem={mem} rev={rev} cmd={cmd} text={(l) => phraseText(l)} />
             {script !== null && texts?.cf && <ScriptPanel id={script} mem={mem} cf={texts.cf} text={(l) => phraseText(l)} name={nameOf(script)} rev={rev} />}
             <Panel title="Game state" accent="var(--purple)">
               <div className="field">
@@ -401,6 +472,38 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
   );
 }
 
+const ENTRY_ROLE: Record<number, string> = { 4: " (walk in / leave)", 5: " (come with me)", 6: " (stay here)" };
+
+/** The book (CS:0xAA in the save): a page for each line that adds one, under its chapter. */
+function BookPanel(props: { mem: GameMemory; rev: number; cmd: (i: number, fallback: string) => string; text: (l: Line) => string }) {
+  const pages = bookPages(props.mem);
+  const [openBook, setOpenBook] = useState(false);
+  return (
+    <Panel
+      title={`📖 Book · ${pages.length} page${pages.length === 1 ? "" : "s"}`}
+      accent="var(--purple)"
+      right={<button className="btn small" onClick={() => setOpenBook((o) => !o)}>{openBook ? "hide" : "read"}</button>}
+    >
+      {!openBook && (
+        <div className="small muted">
+          {[1, 2, 3].map((c) => `${props.cmd(0x102 + c, `Chapter ${c}`)}: ${pages.filter((p) => p.chapter === c).length}`).join(" · ")}
+        </div>
+      )}
+      {openBook && (
+        <div className="scroll small" style={{ maxHeight: 320 }} data-testid="walk-book">
+          {pages.map((pg, i) => (
+            <div key={pg.n} style={{ padding: "3px 0", borderBottom: "1px solid #1e1a14" }}>
+              {(i === 0 || pages[i - 1].chapter !== pg.chapter) && <div style={{ color: "var(--purple)", marginTop: 4 }}>{props.cmd(0x102 + pg.chapter, `Chapter ${pg.chapter}`)}</div>}
+              <span className="muted">{pg.n}.</span> <i>{props.cmd(0xf2 + pg.id, "")}</i> {props.text({ phrase: pg.phrase, part: pg.part } as Line)}
+            </div>
+          ))}
+          {!pages.length && <span className="muted">No pages yet.</span>}
+        </div>
+      )}
+    </Panel>
+  );
+}
+
 /** A character's eight dialogue entries: each line, said or not, and whether its condition holds now. */
 function ScriptPanel(props: { id: number; mem: GameMemory; cf: ConditFile; name: string; text: (l: Line) => string; rev: number }) {
   const { id, mem, cf } = props;
@@ -423,10 +526,12 @@ function ScriptPanel(props: { id: number; mem: GameMemory; cf: ConditFile; name:
           const line = { phrase: ((r.b[2] & 3) << 8) | r.b[3], part: r.part } as Line;
           return (
             <div key={r.si} style={{ padding: "3px 0", borderBottom: "1px solid #1e1a14", opacity: r.ok ? 1 : 0.5 }}>
-              <span className="muted">#{r.entry}{(r.entry & 7) === 4 ? " (arrival)" : ""}</span>{" "}
+              <span className="muted">#{r.entry}{ENTRY_ROLE[r.entry & 7] ?? ""}</span>{" "}
               {r.ok ? <Tag color="var(--green)">✓</Tag> : <Tag color="var(--dim)">✗</Tag>}
               {said && <Tag color="var(--dim)">said</Tag>}
-              {!!(r.b[0] & 0x40) && <Tag color="var(--blue)">repeats</Tag>}{" "}
+              {!!(r.b[0] & 0x40) && <Tag color="var(--blue)">repeats</Tag>}
+              {!!(r.b[0] & 0x0f) && <Tag color="var(--amber)">{ACTION_NAMES[r.b[0] & 0x0f] ?? `action ${r.b[0] & 0x0f}`}</Tag>}
+              {!!(r.b[2] & 0x0c) && <Tag color="var(--purple)">📖 page</Tag>}{" "}
               {props.text(line)}
               <div className="muted mono" title="CONDIT condition">if {conditionExpr(cf, r.n - 1) || "(always)"}</div>
             </div>
@@ -434,7 +539,8 @@ function ScriptPanel(props: { id: number; mem: GameMemory; cf: ConditFile; name:
         })}
       </div>
       <div className="small muted" style={{ marginTop: 6 }}>
-        Talking says the first line of entries {id * 8}–{id * 8 + 3} not said yet whose condition holds; entry {id * 8 + 4} greets you on arrival. The game uses {id * 8 + 5}–{id * 8 + 7} elsewhere (not rebuilt yet).
+        Talking says the first line of entries {id * 8}–{id * 8 + 3} not said yet whose condition holds. Entry {id * 8 + 4} is said when you walk in or try to
+        leave, {id * 8 + 5} answers "come with me", {id * 8 + 6} "stay here"; the game uses {id * 8 + 7} elsewhere (not rebuilt yet).
       </div>
     </Panel>
   );

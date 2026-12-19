@@ -47,7 +47,7 @@ dune1992-re/
 │   ├── src/codecs/         ← TS ports: compression, sprite, sal, text, voc, map, font, dialogue, condit, conditVM, save, globdata, dat, hnm, herad, tablat, palette, lop (validated vs Python)
 │   ├── src/ui/             ← Game, Sprites, Rooms, Map, Font, Text, Audio, Music, Video, Story, Play, SaveEditor, ConditStudio, Archive
 │   ├── src/game/           ← Game tab: DOSBox boot (emulators pkg), WebGL filters, audio, input, file loading
-│   ├── src/engine/         ← the game's logic rebuilt: memory, world (walk), talk, scene, text (Play tab)
+│   ├── src/engine/         ← the game's logic rebuilt (Play tab): memory, world (walk), events (leave/arrive), talk, lines, actions, story (chapters, book), scene, text
 │   └── test/codecs.test.ts ← Byte-for-byte cross-check against lib/ using gamedata (83 checks)
 ├── docs/               ← Technical documentation
 │   ├── save_format.md      ← Complete save file map
@@ -339,8 +339,18 @@ python3 tools/condit_decompiler.py samples/CONDIT.HSQ --chains
   GameStage/hour, ⤓ the save (loads in the original), ▶ play it in the Game
   tab. Dialogue numbering fixed everywhere: condition n = CONDIT entry n−1,
   phrase n = string n−1, entries from 48 speak from PHRASE<lang>2. Shrunk
-  sprites are mirrored after shrinking (DN386 entry 35 @0x0C5D). Not yet:
-  line actions, room-entry story events, the desert, time.
+  sprites are mirrored after shrinking (DN386 entry 35 @0x0C5D).
+  **Line actions ported** (table @0xA107, `engine/actions.ts`): answers
+  (Leto stops you at the door until you've talked to him: `events.ts`
+  `tryWalk`, leave/arrive lines = entry id·8+4), questions (ACCEPT / REFUSE
+  / ARGUE → DS:0x9F), end of talk, GameStage + 1 and next chapter
+  (`story.ts` `setGamePhase` with the chapter handlers @0x11E7 for 0x04–0x60:
+  doors, locations found, characters moving, charisma, messages, news), the
+  Water of Life, Jessica's powers, Duncan's news; "come with me" / "stay
+  here" (entries +5/+6, flag 0x40, DS:0x10); **the book** = the saved CS
+  block CS:0xAA (page words, end DS:0x11BD), shown in the Play tab. Not yet
+  (shown as "not rebuilt"): scripted scenes, the smuggler's shop, the
+  Emperor's shipments, the final attack, pictures, the map, the desert, time.
 - [ ] Stage 2: own emulator core with replacement gfx/music/sound drivers + a
   harness that diffs against the original. Stage 3: HD presentation. Stage 4:
   gradual logic port.

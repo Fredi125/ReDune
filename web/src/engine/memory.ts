@@ -6,6 +6,7 @@
  *   DS:0x0000..0x1260   (image 0x4419): the game state
  *   DS:0xAA76..0xBC6D   (image 0x3221): the DIALOGUE table, whose lines'
  *                       byte 0 bit 7 says "already said"
+ *   CS:0x00AA..0x014B   (image 0x317F): the book's pages
  *
  * Everything the walk-and-talk engine reads and writes goes through here, so
  * a save written back is what the original game would have saved.
@@ -16,7 +17,11 @@ import type { VarStore } from "../codecs/conditVM";
 export const DS_SAVED = 0x1261;
 export const DIALOGUE_DS = 0xaa76;
 export const DIALOGUE_SIZE = 0x11f8;
-const IMG_DIALOGUE = 0x317f + 0xa2;
+/** CS:0xAA..0x14B, saved too: the book's pages (words, 0-terminated; DS:0x11BD = the end). */
+export const CS_SAVED = 0xaa;
+export const CS_SAVED_SIZE = 0xa2;
+const IMG_CS = 0x317f;
+const IMG_DIALOGUE = IMG_CS + CS_SAVED_SIZE;
 const IMG_DS = IMG_DIALOGUE + DIALOGUE_SIZE;
 
 export const hexW = (n: number) => "0x" + n.toString(16).toUpperCase().padStart(4, "0");
@@ -53,6 +58,22 @@ export class GameMemory {
   set16(ds: number, v: number): void {
     this.set8(ds, v);
     this.set8(ds + 1, v >> 8);
+  }
+
+  /** The saved code-segment words (the book): true when CS:`cs`..+1 is held. */
+  hasCs(cs: number): boolean {
+    return cs >= CS_SAVED && cs + 2 <= CS_SAVED + CS_SAVED_SIZE;
+  }
+  cs16(cs: number): number {
+    if (!this.hasCs(cs)) throw new RangeError(`CS:${hexW(cs)} isn't saved`);
+    const i = SAV_HEADER + IMG_CS + (cs - CS_SAVED);
+    return this.data[i] | (this.data[i + 1] << 8);
+  }
+  setCs16(cs: number, v: number): void {
+    if (!this.hasCs(cs)) throw new RangeError(`CS:${hexW(cs)} isn't saved`);
+    const i = SAV_HEADER + IMG_CS + (cs - CS_SAVED);
+    this.data[i] = v & 0xff;
+    this.data[i + 1] = (v >> 8) & 0xff;
   }
 
   /**

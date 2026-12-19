@@ -20,7 +20,10 @@ import { loadTextTable, encodeTextTable, exportTextHsq, bytesToEditable, editabl
 import { loadDialogue, encodeDialogue, conditEntry, phrasePart, phraseRef, phraseSibling } from "../src/codecs/dialogue";
 import { GameMemory } from "../src/engine/memory";
 import { inRoom, location, markPresent, place, walk } from "../src/engine/world";
-import { phraseIndex, Talk } from "../src/engine/talk";
+import { bookPages, entryPtr, makeCtx, phraseIndex, Talk } from "../src/engine/talk";
+import { sayLine } from "../src/engine/lines";
+import { setGamePhase } from "../src/engine/story";
+import { tryWalk } from "../src/engine/events";
 import { renderScene, SceneFiles } from "../src/engine/scene";
 import { formatString } from "../src/engine/text";
 import { decodeDnchar, encodeDnchar } from "../src/codecs/font";
@@ -2237,6 +2240,89 @@ console.log("\nWalk & talk engine:");
     ok("walk: up from room 2 leads to room 3", walk(mem, "up") && mem.u8(4) === 3 && mem.u8(0x0b) === 3 && mem.u8(0x0d) === before);
     ok("walk: a wall doesn't move you", !walk(mem, "right") && mem.u8(4) === 3);
     ok("walk: Stilgar and Harah come along", inRoom(mem).list.map((c) => c.id).sort((a, b) => a - b).join(",") === "5,8" && inRoom(mem).drawn === 0);
+
+    // Line actions (table @0xA107), the book, room events, follow / stay.
+    const fresh = (f = stil) => new GameMemory(new DuneSave(read(f)).data);
+    const ma = fresh();
+    const tl = new Talk(cf, ma, 15);
+    const l1 = tl.step()!;
+    const l2 = tl.step()!;
+    ok("action 6: the troop leader's report ends the conversation", l1.action === 0 && l2.action === 6 && tl.done && tl.step() === null, `${l1.action} ${l2.action}`);
+
+    const pages = bookPages(ma);
+    ok("book: 18 pages in Stilgar.SAV (CS:0xAA list up to DS:0x11BD)", pages.length === 18 && ma.u16(0x11bd) === 0xce && pages[0].id === 0x10 && pages[0].chapter === 1, `${pages.length}`);
+    const pg = pages.find((x) => x.id === 0 && x.part === 1)!;
+    ma.set8(pg.ds, ma.u8(pg.ds) & 0x7f);
+    const said = sayLine(makeCtx(cf, ma), 0, 0, entryPtr(ma, 0), pg.ds, false);
+    const after = bookPages(ma);
+    ok(
+      "book: saying a line with a chapter for the first time adds its page",
+      after.length === 19 && ma.u16(0x11bd) === 0xd0 && after[18].ds === pg.ds && after[18].chapter === pg.chapter && said.effects.some((e) => e.text.includes("book")),
+      `${after.length} ${ma.u16(0x11bd).toString(16)}`,
+    );
+    const again = sayLine(makeCtx(cf, ma), 0, 0, entryPtr(ma, 0), pg.ds, false);
+    ok("book: saying it again adds nothing", bookPages(ma).length === 19 && !again.effects.length);
+
+    const mp = fresh();
+    const msgs = mp.u8(0xc8);
+    setGamePhase(makeCtx(cf, mp), 0x30);
+    ok("story: stage 0x2C → 0x30 runs its chapter (message 0x1409 joins the list at DS:0x1179)", mp.u8(0x2a) === 0x30 && mp.u8(0xff) === 0 && mp.u8(0xc8) === msgs + 1 && mp.u16(0x1179 + 2 * msgs) === 0x1409, `${mp.u8(0xc8)} ${mp.u16(0x1179 + 2 * msgs).toString(16)}`);
+    setGamePhase(makeCtx(cf, mp), 0x2c);
+    ok("story: the stage never goes back", mp.u8(0x2a) === 0x30);
+
+    // Stilgar's Water of Life: a question (action 4), then his answer to it (action 8).
+    for (const choice of [1, 2] as const) {
+      const mw = fresh();
+      mw.set8(4, 4);
+      mw.set8(0x0b, 4);
+      mw.set8(0xfd8 + 16 * 5, 4);
+      const tw = new Talk(cf, mw, 5);
+      let asked = false;
+      let answerLine: ReturnType<Talk["step"]> = null;
+      for (let i = 0; i < 6 && !answerLine; i++) {
+        const l = tw.step();
+        if (l?.action === 4) asked = tw.asking;
+        else if (!l && tw.asking) tw.choose(choice);
+        else if (l && asked) answerLine = l;
+      }
+      ok(
+        `question: Stilgar offers the Water of Life, you ${choice === 1 ? "ACCEPT" : "REFUSE"} (DS:0x9F = ${choice})`,
+        asked && !!answerLine && answerLine.action === 8 && answerLine.condition === (choice === 1 ? 301 : 300) && mw.u8(0x9f) === choice && (mw.u8(0x0a) & 8) !== 0,
+        answerLine ? `c${answerLine.condition}` : "no answer",
+      );
+    }
+
+    // Leaving: at the start, Leto stops you at the door to room 4 until you've talked to him (condition 28).
+    const throne = () => {
+      const m = fresh(join(ROOT, "SampleSave.SAV"));
+      m.set16(4, 0x200a);
+      m.set16(6, 0x0180);
+      m.set8(0x2a, 0);
+      m.set16(0xfd8, 0x200a);
+      m.set16(0xfda, 0x0180);
+      for (let i = 1; i < 16; i++) m.set16(0xfd8 + 16 * i + 2, 0);
+      m.set16(0x10, 0);
+      m.set16(0x0e, 0);
+      m.set16(0x14, 0);
+      return m;
+    };
+    const mt = throne();
+    const stop = tryWalk(cf, mt, "down")!;
+    ok("leaving: Leto stops you (\"Where are you going so fast?\", action 2) and you stay", !stop.moved && stop.leave?.id === 0 && stop.leave.line.entry === 4 && stop.leave.line.action === 2 && mt.u8(4) === 0x0a && mt.u8(0x23) === 0 && !!stop.leave.talk);
+    const go9 = tryWalk(cf, throne(), "up")!;
+    ok("leaving: another door lets you through", go9.moved && !go9.leave);
+    const mt2 = throne();
+    new Talk(cf, mt2, 0).step();
+    const go4 = tryWalk(cf, mt2, "down")!;
+    ok("leaving: once you've talked to Leto he lets you go to room 4", go4.moved && mt2.u8(4) === 4 && mt2.u8(0x23) === 5);
+
+    // Stay here / come with me (entries +6 / +5): flag 0x40 and DS:0x10.
+    const mf = fresh();
+    const stil5 = 0xfd8 + 16 * 5;
+    const st5 = new Talk(cf, mf, 5).stay();
+    ok("stay here: Stilgar stops following you (flag 0x40, DS:0x10 bit 5)", st5.yes && !(mf.u8(stil5 + 0x0f) & 0x40) && !(mf.u16(0x10) & 0x20) && mf.u16(stil5 + 0x0a) === mf.u16(2));
+    const fo5 = new Talk(cf, mf, 5).follow();
+    ok("come with me: and follows you again", fo5.yes && (mf.u8(stil5 + 0x0f) & 0x40) !== 0 && (mf.u16(0x10) & 0x20) !== 0);
 
     // The throne room at the start: Leto in the slot the game puts him in.
     const pal = join(GD, "PALACE.SAL");

@@ -157,13 +157,22 @@ export function roomInfo(mem: GameMemory): RoomInfo | null {
  * sietch in DS:0x25, the characters following you come along (loc_040C3
  * @0x40C3: records with flag 0x40 take the new DS:4 / DS:6), then the room
  * changes (DS:4, DS:0x0B/0x0D = this and the previous room, DS:0x0C).
- * The game also autosaves here and checks for story events (loc_0A1E2
- * @0xA1E2) before letting you in; neither is rebuilt yet.
+ * In between, the characters in the room may stop you (DS:0x23 = 1): that's
+ * events.ts `tryWalk`; this walks without asking. The game also autosaves
+ * here (not rebuilt).
  */
 export function walk(mem: GameMemory, dir: Dir): boolean {
+  const room = beginWalk(mem, dir);
+  if (room === null) return false;
+  finishWalk(mem, room);
+  return true;
+}
+
+/** The first half of a step: the visited flags and DS:0x0C = the room you're heading for. */
+export function beginWalk(mem: GameMemory, dir: Dir): number | null {
   const info = roomInfo(mem);
   const way = info?.ways[dir];
-  if (!way || way.kind !== "room") return false;
+  if (!way || way.kind !== "room") return null;
   const p = place(mem);
   mem.set8(0x26, 0);
   const loc = LOCATION_BASE + LOCATION_SIZE * p.location;
@@ -173,19 +182,23 @@ export function walk(mem: GameMemory, dir: Dir): boolean {
     mem.set8(0x26, 0xff);
   }
   mem.set8(0x0c, way.room);
+  return way.room;
+}
+
+/** The second half (@0x3FCA, loc_04057): DS:0x23 = 5, the followers come along, the room changes. */
+export function finishWalk(mem: GameMemory, room: number): void {
   mem.set8(0x23, 5);
-  const dx = (mem.u16(4) & 0xff00) | way.room;
+  const dx = (mem.u16(4) & 0xff00) | room;
   const bx = mem.u16(6);
   for (const c of characters(mem))
     if (c.flags & 0x40) {
       mem.set16(c.ds, dx);
       mem.set16(c.ds + 2, bx);
     }
-  mem.set8(4, way.room);
+  mem.set8(4, room);
   mem.set8(0x0d, mem.u8(0x0b));
-  mem.set8(0x0b, way.room);
+  mem.set8(0x0b, room);
   markPresent(mem);
-  return true;
 }
 
 /** Game time DS:2: hour 0–15, and the day the game shows (a day starts at hour 13). */
