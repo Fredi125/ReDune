@@ -334,11 +334,12 @@ A place has a path on a day with the chance in WORLD/EVENTS.JSON's
 `"paths": { "chance": 0.75, "length": [6, 12] }` (`layPath`, seeded by the
 place and the day: going in and out doesn't change it). It starts on one of
 the four squares next to S and goes forward or sideways, never back, so it
-never crosses itself or returns to S. Nothing of it shows until you stand
-on B; on a path square the next one shows. At Q the meeting comes (`fm.met`;
-the kind is chosen among those ticked and ready, `pathKinds`; tracks only
-when there's a place for them to lead to). With all four squares next to S
-walked and no B, the map says there's no path from there today. The line
+never crosses itself or returns to S. B shows as soon as you're out, and
+every square of the path shows once you stand on it or next to it
+(`showAround`), so a missed turn doesn't lose it and Q shows a step early.
+At Q the meeting comes (`fm.met`; the kind is chosen among those ticked and
+ready, `pathKinds`; tracks only when there's a place for them to lead to).
+With no path from there today the map says so on the first step out. The line
 under it gives the way back to S ("3 north, 2 west"). What you've walked is
 kept per place and day until the page closes (`FootMaps`, not saved).
 

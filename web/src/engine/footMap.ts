@@ -11,8 +11,8 @@
  *
  *     XXXXXXX     X  a square you've walked on
  *     XXBSXXX     S  the place you left
- *     X--XXXX     B  where a path starts, next to S
- *     X----QX     -  the path (standing on it shows its next square)
+ *     X--XXXX     B  where a path starts, next to S (shown once you're out)
+ *     X----QX     -  the path (its squares show when you're next to them)
  *                 Q  a meeting at the path's end (WORLD/EVENTS.JSON)
  *
  * A place you step out of has a path on a given day with the chance in the
@@ -115,8 +115,8 @@ export interface FootMap<K extends string = string> {
   /** squares you've stood on */
   walked: Set<string>;
   path: FootPath<K> | null;
-  /** how many of the path's squares you've seen (you stood on the one before) */
-  seen: number;
+  /** the path's squares you've seen (by index): B from the start, then those you've been next to */
+  shown: Set<number>;
   /** the meeting at Q is over (or under way) */
   met: boolean;
   /** where you are now */
@@ -126,7 +126,14 @@ export interface FootMap<K extends string = string> {
 }
 
 export function newFootMap<K extends string>(place: LocationRec, lon: number, lat: number, day: number, path: FootPath<K> | null): FootMap<K> {
-  return { place, lon, lat, day, walked: new Set(), path, seen: 0, met: false, you: { x: 0, y: 0 }, kinds: "" };
+  return { place, lon, lat, day, walked: new Set(), path, shown: new Set(path ? [0] : []), met: false, you: { x: 0, y: 0 }, kinds: "" };
+}
+
+/** The path's squares on or next to a square show. */
+function showAround<K extends string>(fm: FootMap<K>, at: Square): void {
+  fm.path?.squares.forEach((q, i) => {
+    if (Math.abs(q.x - at.x) + Math.abs(q.y - at.y) <= 1) fm.shown.add(i);
+  });
 }
 
 /** The game day of DS:2 (as the save editor shows it). */
@@ -145,8 +152,8 @@ export function leftPlace(mem: GameMemory): LocationRec | null {
 }
 
 /**
- * After a reading of where you are: the square you're on is walked, and on
- * the path the next square shows. True when you've just come to Q.
+ * After a reading of where you are: the square you're on is walked, and the
+ * path's squares on and next to it show. True when you've just come to Q.
  */
 export function footStepTo<K extends string>(fm: FootMap<K>, dx: number, bx: number): boolean {
   const you = stepSquare(dx, bx, fm.lon, fm.lat);
@@ -155,10 +162,9 @@ export function footStepTo<K extends string>(fm: FootMap<K>, dx: number, bx: num
   fm.walked.add(squareKey(you));
   const p = fm.path;
   if (!p || !moved) return false;
-  const i = p.squares.findIndex((s) => s.x === you.x && s.y === you.y);
-  if (i < 0) return false;
-  fm.seen = Math.max(fm.seen, Math.min(p.squares.length, i + 2));
-  return i === p.squares.length - 1 && !fm.met;
+  showAround(fm, you);
+  const q = p.squares[p.squares.length - 1];
+  return q.x === you.x && q.y === you.y && !fm.met;
 }
 
 export type SquareKind = "S" | "X" | "B" | "-" | "Q";
@@ -169,7 +175,7 @@ export function squareAt(fm: FootMap, s: Square): SquareKind | null {
   const p = fm.path;
   if (p) {
     const i = p.squares.findIndex((q) => q.x === s.x && q.y === s.y);
-    if (i >= 0 && i < fm.seen) return i === 0 ? "B" : i === p.squares.length - 1 ? "Q" : "-";
+    if (i >= 0 && fm.shown.has(i)) return i === 0 ? "B" : i === p.squares.length - 1 ? "Q" : "-";
   }
   return fm.walked.has(squareKey(s)) ? "X" : null;
 }
@@ -185,7 +191,7 @@ export function knownSquares(fm: FootMap): { s: Square; k: SquareKind }[] {
     const k = squareAt(fm, s);
     if (k) out.push({ s, k });
   };
-  fm.path?.squares.slice(0, fm.seen).forEach(add);
+  fm.path?.squares.forEach((q, i) => fm.shown.has(i) && add(q));
   for (const key of fm.walked) {
     const [x, y] = key.split(",").map(Number);
     add({ x, y });
@@ -193,20 +199,17 @@ export function knownSquares(fm: FootMap): { s: Square; k: SquareKind }[] {
   return out;
 }
 
-/** You've stood on all four squares next to S. */
-export const aroundWalked = (fm: FootMap) => SQUARE_DIRS.every((d) => fm.walked.has(squareKey(d)));
-
-/** The line under the map: what you know, and where to look. */
+/** The line under the map: what you know, and where to go. */
 export function footHint(fm: FootMap, meetingsOn: boolean): string {
   const p = fm.path;
-  if (p && fm.seen > 0) {
+  if (p) {
     if (fm.met) return "You've been to the end of this path (Q).";
-    if (fm.seen >= p.squares.length) return "The end of the path (Q) is in sight.";
-    return "A path (B): follow it, the next square shows when you stand on it.";
+    if (fm.shown.has(p.squares.length - 1)) return "The end of the path (Q) is in sight.";
+    if (fm.shown.size > 1) return "Follow the path: its squares show as you come next to them.";
+    return "A path starts at B: walk onto it and follow it.";
   }
   if (!meetingsOn) return "No meetings are on: tick them under Meetings to find paths.";
-  if (aroundWalked(fm)) return `No path leads from ${fm.place.name} today.`;
-  return "A path starts next to S on some days: try the squares around it.";
+  return `No path leads from ${fm.place.name} today.`;
 }
 
 /** The way back to S from where you are: "3 west, 2 north". */
@@ -247,11 +250,11 @@ export class FootMaps<K extends string = string> {
     } else if (!fm.path && fm.kinds !== k) {
       fm.path = lay(l, day, kinds);
       fm.kinds = k;
-      if (fm.path) {
-        // a square you already stood on shows (B, or as far as you've walked along it)
-        let i = 0;
-        while (i < fm.path.squares.length && fm.walked.has(squareKey(fm.path.squares[i]))) i++;
-        fm.seen = i ? Math.min(fm.path.squares.length, i + 1) : 0;
+      // B, and what you've already been next to
+      fm.shown = new Set(fm.path ? [0] : []);
+      for (const key of fm.walked) {
+        const [x, y] = key.split(",").map(Number);
+        showAround(fm, { x, y });
       }
     }
     return fm;

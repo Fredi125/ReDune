@@ -405,7 +405,8 @@ python3 tools/condit_decompiler.py samples/CONDIT.HSQ --chains
   256th of a row), so the map is a grid of squares round S = the place you
   left (DS:0x1150): X walked, B a path's start next to S, `-` the path, Q
   its end where the meeting waits (WORLD/EVENTS.JSON `paths`: chance per
-  place and day, length 6–12; seeded, so the same all day). Used with the
+  place and day, length 6–12; seeded, so the same all day; B shows once
+  you're out, path squares when you're next to them). Used with the
   original's steps in the Play tab and over the original game in the Game
   tab (meetings only at Q there); the cell mini-map stays for longer walks.
   **The mini-map and meetings in the original game** (Game tab, Dec 2026):

@@ -4,7 +4,7 @@
  *
  *     XXXXXXX     X  a square you've walked on
  *     XXBSXXX     S  the place you left
- *     X--XXXX     B  where a path starts
+ *     X--XXXX     B  where a path starts (shown once you're out)
  *     X----QX     -  the path, Q its end (a meeting)
  *
  * You're the white ring. The view keeps you and S in it while they fit, else
@@ -116,7 +116,7 @@ export function FootMapView(props: {
       height={h * px}
       data-testid="foot-map"
       data-you={`${fm.you.x},${fm.you.y}`}
-      data-seen={fm.seen}
+      data-seen={fm.shown.size}
       style={{ display: "block", width: "100%", height: "auto", imageRendering: "pixelated" }}
     />
   );

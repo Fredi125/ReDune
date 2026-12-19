@@ -87,7 +87,7 @@ import {
   revealPlace,
   storyPlace,
 } from "../src/engine/encounters";
-import { aroundWalked, FootMaps, footHint, type FootPath, footStepTo, knownSquares, layPath, leftPlace, newFootMap, squareAt, stepSquare, SQUARE_DIRS, wayBack } from "../src/engine/footMap";
+import { FootMaps, footHint, type FootPath, footStepTo, knownSquares, layPath, leftPlace, newFootMap, squareAt, stepSquare, SQUARE_DIRS, wayBack } from "../src/engine/footMap";
 import { addPopulation, allTroops, troopsAt } from "../src/engine/troops";
 import { canTakeOrnithopter, destinations, enterPlace, fly, headingTo, headingVector, mapXY, moveTo, takeOff, WorldMap } from "../src/engine/travel";
 import { artFolder, installPlaces, parsePlaces, PLACES_PATH } from "../src/engine/places";
@@ -3661,7 +3661,7 @@ console.log("\nMeetings in the desert:");
         `${laid} of 1400 place-days have one, lengths ${[...lengths].sort((a, b) => a - b)}`,
       );
 
-      // Walking it: X where you've been, B and the next square when you stand on B, each square on as you go, Q once.
+      // Walking it: X where you've been, B from the start, the path's squares when you're next to them, Q once.
       const { mem } = fresh(savs[0]);
       const home = location(mem, place(mem).location)!;
       const path: FootPath<"strayFremen"> = { kind: "strayFremen", squares: [{ x: -1, y: 0 }, { x: -2, y: 0 }, { x: -2, y: 1 }, { x: -3, y: 1 }] };
@@ -3673,25 +3673,28 @@ console.log("\nMeetings in the desert:");
       const before = knownSquares(fm).map((k) => k.k).sort().join("");
       const hint0 = footHint(fm, true);
       go(0, 1);
-      go(-1, 1);
+      go(-1, 1); // next to B and to the path's third square
+      const beside = [squareAt(fm, { x: -2, y: 0 }), squareAt(fm, { x: -2, y: 1 })];
       go(-1, 0); // B
-      const onB = [squareAt(fm, { x: -1, y: 0 }), squareAt(fm, { x: -2, y: 0 }), squareAt(fm, { x: -2, y: 1 })];
+      const onB = [squareAt(fm, { x: -1, y: 0 }), squareAt(fm, { x: -2, y: 0 }), squareAt(fm, { x: -3, y: 1 })];
       go(-2, 0);
+      const hint1 = footHint(fm, true);
       const atQ = [go(-2, 1), go(-3, 1)];
       fm.met = true;
       go(-3, 0);
       const backAgain = go(-3, 1);
       ok(
-        "your map: walked squares are X, standing on B shows B and the next, each step along shows one more, Q comes once; the way back",
-        before === "SXX" && hint0.includes("next to S") && onB[0] === "B" && onB[1] === "-" && onB[2] === null && !atQ[0] && atQ[1] && !backAgain &&
-          squareAt(fm, { x: -3, y: 1 }) === "Q" && squareAt(fm, { x: 1, y: 1 }) === "X" && wayBack(fm) === "1 north, 3 east" && footHint(fm, true).includes("been"),
-        `${before} / ${onB} / ${atQ} / ${wayBack(fm)}`,
+        "your map: walked squares are X, B shows from the start, path squares when you're next to them, Q comes once; the way back",
+        before === "BSXX" && hint0.includes("starts at B") && beside[0] === null && beside[1] === "-" && onB[0] === "B" && onB[1] === "-" && onB[2] === null &&
+          hint1.includes("Follow") && !atQ[0] && atQ[1] && !backAgain && squareAt(fm, { x: -3, y: 1 }) === "Q" && squareAt(fm, { x: 1, y: 1 }) === "X" &&
+          wayBack(fm) === "1 north, 3 east" && footHint(fm, true).includes("been"),
+        `${before} / ${beside} / ${onB} / ${atQ} / ${wayBack(fm)}`,
       );
       const empty = newFootMap(home, 1000, 10, 1, null);
-      for (const d of SQUARE_DIRS) footStepTo(empty, 1000 + d.x, bxOf(d.y));
+      footStepTo(empty, 1001, bxOf(0));
       ok(
-        "your map: all four squares next to S walked and no B: no path today; with no meetings on, it says so",
-        aroundWalked(empty) && footHint(empty, true).startsWith("No path leads from") && footHint(newFootMap(home, 0, 0, 1, null), false).includes("No meetings are on"),
+        "your map: no path today shows on the first step out; with no meetings on, it says so",
+        footHint(empty, true).startsWith("No path leads from") && footHint(newFootMap(home, 0, 0, 1, null), false).includes("No meetings are on"),
         footHint(empty, true),
       );
     }
@@ -3740,7 +3743,7 @@ console.log("\nMeetings in the desert:");
       const noneYet = m3.at(fresh2.mem, [], lay)!;
       const hadNone = noneYet.path === null;
       const laidNow = m3.at(fresh2.mem, ["strayFremen"], lay)!;
-      ok("your map: a map without a path gets one when a meeting is ticked", hadNone && laidNow === noneYet && !!laidNow.path);
+      ok("your map: a map without a path gets one (B shown) when a meeting is ticked", hadNone && laidNow === noneYet && !!laidNow.path && laidNow.shown.has(0));
     }
     if (stilgar) {
       const { mem, map } = fresh(stilgar);
