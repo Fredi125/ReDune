@@ -220,16 +220,30 @@ export async function renderScene(mem: GameMemory, files: SceneFiles): Promise<S
   };
 }
 
+/** Someone standing in a view: a PERS look, feet at (x, feet), flags as a SAL sprite's (0x10 mirror, & 7 shrink). */
+export interface ViewFigure {
+  look: number;
+  x: number;
+  feet: number;
+  flags: number;
+}
+/** Owner of a view figure's pixels: OWNER_FIGURE − its index. */
+export const OWNER_FIGURE = -100;
+/** The shrink divisors DS:0x2774 (8.8). */
+const SHRINK = [0x100, 0x120, 0x140, 0x160, 0x180, 0x1c0, 0x200, 0x280];
+
 /**
  * A full-screen picture outside (the desert, the sun, a place seen from
  * afar): the sky's colours for the hour (set_sky_palette @0x388D), then the
  * picture's own (the green dunes have some), as loc_0380C draws it.
  */
-export async function renderView(mem: GameMemory, files: SceneFiles, name: string): Promise<Scene> {
+export async function renderView(mem: GameMemory, files: SceneFiles, name: string, figures: ViewFigure[] = []): Promise<Scene> {
   const missing: string[] = [];
   const file = await files.sheet(name);
   if (!file) missing.push(name);
   const palette = new Map<number, RGB>([[0, [0, 0, 0]]]);
+  const pers = figures.length ? await files.sheet("PERS.HSQ") : null;
+  if (figures.length && !pers) missing.push("PERS.HSQ");
   const skydn = await files.sheet("SKYDN.HSQ");
   let sky: number | null = null;
   if (!skydn) missing.push("SKYDN.HSQ");
@@ -239,18 +253,44 @@ export async function renderView(mem: GameMemory, files: SceneFiles, name: strin
     skyPalette(skydn.file, sky)?.forEach((v, k) => palette.set(k, v));
   }
   file?.file.palette.forEach((v, k) => palette.set(k, v));
+  // The figures' 16 colours (PERS 0xE0..0xEF) go to a block the sky and the
+  // picture leave free (the green dunes use 0xE0..), else they stay at 0xE0.
+  let figBlock = 0xe0;
+  if (pers) {
+    for (let b = 0x10; b <= 0xf0; b += 0x10) {
+      let free = true;
+      for (let i = 1; i < 16 && free; i++) if (palette.has(b + i)) free = false;
+      if (free) {
+        figBlock = b;
+        break;
+      }
+    }
+    for (let i = 1; i < 16; i++) {
+      const c = pers.file.palette.get(0xe0 + i);
+      if (c) palette.set(figBlock + i, c);
+    }
+  }
   const index = new Uint8Array(ROOM_W * ROOM_H);
   const drawn = new Uint8Array(ROOM_W * ROOM_H);
   const owner = new Int16Array(ROOM_W * ROOM_H).fill(OWNER_NONE);
+  let who = OWNER_ROOM;
+  const put: PixelSink = (x, y, v) => {
+    if (x < 0 || x >= ROOM_W || y < 0 || y >= ROOM_H) return;
+    const i = y * ROOM_W + x;
+    index[i] = v & 0xff;
+    drawn[i] = 1;
+    owner[i] = who;
+  };
   const pic = file?.sprites[0];
-  if (pic)
-    drawBackdrop(pic, (x, y, v) => {
-      if (x < 0 || x >= ROOM_W || y < 0 || y >= ROOM_H) return;
-      const i = y * ROOM_W + x;
-      index[i] = v & 0xff;
-      drawn[i] = 1;
-      owner[i] = OWNER_ROOM;
-    });
+  if (pic) drawBackdrop(pic, put);
+  // figures standing in the view (rebuilt game only: someone met in the desert)
+  figures.forEach((fig, n) => {
+    const sp = pers?.sprites[2 * fig.look];
+    if (!sp) return;
+    const shrink = SHRINK[fig.flags & 7];
+    who = OWNER_FIGURE - n;
+    blitSprite(sp, fig.x, fig.feet - Math.floor((sp.height * 256) / shrink), fig.flags, figBlock || 0xe0, put);
+  });
   return { index, drawn, owner, palette, salFile: "", salSection: -1, sheet: null, backdrop: name, sky, shown: [], unplaced: [], missing };
 }
 

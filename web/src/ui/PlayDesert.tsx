@@ -1,8 +1,8 @@
 /**
  * The Play tab's panel for the desert on foot: a mini-map around you with the
  * nearest places (not in the original: a help to find your way back), how
- * long you can still walk, and the profile's walking rules
- * (WORLD/DESERT.JSON: the original's, or longer walks).
+ * long you can still walk, the profile's walking rules (WORLD/DESERT.JSON:
+ * the original's, or longer walks) and its meetings (WORLD/EVENTS.JSON).
  */
 import { useEffect, useRef, useState } from "react";
 import { planetColor } from "../codecs/map";
@@ -15,10 +15,14 @@ import {
   nearestPlaces,
   ORIGINAL_DESERT,
 } from "../engine/desert";
+import { EVENTS_PATH, type EventRules, withStrayFremen } from "../engine/encounters";
 import type { GameMemory } from "../engine/memory";
 import type { WorldMap } from "../engine/travel";
 import { locations } from "../engine/world";
 import { kindOf } from "./PlayMap";
+
+/** A radio or checkbox with its text beside it, wrapping beside it in the narrow panel. */
+const CHOICE: React.CSSProperties = { display: "flex", gap: 6, alignItems: "flex-start", margin: "3px 0" };
 
 const COLS = 41;
 const ROWS = 21;
@@ -34,6 +38,9 @@ export function DesertPanel(props: {
   /** steps since you left (DS:0x4735) */
   steps: number;
   onRules: (r: DesertRules) => void;
+  events: EventRules;
+  eventProblems: string[];
+  onEvents: (r: EventRules) => void;
 }) {
   const { mem, map, rev, rules } = props;
   const canvas = useRef<HTMLCanvasElement>(null);
@@ -132,7 +139,8 @@ export function DesertPanel(props: {
         {end === null && <span className="muted"> · you never collapse (your profile's rules)</span>}
       </div>
       <DesertRulesEditor rules={rules} onRules={props.onRules} />
-      {props.problems.map((p, i) => (
+      <EventsEditor events={props.events} onEvents={props.onEvents} />
+      {[...props.problems, ...props.eventProblems].map((p, i) => (
         <div key={i} style={{ color: "var(--red)" }}>
           {p}
         </div>
@@ -161,11 +169,11 @@ function DesertRulesEditor({ rules, onRules }: { rules: DesertRules; onRules: (r
       <div>
         <b>Walking</b> <span className="muted">(saved in your profile as WORLD/DESERT.JSON)</span>
       </div>
-      <label className="row" style={{ gap: 4 }}>
+      <label style={CHOICE}>
         <input type="radio" checked={original} onChange={(e) => (e.currentTarget.blur(), onRules({ ...ORIGINAL_DESERT }))} data-testid="desert-original" />
         as in the original: a step barely moves you, you collapse after 68
       </label>
-      <label className="row" style={{ gap: 4 }}>
+      <label style={CHOICE}>
         <input type="radio" checked={!original} onChange={(e) => (e.currentTarget.blur(), !original || onRules({ cellsPerStep: 1, collapseAfter: 400 }))} data-testid="desert-longer" />
         longer walks (rebuilt game only)
       </label>
@@ -208,6 +216,34 @@ function DesertRulesEditor({ rules, onRules }: { rules: DesertRules; onRules: (r
             <input type="checkbox" checked={rules.collapseAfter === null} onChange={(e) => (e.currentTarget.blur(), commit({ collapseAfter: e.target.checked ? null : num(end, 1, MAX_COLLAPSE) ?? 400 }))} />
             never
           </label>
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** WORLD/EVENTS.JSON: who you may meet out there (rebuilt game only). */
+function EventsEditor({ events, onEvents }: { events: EventRules; onEvents: (r: EventRules) => void }) {
+  const s = events.strayFremen;
+  const oneIn = s.chance > 0 ? Math.round(1 / s.chance) : null;
+  return (
+    <div style={{ marginTop: 8, borderTop: "1px solid var(--line)", paddingTop: 6 }} data-testid="desert-events">
+      <div>
+        <b>Meetings</b> <span className="muted">(rebuilt game only, saved in your profile as {EVENTS_PATH})</span>
+      </div>
+      <label style={CHOICE}>
+        <input
+          type="checkbox"
+          checked={s.on}
+          data-testid="event-stray-fremen"
+          onChange={(e) => (e.currentTarget.blur(), onEvents(withStrayFremen(events, e.currentTarget.checked)))}
+        />
+        stray Fremen in need: give them water and {s.troops[0]}–{s.troops[1]} join your nearest Fremen troop
+      </label>
+      {s.on && (
+        <div className="muted" style={{ marginLeft: 18 }}>
+          {oneIn === 1 ? "every step" : oneIn ? `about 1 step in ${oneIn}` : "never (chance 0)"}, from step {s.after} out, at most once every {s.everyHours} hours
+          {s.everyHours === 16 ? " (a day)" : ""}
         </div>
       )}
     </div>

@@ -338,19 +338,29 @@ export function desertView(mem: GameMemory, map: WorldMap, rules: DesertRules = 
   return { file: resourceName(res)!, place: null, distance: null, green };
 }
 
-/** For finding your way (rebuilt game only): the places on the map nearest to you, in map cells. */
-export function nearestPlaces(mem: GameMemory, map: WorldMap, n = 3): { place: LocationRec; cells: number; heading: number | null }[] {
+/** Where you are on the map: the longitude, and the latitude row (a place's own when inside). */
+export function position(mem: GameMemory): { lon: number; lat: number } {
   const lon = mem.u16(4);
   const lat = (mem.u16(6) & 0xff) === 0x80 ? s16(mem.u16(currentRecord(mem) + 4)) : s8(mem.u16(6));
+  return { lon, lat };
+}
+
+/** How far a place is from (lon, lat), in map cells (rebuilt game only, to find your way). */
+export function cellsTo(mem: GameMemory, map: WorldMap, l: LocationRec, lon: number, lat: number): number {
+  const plon = mem.u16(l.ds + 2);
+  const plat = s16(mem.u16(l.ds + 4));
+  const rowLen = map.rowLength(Math.round((plat + lat) / 2));
+  const dxCells = (s16(plon - lon) * rowLen) / 0x10000;
+  return Math.round(Math.hypot(dxCells, plat - lat));
+}
+
+/** For finding your way (rebuilt game only): the places on the map nearest to you, in map cells. */
+export function nearestPlaces(mem: GameMemory, map: WorldMap, n = 3): { place: LocationRec; cells: number; heading: number | null }[] {
+  const { lon, lat } = position(mem);
   const out: { place: LocationRec; cells: number; heading: number | null }[] = [];
   for (const l of locations(mem)) {
     if (l.status & 0x80) continue;
-    const plon = mem.u16(l.ds + 2);
-    const plat = s16(mem.u16(l.ds + 4));
-    const dy = plat - lat;
-    const rowLen = map.rowLength(Math.round((plat + lat) / 2));
-    const dxCells = (s16(plon - lon) * rowLen) / 0x10000;
-    out.push({ place: l, cells: Math.round(Math.hypot(dxCells, dy)), heading: headingTo(lon, lat, plon, plat) });
+    out.push({ place: l, cells: cellsTo(mem, map, l, lon, lat), heading: headingTo(lon, lat, mem.u16(l.ds + 2), s16(mem.u16(l.ds + 4))) });
   }
   return out.sort((a, b) => a.cells - b.cells).slice(0, n);
 }

@@ -46,20 +46,39 @@ import { loadDialogue, encodeDialogue, conditEntry, phrasePart, phraseRef, phras
 import { GameMemory } from "../src/engine/memory";
 import { inRoom, location, locations, markPresent, place, roomRecord, walk } from "../src/engine/world";
 import {
+  cellsTo,
   compass,
+  DESERT_PATH,
   desertView,
   footStep,
   nearestPlaces,
   newDesertWalk,
   onFoot,
   parseDesertRules,
+  position,
   stepOut,
   waitCommand,
   waitFor,
   walkDesert,
 } from "../src/engine/desert";
+import {
+  acceptJoin,
+  type Encounter,
+  EVENTS_PATH,
+  eventRulesJson,
+  giveWater,
+  nearestFremenTroop,
+  newEventState,
+  parseEventRules,
+  refreshPopulations,
+  refuseJoin,
+  rollEncounter,
+  strayFigures,
+  walkOn,
+} from "../src/engine/encounters";
+import { addPopulation, allTroops, troopsAt } from "../src/engine/troops";
 import { canTakeOrnithopter, destinations, fly, headingTo, headingVector, takeOff, WorldMap } from "../src/engine/travel";
-import { installPlaces, parsePlaces } from "../src/engine/places";
+import { installPlaces, parsePlaces, PLACES_PATH } from "../src/engine/places";
 import { bookPages, entryPtr, makeCtx, phraseIndex, Talk } from "../src/engine/talk";
 import { sayLine } from "../src/engine/lines";
 import { setGamePhase } from "../src/engine/story";
@@ -98,6 +117,7 @@ import {
   uniqueName,
   upsertFiles,
   importProfileEntries,
+  WORLD_FILES,
 } from "../src/game/profiles";
 import { defaultPackFolder, packPathOk, planPackSave, PACK_MANIFEST } from "../src/game/packFiles";
 import { decodeExit, DIRS, LAYOUTS, layoutsFor, mapLayout, OPPOSITE, roomForSection, roomLooks, roomName, roomView } from "../src/codecs/roomGraph";
@@ -1479,6 +1499,26 @@ console.log("\nGame tab (DOSBox config, input, file loading):");
     hdOthers.files.map((f) => f.path).join(",") + " | skipped " + hdOthers.skipped.join(","),
   );
   ok("the manifest name is reserved", MANIFEST === "REDUNE-PROFILE.JSON" && PACK_MANIFEST === MANIFEST);
+  const worldZip = await importProfileZip(
+    await exportProfileZip(
+      upsertFiles(
+        prof,
+        [PLACES_PATH, DESERT_PATH, EVENTS_PATH].map((path) => ({ path, blob: blob("{}"), from: "play", updated: 5 })),
+        5,
+      ),
+    ),
+    "x",
+  );
+  const worldPack = await importProfileEntries(
+    ["mypack/WORLD/events.json", "mypack/world/places.json", "mypack/WORLD/NOTES.JSON", "mypack/events.json"].map((path) => ({ path, blob: blob("{}") })),
+    "mypack",
+  );
+  ok(
+    "the rebuilt game's WORLD/ files (places, desert, meetings) keep their folder in shared profiles and packs, other names don't",
+    [PLACES_PATH, DESERT_PATH, EVENTS_PATH].every((p) => WORLD_FILES.includes(p) && worldZip.files.some((f) => f.path === p && f.from === "play")) &&
+      worldPack.files.map((f) => f.path).join(",") === "WORLD/EVENTS.JSON,WORLD/PLACES.JSON" && worldPack.skipped.length === 2,
+    worldPack.files.map((f) => f.path).join(",") + " | skipped " + worldPack.skipped.join(","),
+  );
 
   // Saving a profile into the repo's packs/<folder>/ (dev server, vite.config.ts).
   const b64 = (t: string) => Buffer.from(t).toString("base64");
@@ -3070,6 +3110,151 @@ console.log("\nThe desert on foot:");
       ok("WORLD/DESERT.JSON: bad values are reported, the original's kept", bad.problems.length === 2 && bad.rules.cellsPerStep === 0 && bad.rules.collapseAfter === 68 && parseDesertRules('{"collapseAfter": null}').rules.collapseAfter === null);
     }
   } else skip("the desert on foot", "needs MAP.HSQ, TABLAT.BIN, CONDIT.HSQ and a save");
+}
+
+// Meetings in the desert (engine/encounters.ts, rebuilt game only): stray Fremen join the nearest Fremen troop.
+console.log("\nMeetings in the desert:");
+{
+  const mapPath = join(GD, "MAP.HSQ");
+  const tabPath = join(GD, "TABLAT.BIN");
+  const savs = ["SampleSave.SAV", "Stilgar.SAV", "ModMe.SAV"].map((f) => join(ROOT, f)).filter((p) => existsSync(p));
+  if (existsSync(mapPath) && existsSync(tabPath) && existsSync(join(GD, "CONDIT.HSQ")) && savs.length) {
+    const mapBytes = decodeMap(read(mapPath));
+    const tab = read(tabPath);
+    const cf = loadCondit(read(join(GD, "CONDIT.HSQ")));
+    const fresh = (f: string) => {
+      const sav = new DuneSave(read(f));
+      const mem = new GameMemory(sav.data);
+      const map = new WorldMap(mapBytes, tab);
+      map.mark(mem);
+      return { sav, mem, map, ctx: makeCtx(cf, mem) };
+    };
+    const ON = parseEventRules('{"strayFremen": {"on": true, "chance": 1, "after": 0}}').rules;
+    /** a plain step out there */
+    const plain = (steps: number) => ({ entered: null, sun: 0, rescued: null, steps, notes: [] });
+
+    // The troop chains: a location's +9, then +1; each troop's +4 is its location.
+    let links = 0;
+    let wrong = 0;
+    for (const f of savs) {
+      const { mem } = fresh(f);
+      for (const l of locations(mem)) for (const t of troopsAt(mem, l)) mem.u16(t.ds + 4) === l.ds ? links++ : wrong++;
+    }
+    ok("troops: every troop in a location's chain points back at it (+4)", links > 150 && wrong === 0, `${links} troops`);
+
+    // DS:0xAA / 0xAC as the game adds them up.
+    const totals = savs.map((f) => {
+      const { mem } = fresh(f);
+      const saved = [mem.u16(0xaa), mem.u16(0xac)];
+      const r = refreshPopulations(mem);
+      return { f: basename(f), saved, now: [r.yours, r.harkonnen] };
+    });
+    const exact = totals.filter((t) => t.saved[0] === t.now[0] && t.saved[1] === t.now[1]).length;
+    ok("troops: DS:0xAA / DS:0xAC = the results screen's sums (Stilgar.SAV's is stale by the troop that joined since)", exact >= 2 && totals.every((t) => t.saved[1] === t.now[1]), totals.map((t) => `${t.f} ${t.saved}→${t.now}`).join(", "));
+
+    // WORLD/EVENTS.JSON
+    const def = parseEventRules("{}");
+    const on = parseEventRules('{"strayFremen": {"on": true}}');
+    const back = parseEventRules(eventRulesJson(ON));
+    const bad = parseEventRules('{"strayFremen": {"on": "yes", "chance": 2, "troops": [80, 20], "colour": 1, "text": {"meet": "", "hello": "x"}}, "worms": {}}');
+    ok(
+      "WORLD/EVENTS.JSON: off unless turned on, defaults filled in, written back the same, bad values reported",
+      !def.rules.strayFremen.on && on.rules.strayFremen.on && on.rules.strayFremen.troops[0] === 25 && on.rules.strayFremen.troops[1] === 75 &&
+        JSON.stringify(back.rules) === JSON.stringify(ON) && back.problems.length === 0 && bad.problems.length === 7 && !bad.rules.strayFremen.on,
+      bad.problems.join(" | "),
+    );
+
+    // When you meet them.
+    {
+      const { mem } = fresh(savs[0]);
+      setSeed(7);
+      const st = newEventState();
+      const off = rollEncounter(mem, plain(30), parseEventRules("{}").rules, st);
+      const later = parseEventRules('{"strayFremen": {"on": true, "chance": 1, "after": 10}}').rules;
+      const early = rollEncounter(mem, plain(9), later, st);
+      const sun = rollEncounter(mem, { ...plain(20), sun: 1 }, later, st);
+      const met = rollEncounter(mem, plain(10), later, st);
+      const again = rollEncounter(mem, plain(11), later, st);
+      mem.set16(2, mem.u16(2) + 16);
+      const nextDay = rollEncounter(mem, plain(12), later, newEventState());
+      const st2 = { lastMet: mem.u16(2) - 16 };
+      const dayLater = rollEncounter(mem, plain(12), later, st2);
+      ok(
+        "meetings: off by default, not before the `after`-th step, not with the sun, once a day",
+        off === null && early === null && sun === null && met?.stage === "met" && again === null && nextDay !== null && dayLater !== null,
+      );
+      // How many join, and how often: chance 0.05 over many steps.
+      const bonuses: number[] = [];
+      for (let i = 0; i < 3000; i++) {
+        const e = rollEncounter(mem, plain(50), ON, newEventState());
+        if (e) bonuses.push(e.bonus);
+      }
+      let hits = 0;
+      const five = parseEventRules('{"strayFremen": {"on": true, "chance": 0.05, "after": 0}}').rules;
+      for (let i = 0; i < 4000; i++) if (rollEncounter(mem, plain(50), five, newEventState())) hits++;
+      ok(
+        "meetings: 25 to 75 join (both ends reached), a 0.05 chance meets about 1 step in 20, 2 to 4 figures",
+        Math.min(...bonuses) === 25 && Math.max(...bonuses) === 75 && hits > 120 && hits < 300 &&
+          strayFigures(25).length === 2 && strayFigures(50).length === 3 && strayFigures(75).length === 4,
+        `${hits} of 4000`,
+      );
+    }
+
+    // Out of a place, meet them, give water, ACCEPT: the nearest Fremen troop grows, and the save keeps it.
+    {
+      const { sav, mem, map, ctx } = fresh(savs[0]);
+      const home = location(mem, place(mem).location)!;
+      const w = newDesertWalk();
+      const s1 = stepOut(ctx, map, 0xfe, w)!;
+      const e = rollEncounter(mem, { ...s1, steps: 12 }, ON, newEventState())!;
+      const pick = nearestFremenTroop(mem, map)!;
+      const thanks = giveWater(mem, map, e, ON);
+      const before = mem.u8(pick.troop.ds + 0x1a);
+      const r = acceptJoin(mem, e, ON)!;
+      const reread = new GameMemory(new DuneSave(sav.serialize()).data);
+      const pos = position(mem);
+      const all = allTroops(mem).filter((t) => !t.harkonnen && !(t.occupation & 0x20) && t.population < 255 && t.location!.kind < 0x20 && !(t.location!.status & 0x80));
+      ok(
+        "stray Fremen: they name the nearest found sietch with a Fremen troop, ACCEPT adds them, the save keeps it, DS:0xAA follows",
+        e.stage === "done" && pick.named && thanks.includes(pick.troop.location!.name) && r.before === before && r.added === Math.min(e.bonus, 255 - before) &&
+          reread.u8(pick.troop.ds + 0x1a) === r.after && reread.u16(0xaa) === refreshPopulations(reread).yours &&
+          all.every((t) => t.id === pick.troop.id || cellsTo(mem, map, t.location!, pos.lon, pos.lat) >= pick.cells),
+        `${home.name} → ${pick.troop.location!.name} troop ${pick.troop.id}: ${r.before} → ${r.after} · ${r.text}`,
+      );
+    }
+
+    // A troop can't grow past 255: a full one is passed over; refusing or walking on changes nothing.
+    {
+      const { mem, map } = fresh(savs[0]);
+      const first = nearestFremenTroop(mem, map)!;
+      addPopulation(mem, first.troop, 255);
+      const second = nearestFremenTroop(mem, map)!;
+      mem.set8(second.troop.ds + 0x1a, 250);
+      const e: Encounter = { kind: "strayFremen", stage: "met", bonus: 60, figures: [], troop: null, named: false };
+      giveWater(mem, map, e, ON);
+      const r = acceptJoin(mem, e, ON)!;
+      const snapshot = mem.data.slice();
+      const e2: Encounter = { ...e, stage: "met", troop: null };
+      giveWater(mem, map, e2, ON);
+      const refused = refuseJoin(e2, ON);
+      const e3: Encounter = { ...e, stage: "met", troop: null };
+      const left = walkOn(e3, ON);
+      ok(
+        "stray Fremen: a full troop is passed over, at most 255, REFUSE and walking on change nothing",
+        second.troop.id !== first.troop.id && e.troop?.id === second.troop.id && r.added === 5 && r.after === 255 &&
+          !!refused && !!left && e2.stage === "done" && e3.stage === "done" && mem.data.every((b, i) => b === snapshot[i]),
+      );
+    }
+
+    // No Fremen troop left anywhere: they thank you and go home.
+    {
+      const { mem, map } = fresh(savs[0]);
+      for (const t of allTroops(mem)) if (!t.harkonnen) mem.set8(t.ds + 0x1a, 255);
+      const e: Encounter = { kind: "strayFremen", stage: "met", bonus: 30, figures: [], troop: null, named: false };
+      const t = giveWater(mem, map, e, ON);
+      ok("stray Fremen: with no troop to join they just thank you", e.stage === "done" && e.troop === null && t === ON.strayFremen.text.thanksAlone && acceptJoin(mem, e, ON) === null);
+    }
+  } else skip("meetings in the desert", "needs MAP.HSQ, TABLAT.BIN, CONDIT.HSQ and a save");
 }
 
 // ---------------------------------------------------------------------------

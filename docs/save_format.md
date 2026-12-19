@@ -64,7 +64,7 @@ Offset    Size    Field
                     +0 region, +1 subregion (the name), +2/+4 map position,
                     +8 kind (appearance), +0x0A status (0x10 = visited)
                     (the "sietch block" at 0x451E is the same, documented 1 byte early)
-0x4CC8    1836    Troop block: 68 × 27 bytes (not re-checked)
+0x4CC9    1836    DS:0x8AA  Troop block: 68 × 27 bytes (below)
 0x53F7    16×16   DS:0xFD8  the 16 characters
 0x54F6    ???     Smuggler data (not re-checked)
 0x5594    1       Contact Distance (uint8, not re-checked)
@@ -129,32 +129,42 @@ Source: Cryogenic `TimeCode.cs`, DNCDPRG.EXE `sub_1AD1` / `sub_1AE0`
 
 ## Troop Record (27 bytes)
 
-68 records starting at offset 0x4CC8.
+68 records at DS:0x8AA (save offset 0x4CC9; the 0x4CC8 in the table above is
+one byte early, like the sietch block). Layout from the Swift rebuild
+(swift-dune `Troop.swift`), checked against the sample saves: every troop in
+a location's chain points back at it, and the totals below match the saved
+DS:0xAA / DS:0xAC. (An older layout here had the population as a word at
++0x0C; that was wrong.)
 
 ```
 Offset  Size  Field
 ------  ----  -----
-+0x00   1     Troop ID
-+0x01   1     Next troop in location (linked list)
-+0x02   1     Position around location
-+0x03   1     Job code (see below)
-+0x04   1     Unknown
-+0x05   1     Sietch ID (location assignment)
-+0x06   1     Unknown
-+0x07   1     Unknown
-+0x08   1     Spice mining skill (0-255)
-+0x09   1     Army/combat skill (0-255)
-+0x0A   1     Ecology skill (0-255)
-+0x0B   1     Equipment bitfield
-+0x0C   2     Population (uint16 LE)
-+0x0E   1     Motivation (0-255)
-+0x0F   1     Spice mining rate
-+0x10-0x18    Unknown fields
-+0x19   1     Dissatisfaction (0-255)
-+0x1A   1     Unknown
++0x00   1     Troop ID (1..68; 0 ends the table)
++0x01   1     Next troop at the same location (0 = none); the location's +9 is the first
++0x02   1     Position around the location
++0x03   1     Occupation: bit 0x80 = not working for you yet, 0x40 = moving,
+              0x20 = not counted in the totals; the low bits the job (below)
++0x04   2     The location: the DS address of its record
++0x06   2+2   Map position
++0x0A   2     Time it joined you
++0x0C   2+2   This job's two counters (spice: the harvest rate and total)
++0x10   2     Flags: bit 0x80 = a Harkonnen troop
++0x12   2     Dissatisfaction and what it has to say
++0x14   1     Day it joined you
++0x15   1     Motivation
++0x16   1     Spice skill
++0x17   1     Army skill
++0x18   1     Ecology skill
++0x19   1     Equipment held (bit 0x80 harvesters ... 0x02 bulbs, per swift-dune; not re-checked)
++0x1A   1     Population
 ```
 
-### Job Codes
+The results screen's totals (refreshResultsPopulations in swift-dune):
+DS:0xAA = your troops' populations (occupation bit 0x80 clear, not
+Harkonnen), DS:0xAC = the Harkonnen's (flags bit 0x80); troops with
+occupation bit 0x20 are skipped. Read with `web/src/engine/troops.ts`.
+
+### Job Codes (not re-checked)
 
 | Value | Job |
 |-------|-----|
@@ -168,7 +178,7 @@ Offset  Size  Field
 | 7 | Spice Prospecting |
 | 8 | Espionage |
 
-### Equipment Bitfield
+### Equipment Bitfield (an older reading, not re-checked; see +0x19 above)
 
 | Bit | Equipment |
 |-----|-----------|

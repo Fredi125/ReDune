@@ -47,7 +47,7 @@ dune1992-re/
 │   ├── src/codecs/         ← TS ports: compression, sprite, sal, text, voc, map, font, dialogue, condit, conditVM, save, globdata, dat, hnm, herad, tablat, palette, lop (validated vs Python)
 │   ├── src/ui/             ← Game, Sprites, Rooms, Map, Font, Text, Audio, Music, Video, Story, Play, SaveEditor, ConditStudio, Archive
 │   ├── src/game/           ← Game tab: DOSBox boot (emulators pkg), WebGL filters, audio, input, file loading
-│   ├── src/engine/         ← the game's logic rebuilt (Play tab): memory, world (walk), events (leave/arrive), talk, lines, actions, story (chapters, book), smuggler (shop, bills), travel (map, flying), places (new places from packs), desert (on foot), random, scene, text
+│   ├── src/engine/         ← the game's logic rebuilt (Play tab): memory, world (walk), events (leave/arrive), talk, lines, actions, story (chapters, book), smuggler (shop, bills), travel (map, flying), places (new places from packs), desert (on foot), troops, encounters (desert meetings), random, scene, text
 │   └── test/codecs.test.ts ← Byte-for-byte cross-check against lib/ using gamedata (83 checks)
 ├── docs/               ← Technical documentation
 │   ├── save_format.md      ← Complete save file map
@@ -87,7 +87,7 @@ dune1992-re/
 | 0x4448 | 1 | Charisma (DS:0x29; raw; GUI shows value/2) |
 | 0x3227 | 0x11F8 | DIALOGUE table DS:0xAA76 (line byte 0 bit 7 = said) |
 | 0x451E | 1960 | Sietch block: 70 × 28 bytes (records really start at 0x451F = DS:0x100) |
-| 0x4CC8 | 1836 | Troop block: 68 × 27 bytes |
+| 0x4CC9 | 1836 | Troop block DS:0x8AA: 68 × 27 bytes, +0x1A population (docs/save_format.md; the Save editor still reads an old layout at 0x4CC8) |
 | 0x53F7 | 256 | Characters DS:0xFD8: 16 × 16 (+0..3 where, +0x0E id, +0x0F flags, 0x40 = follows you) |
 
 ### Sietch Record Layout (28 bytes, 0-indexed)
@@ -384,7 +384,12 @@ python3 tools/condit_decompiler.py samples/CONDIT.HSQ --chains
   +5 hours, woken in the last place: loc_03723, @0x401F), the views
   (loc_0380C: the place's own, dunes DN20–38, green VG01–10), WAIT FOR
   EVENING/MORNING; a mini-map back to the nearest place and
-  `WORLD/DESERT.JSON` longer walks (rebuilt game only). Not yet (shown as
+  `WORLD/DESERT.JSON` longer walks (rebuilt game only). **Meetings in the
+  desert** (`engine/encounters.ts`, profile `WORLD/EVENTS.JSON`, rebuilt
+  game only): stray Fremen, give water, ACCEPT → 25–75 join the nearest
+  Fremen troop (`engine/troops.ts`: DS:0x8AA, +0x1A population, the real
+  layout; the Save editor still uses an old wrong one). `WORLD/` files keep
+  their folder in shared profiles and packs, never go on the game's drive. Not yet (shown as
   "not rebuilt"): scripted scenes, the shipment leaving the comms room,
   daily restocking, the final attack, pictures, worms, the hourly update.
 - [ ] Stage 2: own emulator core with replacement gfx/music/sound drivers + a

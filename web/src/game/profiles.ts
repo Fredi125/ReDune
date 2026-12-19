@@ -109,6 +109,14 @@ export async function importProfileZip(zip: Blob, fallbackName: string, now = Da
   return importProfileEntries(await readZip(zip), fallbackName, now);
 }
 
+/**
+ * The rebuilt game's own files (Play tab only, never on the game's drive):
+ * new places (engine/places.ts), walking in the desert (engine/desert.ts),
+ * meetings out there (engine/encounters.ts).
+ */
+export const WORLD_FILES = ["WORLD/PLACES.JSON", "WORLD/DESERT.JSON", "WORLD/EVENTS.JSON"];
+export const isWorldFile = (path: string) => WORLD_FILES.includes(keyOf(path));
+
 /** An HD file the Game tab uses: a room or view picture, a room's character spots, a character picture. */
 export const isHdFile = (path: string) => parseHdPath(path) !== null || parseSpotsPath(path) !== null || parseCharPath(path) !== null;
 
@@ -132,8 +140,11 @@ export async function importProfileEntries(entries: { path: string; blob: Blob }
     const last2 = parts.slice(-2).join("/");
     // HD files keep their HD/ROOM/<SAL>/, HD/VIEW/ or HD/CHAR/ folders.
     const hdAt = parts.findIndex((p, i) => p.toUpperCase() === "HD" && isHdFile(parts.slice(i).join("/")));
-    const rel = hdAt >= 0 ? parts.slice(hdAt).join("/") : parts.length >= 2 && isVoicePath(last2) ? last2 : parts[parts.length - 1] || "";
-    if (hdAt < 0 && !isGameResource(rel)) {
+    // ... and the rebuilt game's files their WORLD/ folder.
+    const worldAt = parts.length >= 2 && isWorldFile(last2) ? parts.length - 2 : -1;
+    const keepAt = hdAt >= 0 ? hdAt : worldAt;
+    const rel = keepAt >= 0 ? parts.slice(keepAt).join("/") : parts.length >= 2 && isVoicePath(last2) ? last2 : parts[parts.length - 1] || "";
+    if (keepAt < 0 && !isGameResource(rel)) {
       skipped.push(e.path);
       continue;
     }

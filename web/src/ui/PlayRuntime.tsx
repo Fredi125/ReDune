@@ -46,6 +46,20 @@ import {
 } from "../engine/desert";
 import { framebufToRGBA, HnmFile } from "../codecs/hnm";
 import { DesertPanel } from "./PlayDesert";
+import {
+  acceptJoin,
+  DEFAULT_EVENTS,
+  type Encounter,
+  EVENTS_PATH,
+  eventRulesJson,
+  type EventRules,
+  giveWater,
+  newEventState,
+  parseEventRules,
+  refuseJoin,
+  rollEncounter,
+  walkOn,
+} from "../engine/encounters";
 import { formatString } from "../engine/text";
 import { downloadBytes, fetchGame, hex, Panel, Tag } from "./shared";
 import { useIncoming, useOpenIn } from "./routing";
@@ -122,6 +136,10 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
   const [cut, setCut] = useState<ImageData[] | null>(null);
   const [cutAt, setCutAt] = useState(0);
   const timers = useRef<number[]>([]);
+  const [eventsText, setEventsText] = useState<string | null>(null);
+  /** the meetings' memory (not saved), and the one happening now */
+  const eventRef = useRef(newEventState());
+  const [meeting, setMeeting] = useState<Encounter | null>(null);
 
   // The map: MAP.HSQ and TABLAT.BIN.
   useEffect(() => {
@@ -164,6 +182,18 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
   }, [desertFile]);
   const desert = useMemo(() => (desertText ? parseDesertRules(desertText) : { rules: { cellsPerStep: 0, collapseAfter: 68 } as DesertRules, problems: [] }), [desertText]);
   const rules = desert.rules;
+
+  // Who you may meet in the desert, from the active profile (WORLD/EVENTS.JSON; rebuilt game only).
+  const eventsFile = profiles.active?.files.find((f) => keyOf(f.path) === EVENTS_PATH) ?? null;
+  useEffect(() => {
+    let live = true;
+    if (!eventsFile) setEventsText(null);
+    else eventsFile.blob.text().then((t) => live && setEventsText(t));
+    return () => {
+      live = false;
+    };
+  }, [eventsFile]);
+  const events = useMemo(() => (eventsText ? parseEventRules(eventsText) : { rules: DEFAULT_EVENTS, problems: [] as string[] }), [eventsText]);
 
   // The game's own text files, from the player's game files (or the repo's gamedata under npm run dev).
   useEffect(() => {
@@ -212,6 +242,8 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
       setScript(null);
       setShowMap(false);
       walkRef.current = newDesertWalk();
+      eventRef.current = newEventState();
+      setMeeting(null);
       clearTimers();
       setSun(0);
       setCut(null);
@@ -241,12 +273,13 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
   useEffect(() => {
     if (!mem) return;
     let live = true;
-    const job = !place(mem).inside && onFoot(mem) && travel ? renderView(mem, files, desertView(mem, travel.map, rules).file) : renderScene(mem, files);
+    const job =
+      !place(mem).inside && onFoot(mem) && travel ? renderView(mem, files, desertView(mem, travel.map, rules).file, meeting?.figures ?? []) : renderScene(mem, files);
     job.then((s) => live && setScene(s));
     return () => {
       live = false;
     };
-  }, [mem, rev, files, travel, rules]);
+  }, [mem, rev, files, travel, rules, meeting]);
   useEffect(() => {
     if (!mem || !sun) return;
     let live = true;
@@ -294,7 +327,7 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
       /* the video doesn't decode: straight to the room */
     }
   };
-  const busy = sun > 0 || !!cut;
+  const busy = sun > 0 || !!cut || (!!meeting && meeting.stage !== "done");
 
   const phraseText = (line: Line) => {
     const t = texts?.phrase[line.part] ?? null;
@@ -355,6 +388,7 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
     if (!r || !mem || !texts?.cf) return;
     setHover(null);
     setShowMap(false);
+    setMeeting(null);
     const lines: Said[] = [];
     if (out) lines.push({ who: "Paul", text: "", you: true, note: "you walk out into the desert" });
     if (r.entered) lines.push({ who: "Paul", text: "", you: true, note: `you walk into ${r.entered.name}`, effects: r.notes });
@@ -374,6 +408,12 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
       setTalk(e.talk);
       setScript(e.id);
     } else setTalk(null);
+    // the profile's meetings (rebuilt game only), when nobody is talking
+    const m = !e && travel && onFoot(mem) ? rollEncounter(mem, r, events.rules, eventRef.current) : null;
+    if (m) {
+      lines.push({ who: "In the dunes", text: events.rules.strayFremen.text.meet, note: "(a meeting from your profile, not in the original)" });
+      setMeeting(m);
+    }
     setLog(lines);
     if (r.sun) {
       setSun(r.sun);
@@ -486,6 +526,37 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
   const mapOpen = !!p && (showMap || (!p.inside && !foot));
   const saveRules = (r: DesertRules) => {
     profiles.addFiles([{ path: DESERT_PATH, blob: new Blob([desertRulesJson(r)], { type: "application/json" }) }], "play");
+  };
+  const saveEvents = (r: EventRules) => {
+    profiles.addFiles([{ path: EVENTS_PATH, blob: new Blob([eventRulesJson(r)], { type: "application/json" }) }], "play");
+  };
+  /** The meeting's choices: water or walk on, then ACCEPT or REFUSE. */
+  const meetingChoice = (c: "water" | "walk" | "accept" | "refuse") => {
+    if (!mem || !meeting || !travel) return;
+    const ev = events.rules;
+    const add: Said[] = [];
+    if (c === "water") {
+      const thanks = giveWater(mem, travel.map, meeting, ev);
+      add.push({ who: "Paul", text: "", you: true, note: "you give them water" }, { who: "Fremen", text: thanks });
+    } else if (c === "walk") add.push({ who: "Paul", text: "", you: true, note: walkOn(meeting, ev) });
+    else if (c === "accept") {
+      const t = meeting.troop;
+      const r = acceptJoin(mem, meeting, ev);
+      add.push({ who: "Paul", text: cmd(0xee, "ACCEPT"), you: true });
+      if (r && t)
+        add.push({
+          who: "Fremen",
+          text: "",
+          note: r.text,
+          effects: [
+            { text: `troop ${t.id}'s population (+0x1A) ${r.before} → ${r.after}${r.added < meeting.bonus ? ` (${meeting.bonus} came, a troop holds 255 at most)` : ""}; DS:0xAA = ${mem.u16(0xaa)}; the save keeps it`, rebuilt: true },
+          ],
+        });
+    } else add.push({ who: "Paul", text: cmd(0xef, "REFUSE"), you: true }, { who: "Fremen", text: "", note: refuseJoin(meeting, ev) });
+    setLog((g) => [...g, ...add]);
+    if (meeting.stage === "done") setMeeting(null);
+    else setMeeting({ ...meeting });
+    bump();
   };
   const waitCmd = mem ? waitCommand(mem) : null;
 
@@ -701,6 +772,29 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
                   </div>
                 ))
               )}
+              {meeting && meeting.stage !== "done" && (
+                <div className="row small" style={{ gap: 6, flexWrap: "wrap" }} data-testid="meeting">
+                  {meeting.stage === "met" ? (
+                    <>
+                      <button className="btn primary" onClick={() => meetingChoice("water")} data-testid="meeting-water">
+                        💧 GIVE THEM WATER
+                      </button>
+                      <button className="btn" onClick={() => meetingChoice("walk")} data-testid="meeting-walk">
+                        WALK ON
+                      </button>
+                    </>
+                  ) : (
+                    <>
+                      <button className="btn primary" onClick={() => meetingChoice("accept")} data-testid="meeting-accept">
+                        {cmd(0xee, "ACCEPT")}
+                      </button>
+                      <button className="btn" onClick={() => meetingChoice("refuse")} data-testid="meeting-refuse">
+                        {cmd(0xef, "REFUSE")}
+                      </button>
+                    </>
+                  )}
+                </div>
+              )}
               {talk && (
                 <div className="row small" style={{ gap: 6, flexWrap: "wrap" }}>
                   {talk.asking ? (
@@ -720,7 +814,18 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
 
           <div className="col grow" style={{ minWidth: 260 }}>
             {foot && travel && (
-              <DesertPanel mem={mem} map={travel.map} rev={rev} rules={rules} problems={desert.problems} steps={walkRef.current.steps} onRules={saveRules} />
+              <DesertPanel
+                mem={mem}
+                map={travel.map}
+                rev={rev}
+                rules={rules}
+                problems={desert.problems}
+                steps={walkRef.current.steps}
+                onRules={saveRules}
+                events={events.rules}
+                eventProblems={events.problems}
+                onEvents={saveEvents}
+              />
             )}
             <Panel title="Here" accent="var(--amber)">
               <div data-testid="walk-here">

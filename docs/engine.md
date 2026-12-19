@@ -41,6 +41,8 @@ would have saved, and loads in it.
 | The sun, collapsing, waking up in the last place | `walkDesert` → `collapse` | loc_02DBF → loc_03723 @0x3723, loc_00E77, loc_00FD9, @0x401F, @0x3780 |
 | What you see out there (the place's own views, dunes, green dunes) | `desertView` | loc_0380C @0x380C, the table DS:0x1972 |
 | The desert's menu: WAIT FOR EVENING / MORNING, CALL A WORM | `waitCommand`, `waitFor`, `canCallWorm` | loc_02FAA @0x2FAA, @0x0F48, @0x0F67 |
+| Troops: who is at a location, Fremen or Harkonnen, their population; DS:0xAA / DS:0xAC | `engine/troops.ts`, `refreshPopulations` | DS:0x8AA, the chain from location +9; swift-dune `Troop.swift`, `refreshResultsPopulations` |
+| Meetings in the desert (WORLD/EVENTS.JSON): stray Fremen | `engine/encounters.ts` | — (the rebuilt game only) |
 
 ### Numbering
 
@@ -306,6 +308,32 @@ hour 12) or WAIT FOR MORNING after (to the next day's hour 0).
 16 steps before it). Walking onto a location's cell takes you in. The Play
 tab has a mini-map with the places you know and the way to the nearest one
 (not in the original), and the walking rules.
+
+### Meetings in the desert
+
+Rebuilt game only, turned on per profile in `WORLD/EVENTS.JSON` (the Play
+tab's desert panel has the switch). The first one: **stray Fremen**. After a
+step out there (not one that took you in, showed the sun or ended in a
+collapse, and not while someone with you speaks), from the `after`-th step
+since you left, a `chance` per step (the game's `rand` @0xE3CC) and at most
+once every `everyHours` hours of game time, you come upon 2 to 4 Fremen
+(PERS look 0x0F drawn into the view, their colours moved to a free block of
+the view's palette). 💧 GIVE THEM WATER (it isn't counted) and they offer to
+join the troop at the nearest sietch: the nearest Fremen troop (not
+Harkonnen, occupation bit 0x20 clear, below 255) at a sietch on your map,
+else the nearest one anywhere (then unnamed). ACCEPT adds 25–75 (`troops`)
+to its population (+0x1A, at most 255) and recomputes DS:0xAA / DS:0xAC as
+the results screen does; the save keeps it, so the original plays on with
+the bigger troop. REFUSE or WALK ON changes nothing.
+
+```json
+{ "strayFremen": { "on": true, "chance": 0.05, "after": 10, "troops": [25, 75], "everyHours": 16,
+                   "text": { "meet": "...", "thanks": "... {place} ...", "joined": "{n} Fremen join the troop at {place}: {before} → {after}." } } }
+```
+
+Lines that can be replaced: `meet`, `thanks`, `thanksAlone`, `joined`,
+`refused`, `left`. When they last met you isn't saved: reopening a save
+starts afresh.
 
 ## Not rebuilt yet
 

@@ -52,7 +52,7 @@ import { colourTransfer, coloursImage, frameVotes, lightOf, pickKey, REF_SKY, re
 import { assetSourceOver } from "../game/assetSource";
 import { DosAudio } from "../game/audio";
 import { clearGameFiles, deleteGameFile, loadGameFiles, putGameFiles, saveGameFiles } from "../game/store";
-import { MANIFEST, ORIGINAL, profileOverrides } from "../game/profiles";
+import { isWorldFile, MANIFEST, ORIGINAL, profileOverrides } from "../game/profiles";
 
 type RunState = "idle" | "booting" | "running" | "paused";
 
@@ -641,8 +641,9 @@ export function GameStudio(props: { active?: boolean }) {
     setStatus("");
     try {
       const conf = buildDosboxConf({ args, cycles: settings.cycles, rate: 44100 });
-      // HD pictures are drawn by the browser, not the game: keep them off its drive.
-      let list = [...merged.values()].filter((f) => !isHdPath(f.path));
+      // HD pictures are drawn by the browser, not the game, and WORLD/ files are
+      // the rebuilt game's (Play tab): keep them off its drive.
+      let list = [...merged.values()].filter((f) => !isHdPath(f.path) && !isWorldFile(f.path));
       if (check.dat && check.loose.length) {
         // Loose game files win over their DUNE.DAT copies: hide those entries
         // in the archive index (no rebuild; the rest of the archive is as-is).
