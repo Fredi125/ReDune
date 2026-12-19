@@ -421,7 +421,8 @@ python3 tools/condit_decompiler.py samples/CONDIT.HSQ --chains
   (`web/src/game/hdChars.ts`, `ui/CharSpots.tsx`): each character slot is a
   spot that can be moved / resized / cut by a line of the picture
   (`HD/ROOM/<SAL>/0X<NN>.JSON`, Rooms tab 👥: drag the figures over the
-  picture); the Game tab finds the figures in each frame (every look at every
+  picture; a draft per room with undo until 💾 Save, ✕ Cancel, ↺ reset;
+  `packs/remastered` has the comm room's three looks placed); the Game tab finds the figures in each frame (every look at every
   slot, stamped with only what the furniture in front leaves visible) and the
   shader draws them at their spots under the cursor. Verified in headless
   Chromium (4 figures found, one moved). Next: HD pictures for the figures

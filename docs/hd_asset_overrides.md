@@ -117,7 +117,9 @@ of the room is a **spot** that can be moved, resized (around the figure's
 feet) and cut by a line of the picture's own furniture:
 `HD/ROOM/<SAL>/0X<NN>.JSON`, saved next to the picture by the Rooms tab
 (👥 Characters in the picture: drag each figure into place over your
-picture):
+picture; changes stay a draft, kept per room, with ↶ Undo / ↷ Redo, until
+💾 Save (Ctrl+S); ✕ Cancel goes back to what's saved; "↺ all back" + Save
+removes the file):
 
 ```json
 { "redune": "character spots", "version": 1, "room": "room/PALACE/0x26",
