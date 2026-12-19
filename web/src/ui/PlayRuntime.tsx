@@ -39,12 +39,15 @@ import {
   desertView,
   type DesertRules,
   type DesertStep,
+  hasStillsuits,
   isOriginalDesert,
   newDesertWalk,
   onFoot,
   parseDesertRules,
+  STILLSUITS_STAGE,
   stepOut,
   SUN_PICTURE,
+  telepathy,
   waitCommand,
   waitFor,
   walkDesert,
@@ -1065,6 +1068,21 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
                   ))}
                 </select>
               </div>
+              <div className="small muted" style={{ marginTop: 4 }} data-testid="play-suits">
+                stillsuits: {hasStillsuits(mem) ? "yes" : `not yet (from ${hex(STILLSUITS_STAGE)}): no meetings in the desert`}
+              </div>
+              <label className="row small" style={{ gap: 6, marginTop: 4 }} title="DS:0x1176, how far Paul's mind reaches (1 at the start; Jessica's first lines make it 30). From 2 he reaches sietches from afar, and the desert maps hint at what's near.">
+                <input
+                  type="checkbox"
+                  data-testid="play-powers"
+                  checked={telepathy(mem)}
+                  onChange={(e) => {
+                    mem.set16(0x1176, e.target.checked ? 30 : 1);
+                    bump();
+                  }}
+                />
+                Paul's powers (DS:0x1176 = {mem.u16(0x1176)})
+              </label>
               {time && (
                 <div className="row small" style={{ gap: 6, marginTop: 6 }}>
                   <label className="muted">hour</label>

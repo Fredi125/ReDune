@@ -13,6 +13,7 @@
  */
 import { useEffect, useRef } from "react";
 import type { GameMemory } from "../engine/memory";
+import { hasStillsuits } from "../engine/desert";
 import type { WorldMap } from "../engine/travel";
 import { footHint, knownSquares, type FootMap, type QuestRules, type QuestsDone, questsUp, type Square, type SquareKind, wayBack } from "../engine/footMap";
 
@@ -37,7 +38,8 @@ export function footView(fm: FootMap, w: number, h: number): { x0: number; y0: n
     return x2 - x1 <= w - 3 && y2 - y1 <= h - 3 ? { cx: Math.round((x1 + x2) / 2), cy: Math.round((y1 + y2) / 2) } : null;
   };
   const s = { x: 0, y: 0 };
-  const b = fm.path && !fm.met ? [fm.path.squares[0]] : [];
+  // B is kept in view once it shows (not before: the view would give it away)
+  const b = fm.path && !fm.met && fm.shown.has(0) ? [fm.path.squares[0]] : [];
   const c = box([s, fm.you, ...b]) ?? box([s, fm.you]) ?? { cx: fm.you.x, cy: fm.you.y };
   return { x0: c.cx - (w >> 1), y0: c.cy - (h >> 1) };
 }
@@ -69,6 +71,8 @@ export function QuestsNow(props: {
           ))}
           {up.length > max ? `, and ${up.length - max} more` : ""}. Walk out of one to find its path.
         </>
+      ) : !hasStillsuits(props.mem) ? (
+        "No quests yet: the desert's meetings come once you have stillsuits (from the stillsuit maker, chapter 0x04)."
       ) : (
         "No sietch on your map has a quest waiting now."
       )}
@@ -216,6 +220,13 @@ export function FootMapView(props: {
       <div className="muted" data-testid="foot-map-hint">
         {hint}
       </div>
+      {!fm.waiting && (
+        <div className="muted" data-testid="foot-map-sense">
+          {fm.sense
+            ? "Paul's powers: he senses the desert round him, so B shows as soon as you're out and the path as you come next to it."
+            : "Paul has no powers yet: you see only the squares you stand on. Once Jessica tells him he can reach the Fremen from afar, the map shows B and the squares next to you."}
+        </div>
+      )}
       <div className="row muted" style={{ gap: 10, flexWrap: "wrap", marginTop: 4 }} data-testid="foot-map-legend">
         {(["S", "X", "B", "-", "Q"] as SquareKind[]).map((k) => (
           <span key={k} className="row" style={{ gap: 4, alignItems: "center" }}>

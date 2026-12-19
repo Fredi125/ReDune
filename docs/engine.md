@@ -344,10 +344,13 @@ save. The quest list's **forget** clears them.
 Its path (`layPath`, seeded by the place and k, so walking in and out
 doesn't change it) starts at B, any square up to `near` from S in any
 direction, then goes on away from S along an axis B is off it, forward or
-sideways, never back, so it never crosses itself or returns to S. B shows
-as soon as you're out (the view keeps S, you and B in it), and every square
-of the path shows once you stand on it or next to it (`showAround`), so a
-missed turn doesn't lose it and Q shows a step early. At Q the meeting
+sideways, never back, so it never crosses itself or returns to S. What
+shows of it depends on Paul's powers (`telepathy`, below). With them, B
+shows as soon as you're out (the view keeps S, you and B in it), and every
+square of the path shows once you stand on it or next to it (`showAround`),
+so a missed turn doesn't lose it and Q shows a step early. Without them,
+only the squares you stand on: B is found by walking round S, the path by
+trying each way (the view doesn't follow B before it shows). At Q the meeting
 comes (`fm.met`; the kind is picked among those on, `pathKinds`, apart from
 the squares; tracks only when there's a place for them to lead to, a
 patrol only with troops of yours). Out of a place without quests the map
@@ -363,6 +366,22 @@ page closes (`FootMaps`, not saved).
 
 An older file's `"paths"` (Dec 2026: a chance a day at every place) still
 gives the length.
+
+**When they come, and the hints** (`desert.ts`). No meetings at all, by
+chance or at a quest's end, before you have stillsuits: `hasStillsuits` =
+GameStage ≥ 0x04 (`STILLSUITS_STAGE`). The stillsuit maker's line after
+"Here's some stillsuits for both of you" (DIALOGUE entry 113, record 3) has
+action 12, the next chapter (2–3 → 0x04), and Leto's "We've got the
+stillsuits. Good work Paul!" is said from 0x04 on. Before that your map
+draws only where you've walked and says why there's no quest. The hints
+(B from afar, the path next to you, the cell mini-map sensing places
+`sense` cells away) need Paul's powers: `telepathy` = DS:0x1176 ≥ 2. That
+word is how far Paul's mind reaches: 1 at the start, 30 after Jessica's
+first line about his powers (loc_0A186, +0x14 each time), the whole planet
+after the Water of Life. Below 2 the game only lets you talk to the troop
+of the sietch you're in (@0x8731; also @0x86D6, @0x87DF), and from 2 on
+troops elsewhere answer within that range (@0x7810). The Play tab's Game
+state panel has a "Paul's powers" switch (1 ⇄ 30) to try both.
 
 **The cell mini-map** (Play tab with longer walks, not in the original): 41 × 21 cells around
 you, the places you know, a dashed line to the nearest one; your **trail**

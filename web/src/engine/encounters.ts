@@ -2,8 +2,9 @@
  * Meetings in the desert (not in the original: the Play tab, and the Game
  * tab through the running game's memory).
  *
- * A profile's `WORLD/EVENTS.JSON` tunes them (all on unless it turns them
- * off):
+ * They come only once you have stillsuits (GameStage 0x04, desert.ts
+ * `hasStillsuits`). A profile's `WORLD/EVENTS.JSON` tunes them (all on
+ * unless it turns them off):
  *
  * - **stray Fremen**: walking in the desert you may come upon a band of
  *   Fremen in need; you give them water (it isn't counted, nothing is
@@ -22,8 +23,9 @@
  *   the places known by then, so 40 cells; an ornithopter flies 16–20 cells
  *   an hour, following tracks a quarter of that (40 cells = 10 hours).
  *   A pack place can be found only this way (WORLD/PLACES.JSON "onFoot").
- *   The mini-map shows the tracks you've seen, and senses the places they
- *   could lead to within `sense` cells (0 = never): `questMarks`.
+ *   The mini-map shows the tracks you've seen, and once Paul has his
+ *   powers (desert.ts `telepathy`) senses the places they could lead to
+ *   within `sense` cells (0 = never): `questMarks`.
  *
  * ```json
  * {
@@ -48,7 +50,7 @@
  * `{hours}` are filled in).
  */
 import type { DesertStep, DesertWalk } from "./desert";
-import { cellsTo, compass, passHours, position } from "./desert";
+import { cellsTo, compass, hasStillsuits, passHours, position, telepathy } from "./desert";
 import type { Ctx } from "./lines";
 import type { GameMemory } from "./memory";
 import { random } from "./random";
@@ -462,7 +464,7 @@ export function rollEncounter(
   map?: WorldMap,
   rng: { rand(): number } = random,
 ): Encounter | null {
-  if (step.entered || step.rescued || step.sun) return null;
+  if (step.entered || step.rescued || step.sun || !hasStillsuits(mem)) return null;
   const now = mem.u16(2);
   const ready = (kind: RolledKind) => {
     const r = rules[kind];
@@ -675,7 +677,8 @@ export function questMarks(mem: GameMemory, map: WorldMap, rules: EventRules, st
     if (!(l.status & 0x80)) continue;
     const seen = state.seen.find((s) => s.place === l.n) ?? null;
     const cells = cellsTo(mem, map, l, lon, lat);
-    const sensed = r.sense > 0 && cells <= r.sense && mem.u8(l.ds + 0x0b) <= stage;
+    // only with Paul's powers: he senses the place, as he reaches sietches with his mind
+    const sensed = r.sense > 0 && telepathy(mem) && cells <= r.sense && mem.u8(l.ds + 0x0b) <= stage;
     if (!seen && !sensed) continue;
     out.push({
       place: l,

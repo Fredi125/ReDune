@@ -61,6 +61,9 @@ import {
   onFoot,
   parseDesertRules,
   position,
+  hasStillsuits,
+  STILLSUITS_STAGE,
+  telepathy,
   stepOut,
   waitCommand,
   waitFor,
@@ -3554,6 +3557,32 @@ console.log("\nMeetings in the desert:");
           seen.length === 1 && seen[0].place.n === target.n && !!seen[0].tracks && !seen[0].sensed && after.length === 0 && st.seen.length === 0,
         `${target.name}: sensed ${sensed.map((q) => q.cells)}, seen ${seen.map((q) => q.cells)}`,
       );
+      // Without Paul's powers nothing is sensed, even two cells away.
+      const f = fresh(stilgar);
+      moveTo(f.mem, (tl + Math.round((2 * 0x10000) / len)) & 0xffff, tb & 0xff);
+      f.mem.set8(8, 0xff);
+      const withPowers = questMarks(f.mem, f.map, TRACKS, newEventState()).some((q) => q.sensed);
+      f.mem.set16(0x1176, 1);
+      const noPowers = questMarks(f.mem, f.map, TRACKS, newEventState()).some((q) => q.sensed);
+      ok("the mini-map senses places only once Paul has his powers (DS:0x1176 ≥ 2)", withPowers && !noPowers);
+    }
+
+    // The rules' ground truth: the stillsuit maker's line after the stillsuits moves the chapter on (to 0x04), Leto thanks
+    // you from 0x04; Paul's reach is 1 at the start (no remote contact) and 30 once Jessica has spoken.
+    {
+      const dlg = loadDialogue(read(join(GD, "DIALOGUE.HSQ")));
+      const maker = dlg.entries[113].records;
+      const ph = loadTextTable(read(join(GD, "PHRASE12.HSQ")));
+      const said = phraseRef(dlg, 113, maker[2]);
+      const reach = savs.map((p) => fresh(p).mem.u16(0x1176));
+      const stages = savs.map((p) => fresh(p).mem.u8(0x2a));
+      ok(
+        "stillsuits from chapter 0x04 (the stillsuit maker: \"Here's some stillsuits\", then action 12, the next chapter); Paul's powers: DS:0x1176 1 → 30",
+        STILLSUITS_STAGE === 4 && said.part === 2 && /Here's some stillsuits/.test(ph.entries[said.index]?.text ?? "") && maker[3].actionCode === 12 &&
+          reach.every((r, i) => (r >= 2) === telepathy(fresh(savs[i]).mem)) && reach.includes(1) && reach.includes(30) && stages.every((st) => st >= 4) &&
+          savs.every((p) => hasStillsuits(fresh(p).mem)),
+        `reach ${reach}, stages ${stages.map((x) => x.toString(16))}`,
+      );
     }
 
     // The walk's trail: the place you left, then each step; walking in ends it, stepping out starts a new one.
@@ -3722,6 +3751,32 @@ console.log("\nMeetings in the desert:");
         `${starts.size} starting squares, lengths ${[...lengths].sort((a, b) => a - b)}`,
       );
 
+      // Without Paul's powers: only the squares you stand on show (B too), never those next to you.
+      {
+        const { mem } = fresh(savs[0]);
+        const home = location(mem, place(mem).location)!;
+        const path: FootPath<"strayFremen"> = { kind: "strayFremen", squares: [{ x: -1, y: 0 }, { x: -2, y: 0 }, { x: -2, y: 1 }, { x: -3, y: 1 }] };
+        const fm = newFootMap(home, 1000, 10, 1, path, undefined, false);
+        const bxOf = (y: number) => ((10 + Math.floor(y / 256)) & 0xff) | ((((y % 256) + 256) % 256) << 8);
+        const go = (x: number, y: number) => footStepTo(fm, (1000 + x) & 0xffff, bxOf(y));
+        go(1, 0);
+        const atStart = fm.shown.size;
+        go(0, 1);
+        go(-1, 1); // next to B and to the third square
+        const beside = [squareAt(fm, { x: -1, y: 0 }), squareAt(fm, { x: -2, y: 1 })];
+        go(-1, 0); // on B
+        const onB = [squareAt(fm, { x: -1, y: 0 }), squareAt(fm, { x: -2, y: 0 })];
+        go(-2, 0);
+        go(-2, 1);
+        const atQ = go(-3, 1);
+        ok(
+          "your map without Paul's powers: nothing shows of the path until you stand on it (B, each square, Q), the hints say so",
+          atStart === 0 && beside[0] === null && beside[1] === null && onB[0] === "B" && onB[1] === null && atQ && squareAt(fm, { x: -3, y: 1 }) === "Q" &&
+            fm.shown.size === 4 && footHint(newFootMap(home, 1000, 10, 1, path, undefined, false), true).includes("within 4 squares"),
+          `${beside} / ${onB}`,
+        );
+      }
+
       // Walking it: X where you've been, B from the start, the path's squares when you're next to them, Q once.
       const { mem } = fresh(savs[0]);
       const home = location(mem, place(mem).location)!;
@@ -3825,7 +3880,34 @@ console.log("\nMeetings in the desert:");
       const off = m3.at(f3.mem, [], R.quests, f3.map)!;
       const hadNone = off.path === null && !!off.quest && footHint(off, false).includes("No meetings are on");
       const laidNow = m3.at(f3.mem, ["strayFremen"], R.quests, f3.map)!;
-      ok("your map: no path while no meeting is on; ticking one lays the quest's path (B shown)", hadNone && laidNow === off && !!laidNow.path && laidNow.shown.has(0));
+      // SampleSave: Paul's reach is still 1 (no powers), so B doesn't show until you stand on it; with the powers it shows at once.
+      const hiddenB = !telepathy(f3.mem) && !!laidNow.path && !laidNow.shown.has(0) && !laidNow.sense && footHint(laidNow, true).includes("can't sense");
+      f3.mem.set16(0x1176, 30);
+      const sensing = m3.at(f3.mem, ["strayFremen"], R.quests, f3.map)!;
+      ok(
+        "your map: no path while no meeting is on; ticking one lays the quest's path; B hidden without Paul's powers, shown once he has them (same map)",
+        hadNone && laidNow === off && hiddenB && sensing === off && sensing.sense && sensing.shown.has(0) && footHint(sensing, true).includes("starts at B"),
+      );
+
+      // No quests before the stillsuits (chapter 0x04): the map is there, with nothing on it; from 0x04 on the quest comes.
+      {
+        const f4 = fresh(savs[0]);
+        const out50 = { entered: null, sun: 0, rescued: null, steps: 50, notes: [] };
+        f4.mem.set8(0x2a, STILLSUITS_STAGE - 1);
+        stepOut(f4.ctx, f4.map, 0xfe, newDesertWalk());
+        const m4 = new FootMaps<EventKind>();
+        const early = m4.at(f4.mem, ["strayFremen"], R.quests, f4.map)!;
+        const list = questsUp(f4.mem, R.quests);
+        const rolled = rollEncounter(f4.mem, out50, parseEventRules('{"strayFremen": {"chance": 1, "after": 0}}').rules, newEventState());
+        f4.mem.set8(0x2a, STILLSUITS_STAGE);
+        const now = m4.at(f4.mem, ["strayFremen"], R.quests, f4.map)!;
+        const rolledNow = rollEncounter(f4.mem, out50, parseEventRules('{"strayFremen": {"chance": 1, "after": 0}}').rules, newEventState());
+        ok(
+          "no meetings before the stillsuits: no quest or path (the map says why), none listed, none by chance; from chapter 0x04 the quest and the meetings come",
+          early.waiting && early.path === null && early.quest === null && footHint(early, true).includes("stillsuits") && list.length === 0 && rolled === null &&
+            now !== early && !now.waiting && !!now.path && rolledNow?.kind === "strayFremen" && questsUp(f4.mem, R.quests).length > 0,
+        );
+      }
 
       // Out of a place without quests: the map says so and names the nearest sietch on your map that has one.
       const f2 = fresh(savs[0]);

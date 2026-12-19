@@ -406,8 +406,11 @@ python3 tools/condit_decompiler.py samples/CONDIT.HSQ --chains
   left (DS:0x1150): X walked, B a quest's start up to 4 squares from S,
   `-` the path, Q its end where the meeting waits (WORLD/EVENTS.JSON
   `quests`: half the sietches, a new one every 2–4 days that waits until
-  done, length 6–12; seeded; B shows once you're out, path squares when
-  you're next to them; meetings on by default). Finds at Q: a spice cache
+  done, length 6–12; seeded; meetings on by default). No meetings before
+  the stillsuits (GameStage ≥ 0x04: the stillsuit maker's line, action 12);
+  hints only with Paul's powers (DS:0x1176 ≥ 2, the game's own test for
+  reaching troops from afar @0x8731): B as soon as you're out and path
+  squares next to you, else only the squares you stand on. Finds at Q: a spice cache
   (DS:0xA0), a wreck's laser guns (+0x17 at the sietch), a Harkonnen
   patrol (nearest Harkonnen troop −10–30). Quests done are remembered in
   the browser (`QuestLog`, "place:k" → day done, localStorage

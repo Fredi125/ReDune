@@ -177,7 +177,8 @@ export function EventsEditor({ events, onEvents, where = "play" }: { events: Eve
         {where === "play" ? "With the original's steps they're quests: " : "They're quests: "}
         {q.sietches >= 1 ? "every sietch has them" : `${Math.round(q.sietches * 100)}% of the sietches have them`}, a new one every {span(q.every)} days (it waits until
         you've done it). Its path starts at B, at most {q.near} square{q.near === 1 ? "" : "s"} from the sietch, and runs {span(q.length)} steps to the meeting at Q.
-        {where === "play" ? " With longer walks they come by chance, as below." : ""}
+        {where === "play" ? " With longer walks they come by chance, as below." : ""} All of them come only once you have stillsuits (chapter 0x04), and
+        the map hints at what's near (B from afar, the path next to you) only once Paul's powers let him reach sietches from afar.
       </div>
     ) : null;
   return (

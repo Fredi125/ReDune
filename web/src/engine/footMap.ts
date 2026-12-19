@@ -11,9 +11,16 @@
  *
  *     XXXXXXX     X  a square you've walked on
  *     XXBSXXX     S  the place you left
- *     X--XXXX     B  where a quest's path starts (shown once you're out)
- *     X----QX     -  the path (its squares show when you're next to them)
+ *     X--XXXX     B  where a quest's path starts
+ *     X----QX     -  the path
  *                 Q  a meeting at the path's end (WORLD/EVENTS.JSON)
+ *
+ * Quests come once you have stillsuits (GameStage 0x04, desert.ts
+ * `hasStillsuits`). What the map shows of them depends on Paul's powers
+ * (`telepathy`: he can reach sietches with his mind): before, only the
+ * squares you stand on, so B is found by walking round the place and the
+ * path by trying each way; from then on, B as soon as you're out and the
+ * path's squares when you're next to them.
  *
  * Quests: some sietches have them (`quests.sietches` of them, the same ones
  * all game), and each of those gets a new one every few days (`every`, its
@@ -24,7 +31,7 @@
  * time you walk out). What you've walked is kept per place and day, and the
  * quests you've done, until the page closes.
  */
-import { cellsTo, onFoot } from "./desert";
+import { cellsTo, hasStillsuits, onFoot, telepathy } from "./desert";
 import type { GameMemory } from "./memory";
 import type { WorldMap } from "./travel";
 import { location, locations, type LocationRec } from "./world";
@@ -159,8 +166,14 @@ export interface FootMap<K extends string = string> {
   quest: QuestTime | null;
   /** its path (null: no quest, or no meeting is on) */
   path: FootPath<K> | null;
-  /** the path's squares you've seen (by index): B from the start, then those you've been next to */
+  /** the path's squares you've seen (by index): with `sense`, B from the start and those you've been next to; else those you've stood on */
   shown: Set<number>;
+  /** Paul senses what's near (his powers): the squares next to you show */
+  sense: boolean;
+  /** no quests yet: you don't have stillsuits */
+  waiting: boolean;
+  /** how far from S a path can start (B), for the hint */
+  near: number;
   /** you've been to Q: this quest is done (or its meeting under way) */
   met: boolean;
   /** where you are now */
@@ -171,15 +184,33 @@ export interface FootMap<K extends string = string> {
   nearest: string | null;
 }
 
-export function newFootMap<K extends string>(place: LocationRec, lon: number, lat: number, day: number, path: FootPath<K> | null, quest: QuestTime | null = path ? { k: 0, next: day + 1 } : null): FootMap<K> {
-  return { place, lon, lat, day, walked: new Set(), quest, path, shown: new Set(path ? [0] : []), met: false, you: { x: 0, y: 0 }, kinds: "", nearest: null };
+export function newFootMap<K extends string>(
+  place: LocationRec,
+  lon: number,
+  lat: number,
+  day: number,
+  path: FootPath<K> | null,
+  quest: QuestTime | null = path ? { k: 0, next: day + 1 } : null,
+  sense = true,
+): FootMap<K> {
+  return { place, lon, lat, day, walked: new Set(), quest, path, shown: new Set(path && sense ? [0] : []), sense, waiting: false, near: DEFAULT_QUESTS.near, met: false, you: { x: 0, y: 0 }, kinds: "", nearest: null };
 }
 
-/** The path's squares on or next to a square show. */
+/** The path's squares on a square show, and with Paul's powers those next to it. */
 function showAround<K extends string>(fm: FootMap<K>, at: Square): void {
+  const reach = fm.sense ? 1 : 0;
   fm.path?.squares.forEach((q, i) => {
-    if (Math.abs(q.x - at.x) + Math.abs(q.y - at.y) <= 1) fm.shown.add(i);
+    if (Math.abs(q.x - at.x) + Math.abs(q.y - at.y) <= reach) fm.shown.add(i);
   });
+}
+
+/** What shows of the path again from scratch: B (with the powers), and around every square you've walked. */
+function reshow<K extends string>(fm: FootMap<K>): void {
+  fm.shown = new Set(fm.path && fm.sense ? [0] : []);
+  for (const key of fm.walked) {
+    const [x, y] = key.split(",").map(Number);
+    showAround(fm, { x, y });
+  }
 }
 
 /** The game day of DS:2 (as the save editor shows it). */
@@ -249,10 +280,15 @@ const days = (n: number) => (n <= 1 ? "tomorrow" : `in ${n} days`);
 
 /** The line under the map: what you know, and where to go. */
 export function footHint(fm: FootMap, meetingsOn: boolean): string {
+  if (fm.waiting) return "No quests yet: the desert's meetings come once you have stillsuits.";
   const p = fm.path;
   if (p) {
     if (fm.met) return `You've done ${fm.place.name}'s quest: the next one comes ${days((fm.quest?.next ?? fm.day + 1) - fm.day)}.`;
     if (fm.shown.has(p.squares.length - 1)) return "The end of the path (Q) is in sight.";
+    if (!fm.sense) {
+      if (fm.shown.size) return "Follow the path: Paul can't sense it yet, so each square shows only once you're on it. Try each way.";
+      return `A quest is up here: its path starts (B) within ${fm.near} squares of ${fm.place.name}. Paul can't sense it yet: walk round until you find it.`;
+    }
     if (fm.shown.size > 1) return "Follow the path: its squares show as you come next to them.";
     return "A quest: its path starts at B. Walk onto B and follow it.";
   }
@@ -274,6 +310,7 @@ export function wayBack(fm: FootMap): string {
 
 /** The sietches on your map with a quest up now (not done), nearest to where you are first. */
 export function questsUp(mem: GameMemory, rules: QuestRules, done: QuestsDone = new Set<string>(), map?: WorldMap): { place: LocationRec; cells: number | null }[] {
+  if (!hasStillsuits(mem)) return [];
   const day = gameDay(mem);
   const lon = mem.u16(4);
   const lat = s8(mem.u16(6));
@@ -358,18 +395,23 @@ export class FootMaps<K extends string = string> {
   /**
    * `kinds` are the meetings a quest can lead to now (none: no path); its
    * path is laid again when they change. `map` finds the nearest sietch
-   * with a quest when this place has none.
+   * with a quest when this place has none. No quests before the stillsuits;
+   * what shows of a path follows Paul's powers (both read from `mem` each time).
    */
   at(mem: GameMemory, kinds: readonly K[], rules: QuestRules, map?: WorldMap): FootMap<K> | null {
     const l = onFoot(mem) ? leftPlace(mem) : null;
     if (!l) return null;
     const day = gameDay(mem);
-    const key = `${l.n}:${day}`;
+    const suits = hasStillsuits(mem);
+    const sense = telepathy(mem);
+    const key = `${l.n}:${day}:${suits ? 1 : 0}`;
     const k = kinds.join(",");
     let fm = this.maps.get(key);
     if (!fm) {
-      const q = questTime(l, day, rules);
-      fm = newFootMap(l, mem.u16(l.ds + 2), s8(mem.u16(l.ds + 4)), day, q ? layPath(l.n, q.k, kinds, rules) : null, q);
+      const q = suits ? questTime(l, day, rules) : null;
+      fm = newFootMap(l, mem.u16(l.ds + 2), s8(mem.u16(l.ds + 4)), day, q ? layPath(l.n, q.k, kinds, rules) : null, q, sense);
+      fm.waiting = !suits;
+      fm.near = rules.near;
       fm.kinds = k;
       fm.met = !!q && this.done.has(questKey(l, q), day);
       if (!q) fm.nearest = questsUp(mem, rules, this.done, map).find((o) => o.place.n !== l.n)?.place.name ?? null;
@@ -378,12 +420,11 @@ export class FootMaps<K extends string = string> {
     } else if (fm.kinds !== k && fm.quest) {
       fm.path = layPath(l.n, fm.quest.k, kinds, rules);
       fm.kinds = k;
-      // B, and what you've already been next to
-      fm.shown = new Set(fm.path ? [0] : []);
-      for (const key of fm.walked) {
-        const [x, y] = key.split(",").map(Number);
-        showAround(fm, { x, y });
-      }
+      fm.sense = sense;
+      reshow(fm);
+    } else if (fm.sense !== sense) {
+      fm.sense = sense;
+      reshow(fm);
     }
     if (fm.met && fm.quest) this.done.add(questKey(l, fm.quest), day);
     return fm;

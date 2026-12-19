@@ -109,6 +109,27 @@ export function onFoot(mem: GameMemory): boolean {
   return (mem.u16(6) & 0xff) !== 0x80 && !(mem.u8(0x11c9) & 3);
 }
 
+/**
+ * The chapter from which you have stillsuits: the stillsuit maker's line
+ * after "Here's some stillsuits for both of you" (DIALOGUE entry 113, record
+ * 3) has action 12, the next chapter (GameStage 2–3 → 0x04), and Leto's
+ * "We've got the stillsuits. Good work Paul!" is said from 0x04 on.
+ */
+export const STILLSUITS_STAGE = 0x04;
+
+/** You have stillsuits (the meetings on foot, ours, only come from then on). */
+export const hasStillsuits = (mem: GameMemory) => mem.u8(0x2a) >= STILLSUITS_STAGE;
+
+/**
+ * Paul reaches sietches with his mind: DS:0x1176 (how far, 1 at the start;
+ * Jessica's lines raise it, loc_0A186, and the Water of Life makes it the
+ * whole planet) is 2 or more. That's the game's own test before a troop
+ * that isn't where you are answers you (@0x8731, @0x86D6, @0x87DF; the
+ * distance is compared with it @0x7810). Our maps only hint at what's near
+ * from then on.
+ */
+export const telepathy = (mem: GameMemory) => mem.u16(0x1176) >= 2;
+
 /** bp = 1..4 as the four arrows give it (ui_click_room_up @0x3F15 …). */
 export const DIR_NUMBER: Record<Dir, 1 | 2 | 3 | 4> = { up: 1, right: 2, down: 3, left: 4 };
 
