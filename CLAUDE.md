@@ -417,8 +417,16 @@ python3 tools/condit_decompiler.py samples/CONDIT.HSQ --chains
   original until ~70 % is drawn). Rooms tab: pictures per light, template and
   recoloured preview at the hour picked, "HD n of m views" on place cards.
   Verified in headless Chromium with a DOS program switching lights (GPU
-  result within ~2/255 of the CPU recolour). Everything else (sprites, UI,
-  fonts, video) still needs the own-core hooks.
+  result within ~2/255 of the CPU recolour). **Characters in HD rooms**
+  (`web/src/game/hdChars.ts`, `ui/CharSpots.tsx`): each character slot is a
+  spot that can be moved / resized / cut by a line of the picture
+  (`HD/ROOM/<SAL>/0X<NN>.JSON`, Rooms tab 👥: drag the figures over the
+  picture); the Game tab finds the figures in each frame (every look at every
+  slot, stamped with only what the furniture in front leaves visible) and the
+  shader draws them at their spots under the cursor. Verified in headless
+  Chromium (4 figures found, one moved). Next: HD pictures for the figures
+  (`HD/CHAR/0XNN.PNG`). Everything else (sprites, UI, fonts, video) still
+  needs the own-core hooks.
 
 ### Medium Priority
 - [ ] **Spice production stats on the map view** (user request): per sietch

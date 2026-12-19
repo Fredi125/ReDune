@@ -107,8 +107,40 @@ the language, so they must **never be baked into an image**:
 | Own emulator core | Hook the resource loader (file open + HSQ decompress) and the draw entry points named in §1 (`draw_SAL`, `draw_sprite`, HNM frame); the core then knows the ID of every layer it draws. A frame-hash fallback covers anything unhooked. |
 | Logic port | IDs are native: the rewritten renderer draws by ID and asks the pack first. |
 
-**Consequence:** frame matching covers rooms already, but sprites, characters,
-UI chrome, fonts and video frames need IDs the frames don't carry. Those need
+**Characters in an HD room** (`web/src/game/hdChars.ts`, built for the js-dos
+stage). The game draws each character as PERS.HSQ sprites `2·look` and
+`2·look + 1` at one of the room's slots (the SAL section's sprite-0
+placements, with their shrink and mirror flags), and furniture drawn after
+the slot covers it. A repaint rarely keeps every table edge where it was, so
+figures cut at the original table edge can look like they float. Each slot
+of the room is a **spot** that can be moved, resized (around the figure's
+feet) and cut by a line of the picture's own furniture:
+`HD/ROOM/<SAL>/0X<NN>.JSON`, saved next to the picture by the Rooms tab
+(👥 Characters in the picture: drag each figure into place over your
+picture):
+
+```json
+{ "redune": "character spots", "version": 1, "room": "room/PALACE/0x26",
+  "spots": { "160,69,19": { "dx": 1.5, "dy": -10, "scale": 1.2, "cut": 88, "tilt": 0 } } }
+```
+
+Spots are keyed `x,y,flags` (the slot), in room pixels (fractions allowed),
+`cut` = the room row (after the move) below which the figure is hidden at its
+box's left edge, `tilt` = how much lower the line is at the right edge.
+Spots left where the game puts them aren't written. In a room with a spots
+file, every frame is searched for the figures (each look at each slot,
+stamped with only the pixels the game shows of it there, matched at 6-bit
+levels, or within one level while the room fades; at least 60 % of a stamp
+must show, at most one figure per look and per slot). The found figures'
+pixels show the picture (mask 0) and go to the renderer in a 320×152
+figure-index texture; the output shader draws each figure at its spot
+(up to 16, in the game's drawing order) under the game's own foreground,
+so the cursor stays on top. Clicking still uses the game's own (original)
+positions, which a few pixels' move doesn't change much. Not yet: HD
+pictures for the figures themselves (`HD/CHAR/0X05.PNG`, same layer).
+
+**Consequence:** frame matching covers rooms already, but sprites, UI chrome,
+fonts and video frames need IDs the frames don't carry. Those need
 our own core with hooks (stage 2) or later, which is the main reason that stage
 exists.
 

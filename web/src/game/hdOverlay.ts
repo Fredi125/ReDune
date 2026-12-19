@@ -134,6 +134,8 @@ export interface Plate {
   samplePhase: Uint8Array;
   /** Each sample's 40×19-pixel block (8×8 blocks over the room). */
   sampleBlock: Uint8Array;
+  /** Which command drew each room pixel (roomRender.ts owner): what stands in front of a character slot. */
+  owner: Int16Array;
 }
 
 const BLOCK_W = ROOM_W / 8;
@@ -178,7 +180,7 @@ export function buildPlate(
   const colours = new Set(s.map((i) => (rgb6[i * 3] << 12) | (rgb6[i * 3 + 1] << 6) | rgb6[i * 3 + 2]));
   const samplePhase = Uint8Array.from(s, (i) => (((i / ROOM_W) | 0) & 3) * 4 + ((i % ROOM_W) & 3));
   const sampleBlock = Uint8Array.from(s, (i) => ((((i / ROOM_W) | 0) / BLOCK_H) | 0) * 8 + (((i % ROOM_W) / BLOCK_W) | 0));
-  return { id, rgb6, valid, index, samples: Int32Array.from(s), sampleColours: colours.size, samplePhase, sampleBlock };
+  return { id, rgb6, valid, index, samples: Int32Array.from(s), sampleColours: colours.size, samplePhase, sampleBlock, owner: r.owner };
 }
 
 export interface FrameMatch {
@@ -372,7 +374,18 @@ export function transitionMatch(frame: Uint8Array, stride: number, plate: Plate,
  * always 255. Gaps of up to two pixels inside a character are closed, so the
  * picture never peeks through it, and its outline stays exact.
  */
-export function buildMask(frame: Uint8Array, stride: number, plate: Plate, match: FrameMatch, out: Uint8Array = new Uint8Array(ROOM_W * SCREEN_H)): Uint8Array {
+/**
+ * `raw`, if given, gets the room pixels that differ from the empty room before
+ * small gaps are closed (1 = differs; see hdChars.ts placeCharacters).
+ */
+export function buildMask(
+  frame: Uint8Array,
+  stride: number,
+  plate: Plate,
+  match: FrameMatch,
+  out: Uint8Array = new Uint8Array(ROOM_W * SCREEN_H),
+  raw?: Uint8Array,
+): Uint8Array {
   const n = ROOM_W * ROOM_H;
   const fg = scratch(n, 0);
   const { rgb6, valid, index } = plate;
@@ -393,6 +406,7 @@ export function buildMask(frame: Uint8Array, stride: number, plate: Plate, match
     for (let i = 0, o = 0, p = 0; i < n; i++, o += stride, p += 3)
       fg[i] = valid[i] && frame[o] >> 2 === rgb6[p] && frame[o + 1] >> 2 === rgb6[p + 1] && frame[o + 2] >> 2 === rgb6[p + 2] ? 0 : 1;
   }
+  if (raw) raw.set(fg.subarray(0, n));
   if (match.mode === "reveal") {
     // Mid-transition: exactly the pixels drawn so far (closing gaps would
     // fill in a dissolve's not-yet-drawn pixels).

@@ -47,6 +47,7 @@ import { isVoicePath } from "../game/resources";
 import { FILTERS, GameRenderer, type FilterId, type FrameOverlay } from "../game/renderer";
 import { buildMask, findRoom, isHdPath, ROOM_H, ROOM_W, SCREEN_H, type Plate } from "../game/hdOverlay";
 import { hdPictures, loadHdRooms, type HdRoomsLoaded } from "../game/hdRooms";
+import { findCharacters, placeCharacters, type CharLayer } from "../game/hdChars";
 import { colourTransfer, coloursImage, frameVotes, lightOf, pickKey, REF_SKY, relightPlate, skyName } from "../game/hdSky";
 import { assetSourceOver } from "../game/assetSource";
 import { DosAudio } from "../game/audio";
@@ -165,6 +166,9 @@ export function GameStudio(props: { active?: boolean }) {
     coeffs: Float32Array;
     tintKey: string;
     curVersion: number;
+    /** The room pixels that differ from the empty room, before gap closing, and the figures moved to their spots. */
+    raw: Uint8Array;
+    chars: CharLayer;
   }>({
     on: true,
     rooms: [],
@@ -180,6 +184,8 @@ export function GameStudio(props: { active?: boolean }) {
     coeffs: new Float32Array(ROOM_W * ROOM_H * 12),
     tintKey: "",
     curVersion: 0,
+    raw: new Uint8Array(ROOM_W * ROOM_H),
+    chars: { idx: new Uint8Array(ROOM_W * ROOM_H), list: [] },
   });
   const lastFrame = useRef<{ w: number; h: number; rgb: Uint8Array | null; rgba: Uint8Array | null } | null>(null);
   const folderInput = useRef<HTMLInputElement>(null);
@@ -557,8 +563,17 @@ export function GameStudio(props: { active?: boolean }) {
     hd.last = found.plate;
     const room = hd.rooms.find((x) => x.plate === found.plate)!;
     const rect = { x: 0, y: 0, w: ROOM_W, h: ROOM_H };
-    const mask = buildMask(frame, stride, found.plate, found.match, hd.mask);
-    if (!room.sky) return { key: room.id, image: room.image, rect, mask, gain: found.match.gain };
+    const mask = buildMask(frame, stride, found.plate, found.match, hd.mask, hd.raw);
+    if (!room.sky) {
+      // A picture with its own spots for the characters: the renderer draws the
+      // figures the game shows there (not mid-transition, when they're half drawn).
+      let chars: CharLayer | undefined;
+      if (room.chars && found.match.mode !== "reveal") {
+        const hits = findCharacters(frame, stride, room.chars.stamps, found.match.gain);
+        if (hits.length) chars = placeCharacters(mask, hd.raw, hits, room.chars.spots, hd.chars);
+      }
+      return { key: room.id, image: room.image, rect, mask, gain: found.match.gain, chars };
+    }
 
     // Lit by the sky: recolour the picture to the colours the game shows now.
     // Mid-dissolve the undrawn pixels aren't the view, so its colours are the

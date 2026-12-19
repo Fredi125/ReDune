@@ -11,6 +11,8 @@
  */
 import { fitRect, type AspectMode, type Rect } from "./config";
 import { TINT_GLSL } from "./hdSky";
+import { MAX_PLACED, type CharLayer } from "./hdChars";
+import { ROOM_H, ROOM_W } from "./hdOverlay";
 
 export type FilterId = "pixels" | "sharp" | "smooth" | "scale2x" | "scale4x" | "crt";
 
@@ -68,6 +70,15 @@ uniform int uHdOn;
 uniform vec4 uHdRect;
 uniform float uHdGain;
 uniform int uTint;
+// Characters moved to their spots in the picture (hdChars.ts placeCharacters):
+// which figure the game drew at each room pixel, and each figure's boxes in
+// room pixels (where the game drew it, where it goes) and cut line.
+const int MAX_CHARS = ${MAX_PLACED};
+uniform int uChars;
+uniform sampler2D uCharIdx;
+uniform vec4 uCharSrc[MAX_CHARS];
+uniform vec4 uCharDst[MAX_CHARS];
+uniform vec2 uCharCut[MAX_CHARS];
 in vec2 vUv;
 out vec4 o;
 vec3 sharp(vec2 uv) {
@@ -95,6 +106,22 @@ void main() {
       vec3 h = texture(uHd, r).rgb;
       if (uTint == 1) h = tintHd(h, r);
       c = mix(h * uHdGain, c, m);
+      // The figures, at their spots, under the game's own foreground (the cursor).
+      if (uChars > 0 && m < 0.5) {
+        vec2 rp = r * vec2(${ROOM_W}.0, ${ROOM_H}.0);
+        for (int k = 0; k < MAX_CHARS; k++) {
+          if (k >= uChars) break;
+          vec4 d = uCharDst[k];
+          vec2 q = (rp - d.xy) / d.zw;
+          if (q.x < 0.0 || q.y < 0.0 || q.x >= 1.0 || q.y >= 1.0) continue;
+          if (rp.y >= uCharCut[k].x + uCharCut[k].y * q.x) continue;
+          vec2 sp = uCharSrc[k].xy + q * uCharSrc[k].zw;
+          ivec2 si = ivec2(floor(sp));
+          if (abs(texelFetch(uCharIdx, si, 0).r * 255.0 - float(k + 1)) > 0.5) continue;
+          vec2 fuv = uHdRect.xy + sp / vec2(${ROOM_W}.0, ${ROOM_H}.0) * uHdRect.zw;
+          c = texelFetch(uTex, ivec2(min(floor(fuv * uTexSize), uTexSize - 1.0)), 0).rgb;
+        }
+      }
     }
   }
   if (uMode == 3) {
@@ -126,6 +153,8 @@ export interface FrameOverlay {
    * `version` changes.
    */
   tint?: { coeffs: Float32Array; version: number };
+  /** Characters the renderer draws at their spots in the picture (an indoor room with a spots file). */
+  chars?: CharLayer;
 }
 
 interface Pass {
@@ -158,6 +187,7 @@ export class GameRenderer {
   /** One texture per HD picture, uploaded ahead of time (see preloadOverlays). */
   private hdTexs = new Map<string, { tex: WebGLTexture; image: TexImageSource }>();
   private maskTex: WebGLTexture | null = null;
+  private charTex: WebGLTexture | null = null;
   /** The colour map of a sky-lit view (three RGBA32F textures) and the version uploaded. */
   private tintTexs: WebGLTexture[] = [];
   private tintVersion = -1;
@@ -198,6 +228,9 @@ export class GameRenderer {
     gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
     this.src = this.makeTex();
     this.maskTex = this.makeTex();
+    this.charTex = this.makeTex();
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
     for (let i = 0; i < 3; i++) {
       const t = this.makeTex();
       // Float textures are read texel by texel (TINT_GLSL interpolates itself).
@@ -271,6 +304,10 @@ export class GameRenderer {
     if (o!.tint) this.tint(o!);
     gl.bindTexture(gl.TEXTURE_2D, this.maskTex);
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.R8, w, h, 0, gl.RED, gl.UNSIGNED_BYTE, o!.mask);
+    if (o!.chars?.list.length) {
+      gl.bindTexture(gl.TEXTURE_2D, this.charTex);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.R8, ROOM_W, ROOM_H, 0, gl.RED, gl.UNSIGNED_BYTE, o!.chars.idx);
+    }
   }
 
   /** Upload a sky-lit view's colour map (only when it changed). */
@@ -435,6 +472,24 @@ export class GameRenderer {
       gl.uniform4f(u("uHdRect"), o.rect.x / fw, o.rect.y / fh, o.rect.w / fw, o.rect.h / fh);
       gl.uniform1f(u("uHdGain"), o.gain);
       gl.uniform1i(u("uTint"), o.tint ? 1 : 0);
+      const chars = o.chars?.list ?? [];
+      gl.uniform1i(u("uChars"), Math.min(chars.length, MAX_PLACED));
+      if (chars.length) {
+        const src = new Float32Array(MAX_PLACED * 4);
+        const dst = new Float32Array(MAX_PLACED * 4);
+        const cut = new Float32Array(MAX_PLACED * 2);
+        chars.slice(0, MAX_PLACED).forEach((ch, k) => {
+          src.set([ch.src.x, ch.src.y, ch.src.w, ch.src.h], k * 4);
+          dst.set([ch.dst.x, ch.dst.y, ch.dst.w, ch.dst.h], k * 4);
+          cut.set([Number.isFinite(ch.cut) ? ch.cut : 1e6, ch.tilt], k * 2);
+        });
+        gl.uniform4fv(u("uCharSrc"), src);
+        gl.uniform4fv(u("uCharDst"), dst);
+        gl.uniform2fv(u("uCharCut"), cut);
+        gl.activeTexture(gl.TEXTURE6);
+        gl.bindTexture(gl.TEXTURE_2D, this.charTex);
+        gl.uniform1i(u("uCharIdx"), 6);
+      }
       if (o.tint)
         for (let i = 0; i < 3; i++) {
           gl.activeTexture(gl.TEXTURE3 + i);
@@ -442,7 +497,10 @@ export class GameRenderer {
           gl.uniform1i(u(`uT${i}`), 3 + i);
         }
       gl.activeTexture(gl.TEXTURE0);
-    } else gl.uniform1i(u("uTint"), 0);
+    } else {
+      gl.uniform1i(u("uTint"), 0);
+      gl.uniform1i(u("uChars"), 0);
+    }
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
   }
 

@@ -16,6 +16,7 @@ import { decodeSprite, loadSpriteFile, type RGB, type Sprite, type SpriteFile } 
 import { roomView } from "../codecs/roomGraph";
 import type { AssetSource } from "./assetSource";
 import { buildPlate, hdMime, isSkyLitRef, parseHdPath, pictureLight, type HdRef, type Plate } from "./hdOverlay";
+import { CHAR_LOOKS, lookSprites, makeStamps, parseSpots, parseSpotsPath, slotsOf, type CharStamp, type Spots } from "./hdChars";
 import { indexHistogram, packPalette, REF_SKY, refImage, refStats, SKY_IDS, skyLitPalette, skyName, type SkyKey } from "./hdSky";
 
 /** A sky-lit room or view: its pictures (one per light painted) and its lights. */
@@ -27,6 +28,14 @@ export interface HdSkyRoom {
   pals: Map<number, Int32Array>;
 }
 
+/** A room whose picture moves the characters to its own spots (hdChars.ts). */
+export interface HdRoomChars {
+  /** Every look at every slot of the room, cut by the furniture in front. */
+  stamps: CharStamp[];
+  spots: Spots;
+  path: string;
+}
+
 export interface HdRoom {
   id: string;
   path: string;
@@ -34,6 +43,7 @@ export interface HdRoom {
   /** The picture (for a sky-lit room, its first keyframe's). */
   image: ImageBitmap;
   sky?: HdSkyRoom;
+  chars?: HdRoomChars;
 }
 
 export interface HdRoomsLoaded {
@@ -72,7 +82,13 @@ export async function loadHdRooms(files: { path: string; blob: Blob }[], source:
   const rooms: HdRoom[] = [];
   const problems: HdRoomsLoaded["problems"] = [];
   const groups = new Map<string, { ref: HdRef; file: { path: string; blob: Blob } }[]>();
+  const spotFiles = new Map<string, { path: string; blob: Blob }>();
   for (const f of files) {
+    const sid = parseSpotsPath(f.path);
+    if (sid) {
+      spotFiles.set(sid, f);
+      continue;
+    }
     const ref = parseHdPath(f.path);
     if (!ref) continue;
     const g = groups.get(ref.id);
@@ -129,6 +145,27 @@ export async function loadHdRooms(files: { path: string; blob: Blob }[], source:
     rooms.push({ id, path: keys[0].path, plate, image: keys[0].image, sky: { keys, hist: indexHistogram(plate), pals } });
   };
 
+  // The characters' sprites, for rooms whose picture has its own spots.
+  let pers: { looks: { look: number; sprites: Sprite[] }[]; palette: Map<number, RGB> } | null | undefined;
+  const loadChars = async (file: { path: string; blob: Blob }, section: SalSection, sheetPalette: Map<number, RGB>, plate: Plate): Promise<HdRoomChars | undefined> => {
+    if (pers === undefined) {
+      const f = await source.find("PERS.HSQ");
+      if (!f) pers = null;
+      else {
+        const sf = loadSpriteFile(f.bytes);
+        pers = { looks: CHAR_LOOKS.map((l) => ({ look: l.look, sprites: lookSprites(sf, l.look) })).filter((l) => l.sprites.length), palette: sf.palette };
+      }
+    }
+    if (!pers) {
+      problems.push({ path: file.path, reason: "PERS.HSQ (the characters) isn't in your game files" });
+      return undefined;
+    }
+    // The game's colours: the characters', then the room's own over them.
+    const palette = new Map<number, RGB>([[0, [0, 0, 0]], ...pers.palette, ...sheetPalette]);
+    const spots = parseSpots(await file.blob.text());
+    return { stamps: makeStamps(pers.looks, palette, slotsOf(section), plate.owner), spots, path: file.path };
+  };
+
   for (const [id, group] of groups) {
     const first = group[0];
     try {
@@ -172,10 +209,14 @@ export async function loadHdRooms(files: { path: string; blob: Blob }[], source:
       const pick = group.find((g) => g.ref.sky === null) ?? first;
       for (const g of group) if (g !== pick) problems.push({ path: g.file.path, reason: `${pick.file.path} is used for this room (an indoor room has one picture)` });
       const plate = buildPlate(id, section, sprites, sf.palette);
-      rooms.push({ id, path: pick.file.path, plate, image: await decodeImage(pick.file) });
+      const sp = spotFiles.get(id);
+      const chars = sp ? await loadChars(sp, section, sf.palette, plate) : undefined;
+      rooms.push({ id, path: pick.file.path, plate, image: await decodeImage(pick.file), chars });
     } catch (e) {
       for (const g of group) problems.push({ path: g.file.path, reason: `couldn't be read (${e instanceof Error ? e.message : e})` });
     }
   }
+  for (const [id, f] of spotFiles)
+    if (!rooms.some((r) => r.id === id && r.chars)) problems.push({ path: f.path, reason: "the characters' spots are only used with an HD picture of this indoor room" });
   return { rooms, problems };
 }

@@ -29,6 +29,7 @@ import { RoomMiniMap } from "./RoomMiniMap";
 import { useTint } from "./tint";
 import { UseInGame } from "./UseInGame";
 import { HdPictureControls, hdTarget, useHdPictures, useHdShown } from "./HdPicture";
+import { SpotsControls, SpotsLayer, useSpotsEditor } from "./CharSpots";
 import { useProfiles } from "./ProfileContext";
 import { hdDone, hdIdsOf, PlacePicker } from "./RoomPlaces";
 import { hdRoomId, hdViewId } from "../game/hdOverlay";
@@ -397,6 +398,17 @@ export function RoomStudio(props: { active?: boolean } = {}) {
     [section, sheet, show, backdrop, rev.current],
   );
   const hdShown = useHdShown(hdPics, hdT, light, owners, paletteAt, hdPreview.on);
+  // Where the characters stand in an indoor room's HD picture.
+  const [spotsOn, setSpotsOn] = useState(false);
+  const spotsEd = useSpotsEditor({
+    sal: salName ? baseName(salName).replace(/\.SAL$/, "") : "",
+    sectionByte: inRoom ? look : null,
+    section,
+    sprites: sheet?.sprites ?? null,
+    palette: roomPalette,
+    source,
+    enabled: inRoom && !!hdT && !hdT.sky && hdPics.length > 0,
+  });
   const pieceLabel = (ci: number): string => {
     if (ci === OWNER_BACKDROP) return `outside picture (${backdropName ?? "backdrop"})`;
     if (ci === OWNER_NONE || !section) return "nothing";
@@ -498,6 +510,7 @@ export function RoomStudio(props: { active?: boolean } = {}) {
       if (!active) return; // the tab is hidden
       const t = ev.target as HTMLElement | null;
       if (t && /^(INPUT|SELECT|TEXTAREA)$/.test(t.tagName)) return;
+      if (t?.closest?.("[data-spots-layer]")) return; // moving a character spot
       const d = ({ ArrowUp: "up", ArrowRight: "right", ArrowDown: "down", ArrowLeft: "left" } as Record<string, Dir>)[ev.key];
       if (!d || !roomRec) return;
       const e = roomRec.exits[d];
@@ -717,6 +730,17 @@ export function RoomStudio(props: { active?: boolean } = {}) {
                       }}
                     />
                   )}
+                  {inRoom && hdT && !hdT.sky && (
+                    <SpotsControls
+                      ed={spotsEd}
+                      havePicture={hdPics.length > 0}
+                      on={spotsOn}
+                      onToggle={(v) => {
+                        setSpotsOn(v);
+                        if (v) setHdPreview((p) => ({ ...p, on: true }));
+                      }}
+                    />
+                  )}
                   <div className="small muted" style={{ marginTop: 6, lineHeight: 1.5 }}>
                     Click a room, or use the arrow keys. <span style={{ color: "var(--amber)" }}>Dashed</span>: a door the story opens later.{" "}
                     <span style={{ color: "var(--blue)" }}>Dots</span>: ways out into the desert.
@@ -845,6 +869,7 @@ export function RoomStudio(props: { active?: boolean } = {}) {
                         }}
                       />
                     )}
+                    {spotsOn && spotsEd && <SpotsLayer ed={spotsEd} left={1} top={1} width={320 * scale - 2} height={((200 * scale - 2) * 152) / 200} />}
                   </div>
                 )}
                 <div className="small" style={{ marginTop: 4, minHeight: 16 }}>

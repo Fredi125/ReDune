@@ -16,6 +16,7 @@ import { DuneSave } from "../src/codecs/save";
 import { loadSpriteFile, decodeSprite, looksLikeSprite, encodeSpriteFile, spriteBody, detectAnimations } from "../src/codecs/sprite";
 import { loadSal, encodeSal } from "../src/codecs/sal";
 import { blitSprite, fillPolygon, renderRoomIndexed, OWNER_NONE, OWNER_BACKDROP } from "../src/game/roomRender";
+import { CHAR_LOOKS, belowCut, encodeSpots, findCharacters, hdSpotsPath, lookSprites, makeStamps, NO_PLACE, parseSpots, parseSpotsPath, placeCharacters, slotsOf, spotKey } from "../src/game/hdChars";
 import { loadTextTable, encodeTextTable, exportTextHsq, bytesToEditable, editableToBytes } from "../src/codecs/text";
 import { loadDialogue, encodeDialogue, conditEntry, phrasePart, phraseRef, phraseSibling } from "../src/codecs/dialogue";
 import { GameMemory } from "../src/engine/memory";
@@ -2197,6 +2198,108 @@ console.log("\nHD views from outside (lit by the sky):");
     const pick = (l: number) => pickKey(keys, r1.pals.get(l)!, r1.hist).sky;
     ok("sky HD: the keyframe nearest the game's light is used", pick(9) === 9 && pick(11) === 11 && pick(NIGHT) === 11 && pick(13) === 9);
   } else skip("HD views from outside", "needs gamedata");
+
+  // Characters in an HD room: found in the frame, moved to the picture's spots.
+  if (["PALACE.SAL", "COMM.HSQ", "PERS.HSQ"].every((n) => existsSync(join(GD, n)))) {
+    const load = (n: string) => loadSpriteFile(new Uint8Array(readFileSync(join(GD, n))));
+    const sheetSprites = (sf: ReturnType<typeof load>) =>
+      Array.from({ length: sf.count }, (_, i) => {
+        try {
+          const sp = decodeSprite(sf.data, i);
+          return sp.width && sp.height ? sp : null;
+        } catch {
+          return null;
+        }
+      });
+    const comm = load("COMM.HSQ");
+    const persF = load("PERS.HSQ");
+    const v = roomView(0x26);
+    const sec = loadSal(new Uint8Array(readFileSync(join(GD, "PALACE.SAL")))).sections[v.salSection];
+    const plate = buildPlate("room/PALACE/0x26", sec, sheetSprites(comm), comm.palette);
+    const palette = new Map<number, RGB>([[0, [0, 0, 0]], ...persF.palette, ...comm.palette]);
+    const looks = CHAR_LOOKS.map((l) => ({ look: l.look, sprites: lookSprites(persF, l.look) })).filter((l) => l.sprites.length);
+    const slots = slotsOf(sec);
+    const stamps = makeStamps(looks, palette, slots, plate.owner);
+    ok("HD chars: the conference room has 12 character slots", slots.length === 12, `${slots.length}`);
+    // The game's frame: the room, then each figure at its slot, under the furniture drawn after it.
+    const room = renderRoomIndexed(sec, sheetSprites(comm));
+    const frameWith = (who: Map<number, number>, cursor = false) => {
+      const ix = room.index.slice(0, ROOM_W * ROOM_H);
+      const dr = room.drawn.slice(0, ROOM_W * ROOM_H);
+      for (const [si, look] of who) {
+        const sl = slots[si];
+        for (const sp of lookSprites(persF, look))
+          blitSprite(sp, sl.x, sl.y, sl.flags, 0, (x, y, c) => {
+            if (x < 0 || x >= ROOM_W || y < 0 || y >= ROOM_H) return;
+            const i = y * ROOM_W + x;
+            if (plate.owner[i] > sl.order) return;
+            ix[i] = c;
+            dr[i] = 1;
+          });
+      }
+      const fr = new Uint8Array(ROOM_W * SCREEN_H * 3);
+      for (let i = 0; i < ROOM_W * ROOM_H; i++) {
+        const c = palette.get(dr[i] ? ix[i] : 0) ?? [0, 0, 0];
+        for (let k = 0; k < 3; k++) {
+          const v6 = Math.round((c[k] * 63) / 255);
+          fr[i * 3 + k] = (v6 << 2) | (v6 >> 4);
+        }
+      }
+      if (cursor) {
+        const sl = slots[[...who.keys()][0]];
+        for (let y = sl.y + 4; y < sl.y + 14; y++) for (let x = sl.x + 2; x < sl.x + 4 + (y - sl.y - 4); x++) fr.fill(255, (y * ROOM_W + x) * 3, (y * ROOM_W + x) * 3 + 3);
+      }
+      return fr;
+    };
+    const who = new Map([
+      [0, 2], // Thufir
+      [5, 4], // Gurney
+      [8, 1], // Jessica
+      [11, 3], // Duncan
+    ]);
+    const fr = frameWith(who, true);
+    const found = findRoom(fr, 3, ROOM_W, SCREEN_H, [plate], null);
+    ok("HD chars: the room with four people in it is still the conference room", found?.plate === plate);
+    const hits = findCharacters(fr, 3, stamps, 1);
+    const got = hits.map((h) => `${slots.findIndex((s) => s === h.stamp.slot)}:${h.stamp.look}`).sort().join(" ");
+    const want = [...who].map(([s, l]) => `${s}:${l}`).sort().join(" ");
+    ok("HD chars: each figure found at its slot, with its look (the cursor over one)", got === want, `${got} vs ${want}`);
+    ok("HD chars: an empty room has nobody in it", findCharacters(frameWith(new Map()), 3, stamps, 1).length === 0);
+    const order = hits.map((h) => h.stamp.slot.order);
+    ok("HD chars: figures come in the game's drawing order", order.every((o, i) => !i || o > order[i - 1]), order.join(","));
+    const faded = fr.map((c) => Math.round((c >> 2) * 0.5) << 2);
+    ok("HD chars: found while the room fades too", findCharacters(faded, 3, stamps, 0.5).length === 4);
+
+    // Spots: one figure moved, resized and cut; the others where the game puts them.
+    const raw = new Uint8Array(ROOM_W * ROOM_H);
+    const mask = buildMask(fr, 3, plate, found!.match, undefined, raw);
+    const gurney = slots[5];
+    const spots = parseSpots(encodeSpots("room/PALACE/0x26", { [spotKey(gurney)]: { dx: 1.5, dy: -3, scale: 1.1, cut: 80, tilt: 2 }, "1,2,3": { dx: 0, dy: 0, scale: 1 } }));
+    ok("HD chars: a spots file keeps moved spots only", Object.keys(spots).join() === spotKey(gurney) && spots[spotKey(gurney)].scale === 1.1 && spots[spotKey(gurney)].tilt === 2);
+    ok("HD chars: spots paths", hdSpotsPath("PALACE.SAL", 0x26) === "HD/ROOM/PALACE/0X26.JSON" && parseSpotsPath("hd/room/palace/0x26.json") === "room/PALACE/0x26" && parseHdPath("HD/ROOM/PALACE/0X26.JSON") === null);
+    ok("HD chars: a broken spots file reads as no spots", Object.keys(parseSpots("{oops")).length === 0 && Object.keys(parseSpots('{"spots":{"9,9,9":{"dx":"x"}}}')).join() === "9,9,9");
+    const layer = placeCharacters(mask, raw, hits, spots, { idx: new Uint8Array(ROOM_W * ROOM_H), list: [] });
+    const gi = hits.findIndex((h) => h.stamp.slot === gurney);
+    const g = layer.list[gi];
+    const r = hits[gi].stamp.rect;
+    ok(
+      "HD chars: the moved figure's box grows around its feet and moves",
+      Math.abs(g.dst.x + g.dst.w / 2 - (r.x + r.w / 2 + 1.5)) < 1e-9 && Math.abs(g.dst.y + g.dst.h - (r.y + r.h - 3)) < 1e-9 && Math.abs(g.dst.w - r.w * 1.1) < 1e-9 && g.cut === 80 && g.tilt === 2,
+    );
+    ok("HD chars: unmoved figures keep their box", layer.list.every((c, i) => i === gi || (c.dst.x === c.src.x && c.dst.y === c.src.y && c.cut === Infinity)));
+    let own = 0;
+    let shownOwn = 0;
+    for (let j = 0; j < hits[gi].stamp.pix.length; j++)
+      if (hits[gi].seen[j]) {
+        own++;
+        if (layer.idx[hits[gi].stamp.pix[j]] === gi + 1 && mask[hits[gi].stamp.pix[j]] === 0) shownOwn++;
+      }
+    ok("HD chars: a figure's own pixels go to the renderer (the picture shows where it stood)", own > 100 && own === shownOwn, `${shownOwn}/${own}`);
+    let cursorKept = 0;
+    for (let i = 0; i < ROOM_W * ROOM_H; i++) if (fr[i * 3] === 255 && fr[i * 3 + 1] === 255 && fr[i * 3 + 2] === 255 && mask[i] === 255) cursorKept++;
+    ok("HD chars: the cursor over a figure stays the game's", cursorKept > 20, `${cursorKept}`);
+    ok("HD chars: below the cut is hidden", belowCut(spots[spotKey(gurney)], g.dst, g.dst.x, 80) && !belowCut(spots[spotKey(gurney)], g.dst, g.dst.x + g.dst.w, 81) && !belowCut(NO_PLACE, g.dst, 0, 1000));
+  } else skip("HD characters", "needs gamedata");
 }
 // ---------------------------------------------------------------------------
 // Walk & talk: the game's logic rebuilt (src/engine/)
