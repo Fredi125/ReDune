@@ -394,11 +394,11 @@ roughly drawn in, 📋 prompt, 🖼 add…, ⤓, ✕).
 
 | Clue | File | Desert view | What to paint |
 |---|---|---|---|
-| Footprints | `HD/TRAIL/DUNES_FOOTPRINTS.PNG` | DN24 | one person's fresh footprints crossing the foreground |
+| Footprints | `HD/TRAIL/DUNES_FOOTPRINTS.PNG` | DN24 | one person's old footprints, half filled by the wind (fainter than the Tracks meeting's) |
 | A stone cairn | `HD/TRAIL/DUNES_CAIRN.PNG` | DN31 | four or five flat stones stacked, a Fremen trail marker |
 | Half-buried debris | `HD/TRAIL/DUNES_DEBRIS.PNG` | DN27 | a dented canister with a rust-red band, half buried |
 | A cloth on a stick | `HD/TRAIL/DUNES_CLOTH.PNG` | DN36 | a torn strip of blue cloth on a stick, stirring in the wind |
-| Footprints in the green | `HD/TRAIL/GREEN_FOOTPRINTS.PNG` | VG09 | footprints between the plants |
+| Footprints in the green | `HD/TRAIL/GREEN_FOOTPRINTS.PNG` | VG09 | old, wind-filled footprints between the plants |
 | A cairn among the plants | `HD/TRAIL/GREEN_CAIRN.PNG` | VG06 | a small cairn near the plants |
 | A broken dew collector | `HD/TRAIL/GREEN_DEWTRAP.PNG` | VG03 | an egg-shaped metal dew collector, cracked, half sunk |
 | Staked seedlings | `HD/TRAIL/GREEN_SEEDLINGS.PNG` | VG07 | a row of seedlings tied to thin stakes |
@@ -409,7 +409,7 @@ the plants):
 ```
 Paint a high-resolution picture of Arrakis's open desert, an ordinary stretch of dunes, for a remastered version of the 1992 Dune video game by Cryo, with one small clue that someone passed this way: a small cairn of four or five flat, wind-polished stones stacked in the foreground, a Fremen trail marker, its shadow on the sand. It's something to notice and follow, not a landmark: keep it small and natural, lit like the sand around it, in the lower half of the picture where the sand is close. Nobody in sight.
 
-The attached picture is the game's own view there, with the clue roughly drawn in, as a guide: keep its camera, its horizon line and its wide view, so the picture sits in the game like the game's other desert views. The dunes and the details can change.
+The attached picture is the game's own view there, with the clue roughly drawn in, as a guide: keep its camera, its horizon line and its wide view, so the picture sits in the game like the game's other desert views. The dunes and the details can change. If a second picture is attached, it's a desert already painted for this remaster: match its sky, its sand colours, its light and its brushwork, but not its layout.
 
 Style: the same as the remastered rooms and views of the game: detailed painted concept art in the spirit of the original, wind-rippled sand with fine texture, soft haze toward the horizon, warm rose and ochre sand under a deep blue sky. Paint it in full daylight: the game recolours it for mornings, sunsets and nights by height (sky at the top, sand at the bottom), so keep the sky above and the sand below, and the light even.
 
@@ -419,7 +419,12 @@ Output the same wide landscape format as the attachment (1920×1094, about 1.75:
 ```
 
 Keep the clue small: it's a hint to notice, the player has to see that the
-square is part of a path without it looking like a meeting.
+square is part of a path without it looking like a meeting. **Attach one of
+your own painted desert pictures second** (a meeting with no people, such as
+`HD/EVENT/TRACKS.PNG`): the prompt asks to match its sky, sand and
+brushwork but not its layout, so the clues look like the rest of your
+remaster. The footprints are old and wind-filled on purpose, so a trail
+square doesn't look like the Tracks meeting.
 
 ## The views on foot (DN20–38, VG01–10)
 

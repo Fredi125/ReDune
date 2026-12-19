@@ -311,7 +311,7 @@ export const TRAIL_PICTURES: TrailPictureInfo[] = [
     kind: "footprints",
     name: "Footprints",
     view: "DN24.HSQ",
-    scene: "a line of fresh footprints crossing the sand in the foreground and fading towards the dunes: an uneven, unhurried walk, one person, a few hours old",
+    scene: "a line of old footprints crossing the sand in the foreground, one person's, half filled by the wind and fading towards the dunes: soft shallow hollows, days old, much fainter than fresh tracks",
   },
   {
     phase: "dunes",
@@ -339,7 +339,7 @@ export const TRAIL_PICTURES: TrailPictureInfo[] = [
     kind: "footprints",
     name: "Footprints in the green",
     view: "VG09.HSQ",
-    scene: "a line of fresh footprints in the sand between the plants in the foreground, fading towards the dunes: an uneven, unhurried walk, one person",
+    scene: "a line of old footprints in the sand between the plants in the foreground, one person's, half filled by the wind: soft shallow hollows, days old, much fainter than fresh tracks",
   },
   {
     phase: "green",
@@ -400,7 +400,7 @@ export function trailPrompt(phase: TrailPhase, kind: TrailClueKind, size = { w: 
       : "Arrakis's open desert, an ordinary stretch of dunes";
   return `Paint a high-resolution picture of ${land}, for a remastered version of the 1992 Dune video game by Cryo, with one small clue that someone passed this way: ${t.scene}. It's something to notice and follow, not a landmark: keep it small and natural, lit like the sand around it, in the lower half of the picture where the sand is close. Nobody in sight.
 
-The attached picture is the game's own view there, with the clue roughly drawn in, as a guide: keep its camera, its horizon line and its wide view, so the picture sits in the game like the game's other desert views. The dunes${phase === "green" ? ", the plants" : ""} and the details can change.
+The attached picture is the game's own view there, with the clue roughly drawn in, as a guide: keep its camera, its horizon line and its wide view, so the picture sits in the game like the game's other desert views. The dunes${phase === "green" ? ", the plants" : ""} and the details can change. If a second picture is attached, it's a desert already painted for this remaster: match its sky, its sand colours, its light and its brushwork, but not its layout.
 
 Style: the same as the remastered rooms and views of the game: detailed painted concept art in the spirit of the original, wind-rippled sand with fine texture, soft haze toward the horizon, warm rose and ochre sand under a deep blue sky${phase === "green" ? ", deep green leaves" : ""}. Paint it in full daylight: the game recolours it for mornings, sunsets and nights by height (sky at the top, sand at the bottom), so keep the sky above and the sand below, and the light even.
 
