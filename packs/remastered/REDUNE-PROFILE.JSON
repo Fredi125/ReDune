@@ -4,10 +4,264 @@
   "name": "Remastered",
   "files": [
     {
-      "path": "HD/ROOM/PALACE/0X61.WEBP",
+      "path": "HD/ROOM/HARK/0XA6.PNG",
       "from": "rooms",
-      "updated": "2026-12-18T19:30:00.000Z",
-      "note": "Throne room (PALACE.SAL section 0, POR.HSQ furniture), repainted at 1662x946 (the room's 4:3 on-screen shape)."
+      "updated": "2026-12-18T22:38:05.419Z"
+    },
+    {
+      "path": "HD/ROOM/HARK/0XA7.PNG",
+      "from": "rooms",
+      "updated": "2026-12-18T22:37:48.572Z"
+    },
+    {
+      "path": "HD/ROOM/HARK/0XA8.PNG",
+      "from": "rooms",
+      "updated": "2026-12-18T21:05:42.202Z"
+    },
+    {
+      "path": "HD/ROOM/PALACE/0X15.PNG",
+      "from": "rooms",
+      "updated": "2026-12-18T19:44:44.687Z"
+    },
+    {
+      "path": "HD/ROOM/PALACE/0X26.PNG",
+      "from": "rooms",
+      "updated": "2026-12-18T20:13:38.585Z"
+    },
+    {
+      "path": "HD/ROOM/PALACE/0X27.PNG",
+      "from": "rooms",
+      "updated": "2026-12-18T20:14:00.256Z"
+    },
+    {
+      "path": "HD/ROOM/PALACE/0X28.PNG",
+      "from": "rooms",
+      "updated": "2026-12-18T20:14:17.944Z"
+    },
+    {
+      "path": "HD/ROOM/PALACE/0X39.PNG",
+      "from": "rooms",
+      "updated": "2026-12-18T19:42:53.248Z"
+    },
+    {
+      "path": "HD/ROOM/PALACE/0X3A.PNG",
+      "from": "rooms",
+      "updated": "2026-12-18T19:41:59.022Z"
+    },
+    {
+      "path": "HD/ROOM/PALACE/0X4B@09.PNG",
+      "from": "rooms",
+      "updated": "2026-12-18T21:28:36.150Z"
+    },
+    {
+      "path": "HD/ROOM/PALACE/0X5D.PNG",
+      "from": "rooms",
+      "updated": "2026-12-18T19:47:36.215Z"
+    },
+    {
+      "path": "HD/ROOM/PALACE/0X5E.PNG",
+      "from": "rooms",
+      "updated": "2026-12-18T20:01:10.756Z"
+    },
+    {
+      "path": "HD/ROOM/PALACE/0X61.PNG",
+      "from": "rooms",
+      "updated": "2026-12-18T19:25:54.863Z"
+    },
+    {
+      "path": "HD/ROOM/PALACE/0X62.PNG",
+      "from": "rooms",
+      "updated": "2026-12-18T19:31:19.120Z"
+    },
+    {
+      "path": "HD/ROOM/PALACE/0X63.PNG",
+      "from": "rooms",
+      "updated": "2026-12-18T19:34:33.211Z"
+    },
+    {
+      "path": "HD/ROOM/PALACE/0X64.PNG",
+      "from": "rooms",
+      "updated": "2026-12-18T19:59:27.893Z"
+    },
+    {
+      "path": "HD/ROOM/PALACE/0XCF.PNG",
+      "from": "rooms",
+      "updated": "2026-12-18T19:57:41.352Z"
+    },
+    {
+      "path": "HD/ROOM/SIET/0X72.PNG",
+      "from": "rooms",
+      "updated": "2026-12-18T21:48:37.223Z"
+    },
+    {
+      "path": "HD/ROOM/SIET/0X73.PNG",
+      "from": "rooms",
+      "updated": "2026-12-18T21:55:46.058Z"
+    },
+    {
+      "path": "HD/ROOM/SIET/0X74.PNG",
+      "from": "rooms",
+      "updated": "2026-12-18T22:01:59.138Z"
+    },
+    {
+      "path": "HD/ROOM/SIET/0X75.PNG",
+      "from": "rooms",
+      "updated": "2026-12-18T21:59:31.057Z"
+    },
+    {
+      "path": "HD/ROOM/SIET/0X76.PNG",
+      "from": "rooms",
+      "updated": "2026-12-18T21:57:47.327Z"
+    },
+    {
+      "path": "HD/ROOM/SIET/0X77.PNG",
+      "from": "rooms",
+      "updated": "2026-12-18T22:03:58.342Z"
+    },
+    {
+      "path": "HD/ROOM/SIET/0X78.PNG",
+      "from": "rooms",
+      "updated": "2026-12-18T22:06:14.697Z"
+    },
+    {
+      "path": "HD/ROOM/SIET/0X79.PNG",
+      "from": "rooms",
+      "updated": "2026-12-18T22:08:30.329Z"
+    },
+    {
+      "path": "HD/ROOM/SIET/0X7A.PNG",
+      "from": "rooms",
+      "updated": "2026-12-18T22:07:17.212Z"
+    },
+    {
+      "path": "HD/ROOM/SIET/0X7B.PNG",
+      "from": "rooms",
+      "updated": "2026-12-18T22:05:48.200Z"
+    },
+    {
+      "path": "HD/ROOM/SIET/0X7C.PNG",
+      "from": "rooms",
+      "updated": "2026-12-18T22:19:39.898Z"
+    },
+    {
+      "path": "HD/ROOM/SIET/0X7D.PNG",
+      "from": "rooms",
+      "updated": "2026-12-18T22:10:09.128Z"
+    },
+    {
+      "path": "HD/ROOM/SIET/0XDE.PNG",
+      "from": "rooms",
+      "updated": "2026-12-18T22:23:48.770Z"
+    },
+    {
+      "path": "HD/VIEW/DF1@09.PNG",
+      "from": "rooms",
+      "updated": "2026-12-18T21:15:00.090Z"
+    },
+    {
+      "path": "HD/VIEW/DF2@09.PNG",
+      "from": "rooms",
+      "updated": "2026-12-18T21:40:08.837Z"
+    },
+    {
+      "path": "HD/VIEW/DF3@09.PNG",
+      "from": "rooms",
+      "updated": "2026-12-18T21:40:49.615Z"
+    },
+    {
+      "path": "HD/VIEW/DF4@09.PNG",
+      "from": "rooms",
+      "updated": "2026-12-18T21:40:38.528Z"
+    },
+    {
+      "path": "HD/VIEW/DH0@09.PNG",
+      "from": "rooms",
+      "updated": "2026-12-18T21:44:27.233Z"
+    },
+    {
+      "path": "HD/VIEW/DH1@09.PNG",
+      "from": "rooms",
+      "updated": "2026-12-18T22:50:21.085Z"
+    },
+    {
+      "path": "HD/VIEW/DH2@09.PNG",
+      "from": "rooms",
+      "updated": "2026-12-19T00:43:25.775Z"
+    },
+    {
+      "path": "HD/VIEW/DH3@09.PNG",
+      "from": "rooms",
+      "updated": "2026-12-19T00:43:13.147Z"
+    },
+    {
+      "path": "HD/VIEW/DP0@09.PNG",
+      "from": "rooms",
+      "updated": "2026-12-18T21:23:17.856Z"
+    },
+    {
+      "path": "HD/VIEW/DP1@09.PNG",
+      "from": "rooms",
+      "updated": "2026-12-18T21:20:18.900Z"
+    },
+    {
+      "path": "HD/VIEW/DP2@09.PNG",
+      "from": "rooms",
+      "updated": "2026-12-18T21:25:52.531Z"
+    },
+    {
+      "path": "HD/VIEW/DP3@09.PNG",
+      "from": "rooms",
+      "updated": "2026-12-18T21:26:49.889Z"
+    },
+    {
+      "path": "HD/VIEW/DS0@09.PNG",
+      "from": "rooms",
+      "updated": "2026-12-18T21:31:23.751Z"
+    },
+    {
+      "path": "HD/VIEW/DS1@09.PNG",
+      "from": "rooms",
+      "updated": "2026-12-18T22:25:05.876Z"
+    },
+    {
+      "path": "HD/VIEW/DS2@09.PNG",
+      "from": "rooms",
+      "updated": "2026-12-18T22:27:44.291Z"
+    },
+    {
+      "path": "HD/VIEW/DS3@09.PNG",
+      "from": "rooms",
+      "updated": "2026-12-18T22:26:31.801Z"
+    },
+    {
+      "path": "HD/VIEW/DS4@09.PNG",
+      "from": "rooms",
+      "updated": "2026-12-18T22:30:49.568Z"
+    },
+    {
+      "path": "HD/VIEW/DV1@09.PNG",
+      "from": "rooms",
+      "updated": "2026-12-18T21:34:04.272Z"
+    },
+    {
+      "path": "HD/VIEW/DV2@09.PNG",
+      "from": "rooms",
+      "updated": "2026-12-18T21:34:55.112Z"
+    },
+    {
+      "path": "HD/VIEW/DV3@09.PNG",
+      "from": "rooms",
+      "updated": "2026-12-18T21:36:38.464Z"
+    },
+    {
+      "path": "HD/VIEW/DV4@09.PNG",
+      "from": "rooms",
+      "updated": "2026-12-18T21:37:39.424Z"
+    },
+    {
+      "path": "HD/VIEW/VIL6@09.PNG",
+      "from": "rooms",
+      "updated": "2026-12-18T21:33:18.012Z"
     }
   ]
 }
