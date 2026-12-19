@@ -502,8 +502,9 @@ Checked in headless Chromium with a stand-in DNCDPRG.EXE (a COM program that
 loads a data segment built from SampleSave.SAV and replays the engine's own
 steps out of Carthag-Tuek on a key): found at segment 0x1192, the where line,
 out onto (1,0), round to B, along the path, the meeting at Q, ACCEPT → 37
-Fremen in the program's memory (190 → 227), no second meeting. Not yet with
-the real game.
+Fremen in the program's memory (190 → 227), no second meeting. With the real
+game (CD 3.7, Dec 2026): the link finds it and stays linked; the desert map
+and meetings there not checked yet.
 
 ## Not rebuilt yet
 

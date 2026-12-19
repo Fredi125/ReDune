@@ -415,8 +415,9 @@ python3 tools/condit_decompiler.py samples/CONDIT.HSQ --chains
   segment is found by the shrink table DS:0x2774 with DOS memory under it;
   snapshots 4×/s (where you are, DS:0x4735 steps); on foot the mini-map
   over the game screen + in full below; meetings pause the game and write
-  the troop's population back. Checked with a stand-in DNCDPRG.EXE, not
-  yet the real game; new places stay Play-tab only. `WORLD/` files keep
+  the troop's population back. Checked with a stand-in DNCDPRG.EXE; with
+  the real game the link finds it and stays linked (the desert map and
+  meetings there not checked yet); new places stay Play-tab only. `WORLD/` files keep
   their folder in shared profiles and packs, never go on the game's drive. Not yet (shown as
   "not rebuilt"): scripted scenes, the shipment leaving the comms room,
   daily restocking, the final attack, pictures, worms, the hourly update.
