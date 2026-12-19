@@ -140,14 +140,10 @@ export function FootMapView(props: {
           </button>
         </div>
         {map}
-        <div className="game-hud-line" data-testid="game-hud-line" title={hint}>
+        <div className={"game-hud-line" + (back === "here" ? " wrap" : "")} data-testid="game-hud-line">
           {back === "here" ? hint : `back to S: ${back}`}
         </div>
-        {back !== "here" && (
-          <div className="game-hud-line muted" title={hint}>
-            {hint}
-          </div>
-        )}
+        {back !== "here" && <div className="game-hud-line wrap muted">{hint}</div>}
       </div>
     );
   }
