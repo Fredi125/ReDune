@@ -127,14 +127,25 @@ dune1992-re/
 - **✓ Polygon/line fill ground-truthed + fixed** (`SAL_polygon`@0x13BE9 →
   `func_36` DN386@0x38F5). Fill is a **planar 8.8 fixed-point gradient**:
   `colour = (polySubtype<<8 + Δx·xOffset + Δy·yOffset) >> 8` (xOffset/yOffset are
-  the ×16 slopes, reseeded at each scanline's left edge), drawn as raw palette
+  the ×16 slopes, Δx counted from where each row's span starts), drawn as raw palette
   indices (room scene palette, mostly the 0x80–0xBF cycle band) — **NOT** a
   GLOBDATA gradient-table lookup (that's the globe). A 2-bit Galois-LFSR
   dither (tap `((polyType&0x3E)<<8)|2`, delta `(lfsr&3)-1`) is added to **every**
   pixel by the span loop (DN386 @0x38FD); `SAL_polygon` @0x3C91 seeds the LFSR
   with **1 when `polyType & 0x3E`, else 0**. Seeded 0 it stays 0, so a flat
   polygon draws **colour − 1** (throne-room wall subtype 0x82 → index 0x81 on
-  screen; confirmed against an in-game 320×200 frame). The SAL "rect_fill" command is actually a **Bresenham line**
+  screen; confirmed against an in-game 320×200 frame). **✓ The outline is the
+  game's own edge walk** (Dec 2026, `fillPolygon` in `game/roomRender.ts`):
+  `draw_gradient_section` @0x3E13 writes one x per row into an edge buffer
+  (DS:0x4C60: pass 1 → first word, pass 2 + closing edge → second; a down edge
+  = one x per row, the x before each step down; vertical = height + 1 entries;
+  horizontal = 1 entry, its left end; up = nothing), rows run from the start
+  y to pass 1's end y (excluded), each filled min..max inclusive, and
+  **`polyType & 1` fills right to left** (`std`, gradient + dither start at the
+  right end). The dither runs on across rows, so our old float edges (one
+  pixel off per row) shifted the whole pattern: sietch caves showed the
+  original through HD pictures (SIET 0x76/0x7A, user screenshots). The throne
+  room renders identically either way. The SAL "rect_fill" command is actually a **Bresenham line**
   (x1,y1)→(x2,y2) in `header&0xFF`, not a filled rect. `web/src/ui/RoomCanvas.tsx`
   now renders all this per-pixel into an ImageData (was: wrong GLOBDATA lookup +
   unconditional hsl/dither, the "hashed" artifacts) → clean gradient rooms.
@@ -410,6 +421,9 @@ python3 tools/condit_decompiler.py samples/CONDIT.HSQ --chains
   fonts, video) still needs the own-core hooks.
 
 ### Medium Priority
+- [ ] **Spice production stats on the map view** (user request): per sietch
+  spice field, density (+0x13), stockpile (+0x12), harvesters and the troop
+  mining there, totals per region, from a loaded save.
 - [ ] In-browser **MT-32** synthesis for true HERAD M32 playback (OPL2/AdLib is now a faithful software synth — see below; MT-32 still MIDI-export only)
 
 - [x] **HERAD playback rebuilt on the real driver** (Dec 2026). The earlier

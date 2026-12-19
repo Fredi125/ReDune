@@ -20,59 +20,121 @@ type PolyCmd = {
 };
 
 /**
- * The real DNCDPRG `SAL_polygon` fill (ground-truthed from the disasm): a planar
- * 8.8 fixed-point gradient — colour = `(polySubtype<<8 + Δx·xOffset + Δy·yOffset) >> 8`
- * where xOffset/yOffset are the already-×16 slopes (per pixel / per scanline),
- * seeded at each scanline's left edge — plus a 2-bit Galois-LFSR dither
- * `(lfsr & 3) − 1` that the driver's span loop (DN386 @0x38FD) adds to EVERY
- * pixel. The register is seeded 1 when `polyType & 0x3E` (a stipple over
- * colour−1..+2), else 0 (SAL_polygon @0x3C91), where it stays 0, so a flat
- * polygon draws its colour − 1: the throne room's upper wall, subtype 0x82,
- * is index 0x81 on screen (checked against an in-game 320×200 frame).
- * Colours are raw palette indices (the room scene palette, mostly the
- * 0x80–0xBF cycling band), NOT a GLOBDATA gradient table (that's the globe).
+ * The game's own polygon fill, step for step: `SAL_polygon` @0x3BE9 walks the
+ * outline with `draw_gradient_section` @0x3E13 into an edge buffer (DS:0x4C60,
+ * one x per row for each side: pass 1 into the first word, pass 2 and the
+ * closing edge into the second), then fills each row from the smaller x to
+ * the larger, both included, through the VGA driver's span routine (DN386
+ * @0x38F5).
+ *
+ * - **Edges**: an edge going down writes one x per row (Bresenham, the x
+ *   before each step down), a vertical edge one more than its height, a
+ *   horizontal one a single entry (its left end), an edge going up nothing.
+ *   Rows run from the start point's y to the y where pass 1 ends (excluded).
+ * - **Colour**: a planar 8.8 gradient: the row starts at `polySubtype << 8`
+ *   plus `yOffset` per row, and adds `xOffset` per pixel from where the span
+ *   starts (both slopes are the file's bytes ×16).
+ * - **Direction**: `polyType & 1` fills the rows right to left (`std`), so
+ *   the gradient and the dither start at the right end.
+ * - **Dither**: a Galois LFSR (tap `((polyType & 0x3E) << 8) | 2`) stepped
+ *   before every pixel adds `(lfsr & 3) − 1`; it's seeded 1 when
+ *   `polyType & 0x3E`, else 0 (@0x3C91), and runs on from row to row, so one
+ *   pixel more or less in any row shifts the whole pattern after it. Seeded
+ *   0 it stays 0: a flat polygon draws its colour − 1 (the throne room's
+ *   upper wall, subtype 0x82, is index 0x81 on screen, as in an in-game
+ *   320×200 frame).
+ *
+ * Colours are raw palette indices (mostly the 0x80–0xBF cycling band), not a
+ * GLOBDATA gradient table (that's the globe).
  */
 export function fillPolygon(cmd: PolyCmd, put: PixelSink) {
-  const pts: [number, number][] = [[cmd.initX, cmd.initY], ...cmd.verticesPass1, ...[...cmd.verticesPass2].reverse()];
-  if (pts.length < 3) return;
-  let top = Infinity;
-  let bot = -Infinity;
-  for (const p of pts) {
-    if (p[1] < top) top = p[1];
-    if (p[1] > bot) bot = p[1];
+  const s16 = (v: number) => ((v & 0xffff) << 16) >> 16;
+  // Edge buffer: [row·2] = pass 1's x, [row·2 + 1] = pass 2's x.
+  const buf: number[] = [];
+  let wp = 0;
+  const write = (x: number) => {
+    buf[wp] = s16(x);
+    wp += 2;
+  };
+  // draw_gradient_section: from (x0, y0) to (x1, y1).
+  const edge = (x0: number, y0: number, x1: number, y1: number) => {
+    let dy = s16(y1 - y0);
+    let dx = s16(x1 - x0);
+    if (dy === 0) {
+      write(dx < 0 ? x0 + dx : x0);
+      return;
+    }
+    const ystep = dy < 0 ? -1 : 1;
+    dy = Math.abs(dy);
+    if (dx === 0) {
+      for (let k = 0; k <= dy; k++) write(x0);
+      return;
+    }
+    const xstep = dx < 0 ? -1 : 1;
+    dx = Math.abs(dx);
+    // Straight steps (no error overflow) move along the major axis only.
+    const xMajor = dx > dy;
+    const major = xMajor ? dx : dy;
+    const minor = xMajor ? dy : dx;
+    let err = major >> 1;
+    let x = x0;
+    for (let k = 0; k < major; k++) {
+      err += minor;
+      let mx: number;
+      let my: number;
+      if (err >= major) {
+        err -= major;
+        mx = xstep;
+        my = ystep;
+      } else {
+        mx = xMajor ? xstep : 0;
+        my = xMajor ? 0 : ystep;
+      }
+      if (my === 1) write(x);
+      x += mx;
+    }
+  };
+  let px = cmd.initX;
+  let py = cmd.initY;
+  wp = 0;
+  for (const [x, y] of cmd.verticesPass1) {
+    edge(px, py, x, y);
+    px = x;
+    py = y;
   }
-  const yTop = Math.floor(top);
+  const endX = px;
+  const endY = py;
+  wp = 1;
+  px = cmd.initX;
+  py = cmd.initY;
+  for (const [x, y] of cmd.verticesPass2) {
+    edge(px, py, x, y);
+    px = x;
+    py = y;
+  }
+  edge(px, py, endX, endY);
+
+  const rows = s16(endY - cmd.initY);
   const tap = ((cmd.polyType & 0x3e) << 8) | 2;
-  let lfsr = cmd.polyType & 0x3e ? 1 : 0; // the LFSR runs on across scanlines
-  const base = (cmd.polySubtype & 0xff) << 8;
-  const yStart = Math.max(0, yTop);
-  const yEnd = Math.min(199, Math.ceil(bot));
-  for (let y = yStart; y <= yEnd; y++) {
-    const xs: number[] = [];
-    for (let i = 0; i < pts.length; i++) {
-      const a = pts[i];
-      const b = pts[(i + 1) % pts.length];
-      const ya = a[1];
-      const yb = b[1];
-      if ((ya <= y && yb > y) || (yb <= y && ya > y)) {
-        xs.push(a[0] + ((y - ya) / (yb - ya)) * (b[0] - a[0]));
-      }
+  let lfsr = cmd.polyType & 0x3e ? 1 : 0;
+  const rtl = (cmd.polyType & 1) !== 0;
+  let acc = (cmd.polySubtype & 0xff) << 8;
+  for (let r = 0, y = cmd.initY; r < rows; r++, y++) {
+    const a = buf[r * 2] ?? 0;
+    const b = buf[r * 2 + 1] ?? 0;
+    const lo = Math.min(a, b);
+    const hi = Math.max(a, b);
+    const step = rtl ? -1 : 1;
+    let x = rtl ? hi : lo;
+    let g = acc;
+    for (let n = hi - lo + 1; n > 0; n--, x += step) {
+      const carry = lfsr & 1;
+      lfsr >>= 1;
+      if (carry) lfsr ^= tap;
+      put(x, y, ((g >> 8) + (lfsr & 3) - 1) & 0xff);
+      g = (g + cmd.xOffset) & 0xffff;
     }
-    if (xs.length < 2) continue;
-    xs.sort((p, q) => p - q);
-    const scanPhase = base + (y - yTop) * cmd.yOffset; // phase reseeds at each scanline's left edge
-    for (let k = 0; k + 1 < xs.length; k += 2) {
-      const lx = Math.max(0, Math.ceil(xs[k]));
-      const rx = Math.min(319, Math.floor(xs[k + 1]));
-      let phase = scanPhase;
-      for (let x = lx; x <= rx; x++) {
-        const carry = lfsr & 1;
-        lfsr >>= 1;
-        if (carry) lfsr ^= tap;
-        put(x, y, (((phase >> 8) & 0xff) + (lfsr & 3) - 1) & 0xff);
-        phase += cmd.xOffset;
-      }
-    }
+    acc = (acc + cmd.yOffset) & 0xffff;
   }
 }
 
