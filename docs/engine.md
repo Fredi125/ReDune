@@ -320,7 +320,14 @@ when it's off the map, with its distance; **quests** (magenta "?" cells:
 places tracks you've seen lead to, solid, with the tracks' path dashed
 yellow from where you found them; places you sense nearby, dotted; an arrow
 on the edge for tracks off the map). With the original's steps (a 256th of
-a row) the trail stays inside the cell you left.
+a row) the trail stays inside the cell you left. Three zooms (`ui/desertMapView.ts`, ＋ / −,
+the buttons or the mouse wheel, remembered in the browser): **close**, the
+cells as the game's area routine reads them (loc_0B56C); **region**, the
+flat map (rows stretched to 398, as on the Play tab's map) 164 × 84 around
+you; **Dune**, the whole flat map turned so your longitude is in the middle.
+Pointing at a dot names it, with its distance and direction. The Game tab
+(the original program) has none of this; its 🚶 Continue in Play tab opens
+the save the game wrote last.
 
 ### Meetings in the desert
 

@@ -83,7 +83,7 @@ import {
   walkOn,
 } from "../src/engine/encounters";
 import { addPopulation, allTroops, troopsAt } from "../src/engine/troops";
-import { canTakeOrnithopter, destinations, enterPlace, fly, headingTo, headingVector, moveTo, takeOff, WorldMap } from "../src/engine/travel";
+import { canTakeOrnithopter, destinations, enterPlace, fly, headingTo, headingVector, mapXY, moveTo, takeOff, WorldMap } from "../src/engine/travel";
 import { artFolder, installPlaces, parsePlaces, PLACES_PATH } from "../src/engine/places";
 import { bookPages, entryPtr, makeCtx, phraseIndex, Talk } from "../src/engine/talk";
 import { sayLine } from "../src/engine/lines";
@@ -130,6 +130,7 @@ import { defaultPackFolder, packPathOk, planPackSave, PACK_MANIFEST } from "../s
 import { decodeExit, DIRS, LAYOUTS, layoutsFor, mapLayout, OPPOSITE, roomForSection, roomLooks, roomName, roomView } from "../src/codecs/roomGraph";
 import { DAT_RESOURCES } from "../src/game/resources";
 import { hdDone, hdIdsOf, placeInfo } from "../src/ui/RoomPlaces";
+import { FLAT_H, FLAT_W, insideView, MAP_W, markAt, miniView } from "../src/ui/desertMapView";
 import { skyPalette, skyPaletteId } from "../src/codecs/sky";
 import { deflateRawSync, crc32 } from "node:zlib";
 
@@ -3456,6 +3457,41 @@ console.log("\nMeetings in the desert:");
         first.length === 2 && first[0].dx === mem.u16(home.ds + 2) && (first[0].bx & 0xff) === (mem.u16(home.ds + 4) & 0xff) && four === 6 &&
           last.dx === mem.u16(4) && last.bx === mem.u16(6),
         `${four} points`,
+      );
+    }
+
+    // The mini-map's zooms: you in the middle; the place you left drops off the close view 30 cells away but not the others; all of Dune is the flat map.
+    {
+      const { mem, map, ctx } = fresh(savs[0]);
+      const home = location(mem, place(mem).location)!;
+      stepOut(ctx, map, 0xfe, newDesertWalk());
+      const at0 = miniView(0, mem, map).placeAt(home);
+      const near0 = insideView(miniView(0, mem, map), at0);
+      const lat = (mem.u16(home.ds + 4) << 16) >> 16;
+      moveTo(mem, (mem.u16(home.ds + 2) + Math.round((30 * 0x10000) / map.rowLength(lat))) & 0xffff, lat & 0xff);
+      const views = ([0, 1, 2] as const).map((z) => miniView(z, mem, map));
+      const you = views.map((v) => v.at(mem.u16(4), mem.u16(6)));
+      const homeIn = views.map((v) => insideView(v, v.placeAt(home)));
+      // Dune: every known place where the travel map has it, turned so you're in the middle.
+      const v2 = views[2];
+      const k = MAP_W / FLAT_W;
+      let worst = 0;
+      for (const l of locations(mem)) {
+        const q = mapXY(mem.u16(l.ds + 2), mem.u16(l.ds + 4));
+        const [x, y] = v2.placeAt(l);
+        const dx = (((q.x * FLAT_W - (mem.u16(4) / 0x10000) * FLAT_W + FLAT_W / 2) % FLAT_W) + FLAT_W) % FLAT_W;
+        worst = Math.max(worst, Math.abs(x - dx * k), Math.abs(y - q.y * FLAT_H * k));
+      }
+      const marks = [
+        { p: [10, 10] as [number, number], r: 3, text: "a" },
+        { p: [14, 10] as [number, number], r: 3, text: "b" },
+      ];
+      ok(
+        "desert mini-map zooms: you in the middle at every zoom; 30 cells from where you came from it's off the close view only; all of Dune = the travel map's positions",
+        near0 && Math.abs(you[0][0] - MAP_W / 2) <= 4 && Math.abs(you[1][0] - MAP_W / 2) < 1e-9 && Math.abs(you[2][0] - MAP_W / 2) < 1e-9 &&
+          !homeIn[0] && homeIn[1] && homeIn[2] && v2.height === Math.round(FLAT_H * k) && views[1].height === 168 && worst < 1e-6 &&
+          markAt(marks, 13, 10)?.text === "b" && markAt(marks, 9, 11)?.text === "a" && markAt(marks, 40, 40) === null,
+        `you at x ${you.map((p) => p[0].toFixed(1))}, home on the map ${homeIn}, Dune ${v2.width}×${v2.height}, off by ${worst.toExponential(1)}`,
       );
     }
 

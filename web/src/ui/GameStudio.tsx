@@ -697,6 +697,8 @@ export function GameStudio(props: { active?: boolean }) {
    * page is hidden or closed, and on Stop, so a refresh doesn't lose a save.
    */
   const syncing = useRef<Promise<string[]> | null>(null);
+  /** the save the game wrote last while running here */
+  const lastSave = useRef<string | null>(null);
   const syncSaves = (): Promise<string[]> => {
     if (syncing.current) return syncing.current.then(() => syncSaves());
     const ci = ciRef.current;
@@ -720,6 +722,7 @@ export function GameStudio(props: { active?: boolean }) {
           if (old.every((b, i) => b === bytes[i])) continue;
         }
         changed.push({ path: name, blob: new Blob([bytes.slice().buffer]) });
+        lastSave.current = name;
       }
       if (changed.length) {
         // Update the ref at once so the next tick doesn't copy them again.
@@ -768,6 +771,28 @@ export function GameStudio(props: { active?: boolean }) {
     audioRef.current = null;
     setRun("idle");
     setStatus(n ? `Stopped. ${n} save file${n === 1 ? "" : "s"} copied into your game files.` : "Stopped.");
+  };
+
+  /**
+   * Carry on in the Play tab (the rebuilt game: the desert mini-map, meetings,
+   * new places): the save the game wrote last here, else the one furthest in
+   * game time (its first word, DS:2). The game is paused, not stopped.
+   */
+  const continueInPlay = async () => {
+    if (run === "running" || run === "paused") await syncSaves();
+    const saves = [...filesRef.current.values()].filter((f) => isSave(keyOf(f.path)));
+    let pick = saves.find((f) => keyOf(f.path) === keyOf(lastSave.current ?? "")) ?? null;
+    if (!pick && saves.length) {
+      const times = await Promise.all(saves.map(async (f) => new DataView(await f.blob.slice(0, 2).arrayBuffer()).getUint16(0, true)));
+      pick = saves[times.indexOf(Math.max(...times))];
+    }
+    if (!pick) {
+      setStatus("No save yet: save in the game first (Others… → SAVE GAME), then press 🚶 Continue in Play tab again.");
+      return;
+    }
+    if (run === "running") togglePause();
+    const bytes = new Uint8Array(await pick.blob.arrayBuffer());
+    openIn("play", pick.path, bytes);
   };
 
   const togglePause = () => {
@@ -906,6 +931,14 @@ export function GameStudio(props: { active?: boolean }) {
                 </button>
               </>
             )}
+            <button
+              className="btn"
+              data-testid="game-to-play"
+              onClick={continueInPlay}
+              title="Open your latest save in the Play tab, the rebuilt game, which has the desert mini-map, the meetings in the desert and new places (save in the game first: Others… → SAVE GAME). The game here is paused."
+            >
+              🚶 Continue in Play tab
+            </button>
             <button className="btn" onClick={fullscreen} title="Fullscreen (Esc to leave)">
               ⛶
             </button>
@@ -989,6 +1022,10 @@ export function GameStudio(props: { active?: boolean }) {
           )}
         </div>
 
+        <div className="small muted" style={{ marginTop: 6 }} data-testid="game-play-note">
+          This is the original game: the desert mini-map, the meetings in the desert and new places are only in the{" "}
+          <b>Play tab</b> (the rebuilt game). Save in the game (Others… → SAVE GAME), then <b>🚶 Continue in Play tab</b>.
+        </div>
         <div className="row small muted" style={{ marginTop: 8 }}>
           {run !== "idle" && (
             <>

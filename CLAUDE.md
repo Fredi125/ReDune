@@ -391,7 +391,9 @@ python3 tools/condit_decompiler.py samples/CONDIT.HSQ --chains
   layout, now also in both Save editors); tracks → FOLLOW → a place not on
   your map yet whose chapter has come (loc_04101's rule; pack places can be
   `"onFoot"` only). Desert mini-map: your trail (white, yellow towards a
-  quest), where you came from (ring / edge arrow), quest cells (magenta). `WORLD/` files keep
+  quest), where you came from (ring / edge arrow), quest cells (magenta);
+  zooms close / region / all of Dune, names on hover (`ui/desertMapView.ts`).
+  Game tab → 🚶 Continue in Play tab opens its latest save there. `WORLD/` files keep
   their folder in shared profiles and packs, never go on the game's drive. Not yet (shown as
   "not rebuilt"): scripted scenes, the shipment leaving the comms room,
   daily restocking, the final attack, pictures, worms, the hourly update.
