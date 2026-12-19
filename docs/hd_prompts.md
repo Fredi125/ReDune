@@ -1,8 +1,8 @@
-# Prompts for HD room pictures
+# Prompts for HD pictures
 
 How to get an HD picture for a room or a view from outside from an image
 generator (ChatGPT or similar), to add with the Rooms tab's **🖼 add HD
-picture…**.
+picture…**. Characters are at the end ([Characters](#characters)).
 
 1. Rooms tab → pick the place and the room → **⤓ template**. It's the empty
    room as the game draws it (people left out), 1920×1094.
@@ -188,3 +188,50 @@ the game's menu bar sits directly below it.
 Output the same wide landscape format as the attachment (1920×1094, about
 1.75:1), with nothing cropped.
 ```
+
+## Characters
+
+The figures standing or sitting in rooms. One picture per **look**: each of
+the 16 characters has one look, used everywhere (sitting at the comm-room
+table is the standing figure behind the table), plus Gurney lying down and
+the Harkonnen captain in chains. The game draws the picture in every room
+with an HD picture, mirrored where the game mirrors the figure, smaller
+further back, hidden behind the same furniture.
+
+1. Rooms tab → any room with an HD picture → **👥 Characters in the
+   picture** → **🖼 HD pictures of the characters** → **⤓ template** next to
+   the character (e.g. `CHAR_03_Duncan_Idaho_216x540.png`): the game's
+   figure, blown up, on transparency.
+2. Attach the template to the image generator, with the prompt below.
+3. **🖼 add…** the result. Any size works: if it isn't the template's
+   shape, it is laid over the game's figure head to feet, so ask for the whole
+   figure with nothing cropped. A plain background is taken out; keep it one
+   flat colour that isn't in the figure.
+4. Tick *show them on the picture* to see it in the room, at every spot.
+
+```
+Repaint the attached figure as a high-resolution painting of the same
+character: [Duncan Idaho], from the 1992 Dune video game.
+
+Keep the pose, the proportions and the direction the figure faces exactly as
+in the attachment, with the same clothes and colours: the game draws this
+painting exactly where the original figure stands, mirrored in some places,
+so the head, shoulders and feet must stay where they are. Show the whole
+figure from the top of the head to the feet, nothing cropped, standing on
+nothing (no floor, no shadow on the ground).
+
+Style: detailed painted concept art in the spirit of the original game, with
+even, neutral light (the figure is shown in many different rooms), sharp
+edges around the figure.
+
+Background: transparent. If that isn't possible, one flat plain colour
+(pure green #00FF00) that appears nowhere in the figure, with no gradient,
+texture or vignette. No text, frame, border or logo.
+
+Portrait format, the figure filling the height of the picture.
+```
+
+For Gurney lying down (stages 0x15–0x1F) say "lying on his back, wounded" and
+"landscape format"; for the captain in chains, "a Harkonnen officer, his arms
+chained". The talking close-ups shown during a conversation (LETO.HSQ,
+JESS.HSQ, …, with their moving faces) are other pictures, not covered yet.

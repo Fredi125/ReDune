@@ -13,12 +13,24 @@
  */
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
 import type { SalSection } from "../codecs/sal";
-import { loadSpriteFile, type RGB, type Sprite } from "../codecs/sprite";
+import { loadSpriteFile, type RGB, type Sprite, type SpriteFile } from "../codecs/sprite";
 import type { AssetSource } from "../game/assetSource";
 import { keyOf } from "../game/files";
 import {
   belowCut,
+  CHAR_LOOKS,
+  charTemplate,
+  charTemplateSize,
   encodeSpots,
+  hdCharPath,
+  fitCharPicture,
+  keyBackground,
+  lookOutline,
+  lookImage,
+  lookSize,
+  parseCharPath,
+  coveredAt,
+  slotCovers,
   hdSpotsPath,
   isUnmoved,
   lookName,
@@ -31,17 +43,20 @@ import {
   spotKey,
   stampImage,
   type CharSlot,
+  type CharFit,
   type CharStamp,
+  type Outline,
   type SpotPlace,
   type Spots,
 } from "../game/hdChars";
 import { hdRoomId, ROOM_H, ROOM_W } from "../game/hdOverlay";
 import { renderRoomIndexed } from "../game/roomRender";
 import { useProfiles } from "./ProfileContext";
+import { downloadBytes } from "./shared";
 
 /** The figures shown at the spots when "everyone" is picked: one each, in turn. */
 const MIX = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 13, 14, 15];
-const PREVIEW_LOOKS = Array.from({ length: 16 }, (_, i) => i);
+const PREVIEW_LOOKS = CHAR_LOOKS.map((l) => l.look);
 
 /** Changes closer together than this are one undo step (a drag, a slide, a held key). */
 const UNDO_GAP_MS = 600;
@@ -85,8 +100,17 @@ export interface SpotsEditor {
   id: string;
   path: string;
   slots: CharSlot[];
-  /** Per slot: the preview figure as the game draws it there, and its pixels. */
-  figures: ({ stamp: CharStamp; image: HTMLCanvasElement } | null)[];
+  /**
+   * Per slot: the preview figure as the game draws it there (`image`), where
+   * the furniture in front covers its box (`cover`, alpha), and its HD
+   * picture if the profile has one.
+   */
+  figures: ({ stamp: CharStamp; image: HTMLCanvasElement; cover: HTMLCanvasElement; pic: CharPicture | null } | null)[];
+  /** The characters' sprites (PERS.HSQ) and the room's colours, for templates. */
+  pers: SpriteFile;
+  palette: Map<number, RGB> | null;
+  /** The characters' HD pictures in the active profile, by look. */
+  pics: Map<number, CharPicture>;
   /** What's shown and edited: the draft, or what's saved. */
   spots: Spots;
   /** What's saved in the active profile. */
@@ -150,7 +174,9 @@ export function useSpotsEditor(opts: {
 
   const slots = useMemo(() => (section ? slotsOf(section) : []), [section]);
   const owner = useMemo(() => (enabled && section ? renderRoomIndexed(section, sprites).owner : null), [enabled, section, sprites]);
+  const covers = useMemo(() => (owner ? slotCovers(owner, slots) : null), [owner, slots]);
   const [previewLook, setPreviewLook] = useState(-1);
+  const pics = useCharPictures(pers, enabled);
   const figures = useMemo(() => {
     if (!pers || !palette || !owner) return [];
     return slots.map((slot, i) => {
@@ -162,9 +188,9 @@ export function useSpotsEditor(opts: {
       c.width = img.width;
       c.height = img.height;
       c.getContext("2d")?.putImageData(img, 0, 0);
-      return { stamp, image: c };
+      return { stamp, image: c, cover: coverCanvas(stamp, covers!), pic: pics.get(look) ?? null };
     });
-  }, [pers, palette, owner, slots, previewLook]);
+  }, [pers, palette, owner, covers, slots, previewLook, pics]);
 
   // The spots saved in the active profile, and the draft on top.
   const file = useMemo(() => (path ? (pf.active?.files ?? []).find((f) => keyOf(f.path) === keyOf(path)) ?? null : null), [pf.active, path]);
@@ -277,6 +303,9 @@ export function useSpotsEditor(opts: {
     path,
     slots,
     figures,
+    pers,
+    palette,
+    pics,
     spots,
     saved: savedSpots,
     placeOf,
@@ -354,7 +383,8 @@ export function SpotsLayer(props: { ed: SpotsEditor; width: number; height: numb
         ctx.closePath();
         ctx.clip();
       }
-      ctx.drawImage(f.image, b.x * sx, b.y * sy, b.w * sx, b.h * sy);
+      if (f.pic) drawPicture(ctx, f, b, sx, sy, dpr);
+      else ctx.drawImage(f.image, b.x * sx, b.y * sy, b.w * sx, b.h * sy);
       ctx.restore();
       const on = ed.sel === i;
       if (on || hover === i) {
@@ -629,6 +659,338 @@ export function SpotsControls(props: { ed: SpotsEditor | null; on: boolean; onTo
           </div>
         </>
       )}
+      <CharPictures
+        ed={ed}
+        onPreview={(look) => {
+          ed.setPreviewLook(look);
+          if (!on) props.onToggle(true);
+        }}
+      />
     </div>
   );
+}
+
+// ---- HD pictures of the characters ----------------------------------------
+
+export interface CharPicture {
+  look: number;
+  path: string;
+  /** Background already taken out (hdChars.ts keyBackground), as the Game tab draws it. */
+  image: HTMLCanvasElement;
+  /** The file as added (to download it unchanged). */
+  blob: Blob;
+}
+
+/** Where the furniture hides the figure in its box (hdChars.ts slotCovers, as the Game tab does): alpha 255 there. */
+function coverCanvas(st: CharStamp, covers: Uint8Array): HTMLCanvasElement {
+  const { x, y, w, h } = st.rect;
+  const c = document.createElement("canvas");
+  c.width = Math.max(1, w);
+  c.height = Math.max(1, h);
+  const ctx = c.getContext("2d");
+  if (!ctx || w <= 0 || h <= 0) return c;
+  const img = ctx.createImageData(w, h);
+  for (let yy = 0; yy < h; yy++)
+    for (let xx = 0; xx < w; xx++) {
+      const rx = x + xx;
+      const ry = y + yy;
+      if (rx < 0 || ry < 0 || rx >= ROOM_W || ry >= ROOM_H) continue;
+      if (coveredAt(covers, st.slot.index, ry * ROOM_W + rx)) img.data[(yy * w + xx) * 4 + 3] = 255;
+    }
+  ctx.putImageData(img, 0, 0);
+  return c;
+}
+
+/** A figure's HD picture in its placed box, mirrored like the slot, with the furniture in front cut out (softly). */
+function drawPicture(
+  ctx: CanvasRenderingContext2D,
+  f: { stamp: CharStamp; cover: HTMLCanvasElement; pic: CharPicture | null },
+  b: { x: number; y: number; w: number; h: number },
+  sx: number,
+  sy: number,
+  dpr: number,
+) {
+  const bw = Math.max(1, Math.round(b.w * sx * dpr));
+  const bh = Math.max(1, Math.round(b.h * sy * dpr));
+  const tmp = document.createElement("canvas");
+  tmp.width = bw;
+  tmp.height = bh;
+  const t = tmp.getContext("2d");
+  if (!t || !f.pic) return;
+  t.imageSmoothingEnabled = true;
+  t.imageSmoothingQuality = "high";
+  t.save();
+  if (f.stamp.mirror) {
+    t.translate(bw, 0);
+    t.scale(-1, 1);
+  }
+  if (f.stamp.flipY) {
+    t.translate(0, bh);
+    t.scale(1, -1);
+  }
+  t.drawImage(f.pic.image, 0, 0, bw, bh);
+  t.restore();
+  t.globalCompositeOperation = "destination-out";
+  t.drawImage(f.cover, 0, 0, bw, bh);
+  ctx.drawImage(tmp, b.x * sx, b.y * sy, b.w * sx, b.h * sy);
+}
+
+/**
+ * Decode a picture, take a plain background out and, if it isn't the
+ * template's shape, lay it over the figure by its outline (as the Game tab
+ * does: hdChars.ts keyBackground, fitCharPicture).
+ */
+async function readPicture(
+  blob: Blob,
+  outline: Outline | null,
+): Promise<{ canvas: HTMLCanvasElement; picture: HTMLCanvasElement; keyed: number; fit: CharFit | null; size: { w: number; h: number } }> {
+  const bmp = await createImageBitmap(blob);
+  const c = document.createElement("canvas");
+  c.width = bmp.width;
+  c.height = bmp.height;
+  const ctx = c.getContext("2d")!;
+  ctx.drawImage(bmp, 0, 0);
+  bmp.close?.();
+  const img = ctx.getImageData(0, 0, c.width, c.height);
+  const keyed = keyBackground(img);
+  if (keyed > 0) ctx.putImageData(img, 0, 0);
+  const fit = outline ? fitCharPicture(img, outline) : null;
+  const size = { w: c.width, h: c.height };
+  if (!fit) return { canvas: c, picture: c, keyed, fit, size };
+  const out = document.createElement("canvas");
+  out.width = fit.width;
+  out.height = fit.height;
+  const octx = out.getContext("2d")!;
+  octx.imageSmoothingEnabled = true;
+  octx.imageSmoothingQuality = "high";
+  octx.drawImage(c, fit.sx, fit.sy, fit.sw, fit.sh, fit.dx, fit.dy, fit.dw, fit.dh);
+  return { canvas: out, picture: c, keyed, fit, size };
+}
+
+const picCache = new WeakMap<Blob, Promise<HTMLCanvasElement | null>>();
+
+/** The characters' HD pictures in the active profile (HD/CHAR/0XNN.PNG), decoded. */
+export function useCharPictures(pers: SpriteFile | null | undefined, enabled = true): Map<number, CharPicture> {
+  const pf = useProfiles();
+  const files = useMemo(() => (pf.active?.files ?? []).filter((f) => parseCharPath(f.path) !== null), [pf.active]);
+  const [pics, setPics] = useState<Map<number, CharPicture>>(new Map());
+  useEffect(() => {
+    if (!enabled) return;
+    let live = true;
+    Promise.all(
+      files.map(async (f) => {
+        let p = picCache.get(f.blob);
+        if (!p) {
+          const look = parseCharPath(f.path)!;
+          p = readPicture(f.blob, pers ? lookOutline(lookSprites(pers, look)) : null)
+            .then((r) => r.canvas)
+            .catch(() => null);
+          picCache.set(f.blob, p);
+        }
+        const image = await p;
+        return image ? { look: parseCharPath(f.path)!, path: f.path, image, blob: f.blob } : null;
+      }),
+    ).then((list) => {
+      if (live) setPics(new Map(list.filter((x): x is CharPicture => !!x).map((x) => [x.look, x])));
+    });
+    return () => {
+      live = false;
+    };
+  }, [files, enabled, pers]);
+  return pics;
+}
+
+const fileStem = (look: number) => `CHAR_${look.toString(16).toUpperCase().padStart(2, "0")}_${lookName(look).replace(/[^A-Za-z0-9]+/g, "_").replace(/^_|_$/g, "")}`;
+
+function toPng(img: { width: number; height: number; data: Uint8ClampedArray }): Promise<Blob | null> {
+  const c = document.createElement("canvas");
+  c.width = img.width;
+  c.height = img.height;
+  const ctx = c.getContext("2d");
+  if (!ctx) return Promise.resolve(null);
+  const id = ctx.createImageData(img.width, img.height);
+  id.data.set(img.data);
+  ctx.putImageData(id, 0, 0);
+  return new Promise((res) => c.toBlob(res, "image/png"));
+}
+
+const saveBlob = async (name: string, b: Blob | null) => {
+  if (b) downloadBytes(name, new Uint8Array(await b.arrayBuffer()));
+};
+
+/** The original figure, small and sharp, for the list. */
+function LookThumb(props: { pers: SpriteFile; palette: Map<number, RGB> | null; look: number; pic: CharPicture | undefined; height: number }) {
+  const ref = useRef<HTMLCanvasElement>(null);
+  const { pers, palette, look, pic, height } = props;
+  useEffect(() => {
+    const c = ref.current;
+    if (!c) return;
+    const ctx = c.getContext("2d");
+    if (!ctx) return;
+    const src = pic ? null : palette ? lookImage(lookSprites(pers, look), palette) : null;
+    const w = pic ? pic.image.width : src?.width ?? 1;
+    const h = pic ? pic.image.height : (src?.height ?? 1) * 1.2;
+    const dpr = window.devicePixelRatio || 1;
+    const cw = Math.max(1, Math.round((height * w) / h));
+    c.width = cw * dpr;
+    c.height = height * dpr;
+    c.style.width = `${cw}px`;
+    c.style.height = `${height}px`;
+    ctx.clearRect(0, 0, c.width, c.height);
+    if (pic) {
+      ctx.imageSmoothingEnabled = true;
+      ctx.drawImage(pic.image, 0, 0, c.width, c.height);
+    } else if (src) {
+      const t = document.createElement("canvas");
+      t.width = src.width;
+      t.height = src.height;
+      const id = t.getContext("2d")!.createImageData(src.width, src.height);
+      id.data.set(src.data);
+      t.getContext("2d")!.putImageData(id, 0, 0);
+      ctx.imageSmoothingEnabled = false;
+      ctx.drawImage(t, 0, 0, c.width, c.height);
+    }
+  }, [pers, palette, look, pic, height]);
+  return <canvas ref={ref} style={{ background: "repeating-conic-gradient(#2a2a2a 0 25%, #1c1c1c 0 50%) 0 0 / 8px 8px", borderRadius: 2 }} />;
+}
+
+/**
+ * The characters' HD pictures: one per look (the pose a character is drawn
+ * with), each a template to paint over, add / replace, download, remove.
+ */
+export function CharPictures(props: { ed: SpotsEditor; onPreview: (look: number) => void }) {
+  const { ed } = props;
+  const pf = useProfiles();
+  const [msg, setMsg] = useState("");
+  const [busy, setBusy] = useState<number | null>(null);
+  const input = useRef<HTMLInputElement>(null);
+  const forLook = useRef(0);
+  const done = CHAR_LOOKS.filter((l) => ed.pics.has(l.look)).length;
+
+  const template = async (look: number) => {
+    if (!ed.palette) return;
+    const sprites = lookSprites(ed.pers, look);
+    const t = charTemplate(sprites, ed.palette);
+    if (!t) return;
+    await saveBlob(`${fileStem(look)}_${t.width}x${t.height}.png`, await toPng(t));
+  };
+  const add = async (look: number, file: File) => {
+    setBusy(look);
+    setMsg("");
+    try {
+      const sprites = lookSprites(ed.pers, look);
+      const { picture, keyed, fit, size } = await readPicture(file, lookOutline(sprites));
+      const want = charTemplateSize(lookSize(sprites));
+      const ext = /\.(jpe?g|webp)$/i.exec(file.name)?.[1] ?? "png";
+      // A background taken out is kept as a PNG (with its transparency).
+      // (The shape is fitted again on every load, so the file stays as painted.)
+      const blob = keyed > 0 ? await new Promise<Blob | null>((res) => picture.toBlob(res, "image/png")) : file;
+      if (!blob) throw new Error("couldn't encode the picture");
+      const path = hdCharPath(look, keyed > 0 ? "PNG" : ext);
+      const saved = await pf.addFiles([{ path, blob }], "rooms");
+      if (!saved) throw new Error("no profile to add it to");
+      const notes = [
+        keyed > 0 ? `its plain background was taken out (${Math.round(keyed * 100)} % of the picture)` : "",
+        keyed === 0 && !hasClearEdge(picture) ? "it has no transparent background, so the whole rectangle covers the room" : "",
+        fit
+          ? `it isn't the template's shape (${size.w}×${size.h}, the template is ${want.width}×${want.height}), so it's laid over the figure by its outline: head to feet, centred, not stretched${
+              fit.clipped > 0.02 ? `; ${Math.round(fit.clipped * 100)} % of its width is outside the figure's box and is cut off` : ""
+            }`
+          : "",
+      ].filter(Boolean);
+      setMsg(`Added ${lookName(look)} to “${saved.profile.name}” as ${path}.${notes.length ? ` Note: ${notes.join("; ")}.` : ""} The Game tab draws it in every room with an HD picture.`);
+      props.onPreview(look);
+    } catch (e) {
+      setMsg(`Couldn't add the picture: ${e instanceof Error ? e.message : e}`);
+    } finally {
+      setBusy(null);
+    }
+  };
+  const remove = async (look: number) => {
+    const p = ed.pics.get(look);
+    if (!p) return;
+    await pf.revert(keyOf(p.path));
+    setMsg(`Removed ${p.path}: ${lookName(look)} is the game's own figure again.`);
+  };
+
+  return (
+    <details style={{ marginTop: 8 }} data-testid="char-pictures">
+      <summary style={{ cursor: "pointer" }}>
+        <b>🖼 HD pictures of the characters</b>{" "}
+        <span className="muted">
+          {done} of {CHAR_LOOKS.length} painted
+        </span>
+      </summary>
+      <div className="muted" style={{ marginTop: 6, lineHeight: 1.5 }}>
+        One picture per look (the pose a character is drawn with). Paint over the template: the whole figure at full size, facing the same
+        way, on a transparent background (a plain one is taken out). The Game tab draws it wherever the game shows that character in a room
+        with an HD picture: shrunk with distance, mirrored, behind the same furniture, at your spots.
+      </div>
+      <input
+        ref={input}
+        type="file"
+        accept="image/png,image/jpeg,image/webp"
+        style={{ display: "none" }}
+        data-testid="char-picture-input"
+        onChange={(e) => {
+          const f = e.target.files?.[0];
+          e.target.value = "";
+          if (f) void add(forLook.current, f);
+        }}
+      />
+      <div style={{ marginTop: 6, display: "grid", gap: 4 }}>
+        {CHAR_LOOKS.map((l) => {
+          const pic = ed.pics.get(l.look);
+          return (
+            <div key={l.look} className="row" style={{ gap: 6, alignItems: "center", flexWrap: "wrap" }} data-testid={`char-look-${l.look}`}>
+              <button className="btn" style={{ padding: 2, lineHeight: 0 }} title="Show this character at every spot" onClick={() => props.onPreview(l.look)}>
+                <LookThumb pers={ed.pers} palette={ed.palette} look={l.look} pic={pic} height={36} />
+              </button>
+              <span style={{ minWidth: 0, flex: "1 1 120px" }}>
+                {l.name}
+                {pic ? <span style={{ color: "var(--green, #7c7)" }}> ✓</span> : null}
+              </span>
+              <button className="btn" style={{ padding: "1px 6px" }} onClick={() => void template(l.look)} title="The original figure blown up to the size to paint at">
+                ⤓ template
+              </button>
+              <button
+                className="btn"
+                style={{ padding: "1px 6px" }}
+                disabled={busy !== null}
+                onClick={() => {
+                  forLook.current = l.look;
+                  input.current?.click();
+                }}
+              >
+                {busy === l.look ? "adding…" : pic ? "🖼 replace…" : "🖼 add…"}
+              </button>
+              {pic && (
+                <>
+                  <button className="btn" style={{ padding: "1px 6px" }} title={`Download ${pic.path}`} onClick={() => void saveBlob(`${fileStem(l.look)}.${pic.path.split(".").pop()!.toLowerCase()}`, pic.blob)}>
+                    ⤓
+                  </button>
+                  <button className="btn" style={{ padding: "1px 6px" }} title="Remove it: the game's own figure again" onClick={() => void remove(l.look)}>
+                    ✕
+                  </button>
+                </>
+              )}
+            </div>
+          );
+        })}
+      </div>
+      {msg && (
+        <div className="muted" style={{ marginTop: 6 }} data-testid="char-pictures-status">
+          {msg}
+        </div>
+      )}
+    </details>
+  );
+}
+
+function hasClearEdge(c: HTMLCanvasElement): boolean {
+  const ctx = c.getContext("2d");
+  if (!ctx) return false;
+  const d = ctx.getImageData(0, 0, c.width, 1).data;
+  for (let i = 3; i < d.length; i += 4) if (d[i] < 250) return true;
+  return false;
 }

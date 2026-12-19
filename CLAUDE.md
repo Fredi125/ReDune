@@ -425,9 +425,14 @@ python3 tools/condit_decompiler.py samples/CONDIT.HSQ --chains
   `packs/remastered` has the comm room's three looks placed); the Game tab finds the figures in each frame (every look at every
   slot, stamped with only what the furniture in front leaves visible) and the
   shader draws them at their spots under the cursor. Verified in headless
-  Chromium (4 figures found, one moved). Next: HD pictures for the figures
-  (`HD/CHAR/0XNN.PNG`). Everything else (sprites, UI, fonts, video) still
-  needs the own-core hooks.
+  Chromium (4 figures found, one moved). **HD pictures of the figures**:
+  `HD/CHAR/0X<look>.PNG` (18 looks: the 16 characters, 0x11 Gurney lying,
+  0x12 the captain in chains), Rooms tab 👥 → 🖼 HD pictures of the
+  characters (template 6 × 7.2, plain background keyed out, other shapes
+  fitted head to feet by outline); the Game tab draws them from one atlas,
+  mirrored/shrunk like the sprite, hidden by the furniture in front (per-slot
+  cover bits) and below the cut. Not yet: the talking close-ups (LETO.HSQ…).
+  Everything else (sprites, UI, fonts, video) still needs the own-core hooks.
 
 ### Medium Priority
 - [ ] **Spice production stats on the map view** (user request): per sietch

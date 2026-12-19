@@ -138,8 +138,38 @@ pixels show the picture (mask 0) and go to the renderer in a 320×152
 figure-index texture; the output shader draws each figure at its spot
 (up to 16, in the game's drawing order) under the game's own foreground,
 so the cursor stays on top. Clicking still uses the game's own (original)
-positions, which a few pixels' move doesn't change much. Not yet: HD
-pictures for the figures themselves (`HD/CHAR/0X05.PNG`, same layer).
+positions, which a few pixels' move doesn't change much.
+
+**HD pictures of the characters** (`HD/CHAR/0X<look>.PNG`, also JPG/WEBP;
+Rooms tab 👥 → 🖼 HD pictures of the characters). One picture per **look**,
+the sprite pair a character is drawn with: looks 0x00–0x0F are the 16
+characters standing (the look is the character id), 0x11 is Gurney lying down
+(stages 0x15–0x1F) and 0x12 the Harkonnen captain in chains. The picture
+covers the look's whole sprite box, facing the way the sprite faces; the
+game's mirrored slots mirror it, its shrink levels scale it. The ⤓ template
+is the figure blown up 6 × 7.2 (a game pixel is 1.2 times as tall as wide on
+screen), sharp, on transparency, e.g. `CHAR_02_Thufir_Hawat_162x540.png`.
+- **Background:** transparency, or one plain colour: it is flood-filled away
+  from the edge (within 48 levels of the edge's median colour, with a soft
+  rim), and a picture added with one is stored as a PNG with it taken out.
+- **Shape:** a picture with the template's shape (±4 %) is used as it is.
+  Any other shape (an image generator's 1024×1536) is laid over the figure by
+  its outline: the picture's visible pixels' top and bottom on the game
+  figure's head and feet, centred on it, never stretched; what falls outside
+  the box is cut off (the Rooms tab says how much).
+- **Game tab:** all pictures go into one atlas texture (shelf-packed, each at
+  most 512 px tall, mipmapped, premultiplied) loaded with the profile. A found
+  figure whose look has a picture is drawn from it over its whole box at its
+  spot, under the game's own foreground, hidden where the furniture drawn
+  after the slot covers it (a per-slot cover bit texture: owner > slot order,
+  1-px gaps closed, visible patches under 32 px dropped, edges smoothed) and
+  below the spot's cut line. Looks without a picture still show the game's
+  pixels. Without a spots file a room uses the game's own spots, so pictures
+  show in every room that has an HD picture.
+- **Rooms tab:** the panel lists the 18 looks (thumbnail, ⤓ template, 🖼 add /
+  replace, ⤓ download, ✕ remove); the spot preview draws the pictures the
+  same way. Not covered: the talking close-ups (LETO.HSQ, JESS.HSQ… with
+  their animated faces), which are other files.
 
 **Consequence:** frame matching covers rooms already, but sprites, UI chrome,
 fonts and video frames need IDs the frames don't carry. Those need

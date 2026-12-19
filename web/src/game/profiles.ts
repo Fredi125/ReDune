@@ -54,6 +54,9 @@ export function upsertFiles(p: Profile, files: ProfileFile[], now = Date.now()):
         const o = parseHdPath(old.path);
         if (o && o.id === hd.id && pictureLight(o) === pictureLight(hd)) byKey.delete(k);
       }
+    // Same for a character's picture.
+    const look = parseCharPath(f.path);
+    if (look !== null) for (const [k, old] of byKey) if (parseCharPath(old.path) === look) byKey.delete(k);
     byKey.set(keyOf(f.path), f);
   }
   return { ...p, updated: now, files: sortFiles([...byKey.values()]) };

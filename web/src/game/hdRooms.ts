@@ -16,7 +16,24 @@ import { decodeSprite, loadSpriteFile, type RGB, type Sprite, type SpriteFile } 
 import { roomView } from "../codecs/roomGraph";
 import type { AssetSource } from "./assetSource";
 import { buildPlate, hdMime, isSkyLitRef, parseHdPath, pictureLight, type HdRef, type Plate } from "./hdOverlay";
-import { CHAR_LOOKS, lookSprites, makeStamps, parseSpots, parseSpotsPath, slotsOf, type CharStamp, type Spots } from "./hdChars";
+import {
+  CHAR_LOOKS,
+  fitCharPicture,
+  keyBackground,
+  lookOutline,
+  lookSprites,
+  makeStamps,
+  slotCovers,
+  packAtlas,
+  parseCharPath,
+  parseSpots,
+  parseSpotsPath,
+  slotsOf,
+  type AtlasRect,
+  type CharStamp,
+  type Outline,
+  type Spots,
+} from "./hdChars";
 import { indexHistogram, packPalette, REF_SKY, refImage, refStats, SKY_IDS, skyLitPalette, skyName, type SkyKey } from "./hdSky";
 
 /** A sky-lit room or view: its pictures (one per light painted) and its lights. */
@@ -28,12 +45,28 @@ export interface HdSkyRoom {
   pals: Map<number, Int32Array>;
 }
 
-/** A room whose picture moves the characters to its own spots (hdChars.ts). */
+/** A room the Game tab draws the characters in itself: at its own spots (hdChars.ts), and/or with their HD pictures. */
 export interface HdRoomChars {
   /** Every look at every slot of the room, cut by the furniture in front. */
   stamps: CharStamp[];
   spots: Spots;
+  /** The spots file, or "" (the figures stay where the game puts them). */
   path: string;
+  /** Where the furniture hides each slot's figure (hdChars.ts slotCovers). */
+  cover: Uint8Array;
+}
+
+/** The HD pictures of the characters, packed into one texture (hdChars.ts packAtlas). */
+export interface CharAtlas {
+  /** Changes whenever the pictures do. */
+  key: string;
+  image: TexImageSource;
+  width: number;
+  height: number;
+  /** Per look: its picture in the atlas, 0–1. */
+  rects: Map<number, AtlasRect>;
+  /** Per look: the file it came from. */
+  paths: Map<number, string>;
 }
 
 export interface HdRoom {
@@ -48,6 +81,8 @@ export interface HdRoom {
 
 export interface HdRoomsLoaded {
   rooms: HdRoom[];
+  /** The characters' HD pictures (null: none in the profile). */
+  charAtlas: CharAtlas | null;
   /** Pictures that can't be used, with the reason. */
   problems: { path: string; reason: string }[];
 }
@@ -83,10 +118,16 @@ export async function loadHdRooms(files: { path: string; blob: Blob }[], source:
   const problems: HdRoomsLoaded["problems"] = [];
   const groups = new Map<string, { ref: HdRef; file: { path: string; blob: Blob } }[]>();
   const spotFiles = new Map<string, { path: string; blob: Blob }>();
+  const charFiles = new Map<number, { path: string; blob: Blob }>();
   for (const f of files) {
     const sid = parseSpotsPath(f.path);
     if (sid) {
       spotFiles.set(sid, f);
+      continue;
+    }
+    const look = parseCharPath(f.path);
+    if (look !== null) {
+      charFiles.set(look, f);
       continue;
     }
     const ref = parseHdPath(f.path);
@@ -147,7 +188,7 @@ export async function loadHdRooms(files: { path: string; blob: Blob }[], source:
 
   // The characters' sprites, for rooms whose picture has its own spots.
   let pers: { looks: { look: number; sprites: Sprite[] }[]; palette: Map<number, RGB> } | null | undefined;
-  const loadChars = async (file: { path: string; blob: Blob }, section: SalSection, sheetPalette: Map<number, RGB>, plate: Plate): Promise<HdRoomChars | undefined> => {
+  const loadPers = async () => {
     if (pers === undefined) {
       const f = await source.find("PERS.HSQ");
       if (!f) pers = null;
@@ -156,15 +197,31 @@ export async function loadHdRooms(files: { path: string; blob: Blob }[], source:
         pers = { looks: CHAR_LOOKS.map((l) => ({ look: l.look, sprites: lookSprites(sf, l.look) })).filter((l) => l.sprites.length), palette: sf.palette };
       }
     }
+    return pers;
+  };
+  const loadChars = async (file: { path: string; blob: Blob } | undefined, section: SalSection, sheetPalette: Map<number, RGB>, plate: Plate): Promise<HdRoomChars | undefined> => {
+    const pers = await loadPers();
     if (!pers) {
-      problems.push({ path: file.path, reason: "PERS.HSQ (the characters) isn't in your game files" });
+      if (file) problems.push({ path: file.path, reason: "PERS.HSQ (the characters) isn't in your game files" });
       return undefined;
     }
     // The game's colours: the characters', then the room's own over them.
     const palette = new Map<number, RGB>([[0, [0, 0, 0]], ...pers.palette, ...sheetPalette]);
-    const spots = parseSpots(await file.blob.text());
-    return { stamps: makeStamps(pers.looks, palette, slotsOf(section), plate.owner), spots, path: file.path };
+    const spots = file ? parseSpots(await file.blob.text()) : {};
+    const slots = slotsOf(section);
+    return { stamps: makeStamps(pers.looks, palette, slots, plate.owner), spots, path: file?.path ?? "", cover: slotCovers(plate.owner, slots) };
   };
+
+  let charAtlas: CharAtlas | null = null;
+  if (charFiles.size) {
+    const p = await loadPers();
+    const outlines = new Map<number, Outline>();
+    for (const l of p?.looks ?? []) {
+      const o = lookOutline(l.sprites);
+      if (o) outlines.set(l.look, o);
+    }
+    charAtlas = await buildCharAtlas(charFiles, outlines, problems);
+  }
 
   for (const [id, group] of groups) {
     const first = group[0];
@@ -210,7 +267,7 @@ export async function loadHdRooms(files: { path: string; blob: Blob }[], source:
       for (const g of group) if (g !== pick) problems.push({ path: g.file.path, reason: `${pick.file.path} is used for this room (an indoor room has one picture)` });
       const plate = buildPlate(id, section, sprites, sf.palette);
       const sp = spotFiles.get(id);
-      const chars = sp ? await loadChars(sp, section, sf.palette, plate) : undefined;
+      const chars = sp || charAtlas ? await loadChars(sp, section, sf.palette, plate) : undefined;
       rooms.push({ id, path: pick.file.path, plate, image: await decodeImage(pick.file), chars });
     } catch (e) {
       for (const g of group) problems.push({ path: g.file.path, reason: `couldn't be read (${e instanceof Error ? e.message : e})` });
@@ -218,5 +275,79 @@ export async function loadHdRooms(files: { path: string; blob: Blob }[], source:
   }
   for (const [id, f] of spotFiles)
     if (!rooms.some((r) => r.id === id && r.chars)) problems.push({ path: f.path, reason: "the characters' spots are only used with an HD picture of this indoor room" });
-  return { rooms, problems };
+  if (charAtlas && !rooms.some((r) => r.chars))
+    for (const p of charAtlas.paths.values()) problems.push({ path: p, reason: "characters' pictures are only drawn in indoor rooms that have an HD picture" });
+  return { rooms, charAtlas, problems };
+}
+
+/** The atlas is at most this wide; each picture at most ATLAS_MAX_H tall in it. */
+const ATLAS_W = 2048;
+const ATLAS_MAX_H = 512;
+
+/**
+ * Decode the characters' pictures (taking a plain background out, see
+ * keyBackground) and pack them into one texture.
+ */
+async function buildCharAtlas(
+  files: Map<number, { path: string; blob: Blob }>,
+  outlines: ReadonlyMap<number, Outline>,
+  problems: HdRoomsLoaded["problems"],
+): Promise<CharAtlas | null> {
+  const pics: { look: number; path: string; image: ImageBitmap | HTMLCanvasElement | OffscreenCanvas }[] = [];
+  for (const [look, f] of files) {
+    try {
+      const bmp = await decodeImage(f);
+      const c = makeCanvas(bmp.width, bmp.height);
+      const ctx = c.getContext("2d") as CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D | null;
+      if (!ctx) throw new Error("no 2D canvas");
+      ctx.drawImage(bmp, 0, 0);
+      const img = ctx.getImageData(0, 0, bmp.width, bmp.height);
+      const keyed = keyBackground(img) > 0;
+      if (keyed) ctx.putImageData(img, 0, 0);
+      const outline = outlines.get(look);
+      const fit = outline ? fitCharPicture(img, outline) : null;
+      if (fit) {
+        // Not the template's shape: laid over the figure by its outline.
+        const out = makeCanvas(fit.width, fit.height);
+        const octx = out.getContext("2d") as CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D | null;
+        if (!octx) throw new Error("no 2D canvas");
+        octx.imageSmoothingEnabled = true;
+        octx.imageSmoothingQuality = "high";
+        octx.drawImage(c as CanvasImageSource, fit.sx, fit.sy, fit.sw, fit.sh, fit.dx, fit.dy, fit.dw, fit.dh);
+        pics.push({ look, path: f.path, image: out });
+      } else pics.push({ look, path: f.path, image: keyed ? c : bmp });
+    } catch (e) {
+      problems.push({ path: f.path, reason: `couldn't be read (${e instanceof Error ? e.message : e})` });
+    }
+  }
+  if (!pics.length) return null;
+  const size = (im: (typeof pics)[number]["image"]) => ({ w: im.width, h: im.height });
+  const packed = packAtlas(
+    pics.map((p) => ({ key: p.look, ...size(p.image) })),
+    ATLAS_W,
+    ATLAS_MAX_H,
+  );
+  const atlas = makeCanvas(packed.width, packed.height);
+  const ctx = atlas.getContext("2d") as CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D | null;
+  if (!ctx) return null;
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = "high";
+  const rects = new Map<number, AtlasRect>();
+  const paths = new Map<number, string>();
+  for (const p of pics) {
+    const r = packed.rects.get(p.look)!;
+    ctx.drawImage(p.image as CanvasImageSource, r.x, r.y, r.w, r.h);
+    rects.set(p.look, { x: r.x / packed.width, y: r.y / packed.height, w: r.w / packed.width, h: r.h / packed.height });
+    paths.set(p.look, p.path);
+  }
+  const key = pics.map((p) => `${p.look}:${p.path}:${files.get(p.look)!.blob.size}`).join("|");
+  return { key, image: atlas as TexImageSource, width: packed.width, height: packed.height, rects, paths };
+}
+
+function makeCanvas(w: number, h: number): HTMLCanvasElement | OffscreenCanvas {
+  if (typeof OffscreenCanvas !== "undefined") return new OffscreenCanvas(w, h);
+  const c = document.createElement("canvas");
+  c.width = w;
+  c.height = h;
+  return c;
 }

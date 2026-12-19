@@ -79,6 +79,14 @@ uniform sampler2D uCharIdx;
 uniform vec4 uCharSrc[MAX_CHARS];
 uniform vec4 uCharDst[MAX_CHARS];
 uniform vec2 uCharCut[MAX_CHARS];
+// Figures with an HD picture: where it is in the atlas (0-1; negative width =
+// mirrored, negative height = flipped; zero width = none, the game's pixels),
+// their slot, and per room pixel one bit per slot: the furniture hides that
+// slot's figure there (hdChars.ts slotCovers).
+uniform sampler2D uCharPic;
+uniform highp usampler2D uCharCov;
+uniform vec4 uCharUv[MAX_CHARS];
+uniform int uCharSlot[MAX_CHARS];
 in vec2 vUv;
 out vec4 o;
 vec3 sharp(vec2 uv) {
@@ -89,7 +97,31 @@ vec3 sharp(vec2 uv) {
   vec2 f = (cd - clamp(cd, -rr, rr)) * scale + 0.5;
   return texture(uTex, (floor(texel) + f) / uTexSize).rgb;
 }
+float coveredAt(ivec2 p, int slot) {
+  p = clamp(p, ivec2(0), ivec2(${ROOM_W - 1}, ${ROOM_H - 1}));
+  uvec4 v = texelFetch(uCharCov, p, 0);
+  uint b = slot < 8 ? v.r : slot < 16 ? v.g : slot < 24 ? v.b : v.a;
+  return float((b >> uint(slot & 7)) & 1u);
+}
+// How much of the figure the furniture in front hides at room point sp
+// (0-1, interpolated, so the edge is smooth at HD sizes).
+float covered(vec2 sp, int slot) {
+  vec2 f = sp - 0.5;
+  ivec2 i = ivec2(floor(f));
+  vec2 w = fract(f);
+  float a = coveredAt(i, slot), b = coveredAt(i + ivec2(1, 0), slot);
+  float cc = coveredAt(i + ivec2(0, 1), slot), d = coveredAt(i + ivec2(1, 1), slot);
+  return smoothstep(0.25, 0.75, mix(mix(a, b, w.x), mix(cc, d, w.x), w.y));
+}
 void main() {
+  // One output pixel in room rows (for a smooth cut line), taken here where
+  // every pixel runs the same code.
+  float roomPx = fwidth(vUv.y) * ${ROOM_H}.0 / max(uHdRect.w, 1e-6);
+  // How fast room coordinates change per output pixel, for the figure
+  // pictures' mipmap level: texture() inside the per-figure branch would get
+  // broken derivatives at a box's edge (a blurred line down its side).
+  vec2 rpAll = (vUv - uHdRect.xy) / max(uHdRect.zw, vec2(1e-6)) * vec2(${ROOM_W}.0, ${ROOM_H}.0);
+  vec2 rpDx = dFdx(rpAll), rpDy = dFdy(rpAll);
   vec3 c;
   if (uMode == 0) {
     c = texelFetch(uTex, ivec2(min(floor(vUv * uTexSize), uTexSize - 1.0)), 0).rgb;
@@ -114,7 +146,23 @@ void main() {
           vec4 d = uCharDst[k];
           vec2 q = (rp - d.xy) / d.zw;
           if (q.x < 0.0 || q.y < 0.0 || q.x >= 1.0 || q.y >= 1.0) continue;
-          if (rp.y >= uCharCut[k].x + uCharCut[k].y * q.x) continue;
+          float line = uCharCut[k].x + uCharCut[k].y * q.x;
+          vec4 pu = uCharUv[k];
+          if (pu.z != 0.0) {
+            // Its HD picture over the whole box, hidden by the furniture in
+            // front where the game's figure was, and below the cut.
+            float edge = clamp((line - rp.y) / max(roomPx, 1e-4) + 0.5, 0.0, 1.0);
+            if (edge <= 0.0) continue;
+            vec2 sp0 = uCharSrc[k].xy + q * uCharSrc[k].zw;
+            float keep = edge * (1.0 - covered(sp0, uCharSlot[k]));
+            if (keep <= 0.0) continue;
+            vec2 pq = vec2(pu.z < 0.0 ? 1.0 - q.x : q.x, pu.w < 0.0 ? 1.0 - q.y : q.y);
+            vec2 g = abs(pu.zw) / d.zw;
+            vec4 t = textureGrad(uCharPic, pu.xy + pq * abs(pu.zw), rpDx * g, rpDy * g);
+            c = c * (1.0 - t.a * keep) + t.rgb * keep * uHdGain;
+            continue;
+          }
+          if (rp.y >= line) continue;
           vec2 sp = uCharSrc[k].xy + q * uCharSrc[k].zw;
           ivec2 si = ivec2(floor(sp));
           if (abs(texelFetch(uCharIdx, si, 0).r * 255.0 - float(k + 1)) > 0.5) continue;
@@ -188,6 +236,11 @@ export class GameRenderer {
   private hdTexs = new Map<string, { tex: WebGLTexture; image: TexImageSource }>();
   private maskTex: WebGLTexture | null = null;
   private charTex: WebGLTexture | null = null;
+  /** The characters' HD pictures (one atlas) and the room's furniture order for them. */
+  private charPicTex: WebGLTexture | null = null;
+  private charPicKey = "";
+  private charCovTex: WebGLTexture | null = null;
+  private charCovKey = "";
   /** The colour map of a sky-lit view (three RGBA32F textures) and the version uploaded. */
   private tintTexs: WebGLTexture[] = [];
   private tintVersion = -1;
@@ -231,6 +284,12 @@ export class GameRenderer {
     this.charTex = this.makeTex();
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+    // Integer texture: read texel by texel.
+    this.charCovTex = this.makeTex();
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8UI, 1, 1, 0, gl.RGBA_INTEGER, gl.UNSIGNED_BYTE, new Uint8Array(4));
+    this.charPicTex = this.makeTex();
     for (let i = 0; i < 3; i++) {
       const t = this.makeTex();
       // Float textures are read texel by texel (TINT_GLSL interpolates itself).
@@ -307,6 +366,12 @@ export class GameRenderer {
     if (o!.chars?.list.length) {
       gl.bindTexture(gl.TEXTURE_2D, this.charTex);
       gl.texImage2D(gl.TEXTURE_2D, 0, gl.R8, ROOM_W, ROOM_H, 0, gl.RED, gl.UNSIGNED_BYTE, o!.chars.idx);
+      const cov = o!.chars.cover;
+      if (cov && cov.length >= ROOM_W * ROOM_H * 4 && o!.chars.coverKey !== this.charCovKey) {
+        gl.bindTexture(gl.TEXTURE_2D, this.charCovTex);
+        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8UI, ROOM_W, ROOM_H, 0, gl.RGBA_INTEGER, gl.UNSIGNED_BYTE, cov);
+        this.charCovKey = o!.chars.coverKey ?? "";
+      }
     }
   }
 
@@ -354,6 +419,27 @@ export class GameRenderer {
       }
 
     for (const p of pictures) if (this.hdTexs.get(p.key)?.image !== p.image) this.uploadHd(p.key, p.image);
+  }
+
+  /**
+   * The characters' HD pictures, packed into one image (hdRooms.ts
+   * buildCharAtlas); null drops them. Uploaded once per `key`.
+   */
+  setCharAtlas(atlas: { key: string; image: TexImageSource } | null) {
+    const gl = this.gl;
+    if (!gl || !this.charPicTex) return;
+    const key = atlas?.key ?? "";
+    if (key === this.charPicKey) return;
+    this.charPicKey = key;
+    if (!atlas) return;
+    gl.bindTexture(gl.TEXTURE_2D, this.charPicTex);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
+    // Premultiplied, so the soft edges don't darken as the figure is shrunk.
+    gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, true);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, atlas.image);
+    gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
+    gl.generateMipmap(gl.TEXTURE_2D);
+    this.redraw();
   }
 
   /** Is an HD picture showing in the current frame? Its key, or "". */
@@ -478,17 +564,30 @@ export class GameRenderer {
         const src = new Float32Array(MAX_PLACED * 4);
         const dst = new Float32Array(MAX_PLACED * 4);
         const cut = new Float32Array(MAX_PLACED * 2);
+        const uv = new Float32Array(MAX_PLACED * 4);
+        const slot = new Int32Array(MAX_PLACED);
+        const pics = !!this.charPicKey;
         chars.slice(0, MAX_PLACED).forEach((ch, k) => {
           src.set([ch.src.x, ch.src.y, ch.src.w, ch.src.h], k * 4);
           dst.set([ch.dst.x, ch.dst.y, ch.dst.w, ch.dst.h], k * 4);
           cut.set([Number.isFinite(ch.cut) ? ch.cut : 1e6, ch.tilt], k * 2);
+          if (pics && ch.pic) uv.set([ch.pic.x, ch.pic.y, ch.mirror ? -ch.pic.w : ch.pic.w, ch.flipY ? -ch.pic.h : ch.pic.h], k * 4);
+          slot[k] = Math.min(31, ch.slot);
         });
         gl.uniform4fv(u("uCharSrc"), src);
         gl.uniform4fv(u("uCharDst"), dst);
         gl.uniform2fv(u("uCharCut"), cut);
+        gl.uniform4fv(u("uCharUv"), uv);
+        gl.uniform1iv(u("uCharSlot"), slot);
         gl.activeTexture(gl.TEXTURE6);
         gl.bindTexture(gl.TEXTURE_2D, this.charTex);
         gl.uniform1i(u("uCharIdx"), 6);
+        gl.activeTexture(gl.TEXTURE7);
+        gl.bindTexture(gl.TEXTURE_2D, this.charPicTex);
+        gl.uniform1i(u("uCharPic"), 7);
+        gl.activeTexture(gl.TEXTURE8);
+        gl.bindTexture(gl.TEXTURE_2D, this.charCovTex);
+        gl.uniform1i(u("uCharCov"), 8);
       }
       if (o.tint)
         for (let i = 0; i < 3; i++) {

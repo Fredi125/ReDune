@@ -16,7 +16,31 @@ import { DuneSave } from "../src/codecs/save";
 import { loadSpriteFile, decodeSprite, looksLikeSprite, encodeSpriteFile, spriteBody, detectAnimations } from "../src/codecs/sprite";
 import { loadSal, encodeSal } from "../src/codecs/sal";
 import { blitSprite, fillPolygon, renderRoomIndexed, OWNER_NONE, OWNER_BACKDROP } from "../src/game/roomRender";
-import { CHAR_LOOKS, belowCut, encodeSpots, findCharacters, hdSpotsPath, lookSprites, makeStamps, NO_PLACE, parseSpots, parseSpotsPath, placeCharacters, slotsOf, spotKey } from "../src/game/hdChars";
+import {
+  CHAR_LOOKS,
+  belowCut,
+  fitCharPicture,
+  lookOutline,
+  charTemplate,
+  encodeSpots,
+  findCharacters,
+  hdCharPath,
+  hdSpotsPath,
+  keyBackground,
+  lookImage,
+  lookSprites,
+  makeStamps,
+  NO_PLACE,
+  slotCovers,
+  coveredAt,
+  packAtlas,
+  parseCharPath,
+  parseSpots,
+  parseSpotsPath,
+  placeCharacters,
+  slotsOf,
+  spotKey,
+} from "../src/game/hdChars";
 import { loadTextTable, encodeTextTable, exportTextHsq, bytesToEditable, editableToBytes } from "../src/codecs/text";
 import { loadDialogue, encodeDialogue, conditEntry, phrasePart, phraseRef, phraseSibling } from "../src/codecs/dialogue";
 import { GameMemory } from "../src/engine/memory";
@@ -2308,7 +2332,114 @@ console.log("\nHD views from outside (lit by the sky):");
     for (let i = 0; i < ROOM_W * ROOM_H; i++) if (fr[i * 3] === 255 && fr[i * 3 + 1] === 255 && fr[i * 3 + 2] === 255 && mask[i] === 255) cursorKept++;
     ok("HD chars: the cursor over a figure stays the game's", cursorKept > 20, `${cursorKept}`);
     ok("HD chars: below the cut is hidden", belowCut(spots[spotKey(gurney)], g.dst, g.dst.x, 80) && !belowCut(spots[spotKey(gurney)], g.dst, g.dst.x + g.dst.w, 81) && !belowCut(NO_PLACE, g.dst, 0, 1000));
+
+    // HD pictures of the characters (HD/CHAR/0XNN.PNG).
+    const pics = new Map([[4, { x: 0.1, y: 0.2, w: 0.3, h: 0.4 }]]);
+    const lp = placeCharacters(mask, raw, hits, spots, { idx: new Uint8Array(ROOM_W * ROOM_H), list: [] }, pics);
+    ok(
+      "HD chars: a look with a picture gets its place in the atlas, the others keep the game's pixels",
+      lp.list[gi].pic === pics.get(4) && lp.list.filter((c) => c.pic).length === 1 && lp.list[gi].order === gurney.order && lp.list[gi].mirror === ((gurney.flags & 0x10) !== 0),
+    );
+    const covers = slotCovers(plate.owner, slots);
+    let coverOk = true;
+    let front = 0;
+    let added = 0;
+    for (let i = 0; i < ROOM_W * ROOM_H; i++) {
+      const inFront = plate.owner[i] > gurney.order;
+      const c = coveredAt(covers, gurney.index, i);
+      if (inFront && !c) coverOk = false;
+      if (inFront) front++;
+      else if (c) added++;
+    }
+    ok("HD chars: a picture is hidden wherever the game hides the figure (and a little more)", coverOk && front > 0 && added < front * 0.1, `${front} px in front of spot 6, ${added} more`);
+    // A gap of one pixel between two pieces, and a small hole among them, are closed; open space isn't.
+    const synOwn = new Int16Array(ROOM_W * ROOM_H).fill(-1);
+    for (let y = 60; y < 90; y++) for (let x = 90; x < 140; x++) if (x !== 110 && !(y >= 70 && y < 74 && x >= 120 && x < 124)) synOwn[y * ROOM_W + x] = 9;
+    const syn = slotCovers(synOwn, [{ x: 95, y: 40, flags: 0, order: 5, index: 3 }]);
+    const at = (x: number, y: number) => coveredAt(syn, 3, y * ROOM_W + x);
+    ok("HD chars: one-pixel gaps between furniture pieces and small holes don't show the figure", at(110, 75) && at(121, 71) && at(100, 75) && !at(100, 50) && !at(150, 75) && !coveredAt(syn, 2, 75 * ROOM_W + 100));
+    const stil = lookSprites(persF, 5);
+    const tpl = charTemplate(stil, palette)!;
+    const small = lookImage(stil, palette)!;
+    let tplOk = tpl.width === 252 && tpl.height === 547 && tpl.data[3] === 0;
+    for (let y = 0; y < small.height && tplOk; y += 7)
+      for (let x = 0; x < small.width; x += 5) {
+        const so = (y * small.width + x) * 4;
+        const to = (Math.floor(y * 7.2 + 3) * tpl.width + x * 6 + 2) * 4;
+        for (let k = 0; k < 4; k++) if (small.data[so + k] !== tpl.data[to + k]) tplOk = false;
+      }
+    ok("HD chars: a template is the whole figure blown up 6 × 7.2, sharp, on transparency", tplOk, `${tpl.width}×${tpl.height}`);
+    // A generated picture of another shape is laid over the figure by its outline.
+    const out = lookOutline(stil)!;
+    const gen = { width: 1024, height: 1536, data: new Uint8ClampedArray(1024 * 1536 * 4) };
+    for (let y = 200; y < 1400; y++) for (let x = 380; x < 700; x++) gen.data[(y * 1024 + x) * 4 + 3] = 255;
+    const fit = fitCharPicture(gen, out)!;
+    const k = fit.height / out.boxH;
+    ok(
+      "HD chars: a picture of another shape is fitted head to feet on the figure, centred, not stretched",
+      !!fit &&
+        fit.sx === 380 && fit.sy === 200 && fit.sw === 320 && fit.sh === 1200 &&
+        Math.abs(fit.width / fit.height - tpl.width / tpl.height) < 0.01 &&
+        Math.abs(fit.dy - out.y * k) < 1 && Math.abs(fit.dy + fit.dh - (out.y + out.h) * k) < 1 &&
+        Math.abs(fit.dx + fit.dw / 2 - ((out.x + out.w / 2) * fit.width) / out.boxW) < 1 &&
+        Math.abs(fit.dw / fit.dh - 320 / 1200) < 1e-9 && fit.height <= 1024,
+      `${fit?.width}×${fit?.height}, figure ${out.x},${out.y} ${out.w}×${out.h} in ${out.boxW}×${out.boxH}`,
+    );
+    const tplFit = fitCharPicture({ width: tpl.width, height: tpl.height, data: tpl.data }, out);
+    ok("HD chars: a picture with the template's shape is used as it is", tplFit === null && out.w <= out.boxW && out.h <= out.boxH && out.h > out.boxH * 0.8);
+    ok(
+      "HD chars: picture paths",
+      hdCharPath(5) === "HD/CHAR/0X05.PNG" && hdCharPath(0x11, "jpeg") === "HD/CHAR/0X11.JPG" && parseCharPath("hd/char/0x05.webp") === 5 && parseCharPath("HD/CHAR/0X13.PNG") === null && parseCharPath("HD/CHAR/0X05.JSON") === null,
+    );
   } else skip("HD characters", "needs gamedata");
+}
+{
+  // The parts of HD character pictures that don't need the game's files.
+  const items = CHAR_LOOKS.map((l, i) => ({ key: l.look, w: 150 + i * 13, h: i % 3 ? 540 : 300 }));
+  const at = packAtlas(items, 1024, 512, 8);
+  const rs = [...at.rects.values()];
+  let overlap = false;
+  for (let i = 0; i < rs.length; i++)
+    for (let j = i + 1; j < rs.length; j++) {
+      const a = rs[i];
+      const b = rs[j];
+      if (a.x < b.x + b.w + 8 && b.x < a.x + a.w + 8 && a.y < b.y + b.h + 8 && b.y < a.y + a.h + 8) overlap = true;
+    }
+  ok(
+    "HD chars: the atlas holds every picture apart, inside, at most 512 tall, aspect kept",
+    rs.length === items.length && !overlap && rs.every((r) => r.x >= 8 && r.x + r.w <= 1024 - 8 && r.y + r.h <= at.height - 8 && r.h <= 512) && Math.abs(at.rects.get(1)!.w / at.rects.get(1)!.h - 163 / 540) < 0.01,
+    `${at.width}×${at.height}`,
+  );
+  const W = 40;
+  const H = 60;
+  const pic = (bg: (x: number, y: number) => boolean) => {
+    const data = new Uint8ClampedArray(W * H * 4);
+    for (let y = 0; y < H; y++)
+      for (let x = 0; x < W; x++) {
+        const o = (y * W + x) * 4;
+        const n = ((x * 7 + y * 13) % 11) - 5; // a little noise, like a generated picture
+        const c = bg(x, y) ? [30 + n, 200 + n, 60 + n] : [150, 40, 40];
+        data.set([...c, 255], o);
+      }
+    return { width: W, height: H, data };
+  };
+  // A figure with a hole of background colour inside it (not joined to the edge: kept).
+  const fig = (x: number, y: number) => !(x >= 10 && x < 30 && y >= 8 && y < 52);
+  const img = pic((x, y) => fig(x, y) || (x >= 18 && x < 22 && y >= 20 && y < 24));
+  const share = keyBackground(img);
+  const a = (x: number, y: number) => img.data[(y * W + x) * 4 + 3];
+  ok(
+    "HD chars: a plain background is taken out, the figure (and a hole inside it) kept",
+    share > 0.5 && a(0, 0) === 0 && a(39, 59) === 0 && a(20, 30) === 255 && a(19, 21) === 255 && a(5, 30) === 0 && a(9, 30) === 0 && a(10, 30) === 255,
+    `${Math.round(share * 100)} %`,
+  );
+  const clear = pic(fig);
+  for (let x = 0; x < W; x++) clear.data[x * 4 + 3] = 0;
+  const before = clear.data.slice();
+  ok("HD chars: a picture with transparency at its edge is left alone", keyBackground(clear) === 0 && clear.data.every((v, i) => v === before[i]));
+  ok("HD chars: a picture that is all background is left alone", keyBackground(pic(() => true)) === 0);
+  const base = upsertFiles(newProfile("p", [{ path: "HD/CHAR/0X05.PNG", blob: new Blob(["a"]), updated: 1 }], 1), [{ path: "HD/CHAR/0X05.WEBP", blob: new Blob(["b"]), updated: 2 }], 2);
+  ok("HD chars: a new picture of a look replaces the old one in another format", base.files.map((f) => f.path).join() === "HD/CHAR/0X05.WEBP");
 }
 // ---------------------------------------------------------------------------
 // Walk & talk: the game's logic rebuilt (src/engine/)
