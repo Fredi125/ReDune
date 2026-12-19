@@ -754,7 +754,7 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
                   onClick={(e) => (e.currentTarget.blur(), toggleHd())}
                   title={`${hdOn ? "showing the profile's HD pictures" : "showing the original pictures"} (\` key)`}
                 >
-                  🖼 {hdOn ? "HD" : "Original"}
+                  🖼 {hdOn ? "HD on" : "HD off"}
                 </button>
               )}
               {p.inside && (

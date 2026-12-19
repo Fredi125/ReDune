@@ -417,7 +417,7 @@ seen aren't saved: reopening a save starts afresh.
 ### HD pictures
 
 The Play tab shows the active profile's HD pictures (`game/playHd.ts`,
-🖼 HD / Original in the header, or the `` ` `` key). Unlike the Game tab it
+🖼 HD on / off in the header, or the `` ` `` key). Unlike the Game tab it
 doesn't have to recognise anything on screen: `renderScene` already knows
 the room (SAL file and section byte → `room/<SAL>/0x<NN>`, room 1 →
 `view/<backdrop>`), draws it once without characters (`roomDrawn`, with

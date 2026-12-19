@@ -485,7 +485,7 @@ python3 tools/condit_decompiler.py samples/CONDIT.HSQ --chains
   fitted head to feet by outline); the Game tab draws them from one atlas,
   mirrored/shrunk like the sprite, hidden by the furniture in front (per-slot
   cover bits) and below the cut. **The Play tab shows them too**
-  (`web/src/game/playHd.ts`, 🖼 HD / Original, `` ` `` key): no matching, the
+  (`web/src/game/playHd.ts`, 🖼 HD on / off, `` ` `` key): no matching, the
   rebuilt renderer knows the room (`hdTargetOf`), draws it empty and each
   character apart (`Scene.roomDrawn` / `cmdOwner` / `figures`), so the
   picture is used whole, views are recoloured on the CPU, characters go to

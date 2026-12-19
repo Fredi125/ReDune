@@ -948,9 +948,13 @@ export function GameStudio(props: { active?: boolean }) {
               <button
                 className={"btn hd-switch" + (settings.hd ? " on" : "")}
                 onClick={toggleHd}
-                title={`Switch between your HD pictures and the original graphics (key ${HD_KEY_LABEL} while playing)${stats.hd && settings.hd ? `. Showing: ${stats.hd}` : ""}`}
+                title={
+                  settings.hd
+                    ? `Your HD pictures are on: click (or key ${HD_KEY_LABEL} while playing) for the original graphics${stats.hd ? `. Showing: ${stats.hd}` : ""}`
+                    : `HD pictures are off, the original graphics are shown: click (or key ${HD_KEY_LABEL} while playing) to turn them on`
+                }
               >
-                {settings.hd ? (run !== "idle" && stats.hd ? "🖼 HD · on screen" : "🖼 HD") : "🖼 Original"}
+                {settings.hd ? (run !== "idle" && stats.hd ? "🖼 HD · on screen" : "🖼 HD on") : "🖼 HD off"}
               </button>
             )}
             {run === "idle" || run === "booting" ? (
@@ -1051,9 +1055,9 @@ export function GameStudio(props: { active?: boolean }) {
                 toggleHd();
                 stageRef.current?.focus();
               }}
-              title={`HD pictures ⇄ original graphics (key ${HD_KEY_LABEL})`}
+              title={settings.hd ? `HD pictures on: click for the original graphics (key ${HD_KEY_LABEL})` : `HD pictures off: click to turn them on (key ${HD_KEY_LABEL})`}
             >
-              {settings.hd ? "HD" : "Original"}
+              {settings.hd ? "HD on" : "HD off"}
             </button>
           )}
         </div>
