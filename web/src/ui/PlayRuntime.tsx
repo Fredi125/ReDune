@@ -48,6 +48,7 @@ import {
   stepOut,
   SUN_PICTURE,
   telepathy,
+  drankWaterOfLife,
   waitCommand,
   waitFor,
   walkDesert,
@@ -76,7 +77,8 @@ import {
   type EventKind,
   walkOn,
 } from "../engine/encounters";
-import { FootMaps, footStepTo } from "../engine/footMap";
+import { FootMaps, footStepTo, trailClue, type TrailClue } from "../engine/footMap";
+import { drawTrailClue, hdTrailPath, trailFiles, trailInfo, trailKey } from "../game/trailClues";
 import { formatString } from "../engine/text";
 import { downloadBytes, fetchGame, hex, Panel, Tag } from "./shared";
 import { useIncoming, useOpenIn } from "./routing";
@@ -290,13 +292,22 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
     return { map, problems };
   }, [mem, world, placesText]);
 
-  // The room, or out in the desert the picture you see there (loc_0380C).
+  // The room, or out in the desert the picture you see there (loc_0380C),
+  // with a quest path's clue when you're on its trail (not in the original).
+  const [clue, setClue] = useState<{ clue: TrailClue; open: boolean } | null>(null);
   useEffect(() => {
     if (!mem) return;
     let live = true;
-    const job =
-      !place(mem).inside && onFoot(mem) && travel ? renderView(mem, files, desertView(mem, travel.map, rules).file, meeting?.figures ?? []) : renderScene(mem, files);
-    job.then((s) => live && setScene(s));
+    const out = !place(mem).inside && onFoot(mem) && travel;
+    const dv = out ? desertView(mem, travel.map, rules) : null;
+    const fm = dv && isOriginalDesert(rules) ? footMapOf(mem) : null;
+    const c = fm && !meeting ? trailClue(fm, dv!.green) : null;
+    const job = dv ? renderView(mem, files, dv.file, meeting?.figures ?? []) : renderScene(mem, files);
+    job.then((s) => {
+      if (!live) return;
+      setScene(s);
+      setClue(c ? { clue: c, open: !dv!.place } : null);
+    });
     return () => {
       live = false;
     };
@@ -318,9 +329,14 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
       ctx.putImageData(cut[Math.min(cutAt, cut.length - 1)], 0, 0);
       return;
     }
-    const s = sun && sunScene && !sunScene.missing.includes(SUN_PICTURE) ? sunScene : scene;
-    if (s) ctx.putImageData(new ImageData(sceneRgba(s, ROOM_ROWS), 320, ROOM_ROWS), 0, 0);
-  }, [scene, sunScene, sun, cut, cutAt, showMap]);
+    const sunny = sun && sunScene && !sunScene.missing.includes(SUN_PICTURE);
+    const s = sunny ? sunScene : scene;
+    if (!s) return;
+    const rgba = sceneRgba(s, ROOM_ROWS);
+    ctx.putImageData(new ImageData(rgba, 320, ROOM_ROWS), 0, 0);
+    // the trail's clue, sharp on the game's pixels
+    if (clue && !sunny) drawTrailClue(ctx, 320, ROOM_ROWS, clue.clue, { data: rgba, width: 320, height: ROOM_ROWS });
+  }, [scene, sunScene, sun, cut, cutAt, showMap, clue]);
 
   // HD pictures from the profile (game/playHd.ts): the room as the scene
   // says, figures at their spots. The last picture stays up until the next
@@ -397,17 +413,44 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
       live = false;
     };
   }, [eventPic, hdOn, showing, cut]);
-  const hdShown = (!!hdFrame || !!eventFrame) && hdOn && !cut;
+  // On a quest's trail out in the open desert: the clue's own picture (HD/TRAIL/, game/trailClues.ts), recoloured to the hour.
+  const trailPics = useMemo(() => trailFiles(profiles.active?.files ?? []), [profiles.active?.files]);
+  const trailPic = clue?.open && !sun ? trailPics.get(trailKey(clue.clue.phase, clue.clue.kind)) ?? null : null;
+  const [trailFrame, setTrailFrame] = useState<{ canvas: HTMLCanvasElement; path: string } | null>(null);
+  useEffect(() => {
+    if (!trailPic || !hdOn || !showing || cut || eventPic) {
+      setTrailFrame(null);
+      return;
+    }
+    let live = true;
+    createImageBitmap(trailPic.blob)
+      .then((bmp) => {
+        if (!live) return;
+        const w = Math.min(EVENT_MAX_W, bmp.width);
+        setTrailFrame({ canvas: drawEventPicture(bmp, w, eventHeight(w), eventTint(showing)), path: trailPic.path });
+        bmp.close?.();
+      })
+      .catch(() => live && setTrailFrame(null));
+    return () => {
+      live = false;
+    };
+  }, [trailPic, hdOn, showing, cut, eventPic]);
+  const hdShown = (!!hdFrame || !!eventFrame || !!trailFrame) && hdOn && !cut;
   useEffect(() => {
     const c = hdCanvas.current;
-    const f = eventFrame ?? hdFrame?.frame;
+    const f = eventFrame ?? trailFrame ?? hdFrame?.frame;
     if (!c || !f) return;
     if (c.width !== f.canvas.width) c.width = f.canvas.width;
     if (c.height !== f.canvas.height) c.height = f.canvas.height;
     const ctx = c.getContext("2d")!;
     ctx.clearRect(0, 0, c.width, c.height);
     ctx.drawImage(f.canvas as CanvasImageSource, 0, 0);
-  }, [hdFrame, eventFrame, hdShown]);
+    // over an HD view (no picture of the clue itself): the clue drawn at the picture's size, from its sand
+    if (clue && !eventFrame && !trailFrame && hdFrame && hdFrame.scene === showing && !sun) {
+      const under = ctx.getImageData(0, 0, c.width, c.height);
+      drawTrailClue(ctx, c.width, c.height, clue.clue, { data: under.data, width: c.width, height: c.height });
+    }
+  }, [hdFrame, eventFrame, trailFrame, hdShown, clue]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const clearTimers = () => {
     timers.current.forEach((t) => clearTimeout(t));
@@ -528,7 +571,7 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
     if (travel && onFoot(mem)) {
       const fm = isOriginalDesert(rules) ? footMapOf(mem) : null;
       if (fm) {
-        if (footStepTo(fm, mem.u16(4), mem.u16(6)) && fm.path && !e) {
+        if (footStepTo(fm, mem.u16(4), mem.u16(6), out) && fm.path && !e) {
           fm.met = true;
           m = pathEncounter(mem, fm.path.kind, events.rules, eventRef.current, travel.map, undefined, undefined, fm.place);
         }
@@ -862,7 +905,8 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
               <canvas
                 ref={hdCanvas}
                 data-testid="walk-hd"
-                data-path={eventFrame?.path ?? hdFrame?.frame.path ?? ""}
+                data-path={eventFrame?.path ?? trailFrame?.path ?? hdFrame?.frame.path ?? ""}
+                data-clue={clue ? `${clue.clue.phase}/${clue.clue.kind}` : ""}
                 style={{ width: "100%", aspectRatio: "320 / 152", display: hdShown ? "block" : "none", cursor: hover ? "pointer" : "default", background: "#000" }}
                 onMouseMove={(e) => setHover(at(e)?.name ?? null)}
                 onMouseLeave={() => setHover(null)}
@@ -1083,6 +1127,18 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
                 />
                 Paul's powers (DS:0x1176 = {mem.u16(0x1176)})
               </label>
+              <label className="row small" style={{ gap: 6, marginTop: 2 }} title="DS:0x0A bit 1: Paul drank the Water of Life and lived (loc_02CCF). Your desert map shows where quests start from afar from then on.">
+                <input
+                  type="checkbox"
+                  data-testid="play-water"
+                  checked={drankWaterOfLife(mem)}
+                  onChange={(e) => {
+                    mem.set8(0x0a, e.target.checked ? mem.u8(0x0a) | 2 : mem.u8(0x0a) & ~2);
+                    bump();
+                  }}
+                />
+                drank the Water of Life (DS:0x0A bit 1)
+              </label>
               {time && (
                 <div className="row small" style={{ gap: 6, marginTop: 6 }}>
                   <label className="muted">hour</label>
@@ -1103,11 +1159,23 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
                 {scene ? `${scene.salFile} room ${scene.salSection}${scene.sheet ? ` + ${scene.sheet}` : ""}${scene.backdrop ? ` · ${scene.backdrop}` : ""}${scene.sky !== null ? ` · sky ${scene.sky}` : ""}` : ""}
                 {scene?.missing.length ? ` · missing ${scene.missing.join(", ")}` : ""}
               </div>
-              {(hd || eventFrame) && showing && (
+              {(hd || eventFrame || trailFrame) && showing && (
                 <div className="small muted" style={{ marginTop: 4 }} data-testid="play-hd-status">
                   {eventFrame && hdOn
                     ? `HD: ${eventFrame.path}, the meeting's picture (recoloured to the hour)`
-                    : hdLine(showing, hdOn, hdFrame?.scene === showing ? hdFrame.frame : null, hdBusy, hdFolder)}
+                    : trailFrame && hdOn
+                      ? `HD: ${trailFrame.path}, the trail's picture (recoloured to the hour)`
+                      : hdLine(showing, hdOn, hdFrame?.scene === showing ? hdFrame.frame : null, hdBusy, hdFolder)}
+                </div>
+              )}
+              {clue && (
+                <div className="small muted" style={{ marginTop: 4 }} data-testid="play-trail-clue">
+                  On the trail (square {clue.clue.index + 1} of the path): {trailInfo(clue.clue.phase, clue.clue.kind).name.toLowerCase()}
+                  {!clue.open
+                    ? " (drawn over the place's view)"
+                    : trailPic
+                      ? ` · shown from ${trailPic.path}`
+                      : ` · a picture ${hdTrailPath(clue.clue.phase, clue.clue.kind)} would replace this view (Rooms tab → 🏜 Desert meetings → 👣 Quest trails)`}
                 </div>
               )}
             </Panel>

@@ -246,12 +246,14 @@ export async function loadHdRooms(files: { path: string; blob: Blob }[], source:
       if (first.ref.view) {
         const name = `${first.ref.view}.HSQ`;
         const f = await source.find(name);
-        const bd = f ? spritesOf(loadSpriteFile(f.bytes))[0] : null;
+        const vf = f ? loadSpriteFile(f.bytes) : null;
+        const bd = vf ? spritesOf(vf)[0] : null;
         if (!bd) {
           for (const g of group) problems.push({ path: g.file.path, reason: `${name} (the view's picture) isn't in your game files` });
           continue;
         }
-        await loadSky(id, group, EMPTY_SECTION, null, null, bd, "SKYDN.HSQ");
+        // the green dunes (VG01–10) bring colours of their own (0x11–0xEF) over the sky's; the others have none
+        await loadSky(id, group, EMPTY_SECTION, null, vf!.palette.size ? vf!.palette : null, bd, "SKYDN.HSQ");
         continue;
       }
       const room = first.ref.room!;

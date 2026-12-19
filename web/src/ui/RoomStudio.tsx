@@ -36,6 +36,7 @@ import { SpotsControls, SpotsLayer, useSpotsEditor } from "./CharSpots";
 import { useProfiles } from "./ProfileContext";
 import { hdDone, hdIdsOf, PlacePicker } from "./RoomPlaces";
 import { EventPictures } from "./EventPictures";
+import { DESERT_VIEWS, DesertViews, desertViewsDone } from "./DesertViews";
 import { EVENT_PICTURES, eventFiles } from "../game/hdEvents";
 import { hdRoomId, hdViewId } from "../game/hdOverlay";
 import { lightTime } from "../game/hdSky";
@@ -296,6 +297,7 @@ export function RoomStudio(props: { active?: boolean } = {}) {
   // One click per place: the room file comes from the files the game will use.
   const [placeBusy, setPlaceBusy] = useState("");
   const [meetingsOpen, setMeetingsOpen] = useState(false);
+  const [desertOpen, setDesertOpen] = useState(false);
   const meetingPics = useMemo(() => eventFiles(pf.active?.files ?? []).size, [pf.active?.files]);
   const [placeMsg, setPlaceMsg] = useState("");
   const openPlace = async (name: string) => {
@@ -594,17 +596,37 @@ export function RoomStudio(props: { active?: boolean } = {}) {
         msg={placeMsg}
         onOpen={(n) => {
           setMeetingsOpen(false);
+          setDesertOpen(false);
           void openPlace(n);
         }}
-        meetings={{ done: meetingPics, of: EVENT_PICTURES.length, open: meetingsOpen, onToggle: () => setMeetingsOpen((v) => !v) }}
+        desert={{
+          done: desertViewsDone(hdIds),
+          of: DESERT_VIEWS.length,
+          open: desertOpen,
+          onToggle: () => {
+            setMeetingsOpen(false);
+            setDesertOpen((v) => !v);
+          },
+        }}
+        meetings={{
+          done: meetingPics,
+          of: EVENT_PICTURES.length,
+          open: meetingsOpen,
+          onToggle: () => {
+            setDesertOpen(false);
+            setMeetingsOpen((v) => !v);
+          },
+        }}
       />
-      {meetingsOpen ? (
+      {desertOpen ? (
+        <DesertViews source={source} />
+      ) : meetingsOpen ? (
         <EventPictures source={source} />
       ) : (
         <LoadBar accept=".SAL,.sal" hint="…or load any .SAL room file (a modded copy, say)." onLoad={loadSalFile} />
       )}
 
-      {sal && !meetingsOpen && (
+      {sal && !meetingsOpen && !desertOpen && (
         <>
           <div className="row">
             <div className="grow small muted">

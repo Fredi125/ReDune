@@ -175,6 +175,7 @@ export function FootMapView(props: {
       data-testid="foot-map"
       data-you={`${fm.you.x},${fm.you.y}`}
       data-seen={fm.shown.size}
+      data-trail={fm.lost ? "lost" : fm.followed}
       style={{ display: "block", width: "100%", height: "auto", imageRendering: "pixelated" }}
     />
   );
@@ -222,9 +223,12 @@ export function FootMapView(props: {
       </div>
       {!fm.waiting && (
         <div className="muted" data-testid="foot-map-sense">
-          {fm.sense
-            ? "Paul's powers: he senses the desert round him, so B shows as soon as you're out and the path as you come next to it."
-            : "Paul has no powers yet: you see only the squares you stand on. Once Jessica tells him he can reach the Fremen from afar, the map shows B and the squares next to you."}
+          {fm.far
+            ? "Paul has drunk the Water of Life: B shows from afar, as soon as you're out, and the path's next square when you're on the one before."
+            : fm.sense
+              ? "Paul's powers: he senses what's next to him, so B shows when you're next to it and the path's next square when you're on the one before. After the Water of Life, B shows from afar."
+              : "Paul has no powers yet: you see only the squares you stand on. Once Jessica tells him he can reach the Fremen from afar, B and the path's next square show when you're next to them."}
+          {fm.path && !fm.met && " The path goes one way: cut across a bend and the trail is lost until you're back at B."}
         </div>
       )}
       <div className="row muted" style={{ gap: 10, flexWrap: "wrap", marginTop: 4 }} data-testid="foot-map-legend">

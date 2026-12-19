@@ -4,16 +4,21 @@
  * with the figures the Play tab shows, from the profile's HD character
  * pictures when it has them), a prompt for an image generator, add /
  * replace / download / remove, and a preview recoloured for the hour.
+ * Below, the same for the quest trails' clues (game/trailClues.ts): what a
+ * path square shows, on the dunes and in the green desert.
  */
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { EventKind } from "../engine/encounters";
-import { SceneFiles } from "../engine/scene";
+import type { TrailClue, TrailClueKind, TrailPhase } from "../engine/footMap";
+import { renderView, sceneRgba, SceneFiles, type Scene } from "../engine/scene";
 import type { AssetSource } from "../game/assetSource";
 import { keyOf } from "../game/files";
 import { lookName } from "../game/hdChars";
 import { drawEventPicture, drawEventTemplate, EVENT_PICTURES, eventFiles, eventInfo, eventPrompt, eventScene, eventTint, hdEventPath, memoryAt } from "../game/hdEvents";
 import { indexPlayHd, PlayHd } from "../game/playHd";
+import { ROOM_H, ROOM_W } from "../game/hdOverlay";
+import { drawTrailClue, hdTrailPath, TRAIL_PICTURES, trailFiles, trailInfo, trailKey, trailPrompt } from "../game/trailClues";
 import { HD_TEMPLATE } from "./HdPicture";
 import { useProfiles } from "./ProfileContext";
 import { downloadBytes } from "./shared";
@@ -111,6 +116,55 @@ export function EventPictures(props: { source: AssetSource }) {
     setMsg(`Removed ${f.path}: that meeting shows the game's desert again.`);
   };
 
+  // The trails' clues: the same, one picture per clue.
+  const trails = useMemo(() => trailFiles(pf.active?.files ?? []), [pf.active?.files]);
+  const trailInput = useRef<HTMLInputElement>(null);
+  const forTrail = useRef<{ phase: TrailPhase; kind: TrailClueKind }>({ phase: "dunes", kind: "footprints" });
+  const [trailBusy, setTrailBusy] = useState("");
+  const trailTemplate = async (phase: TrailPhase, kind: TrailClueKind) => {
+    const scene = await renderView(memoryAt(6), files, trailInfo(phase, kind).view);
+    if (scene.missing.length) {
+      setMsg(`Not in your game files: ${scene.missing.join(", ")}. Add them in the 🕹 Game tab.`);
+      return;
+    }
+    const c = drawTrailScene(scene, sampleClue(phase, kind), HD_TEMPLATE.w, HD_TEMPLATE.h);
+    const b = await toBlob(c);
+    if (b) downloadBytes(`TRAIL_${phase.toUpperCase()}_${kind.toUpperCase()}_${HD_TEMPLATE.w}x${HD_TEMPLATE.h}.png`, new Uint8Array(await b.arrayBuffer()));
+  };
+  const trailCopy = (phase: TrailPhase, kind: TrailClueKind) => {
+    const text = trailPrompt(phase, kind, HD_TEMPLATE);
+    navigator.clipboard?.writeText(text).then(
+      () => setMsg(`Prompt for “${trailInfo(phase, kind).name}” copied: attach the ⤓ template with it.`),
+      () => setMsg(text),
+    );
+  };
+  const trailAdd = async (phase: TrailPhase, kind: TrailClueKind, file: File) => {
+    const k = trailKey(phase, kind);
+    setTrailBusy(k);
+    setMsg("");
+    try {
+      const ext = /\.(jpe?g|webp)$/i.exec(file.name)?.[1] ?? "png";
+      const old = trails.get(k);
+      const path = hdTrailPath(phase, kind, ext);
+      const saved = await pf.addFiles([{ path, blob: file }], "rooms");
+      if (!saved) throw new Error("no profile to add it to");
+      if (old && keyOf(old.path) !== keyOf(path)) await pf.revert(keyOf(old.path));
+      setMsg(
+        `Added to “${saved.profile.name}” as ${path}. Out in the open desert, a path square with this clue shows it (Play tab; Game tab over the game), recoloured for the hour; near a place the clue is drawn over the place's view.`,
+      );
+    } catch (e) {
+      setMsg(`Couldn't add the picture: ${e instanceof Error ? e.message : e}`);
+    } finally {
+      setTrailBusy("");
+    }
+  };
+  const trailRemove = async (phase: TrailPhase, kind: TrailClueKind) => {
+    const f = trails.get(trailKey(phase, kind));
+    if (!f) return;
+    await pf.revert(keyOf(f.path));
+    setMsg(`Removed ${f.path}: the clue is drawn over the game's desert again.`);
+  };
+
   return (
     <div className="panel" data-testid="event-pictures" style={{ padding: 12 }}>
       <div className="row" style={{ alignItems: "baseline", flexWrap: "wrap", gap: 8 }}>
@@ -191,6 +245,64 @@ export function EventPictures(props: { source: AssetSource }) {
           );
         })}
       </div>
+      <div className="row" style={{ alignItems: "baseline", flexWrap: "wrap", gap: 8, marginTop: 16 }}>
+        <b>👣 Quest trails</b>
+        <span className="muted small">
+          {trails.size} of {TRAIL_PICTURES.length} painted
+        </span>
+      </div>
+      <div className="muted small" style={{ marginTop: 6, lineHeight: 1.5 }}>
+        What a quest's path square (B and the "-" squares of your desert map) shows while you follow it: the plain desert with one clue that
+        someone passed this way, a few kinds on the dunes and a few in the green desert. Without a picture the clue is drawn over the game's view
+        (as previewed here); with one, the picture is shown out in the open desert, recoloured for the hour.
+      </div>
+      <input
+        ref={trailInput}
+        type="file"
+        accept="image/png,image/jpeg,image/webp"
+        style={{ display: "none" }}
+        data-testid="trail-picture-input"
+        onChange={(e) => {
+          const f = e.target.files?.[0];
+          e.target.value = "";
+          if (f) void trailAdd(forTrail.current.phase, forTrail.current.kind, f);
+        }}
+      />
+      {(["dunes", "green"] as const).map((phase) => (
+        <div key={phase} style={{ marginTop: 10 }}>
+          <div className="small muted" style={{ marginBottom: 4 }}>
+            {phase === "dunes" ? "On the dunes" : "In the green desert"}
+          </div>
+          <div style={{ display: "grid", gridTemplateColumns: `repeat(auto-fill, minmax(${Math.min(PREVIEW_W, 300)}px, 1fr))`, gap: 10 }}>
+            {TRAIL_PICTURES.filter((t) => t.phase === phase).map((t) => {
+              const k = trailKey(t.phase, t.kind);
+              const pic = trails.get(k);
+              const id = `${t.phase}-${t.kind}`;
+              return (
+                <div key={k} className="col" style={{ gap: 4 }} data-testid={`trail-${id}`}>
+                  <TrailPreview files={files} phase={t.phase} kind={t.kind} hour={hour} pic={pic?.blob ?? null} />
+                  <PictureButtons
+                    name={t.name}
+                    id={`trail-${id}`}
+                    path={pic?.path ?? null}
+                    busy={trailBusy === k}
+                    disabled={trailBusy !== ""}
+                    templateTitle="The game's desert view there with the clue roughly drawn in, blown up"
+                    onTemplate={() => void trailTemplate(t.phase, t.kind)}
+                    onPrompt={() => trailCopy(t.phase, t.kind)}
+                    onAdd={() => {
+                      forTrail.current = { phase: t.phase, kind: t.kind };
+                      trailInput.current?.click();
+                    }}
+                    onDownload={async () => pic && downloadBytes(pic.path.split("/").pop()!, new Uint8Array(await pic.blob.arrayBuffer()))}
+                    onRemove={() => void trailRemove(t.phase, t.kind)}
+                  />
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      ))}
       {msg && (
         <div className="small muted" style={{ marginTop: 8 }} data-testid="event-pictures-status">
           {msg}
@@ -240,6 +352,121 @@ function EventPreview(props: { files: SceneFiles; kind: EventKind; hour: number;
   return (
     <div style={{ position: "relative" }}>
       <canvas ref={ref} style={{ width: "100%", display: "block", borderRadius: 4, background: "#000" }} data-testid={`event-preview-${kind}`} />
+      {note && (
+        <span className="small" style={{ position: "absolute", left: 6, bottom: 4, color: "#fff", textShadow: "0 1px 2px #000", opacity: 0.8 }}>
+          {note}
+        </span>
+      )}
+    </div>
+  );
+}
+
+/** A card's name and buttons: template, prompt, add / replace, download, remove. */
+function PictureButtons(props: {
+  name: string;
+  id: string;
+  path: string | null;
+  busy: boolean;
+  disabled: boolean;
+  templateTitle: string;
+  onTemplate: () => void;
+  onPrompt: () => void;
+  onAdd: () => void;
+  onDownload: () => void;
+  onRemove: () => void;
+}) {
+  const has = props.path !== null;
+  return (
+    <div className="row" style={{ gap: 6, alignItems: "center", flexWrap: "wrap" }}>
+      <span style={{ flex: "1 1 120px" }}>
+        {props.name}
+        {has ? <span style={{ color: "var(--green, #7c7)" }}> ✓</span> : null}
+      </span>
+      <button className="btn tiny" data-testid={`${props.id}-template`} onClick={props.onTemplate} title={props.templateTitle}>
+        ⤓ template
+      </button>
+      <button className="btn tiny" data-testid={`${props.id}-prompt`} onClick={props.onPrompt} title="Copy a prompt for an image generator (attach the template with it)">
+        📋 prompt
+      </button>
+      <button className={"btn tiny" + (has ? "" : " primary")} disabled={props.disabled} data-testid={`${props.id}-add`} onClick={props.onAdd}>
+        {props.busy ? "adding…" : has ? "🖼 replace…" : "🖼 add…"}
+      </button>
+      {has && (
+        <>
+          <button className="btn tiny" title={`Download ${props.path}`} onClick={props.onDownload}>
+            ⤓
+          </button>
+          <button className="btn tiny" title="Remove it" onClick={props.onRemove}>
+            ✕
+          </button>
+        </>
+      )}
+    </div>
+  );
+}
+
+/** A clue to show in the previews and templates (where it lies, from a fixed seed per kind). */
+function sampleClue(phase: TrailPhase, kind: TrailClueKind): TrailClue {
+  let seed = 0x2f6b;
+  for (const ch of `${phase}/${kind}`) seed = Math.imul(seed ^ ch.charCodeAt(0), 0x01000193) >>> 0;
+  return { phase, kind, index: 1, seed };
+}
+
+/** The game's view (sharp) at `w`×`h` with the clue drawn smooth at that size, from the view's sand. */
+function drawTrailScene(scene: Scene, clue: TrailClue, w: number, h: number): HTMLCanvasElement {
+  const rgba = sceneRgba(scene, ROOM_H);
+  const small = document.createElement("canvas");
+  small.width = ROOM_W;
+  small.height = ROOM_H;
+  small.getContext("2d")!.putImageData(new ImageData(rgba, ROOM_W, ROOM_H), 0, 0);
+  const c = document.createElement("canvas");
+  c.width = w;
+  c.height = h;
+  const ctx = c.getContext("2d")!;
+  ctx.imageSmoothingEnabled = false;
+  ctx.drawImage(small, 0, 0, w, h);
+  drawTrailClue(ctx, w, h, clue, { data: rgba, width: ROOM_W, height: ROOM_H });
+  return c;
+}
+
+/** The trail's picture recoloured for the hour, or the game's view there with the clue drawn in. */
+function TrailPreview(props: { files: SceneFiles; phase: TrailPhase; kind: TrailClueKind; hour: number; pic: Blob | null }) {
+  const { files, phase, kind, hour, pic } = props;
+  const ref = useRef<HTMLCanvasElement>(null);
+  const [note, setNote] = useState("");
+  useEffect(() => {
+    let live = true;
+    (async () => {
+      const scene = await renderView(memoryAt(hour), files, trailInfo(phase, kind).view);
+      const c = ref.current;
+      if (!live || !c) return;
+      const w = PREVIEW_W;
+      const h = Math.round((w * HD_TEMPLATE.h) / HD_TEMPLATE.w);
+      c.width = w;
+      c.height = h;
+      const ctx = c.getContext("2d")!;
+      if (pic) {
+        const bmp = await createImageBitmap(pic);
+        if (!live) return;
+        ctx.drawImage(drawEventPicture(bmp, w, h, eventTint(scene)), 0, 0);
+        bmp.close?.();
+        setNote("");
+      } else if (scene.missing.length) {
+        ctx.fillStyle = "#000";
+        ctx.fillRect(0, 0, w, h);
+        setNote(`missing ${scene.missing.join(", ")}`);
+      } else {
+        ctx.drawImage(drawTrailScene(scene, sampleClue(phase, kind), w, h), 0, 0);
+        setNote("the game's desert, the clue drawn in (no picture yet)");
+      }
+    })().catch(() => live && setNote("couldn't draw it"));
+    return () => {
+      live = false;
+    };
+  }, [files, phase, kind, hour, pic]);
+  return (
+    <div style={{ position: "relative" }}>
+      <canvas ref={ref} style={{ width: "100%", display: "block", borderRadius: 4, background: "#000" }} data-testid={`trail-preview-${phase}-${kind}`} />
       {note && (
         <span className="small" style={{ position: "absolute", left: 6, bottom: 4, color: "#fff", textShadow: "0 1px 2px #000", opacity: 0.8 }}>
           {note}

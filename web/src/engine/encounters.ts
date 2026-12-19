@@ -12,7 +12,8 @@
  *   adds 25–75 people to the nearest Fremen troop (+0x1A, up to 255), which
  *   the game's own save keeps, so the original plays on with the bigger troop.
  * - **finds**, only at a quest's end: a spice cache (spice for your stock),
- *   a wrecked Harkonnen ornithopter (laser guns for the sietch you left), a
+ *   a wrecked Harkonnen ornithopter (a laser gun or two, or krys knives, for
+ *   the sietch you left: `loot`, 2 guns only now and then), a
  *   Harkonnen patrol (your Fremen ambush it): FIND_INFO / takeFind.
  * - **tracks**: fresh tracks in the sand lead to a place that isn't on your
  *   map yet (one whose chapter has come, the rule your companions use when
@@ -134,11 +135,38 @@ export interface FindText {
   left: string;
 }
 
-/** A find at a quest's end: how much, from..to (kg of spice, laser guns, Harkonnen men). */
+/** A find at a quest's end: how much, from..to (kg of spice, Harkonnen men; the wreck has `loot`). */
 export interface FindRules {
   on: boolean;
   amount: [number, number];
   text: FindText;
+}
+
+/** What a wreck can hold (items 3 and 2 of smuggler.ts ITEMS, at the sietch's +0x17 and +0x16) and how often, in percent. */
+export interface WreckLoot {
+  lasers: number;
+  krys: number;
+  percent: number;
+}
+
+/** Mostly a single laser gun, two only now and then (10%), else krys knives. */
+export const DEFAULT_WRECK_LOOT: WreckLoot[] = [
+  { lasers: 2, krys: 0, percent: 10 },
+  { lasers: 1, krys: 0, percent: 40 },
+  { lasers: 0, krys: 2, percent: 30 },
+  { lasers: 1, krys: 1, percent: 20 },
+];
+export const MAX_LOOT = 50;
+
+export interface WreckRules extends FindRules {
+  loot: WreckLoot[];
+}
+
+/** "2 laser guns", "a krys knife and a laser gun" */
+export function lootText(l: { lasers: number; krys: number }): string {
+  const one = (n: number, a: string, many: string) => (n === 1 ? a : `${n} ${many}`);
+  const parts = [l.krys ? one(l.krys, "a krys knife", "krys knives") : "", l.lasers ? one(l.lasers, "a laser gun", "laser guns") : ""].filter(Boolean);
+  return parts.join(" and ") || "nothing";
 }
 
 /** Each find: its setting's name in the file and its limits, the button, the switch's line. */
@@ -155,7 +183,8 @@ export const FIND_INFO: Record<FindKind, { key: string; lo: number; hi: number; 
     lo: 1,
     hi: 50,
     action: "SALVAGE THE WRECK",
-    label: (r) => `a wrecked Harkonnen ornithopter: ${r.amount[0]}–${r.amount[1]} laser guns for the sietch you left`,
+    label: (r) =>
+      `a wrecked Harkonnen ornithopter: weapons for the sietch you left (${((r as WreckRules).loot ?? DEFAULT_WRECK_LOOT).map((l) => `${lootText(l)} ${l.percent}%`).join(", ")})`,
   },
   scouts: {
     key: "men",
@@ -191,7 +220,7 @@ export interface EventRules {
   strayFremen: StrayFremenRules;
   tracks: TracksRules;
   spiceCache: FindRules;
-  wreck: FindRules;
+  wreck: WreckRules;
   scouts: FindRules;
   /** where the meetings wait with the original's steps: quests at some sietches */
   quests: QuestRules;
@@ -218,7 +247,7 @@ export const DEFAULT_EVENTS: EventRules = {
   strayFremen: { on: true, chance: 0.05, after: 10, troops: [25, 75], everyHours: 16, text: STRAY_FREMEN_TEXT },
   tracks: { on: true, chance: 0.05, after: 5, everyHours: 16, range: 40, hoursPerCell: 0.25, sense: 3, text: TRACKS_TEXT },
   spiceCache: { on: true, amount: [250, 750], text: FIND_TEXT.spiceCache },
-  wreck: { on: true, amount: [1, 3], text: FIND_TEXT.wreck },
+  wreck: { on: true, amount: [0, 2], loot: DEFAULT_WRECK_LOOT, text: FIND_TEXT.wreck },
   scouts: { on: true, amount: [10, 30], text: FIND_TEXT.scouts },
   quests: DEFAULT_QUESTS,
 };
@@ -239,7 +268,7 @@ export function parseEventRules(text: string): { rules: EventRules; problems: st
     strayFremen: { ...DEFAULT_EVENTS.strayFremen, troops: [...DEFAULT_EVENTS.strayFremen.troops], text: { ...STRAY_FREMEN_TEXT } },
     tracks: { ...DEFAULT_EVENTS.tracks, text: { ...TRACKS_TEXT } },
     spiceCache: { ...DEFAULT_EVENTS.spiceCache, amount: [...DEFAULT_EVENTS.spiceCache.amount], text: { ...FIND_TEXT.spiceCache } },
-    wreck: { ...DEFAULT_EVENTS.wreck, amount: [...DEFAULT_EVENTS.wreck.amount], text: { ...FIND_TEXT.wreck } },
+    wreck: { ...DEFAULT_EVENTS.wreck, amount: [...DEFAULT_EVENTS.wreck.amount], loot: DEFAULT_WRECK_LOOT.map((l) => ({ ...l })), text: { ...FIND_TEXT.wreck } },
     scouts: { ...DEFAULT_EVENTS.scouts, amount: [...DEFAULT_EVENTS.scouts.amount], text: { ...FIND_TEXT.scouts } },
     quests: { ...DEFAULT_QUESTS, every: [...DEFAULT_QUESTS.every], length: [...DEFAULT_QUESTS.length] },
   });
@@ -310,12 +339,46 @@ export function parseEventRules(text: string): { rules: EventRules; problems: st
       else problems.push(`${kind}.on should be true or false`);
     }
     const a = o[info.key];
+    let amountRead = false;
     if (a !== undefined) {
-      if (Array.isArray(a) && a.length === 2 && a.every((v) => Number.isInteger(v) && v >= info.lo && v <= info.hi) && (a[0] as number) <= (a[1] as number)) r.amount = [a[0] as number, a[1] as number];
-      else problems.push(`${kind}.${info.key} should be [from, to], whole numbers from ${info.lo} to ${info.hi}`);
+      if (Array.isArray(a) && a.length === 2 && a.every((v) => Number.isInteger(v) && v >= info.lo && v <= info.hi) && (a[0] as number) <= (a[1] as number)) {
+        r.amount = [a[0] as number, a[1] as number];
+        amountRead = true;
+      } else problems.push(`${kind}.${info.key} should be [from, to], whole numbers from ${info.lo} to ${info.hi}`);
+    }
+    const known = kind === "wreck" ? ["on", "loot", info.key, "text"] : ["on", info.key, "text"];
+    if (kind === "wreck") {
+      const w = r as WreckRules;
+      // an older file's "guns": [from, to] laser guns, each as likely
+      if (amountRead && o.loot === undefined) {
+        const n = w.amount[1] - w.amount[0] + 1;
+        w.loot = Array.from({ length: n }, (_, i) => ({ lasers: w.amount[0] + i, krys: 0, percent: Math.round((100 / n) * 100) / 100 }));
+      }
+      if (o.loot !== undefined) {
+        const rows = Array.isArray(o.loot) ? o.loot : null;
+        const read: WreckLoot[] = [];
+        const count = (v: unknown) => (v === undefined ? 0 : Number.isInteger(v) && (v as number) >= 0 && (v as number) <= MAX_LOOT ? (v as number) : NaN);
+        for (const row of rows ?? []) {
+          const x = row && typeof row === "object" && !Array.isArray(row) ? (row as Record<string, unknown>) : null;
+          const l = x ? { lasers: count(x.lasers), krys: count(x.krys), percent: typeof x.percent === "number" && x.percent > 0 && x.percent <= 100 ? x.percent : NaN } : null;
+          const extra = x ? Object.keys(x).filter((k) => !["lasers", "krys", "percent"].includes(k)) : [];
+          if (!l || Number.isNaN(l.lasers) || Number.isNaN(l.krys) || Number.isNaN(l.percent) || l.lasers + l.krys === 0 || extra.length) {
+            read.length = 0;
+            break;
+          }
+          read.push(l);
+        }
+        if (read.length) w.loot = read;
+        else
+          problems.push(
+            `wreck.loot should be a list like [{"lasers": 1, "percent": 40}, {"krys": 2, "percent": 30}]: laser guns and krys knives 0 to ${MAX_LOOT} (not both 0), percent above 0 up to 100`,
+          );
+      }
+      // (amount: the fewest and most laser guns it can hold, for show)
+      w.amount = [Math.min(...w.loot.map((l) => l.lasers)), Math.max(...w.loot.map((l) => l.lasers))];
     }
     readText(kind, o, r.text as unknown as Record<string, string>, FIND_TEXT[kind]);
-    for (const k of Object.keys(o)) if (!["on", info.key, "text"].includes(k)) problems.push(`${kind}: unknown setting "${k}" (known: on, ${info.key}, text)`);
+    for (const k of Object.keys(o)) if (!known.includes(k)) problems.push(`${kind}: unknown setting "${k}" (known: ${known.join(", ")})`);
   }
   for (const kind of ["strayFremen", "tracks"] as RolledKind[]) {
     const s = top[kind];
@@ -376,7 +439,10 @@ export function eventRulesJson(r: EventRules): string {
   if (Object.keys(tt).length) tracks.text = tt;
   const finds: Record<string, unknown> = {};
   for (const k of FIND_KINDS) {
-    const f: Record<string, unknown> = { on: r[k].on, [FIND_INFO[k].key]: r[k].amount };
+    const f: Record<string, unknown> =
+      k === "wreck"
+        ? { on: r.wreck.on, loot: r.wreck.loot.map((l) => ({ ...(l.lasers ? { lasers: l.lasers } : {}), ...(l.krys ? { krys: l.krys } : {}), percent: l.percent })) }
+        : { on: r[k].on, [FIND_INFO[k].key]: r[k].amount };
     const ft = changed(r[k].text, FIND_TEXT[k]);
     if (Object.keys(ft).length) f.text = ft;
     finds[k] = f;
@@ -429,8 +495,10 @@ export interface TracksEncounter {
 export interface FindEncounter {
   kind: FindKind;
   stage: "met" | "done";
-  /** kg of spice, laser guns, Harkonnen men */
+  /** kg of spice, laser guns (the wreck), Harkonnen men */
   amount: number;
+  /** the wreck's krys knives */
+  krys?: number;
   /** the sietch you left (a wreck's guns go there) */
   place: LocationRec | null;
   /** nobody stands in the view */
@@ -526,7 +594,24 @@ export function nearestHarkonnenTroop(mem: GameMemory, map: WorldMap): { troop: 
   return best;
 }
 
+/** One row of the wreck's loot, by its percent. */
+export function rollLoot(loot: readonly WreckLoot[], rng: { rand(): number }): WreckLoot {
+  const total = loot.reduce((a, l) => a + l.percent, 0);
+  // in hundredths of a percent, so 12.5% works; two draws (32 bits) so the odds come out even
+  const x = rng.rand() * 0x10000 + rng.rand();
+  let r = (x % Math.max(1, Math.round(total * 100))) / 100;
+  for (const l of loot) {
+    if (r < l.percent) return l;
+    r -= l.percent;
+  }
+  return loot[loot.length - 1];
+}
+
 function findMeeting(kind: FindKind, rules: EventRules, rng: { rand(): number }, from?: LocationRec | null): FindEncounter {
+  if (kind === "wreck") {
+    const l = rollLoot(rules.wreck.loot.length ? rules.wreck.loot : DEFAULT_WRECK_LOOT, rng);
+    return { kind, stage: "met", amount: l.lasers, krys: l.krys, place: from ?? null, figures: [] };
+  }
   const [lo, hi] = rules[kind].amount;
   let amount = lo + (rng.rand() % (hi - lo + 1));
   if (kind === "spiceCache") amount = Math.max(10, Math.round(amount / 10) * 10);
@@ -557,13 +642,17 @@ export function takeFind(mem: GameMemory, map: WorldMap | undefined, e: FindEnco
   if (e.kind === "wreck") {
     const l = e.place;
     if (!l || !mem.has(l.ds + 0x17)) return fill(t.nothing, { place: "the sietch" });
-    // laser guns: item 3, counted at +0x14 + item (smuggler.ts)
-    const before = mem.u8(l.ds + 0x17);
-    const after = Math.min(255, before + e.amount);
-    if (after === before) return fill(t.nothing, { place: l.name });
-    mem.set8(l.ds + 0x17, after);
-    const n = after - before;
-    return fill(t.done, { what: n === 1 ? "a laser gun" : `${n} laser guns`, place: l.name, n });
+    // krys knives and laser guns: items 2 and 3, counted at +0x14 + item (smuggler.ts)
+    const add = (off: number, n: number) => {
+      const before = mem.u8(l.ds + off);
+      const after = Math.min(255, before + n);
+      mem.set8(l.ds + off, after);
+      return after - before;
+    };
+    const krys = add(0x16, e.krys ?? 0);
+    const lasers = add(0x17, e.amount);
+    if (!krys && !lasers) return fill(t.nothing, { place: l.name });
+    return fill(t.done, { what: lootText({ lasers, krys }), place: l.name, n: krys + lasers });
   }
   const target = map && allTroops(mem).some((x) => x.yours) ? nearestHarkonnenTroop(mem, map) : null;
   if (!target) return t.nothing;

@@ -345,12 +345,38 @@ Its path (`layPath`, seeded by the place and k, so walking in and out
 doesn't change it) starts at B, any square up to `near` from S in any
 direction, then goes on away from S along an axis B is off it, forward or
 sideways, never back, so it never crosses itself or returns to S. What
-shows of it depends on Paul's powers (`telepathy`, below). With them, B
-shows as soon as you're out (the view keeps S, you and B in it), and every
-square of the path shows once you stand on it or next to it (`showAround`),
-so a missed turn doesn't lose it and Q shows a step early. Without them,
-only the squares you stand on: B is found by walking round S, the path by
-trying each way (the view doesn't follow B before it shows). At Q the meeting
+shows of it depends on what Paul can sense (`reveal`, three levels):
+without his powers only the squares you stand on, so B is found by walking
+round S and the path by trying each way; with them (`telepathy`, below) B
+shows once you're next to it, and the path's next square once you're on
+the one before (not other path squares you happen to be next to); after
+the Water of Life (DS:0x0A bit 1, `drankWaterOfLife`, set by loc_02CCF
+when Stilgar's water doesn't kill you) B shows from afar, as soon as
+you're out. Before the first reading where you are isn't known, so a new
+map shows nothing but S. **A path goes one way** (`fm.followed`, the
+furthest square reached in order, `fm.on`, where on it you are): from B
+each step may go to the next square (or back along it, or off onto plain
+desert and back on); reaching a later square by cutting across a bend
+loses the trail (`fm.lost`): its squares are plain desert, with no clue
+and no meeting at Q, until you're back at B. **Readings far apart** (the
+Game tab polls 4×/s, 12×/s on foot, and a quick walker can step twice in
+between) are filled in by `route`: the orders of the x and y steps that
+keep you on the trail best (then over squares you've walked), a straight
+line when the gap is longer than 10; a walk out starts again from S.
+
+**What a path square shows** (`trailClue`, `game/trailClues.ts`): B and
+the "-" squares are the plain desert view with one clue that someone
+passed this way, seeded by the place, the quest and the square (the same
+each visit, never twice the same kind in a row): on the dunes footprints,
+a stone cairn, half-buried debris or a cloth on a stick; in the green
+desert footprints, a cairn among the plants, a broken dew collector or
+staked seedlings. It's drawn over the view (`drawTrailClue`: on the
+evenest sand among ten seeded spots in rows 118–142, lit like the sand
+under it; pixel-sharp over the game's 320×152 view, smooth over an HD
+one), or a profile picture `HD/TRAIL/<PHASE>_<KIND>.PNG` (DUNES_CAIRN,
+GREEN_DEWTRAP …) replaces the view out in the open desert, recoloured for
+the hour like the meetings' pictures. Play tab, and the Game tab over the
+running game (`TrailClueLayer`). At Q the meeting
 comes (`fm.met`; the kind is picked among those on, `pathKinds`, apart from
 the squares; tracks only when there's a place for them to lead to, a
 patrol only with troops of yours). Out of a place without quests the map
@@ -464,11 +490,13 @@ choice or WALK ON; the save (or the running game) keeps what they change:
 | Meeting | Choice | What it changes |
 |---|---|---|
 | `spiceCache`: a smuggler's buried jars | TAKE THE SPICE | your spice, DS:0xA0 (tens of kg), + `kg` (250–750, a whole number of tens; at most 0xFFFF) |
-| `wreck`: a crashed Harkonnen ornithopter | SALVAGE THE WRECK | laser guns at the sietch you left, +0x14 + item 3 (the count the smuggler's sale adds to), + `guns` (1–3, at most 255) |
+| `wreck`: a crashed Harkonnen ornithopter | SALVAGE THE WRECK | at the sietch you left, laser guns +0x14 + item 3 and krys knives + item 2 (the counts the smuggler's sale adds to; at most 255), one row of `loot` by its odds (`rollLoot`, a 32-bit draw): 1 laser gun 40 %, 2 krys knives 30 %, a krys and a laser 20 %, 2 laser guns 10 % |
 | `scouts`: a Harkonnen patrol | SEND YOUR FREMEN | the nearest Harkonnen troop with more than 20 men loses `men` (10–30, never below 10; +0x1A), DS:0xAA / DS:0xAC recomputed; only when you have troops of your own |
 
 ```json
-{ "spiceCache": { "on": true, "kg": [250, 750] }, "wreck": { "on": true, "guns": [1, 3] }, "scouts": { "on": true, "men": [10, 30],
+{ "spiceCache": { "on": true, "kg": [250, 750] }, "scouts": { "on": true, "men": [10, 30] },
+  "wreck": { "on": true, "loot": [{ "lasers": 1, "percent": 40 }, { "krys": 2, "percent": 30 },
+                                  { "lasers": 1, "krys": 1, "percent": 20 }, { "lasers": 2, "percent": 10 }],
   "text": { "meet": "...", "done": "... {n} ... {place}: {before} → {after}.", "nothing": "...", "left": "..." } } }
 ```
 

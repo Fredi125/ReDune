@@ -72,6 +72,8 @@ export function PlacePicker(props: {
   onOpen: (sal: string) => void;
   /** The desert meetings' pictures: how many painted, open / shut. */
   meetings?: { done: number; of: number; open: boolean; onToggle: () => void };
+  /** The desert views on foot (dunes, green): how many painted, open / shut. */
+  desert?: { done: number; of: number; open: boolean; onToggle: () => void };
 }) {
   const cur = props.current.toUpperCase();
   return (
@@ -82,7 +84,7 @@ export function PlacePicker(props: {
           const n = info.interior.length;
           const done = hdDone(p.sal, props.hdIds, info.interior);
           const views = info.outsideIds.filter((id) => props.hdIds.has(id)).length;
-          const sel = !props.meetings?.open && cur.endsWith(p.sal);
+          const sel = !props.meetings?.open && !props.desert?.open && cur.endsWith(p.sal);
           return (
             <button
               key={p.sal}
@@ -108,6 +110,25 @@ export function PlacePicker(props: {
             </button>
           );
         })}
+        {props.desert && (
+          <button
+            className={"place" + (props.desert.open ? " sel" : "")}
+            onClick={props.desert.onToggle}
+            data-testid="place-desert"
+            title="What you see on foot in the desert: the 19 dune views and the 10 green ones, with HD pictures lit by the sky"
+          >
+            <span className="place-icon" aria-hidden>
+              🌄
+            </span>
+            <span className="place-text">
+              <b>Desert views</b>
+              <span className="muted">{props.desert.of} views on foot</span>
+              <span className={"place-hd" + (props.desert.done ? " some" : "") + (props.desert.done === props.desert.of ? " all" : "")}>
+                HD {props.desert.done} of {props.desert.of} views
+              </span>
+            </span>
+          </button>
+        )}
         {props.meetings && (
           <button
             className={"place" + (props.meetings.open ? " sel" : "")}

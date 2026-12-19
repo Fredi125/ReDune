@@ -130,6 +130,13 @@ export const hasStillsuits = (mem: GameMemory) => mem.u8(0x2a) >= STILLSUITS_STA
  */
 export const telepathy = (mem: GameMemory) => mem.u16(0x1176) >= 2;
 
+/**
+ * Paul has drunk the Water of Life and lived: DS:0x0A bit 1 (loc_02CCF
+ * @0x2CCF sets it after Stilgar's offer when charisma is 100 or more; bit 3
+ * = offered). From then on our foot map shows where quests start from afar.
+ */
+export const drankWaterOfLife = (mem: GameMemory) => (mem.u8(0x0a) & 2) !== 0;
+
 /** bp = 1..4 as the four arrows give it (ui_click_room_up @0x3F15 …). */
 export const DIR_NUMBER: Record<Dir, 1 | 2 | 3 | 4> = { up: 1, right: 2, down: 3, left: 4 };
 

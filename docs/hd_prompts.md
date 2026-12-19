@@ -378,3 +378,56 @@ Output the same wide landscape format as the attachment (1920×1094, about
 
 For a new meeting of your own, keep the second to fifth paragraphs as they
 are and change only the scene: that's what keeps it in the remaster's style.
+
+## Quest trails (the squares of a path)
+
+B and the "-" squares of a quest's path show the plain desert view with one
+clue that someone passed this way (footMap.ts `trailClue`, the same clue
+each time you stand there). Without a picture the clue is drawn over the
+game's view; a picture `HD/TRAIL/<PHASE>_<KIND>.PNG` replaces the view in
+the open desert (near a place, the place's own view stays and the clue is
+drawn over it). Painted in daylight, recoloured for the hour by height.
+
+Rooms tab → place cards → **🏜 Desert meetings** → **👣 Quest trails**: a
+card per clue, the same buttons as the meetings (⤓ template with the clue
+roughly drawn in, 📋 prompt, 🖼 add…, ⤓, ✕).
+
+| Clue | File | Desert view | What to paint |
+|---|---|---|---|
+| Footprints | `HD/TRAIL/DUNES_FOOTPRINTS.PNG` | DN24 | one person's fresh footprints crossing the foreground |
+| A stone cairn | `HD/TRAIL/DUNES_CAIRN.PNG` | DN31 | four or five flat stones stacked, a Fremen trail marker |
+| Half-buried debris | `HD/TRAIL/DUNES_DEBRIS.PNG` | DN27 | a dented canister with a rust-red band, half buried |
+| A cloth on a stick | `HD/TRAIL/DUNES_CLOTH.PNG` | DN36 | a torn strip of blue cloth on a stick, stirring in the wind |
+| Footprints in the green | `HD/TRAIL/GREEN_FOOTPRINTS.PNG` | VG09 | footprints between the plants |
+| A cairn among the plants | `HD/TRAIL/GREEN_CAIRN.PNG` | VG06 | a small cairn near the plants |
+| A broken dew collector | `HD/TRAIL/GREEN_DEWTRAP.PNG` | VG03 | an egg-shaped metal dew collector, cracked, half sunk |
+| Staked seedlings | `HD/TRAIL/GREEN_SEEDLINGS.PNG` | VG07 | a row of seedlings tied to thin stakes |
+
+The prompt, for the cairn (📋 fills in each clue and, for the green ones,
+the plants):
+
+```
+Paint a high-resolution picture of Arrakis's open desert, an ordinary stretch of dunes, for a remastered version of the 1992 Dune video game by Cryo, with one small clue that someone passed this way: a small cairn of four or five flat, wind-polished stones stacked in the foreground, a Fremen trail marker, its shadow on the sand. It's something to notice and follow, not a landmark: keep it small and natural, lit like the sand around it, in the lower half of the picture where the sand is close. Nobody in sight.
+
+The attached picture is the game's own view there, with the clue roughly drawn in, as a guide: keep its camera, its horizon line and its wide view, so the picture sits in the game like the game's other desert views. The dunes and the details can change.
+
+Style: the same as the remastered rooms and views of the game: detailed painted concept art in the spirit of the original, wind-rippled sand with fine texture, soft haze toward the horizon, warm rose and ochre sand under a deep blue sky. Paint it in full daylight: the game recolours it for mornings, sunsets and nights by height (sky at the top, sand at the bottom), so keep the sky above and the sand below, and the light even.
+
+No text, frame, border, logo or interface. The bottom edge must stay sand: the game's menu bar sits right below it.
+
+Output the same wide landscape format as the attachment (1920×1094, about 1.75:1), with nothing cropped.
+```
+
+Keep the clue small: it's a hint to notice, the player has to see that the
+square is part of a path without it looking like a meeting.
+
+## The views on foot (DN20–38, VG01–10)
+
+Away from any place, each square on foot shows one of the 19 dune views or,
+once the Fremen have turned the desert there green, one of the 10 green
+ones (desert.ts `desertView`). Rooms tab → place cards → **🌄 Desert
+views**: pick a view, an hour, ⤓ template and 🖼 add an HD picture, the
+same as the views from outside (`HD/VIEW/DN24@09.PNG`): one picture painted
+for one light is recoloured for the others. The prompt for the views from
+outside (above) works for them too: describe the dunes, or the plants of
+the green desert, instead of a place.

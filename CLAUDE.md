@@ -408,11 +408,20 @@ python3 tools/condit_decompiler.py samples/CONDIT.HSQ --chains
   `quests`: half the sietches, a new one every 2–4 days that waits until
   done, length 6–12; seeded; meetings on by default). No meetings before
   the stillsuits (GameStage ≥ 0x04: the stillsuit maker's line, action 12);
-  hints only with Paul's powers (DS:0x1176 ≥ 2, the game's own test for
-  reaching troops from afar @0x8731): B as soon as you're out and path
-  squares next to you, else only the squares you stand on. Finds at Q: a spice cache
-  (DS:0xA0), a wreck's laser guns (+0x17 at the sietch), a Harkonnen
-  patrol (nearest Harkonnen troop −10–30). Quests done are remembered in
+  what shows: without Paul's powers only the squares you stand on; with
+  them (DS:0x1176 ≥ 2, the game's own test for reaching troops from afar
+  @0x8731) B once you're next to it and the path's next square from the
+  one before; after the Water of Life (DS:0x0A bit 1, loc_02CCF) B from
+  afar. A path goes one way: cutting across a bend loses the trail (plain
+  desert, no meeting) until you're back at B. Readings far apart (the
+  Game tab polls 12×/s on foot) are filled in along the trail (`route`).
+  Path squares show a **trail clue** over the desert view (`trailClue`,
+  `game/trailClues.ts`: footprints, cairn, debris, cloth on the dunes;
+  footprints, cairn, dew collector, seedlings in the green), or a profile
+  picture `HD/TRAIL/<PHASE>_<KIND>.PNG` in the open desert. Finds at Q: a
+  spice cache (DS:0xA0), a wreck's loot at the sietch (1 laser gun 40 %,
+  2 krys 30 %, krys + laser 20 %, 2 lasers 10 %: +0x17 / +0x16), a
+  Harkonnen patrol (nearest Harkonnen troop −10–30). Quests done are remembered in
   the browser (`QuestLog`, "place:k" → day done, localStorage
   `redune.quests.done`, Play + Game tabs; done only from that day on, so an
   older save brings them back; **forget** in the quest list). Used with the
@@ -517,7 +526,11 @@ python3 tools/condit_decompiler.py samples/CONDIT.HSQ --chains
   the template draws the profile's own HD Fremen 0x0E + 0x0F / captain 0x0C and
   the prompt asks to keep their look): painted in daylight, recoloured by
   height, shown in place of the desert view (Play tab) or over the paused
-  game (Game tab).
+  game (Game tab); the trails' clue pictures in the same section (👣 Quest
+  trails). **The views on foot** (DN20–38 dunes, VG01–10 green; Rooms tab
+  → 🌄 Desert views, `ui/DesertViews.tsx`) take HD pictures like the
+  outside views (`HD/VIEW/DN24@09.PNG`); the VG views bring 31 colours of
+  their own (0x11–0xEF), now also used to recognise them in the Game tab.
   Everything else (sprites, UI, fonts, video) still needs the own-core hooks.
 
 ### Medium Priority

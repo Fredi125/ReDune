@@ -120,7 +120,10 @@ export const isWorldFile = (path: string) => WORLD_FILES.includes(keyOf(path));
 /** An HD file the Game tab uses: a room or view picture, a room's character spots, a character picture. */
 /** A desert meeting's picture (HD/EVENT/<KIND>.PNG, game/hdEvents.ts). */
 const isEventPicture = (path: string) => /^HD\/EVENT\/[A-Z]+\.(PNG|JPG|JPEG|WEBP)$/.test(keyOf(path));
-export const isHdFile = (path: string) => parseHdPath(path) !== null || parseSpotsPath(path) !== null || parseCharPath(path) !== null || isEventPicture(path);
+/** A quest trail's picture (HD/TRAIL/<PHASE>_<KIND>.PNG, game/trailClues.ts). */
+const isTrailPicture = (path: string) => /^HD\/TRAIL\/[A-Z]+_[A-Z]+\.(PNG|JPG|JPEG|WEBP)$/.test(keyOf(path));
+export const isHdFile = (path: string) =>
+  parseHdPath(path) !== null || parseSpotsPath(path) !== null || parseCharPath(path) !== null || isEventPicture(path) || isTrailPicture(path);
 
 /** The same for files already unpacked (a pack folder picked in the browser, or the repo's packs/). */
 export async function importProfileEntries(entries: { path: string; blob: Blob }[], fallbackName: string, now = Date.now()): Promise<ImportedProfile> {
@@ -140,7 +143,7 @@ export async function importProfileEntries(entries: { path: string; blob: Blob }
     if (e === man || e.path.endsWith("/")) continue;
     const parts = e.path.replace(/\\/g, "/").split("/").filter(Boolean);
     const last2 = parts.slice(-2).join("/");
-    // HD files keep their HD/ROOM/<SAL>/, HD/VIEW/, HD/CHAR/, HD/PLACE/ or HD/EVENT/ folders.
+    // HD files keep their HD/ROOM/<SAL>/, HD/VIEW/, HD/CHAR/, HD/PLACE/, HD/EVENT/ or HD/TRAIL/ folders.
     const hdAt = parts.findIndex((p, i) => p.toUpperCase() === "HD" && isHdFile(parts.slice(i).join("/")));
     // ... and the rebuilt game's files their WORLD/ folder.
     const worldAt = parts.length >= 2 && isWorldFile(last2) ? parts.length - 2 : -1;

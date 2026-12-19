@@ -178,6 +178,14 @@ screen), sharp, on transparency, e.g. `CHAR_02_Thufir_Hawat_162x540.png`.
   desert view while it is on (Play tab) or over the paused game (Game tab),
   painted in daylight and recoloured by height for the hour. Rooms tab →
   🏜 Desert meetings.
+- **Quest trails** (`HD/TRAIL/<PHASE>_<KIND>.PNG`, `game/trailClues.ts`):
+  a path square's clue (DUNES_CAIRN, GREEN_DEWTRAP …); without a picture
+  the clue is drawn over the desert view, with one it replaces the view in
+  the open desert (Play tab; Game tab over the game). Rooms tab → 🏜 Desert
+  meetings → 👣 Quest trails.
+- **The views on foot** (DN20–38, VG01–10) are views like the outside ones,
+  `HD/VIEW/<VIEW>@<light>.PNG`, recoloured per light; Rooms tab → 🌄 Desert
+  views.
 
 **Consequence:** frame matching covers rooms already, but sprites, UI chrome,
 fonts and video frames need IDs the frames don't carry. Those need

@@ -96,6 +96,10 @@ import {
   type EventKind,
   FIND_KINDS,
   isFind,
+  FIND_INFO,
+  lootText,
+  rollLoot,
+  DEFAULT_WRECK_LOOT,
   nearestHarkonnenTroop,
   takeFind,
   DEFAULT_EVENTS,
@@ -117,6 +121,9 @@ import {
   squareAt,
   stepSquare,
   SQUARE_DIRS,
+  trailClue,
+  TRAIL_CLUES,
+  type TrailClue,
   wayBack,
   MAX_QUESTS_DONE,
   QuestLog,
@@ -128,7 +135,7 @@ import { bookPages, entryPtr, makeCtx, phraseIndex, Talk } from "../src/engine/t
 import { sayLine } from "../src/engine/lines";
 import { setGamePhase } from "../src/engine/story";
 import { tryWalk } from "../src/engine/events";
-import { GameRandom, setSeed } from "../src/engine/random";
+import { GameRandom, random, setSeed } from "../src/engine/random";
 import { emperorOptions, smugglers } from "../src/engine/smuggler";
 import { emptyRoomAt, renderScene, renderView, SceneFiles, OWNER_FIGURE } from "../src/engine/scene";
 import { chooseLight, hdOwnerMap, hdPicturesFor, hdTargetOf, indexPlayHd, parsePlacePath, placeFigures, placePicturePath, roomImage } from "../src/game/playHd";
@@ -150,7 +157,7 @@ import { detectCycleRanges, rotatePalette, ENGINE_CYCLE_RANGE, engineCycleRange,
 import type { RGB } from "../src/codecs/sprite";
 import { evalExpr, evalCondit, type VarStore } from "../src/codecs/conditVM";
 import { buildDosboxConf, checkArgs, fitRect, KEY_CODES, mouseButton, pointerToDos } from "../src/game/config";
-import { buildPlate, buildMask, findRoom, matchFrame, ENTER, hdRoomId, hdRoomPath, parseHdRoomPath, isHdPath, hdViewPath, parseHdPath, pictureLight, skyFileOfRef, transitionMatch, ROOM_W, ROOM_H, SCREEN_H, type Plate } from "../src/game/hdOverlay";
+import { buildPlate, buildMask, findRoom, matchFrame, ENTER, hdRoomId, hdRoomPath, parseHdRoomPath, isHdPath, hdViewPath, parseHdPath, pictureLight, skyFileOfRef, transitionMatch, ROOM_W, ROOM_H, SCREEN_H, hdViewId, type Plate } from "../src/game/hdOverlay";
 import { bandTransfer, colourTransfer, coloursImage, frameVotes, lightOf, packPalette, pickKey, refImage, refStats, relightPlate, skyLitPalette, SKY_IDS, tintPicture, indexHistogram } from "../src/game/hdSky";
 import { checkGameFiles, collectGameFiles, hideDatEntries, readZip, writeZip } from "../src/game/files";
 import {
@@ -163,12 +170,15 @@ import {
   uniqueName,
   upsertFiles,
   importProfileEntries,
+  isHdFile,
   WORLD_FILES,
 } from "../src/game/profiles";
 import { defaultPackFolder, packPathOk, planPackSave, PACK_MANIFEST } from "../src/game/packFiles";
 import { decodeExit, DIRS, drawnOverSky, LAYOUTS, layoutsFor, mapLayout, OPPOSITE, roomForSection, roomLooks, roomName, roomView, skyFileOf } from "../src/codecs/roomGraph";
 import { DAT_RESOURCES } from "../src/game/resources";
 import { hdDone, hdIdsOf, placeInfo } from "../src/ui/RoomPlaces";
+import { DESERT_VIEWS, desertViewsDone } from "../src/ui/DesertViews";
+import { cluePlace, hdTrailPath, parseTrailPath, TRAIL_PICTURES, trailFiles, trailPrompt } from "../src/game/trailClues";
 import { FLAT_H, FLAT_W, insideView, MAP_W, markAt, miniView } from "../src/ui/desertMapView";
 import { roomSky, sectionSky, skyPalette, skyPaletteId, skyTiles, SKY_H } from "../src/codecs/sky";
 import { deflateRawSync, crc32 } from "node:zlib";
@@ -3751,61 +3761,169 @@ console.log("\nMeetings in the desert:");
         `${starts.size} starting squares, lengths ${[...lengths].sort((a, b) => a - b)}`,
       );
 
-      // Without Paul's powers: only the squares you stand on show (B too), never those next to you.
+      // The three levels: no powers (only the squares you stand on), powers (B and the next square when next to them), the Water of Life (B from afar).
       {
         const { mem } = fresh(savs[0]);
         const home = location(mem, place(mem).location)!;
         const path: FootPath<"strayFremen"> = { kind: "strayFremen", squares: [{ x: -1, y: 0 }, { x: -2, y: 0 }, { x: -2, y: 1 }, { x: -3, y: 1 }] };
-        const fm = newFootMap(home, 1000, 10, 1, path, undefined, false);
         const bxOf = (y: number) => ((10 + Math.floor(y / 256)) & 0xff) | ((((y % 256) + 256) % 256) << 8);
-        const go = (x: number, y: number) => footStepTo(fm, (1000 + x) & 0xffff, bxOf(y));
-        go(1, 0);
-        const atStart = fm.shown.size;
-        go(0, 1);
-        go(-1, 1); // next to B and to the third square
-        const beside = [squareAt(fm, { x: -1, y: 0 }), squareAt(fm, { x: -2, y: 1 })];
-        go(-1, 0); // on B
-        const onB = [squareAt(fm, { x: -1, y: 0 }), squareAt(fm, { x: -2, y: 0 })];
-        go(-2, 0);
-        go(-2, 1);
-        const atQ = go(-3, 1);
-        ok(
-          "your map without Paul's powers: nothing shows of the path until you stand on it (B, each square, Q), the hints say so",
-          atStart === 0 && beside[0] === null && beside[1] === null && onB[0] === "B" && onB[1] === null && atQ && squareAt(fm, { x: -3, y: 1 }) === "Q" &&
-            fm.shown.size === 4 && footHint(newFootMap(home, 1000, 10, 1, path, undefined, false), true).includes("within 4 squares"),
-          `${beside} / ${onB}`,
-        );
-      }
+        const walker = (sense: boolean, far: boolean) => {
+          const fm = newFootMap(home, 1000, 10, 1, path, undefined, sense, far);
+          return { fm, go: (x: number, y: number) => footStepTo(fm, (1000 + x) & 0xffff, bxOf(y)) };
+        };
+        // no powers
+        {
+          const { fm, go } = walker(false, false);
+          go(1, 0);
+          const atStart = fm.shown.size;
+          go(1, 1);
+          go(0, 1);
+          go(-1, 1); // next to B and to the third square
+          const beside = [squareAt(fm, { x: -1, y: 0 }), squareAt(fm, { x: -2, y: 1 })];
+          go(-1, 0); // on B
+          const onB = [squareAt(fm, { x: -1, y: 0 }), squareAt(fm, { x: -2, y: 0 })];
+          go(-2, 0);
+          go(-2, 1);
+          const atQ = go(-3, 1);
+          ok(
+            "your map without Paul's powers: nothing shows of the path until you stand on it (B, each square, Q), the hints say so",
+            atStart === 0 && beside[0] === null && beside[1] === null && onB[0] === "B" && onB[1] === null && atQ && squareAt(fm, { x: -3, y: 1 }) === "Q" &&
+              fm.shown.size === 4 && footHint(walker(false, false).fm, true).includes("within 4 squares") && footHint(walker(false, false).fm, true).includes("can't sense"),
+            `${beside} / ${onB}`,
+          );
+        }
+        // with the powers: X where you've been, B once you're next to it, then each next square from the one before, Q once
+        {
+          const { fm, go } = walker(true, false);
+          go(1, 0);
+          go(1, 1);
+          const before = knownSquares(fm).map((k) => k.k).sort().join("");
+          const hint0 = footHint(fm, true);
+          go(0, 1);
+          const farB = squareAt(fm, { x: -1, y: 0 });
+          go(-1, 1); // next to B and to the path's third square (not the next one: it stays hidden)
+          const beside = [squareAt(fm, { x: -1, y: 0 }), squareAt(fm, { x: -2, y: 0 }), squareAt(fm, { x: -2, y: 1 })];
+          go(-1, 0); // B
+          const onB = [squareAt(fm, { x: -1, y: 0 }), squareAt(fm, { x: -2, y: 0 }), squareAt(fm, { x: -2, y: 1 })];
+          go(-2, 0);
+          const hint1 = footHint(fm, true);
+          const atQ = [go(-2, 1), go(-3, 1)];
+          fm.met = true;
+          go(-3, 0);
+          const backAgain = go(-3, 1);
+          ok(
+            "your map with Paul's powers: walked squares are X, B shows once you're next to it, the path's next square from the one before (not other path squares next to you), Q comes once; the way back",
+            before === "SXX" && hint0.includes("senses B when he's next to it") && farB === null && beside[0] === "B" && beside[1] === null && beside[2] === null &&
+              onB[0] === "B" && onB[1] === "-" && onB[2] === null && hint1.includes("Follow") && !atQ[0] && atQ[1] && !backAgain &&
+              squareAt(fm, { x: -3, y: 1 }) === "Q" && squareAt(fm, { x: 1, y: 1 }) === "X" && wayBack(fm) === "1 north, 3 east" && footHint(fm, true).includes("done"),
+            `${before} / ${beside} / ${onB} / ${atQ} / ${wayBack(fm)}`,
+          );
+        }
+        // after the Water of Life: B from the start
+        {
+          const { fm } = walker(true, true);
+          ok("your map after the Water of Life: B shows from afar, as soon as you're out", fm.shown.has(0) && fm.shown.size === 1 && footHint(fm, true).includes("starts at B"));
+        }
 
-      // Walking it: X where you've been, B from the start, the path's squares when you're next to them, Q once.
-      const { mem } = fresh(savs[0]);
-      const home = location(mem, place(mem).location)!;
-      const path: FootPath<"strayFremen"> = { kind: "strayFremen", squares: [{ x: -1, y: 0 }, { x: -2, y: 0 }, { x: -2, y: 1 }, { x: -3, y: 1 }] };
-      const fm = newFootMap(home, 1000, 10, 1, path);
-      const bxOf = (y: number) => ((10 + Math.floor(y / 256)) & 0xff) | ((((y % 256) + 256) % 256) << 8);
-      const go = (x: number, y: number) => footStepTo(fm, (1000 + x) & 0xffff, bxOf(y));
-      go(1, 0);
-      go(1, 1);
-      const before = knownSquares(fm).map((k) => k.k).sort().join("");
-      const hint0 = footHint(fm, true);
-      go(0, 1);
-      go(-1, 1); // next to B and to the path's third square
-      const beside = [squareAt(fm, { x: -2, y: 0 }), squareAt(fm, { x: -2, y: 1 })];
-      go(-1, 0); // B
-      const onB = [squareAt(fm, { x: -1, y: 0 }), squareAt(fm, { x: -2, y: 0 }), squareAt(fm, { x: -3, y: 1 })];
-      go(-2, 0);
-      const hint1 = footHint(fm, true);
-      const atQ = [go(-2, 1), go(-3, 1)];
-      fm.met = true;
-      go(-3, 0);
-      const backAgain = go(-3, 1);
-      ok(
-        "your map: walked squares are X, B shows from the start, path squares when you're next to them, Q comes once; the way back",
-        before === "BSXX" && hint0.includes("starts at B") && beside[0] === null && beside[1] === "-" && onB[0] === "B" && onB[1] === "-" && onB[2] === null &&
-          hint1.includes("Follow") && !atQ[0] && atQ[1] && !backAgain && squareAt(fm, { x: -3, y: 1 }) === "Q" && squareAt(fm, { x: 1, y: 1 }) === "X" &&
-          wayBack(fm) === "1 north, 3 east" && footHint(fm, true).includes("done"),
-        `${before} / ${beside} / ${onB} / ${atQ} / ${wayBack(fm)}`,
-      );
+        // One way: cutting across a bend loses the trail (no clue, no meeting) until you're back at B.
+        {
+          // a U: B (1,0), (1,1), (2,1), (2,0) next to B, Q (3,0)
+          const u: FootPath<"strayFremen"> = { kind: "strayFremen", squares: [{ x: 1, y: 0 }, { x: 1, y: 1 }, { x: 2, y: 1 }, { x: 2, y: 0 }, { x: 3, y: 0 }] };
+          const fm = newFootMap(home, 1000, 10, 1, u, undefined, true);
+          const go = (x: number, y: number) => footStepTo(fm, (1000 + x) & 0xffff, bxOf(y));
+          go(0, 0);
+          go(1, 0); // B
+          const clueB = trailClue(fm, false);
+          const cut = go(2, 0); // the fourth square, straight from B
+          const cutState = [fm.lost, fm.on, squareAt(fm, { x: 2, y: 0 }), trailClue(fm, false)];
+          const lostHint = footHint(fm, true);
+          go(2, 1); // the third, still lost
+          const stillLost = [fm.lost, trailClue(fm, false)];
+          go(2, 0);
+          const noMeeting = go(3, 0); // Q, off the trail: no meeting
+          go(2, 0);
+          go(1, 0); // back at B: on the trail again
+          const again = [fm.lost, fm.followed] as const;
+          go(1, 1);
+          const clue1 = trailClue(fm, false);
+          go(0, 1); // off the path, onto plain desert: the trail waits
+          go(1, 1);
+          go(2, 1);
+          go(2, 0);
+          const meeting = go(3, 0);
+          ok(
+            "a quest's path goes one way: cutting across a bend loses the trail (plain desert, no clue, no meeting at Q, the hint says go back to B) until you're back at B; stepping off and back on is fine",
+            !!clueB && clueB.index === 0 && !cut && cutState[0] === true && cutState[1] === -1 && cutState[2] === "X" && cutState[3] === null && lostHint.includes("lost the trail") &&
+              stillLost[0] === true && stillLost[1] === null && !noMeeting && again[0] === false && again[1] >= 0 && clue1?.index === 1 && meeting && fm.on === 4,
+            `${cutState} / ${stillLost} / ${again}`,
+          );
+        }
+
+        // Readings far apart (the Game tab): the squares between are filled in, the way that keeps you on the trail.
+        {
+          const p2: FootPath<"strayFremen"> = { kind: "strayFremen", squares: [{ x: 1, y: 0 }, { x: 2, y: 0 }, { x: 3, y: 0 }, { x: 3, y: 1 }] };
+          const fm = newFootMap(home, 1000, 10, 1, p2, undefined, true);
+          const at = (x: number, y: number, out = false) => footStepTo(fm, (1000 + x) & 0xffff, bxOf(y), out);
+          at(2, 0, true); // out of S, first read two squares out: B and the next square
+          const first = [fm.walked.has("1,0"), fm.walked.has("2,0"), fm.followed] as const;
+          const q = at(3, 1); // two squares on: through (3,0), not (2,1)
+          const viaPath = fm.walked.has("3,0") && !fm.walked.has("2,1");
+          at(3, 4); // three straight on
+          const straight = fm.walked.has("3,2") && fm.walked.has("3,3");
+          at(0, -1, true); // out again (back in and out of S): from S, no line across the map
+          const fromS = fm.walked.has("0,-1") && !fm.walked.has("2,4") && !fm.walked.has("0,4") && fm.you.x === 0 && fm.you.y === -1;
+          ok(
+            "your map: steps missed between two readings are filled in (along the path when there is one, straight lines as they are), a walk out starts from S",
+            first[0] && first[1] && first[2] === 1 && q && viaPath && straight && fromS && fm.walked.size === 8,
+            `${first} / ${[...fm.walked].join(" ")}`,
+          );
+        }
+
+        // The clues along a path: one per square, the phase's own kinds, neighbours never the same, the same each visit.
+        {
+          const line: FootPath<"strayFremen"> = { kind: "strayFremen", squares: Array.from({ length: 13 }, (_, i) => ({ x: i + 1, y: 0 })) };
+          const walkAlong = (green: boolean, k: number) => {
+            const fm = newFootMap(home, 1000, 10, 1, line, { k, next: 2 }, true);
+            const got: (TrailClue | null)[] = [];
+            for (let x = 0; x <= 13; x++) {
+              footStepTo(fm, (1000 + x) & 0xffff, bxOf(0));
+              got.push(trailClue(fm, green));
+            }
+            return got;
+          };
+          const runs = [0, 1, 2, 3, 4, 5].flatMap((k) => [walkAlong(false, k), walkAlong(true, k)].map((g, i) => ({ green: i === 1, k, g })));
+          let wrongKind = 0;
+          let sameNext = 0;
+          const seen = { dunes: new Set<string>(), green: new Set<string>() };
+          for (const r of runs) {
+            const clues = r.g.slice(1, 13);
+            for (const c of clues) {
+              if (!c || c.phase !== (r.green ? "green" : "dunes") || !(TRAIL_CLUES[c.phase] as readonly string[]).includes(c.kind)) wrongKind++;
+              else seen[c.phase].add(c.kind);
+            }
+            for (let i = 1; i < clues.length; i++) if (clues[i]?.kind === clues[i - 1]?.kind) sameNext++;
+          }
+          const again = walkAlong(false, 2);
+          const same = runs.find((r) => !r.green && r.k === 2)!.g.every((c, i) => JSON.stringify(c) === JSON.stringify(again[i]));
+          const ends = runs.every((r) => r.g[0] === null && r.g[13] === null && r.g[1]?.index === 0);
+          ok(
+            "trail clues: each path square has one (none on S or Q), of the dunes' or the green desert's kinds, never twice the same in a row, the same on every visit; every kind turns up",
+            wrongKind === 0 && sameNext === 0 && same && ends && seen.dunes.size === TRAIL_CLUES.dunes.length && seen.green.size === TRAIL_CLUES.green.length,
+            `${wrongKind} wrong, ${sameNext} repeats, dunes ${[...seen.dunes]}, green ${[...seen.green]}`,
+          );
+          // where it lies: in the foreground, on the evenest sand among its tries, away from green
+          const flat = { data: new Uint8ClampedArray(320 * 152 * 4).fill(200), width: 320, height: 152 };
+          for (let y = 0; y < 152; y++) for (let x = 0; x < 160; x++) flat.data.set([30, 150, 40, 255], (y * 320 + x) * 4);
+          const places = runs.flatMap((r) => r.g.filter((c): c is TrailClue => !!c)).map((c) => cluePlace(c, flat));
+          ok(
+            "trail clues: placed in the foreground (rows 118–142, x 64–256), on sand rather than plants, the same spot each time",
+            places.every((p) => p.y >= 118 && p.y <= 142 && p.x >= 64 && p.x <= 256 && p.scale > 0.7 && p.scale < 1.3) &&
+              places.filter((p) => p.x >= 160 + 22).length > places.length * 0.9 &&
+              JSON.stringify(cluePlace(runs[0].g[1]!, flat)) === JSON.stringify(cluePlace(runs[0].g[1]!, flat)),
+            `${places.filter((p) => p.x >= 182).length} of ${places.length} on sand`,
+          );
+        }
+      }
     }
 
     // In a save: out of a sietch, round to B, along its path to Q, the meeting there; done until the next quest comes.
@@ -3880,13 +3998,18 @@ console.log("\nMeetings in the desert:");
       const off = m3.at(f3.mem, [], R.quests, f3.map)!;
       const hadNone = off.path === null && !!off.quest && footHint(off, false).includes("No meetings are on");
       const laidNow = m3.at(f3.mem, ["strayFremen"], R.quests, f3.map)!;
-      // SampleSave: Paul's reach is still 1 (no powers), so B doesn't show until you stand on it; with the powers it shows at once.
+      // SampleSave: Paul's reach is still 1 (no powers), so B doesn't show until you stand on it; with the powers, when you're next to it;
+      // after the Water of Life (DS:0x0A bit 1), from afar.
       const hiddenB = !telepathy(f3.mem) && !!laidNow.path && !laidNow.shown.has(0) && !laidNow.sense && footHint(laidNow, true).includes("can't sense");
       f3.mem.set16(0x1176, 30);
       const sensing = m3.at(f3.mem, ["strayFremen"], R.quests, f3.map)!;
+      const bNear = Math.abs(sensing.path!.squares[0].x - sensing.you.x) + Math.abs(sensing.path!.squares[0].y - sensing.you.y) <= 1;
+      const sensedB = sensing.shown.has(0) === bNear && footHint(sensing, true).includes(bNear ? "starts at B" : "senses B when he's next to it");
+      f3.mem.set8(0x0a, f3.mem.u8(0x0a) | 2);
+      const water = m3.at(f3.mem, ["strayFremen"], R.quests, f3.map)!;
       ok(
-        "your map: no path while no meeting is on; ticking one lays the quest's path; B hidden without Paul's powers, shown once he has them (same map)",
-        hadNone && laidNow === off && hiddenB && sensing === off && sensing.sense && sensing.shown.has(0) && footHint(sensing, true).includes("starts at B"),
+        "your map: no path while no meeting is on; ticking one lays the quest's path; B hidden without Paul's powers, with them only when you're next to it, from afar after the Water of Life (same map)",
+        hadNone && laidNow === off && hiddenB && sensing === off && sensing.sense && sensedB && water === off && water.far && water.shown.has(0) && footHint(water, true).includes("starts at B"),
       );
 
       // No quests before the stillsuits (chapter 0x04): the map is there, with nothing on it; from 0x04 on the quest comes.
@@ -3982,11 +4105,13 @@ console.log("\nMeetings in the desert:");
       const fullText = isFind(full) ? takeFind(mem, map, full, R) : "";
       const stillFull = mem.u16(0xa0) === 0xffff;
       mem.set16(0xa0, spice1);
-      // the wreck: laser guns (item 3, +0x14 + 3) at the sietch you left
+      // the wreck: laser guns and krys knives (items 3 and 2, +0x14 + item) at the sietch you left
       const wreck = meet("wreck")!;
       const guns0 = mem.u8(home.ds + 0x17);
+      const krys0 = mem.u8(home.ds + 0x16);
       const wreckText = isFind(wreck) ? takeFind(mem, map, wreck, R) : "";
       const guns1 = mem.u8(home.ds + 0x17);
+      const krys1 = mem.u8(home.ds + 0x16);
       // the patrol: the nearest Harkonnen troop loses men (never below 10), DS:0xAC follows
       const target = nearestHarkonnenTroop(mem, map)!;
       const pop0 = target.troop.population;
@@ -3997,10 +4122,11 @@ console.log("\nMeetings in the desert:");
       const walked = meet("wreck")!;
       const walkText = walkOn(walked, R);
       ok(
-        `finds: a spice cache (+${amount} kg: ${spice0 * 10} → ${spice1 * 10} kg), a wreck's laser guns at ${home.name} (${guns0} → ${guns1}), a patrol from the troop at ${target.troop.location?.name} (${pop0} → ${pop1}); all three can come (tracks only with a place to lead to)`,
+        `finds: a spice cache (+${amount} kg: ${spice0 * 10} → ${spice1 * 10} kg), a wreck's weapons at ${home.name} (laser guns ${guns0} → ${guns1}, krys knives ${krys0} → ${krys1}), a patrol from the troop at ${target.troop.location?.name} (${pop0} → ${pop1}); all three can come (tracks only with a place to lead to)`,
         all.includes("strayFremen") && FIND_KINDS.every((k) => all.includes(k)) && isFind(cache) && amount >= 250 && amount <= 750 && amount % 10 === 0 && spice1 === spice0 + amount / 10 &&
           cacheText.includes(`${amount} kg`) && fullText === R.spiceCache.text.nothing && stillFull && isFind(wreck) && wreck.place?.n === home.n &&
-          guns1 === guns0 + wreck.amount && wreck.amount >= 1 && wreck.amount <= 3 && wreckText.includes(home.name) && isFind(scouts) &&
+          guns1 === guns0 + wreck.amount && krys1 === krys0 + (wreck.krys ?? 0) && wreck.amount + (wreck.krys ?? 0) >= 1 && wreck.amount <= 2 && (wreck.krys ?? 0) <= 2 &&
+          wreckText.includes(home.name) && isFind(scouts) &&
           pop1 === pop0 - Math.min(scouts.amount, pop0 - 10) && pop1 >= 10 && scoutsText.includes(`${pop0} → ${pop1}`) && mem.u16(0xac) === sums.harkonnen &&
           walked.stage === "done" && walkText === R.wreck.text.left && mem.u8(home.ds + 0x17) === guns1,
         `${all} | ${cacheText} | ${wreckText} | ${scoutsText}`,
@@ -4020,10 +4146,35 @@ console.log("\nMeetings in the desert:");
         "finds: with no troops of yours there are no patrols (one that comes anyway changes nothing); WORLD/EVENTS.JSON reads and writes them, bad values reported",
         noneYours && !kinds2.includes("scouts") && kinds2.includes("wreck") && lateText === R.scouts.text.nothing && before.data.every((b, i) => b === f2.mem.data[i]) &&
           !p.rules.spiceCache.on && p.rules.spiceCache.amount.join() === "100,200" && p.rules.wreck.amount.join() === "2,2" && p.rules.wreck.text.left === "Bye." &&
+          JSON.stringify(p.rules.wreck.loot) === '[{"lasers":2,"krys":0,"percent":100}]' &&
           p.rules.scouts.amount.join() === "5,9" && p.problems.length === 0 && JSON.stringify(back.rules) === JSON.stringify(p.rules) && back.problems.length === 0 &&
           bad.problems.length === 5 && bad.rules.wreck.on && bad.rules.spiceCache.amount.join() === "250,750",
         bad.problems.join(" | "),
       );
+      // The wreck's loot: a laser gun 40%, two 10%, two krys knives 30%, a knife and a gun 20% (the default); a profile can change it.
+      {
+        setSeed(7);
+        const n = 20000;
+        const seen = new Map<string, number>();
+        for (let k = 0; k < n; k++) {
+          const l = rollLoot(DEFAULT_WRECK_LOOT, random);
+          const key = `${l.lasers}/${l.krys}`;
+          seen.set(key, (seen.get(key) ?? 0) + 1);
+        }
+        const pct = (key: string) => ((seen.get(key) ?? 0) * 100) / n;
+        const custom = parseEventRules('{"wreck": {"loot": [{"lasers": 3, "percent": 25}, {"krys": 1, "percent": 75}]}}');
+        const badLoot = parseEventRules('{"wreck": {"loot": [{"lasers": 0, "percent": 50}]}}');
+        const again = parseEventRules(eventRulesJson(custom.rules));
+        ok(
+          "the wreck's loot: 1 laser gun 40%, 2 laser guns 10%, 2 krys knives 30%, a krys knife and a laser gun 20% (within 1.5 points over 20,000 wrecks); a profile's own loot read and written back, a row with nothing in it reported",
+          Math.abs(pct("1/0") - 40) < 1.5 && Math.abs(pct("2/0") - 10) < 1.5 && Math.abs(pct("0/2") - 30) < 1.5 && Math.abs(pct("1/1") - 20) < 1.5 && seen.size === 4 &&
+            custom.problems.length === 0 && custom.rules.wreck.loot.length === 2 && custom.rules.wreck.loot[1].krys === 1 && custom.rules.wreck.amount.join() === "0,3" &&
+            JSON.stringify(again.rules.wreck) === JSON.stringify(custom.rules.wreck) && badLoot.problems.length === 1 && badLoot.rules.wreck.loot.length === 4 &&
+            lootText({ lasers: 1, krys: 1 }) === "a krys knife and a laser gun" && lootText({ lasers: 2, krys: 0 }) === "2 laser guns" &&
+            FIND_INFO.wreck.label(DEFAULT_EVENTS.wreck).includes("a laser gun 40%"),
+          [...seen].map(([k, v]) => `${k} ${((v * 100) / n).toFixed(1)}%`).join(", "),
+        );
+      }
     }
   } else skip("meetings in the desert", "needs MAP.HSQ, TABLAT.BIN, CONDIT.HSQ and a save");
 }
@@ -4385,6 +4536,46 @@ console.log("\nLive link to the original game:");
     const lost = await link.read([[0, 2]]);
     ok("live link: once the game is gone it says so, and has to be found again", lost === null && link.ds === null);
   } else skip("live link", "needs SampleSave.SAV");
+}
+
+console.log("\nTrail clue pictures and desert views:");
+{
+  const all = TRAIL_PICTURES.map((t) => [t.phase, t.kind] as const);
+  const kinds = (["dunes", "green"] as const).flatMap((ph) => TRAIL_CLUES[ph].map((k) => [ph, k] as const));
+  ok(
+    "trail pictures: one per clue kind of each phase, each drawn from a view of its own phase",
+    all.length === kinds.length && kinds.every(([ph, k]) => all.some(([p2, k2]) => p2 === ph && k2 === k)) &&
+      TRAIL_PICTURES.every((t) => DESERT_VIEWS.some((v) => `${v.name}.HSQ` === t.view && v.green === (t.phase === "green"))),
+  );
+  const paths = TRAIL_PICTURES.map((t) => hdTrailPath(t.phase, t.kind));
+  ok(
+    "trail pictures: HD/TRAIL/<PHASE>_<KIND>.PNG, read back to the clue, kept as HD files (their folder stays in packs)",
+    paths[0] === "HD/TRAIL/DUNES_FOOTPRINTS.PNG" && hdTrailPath("green", "dewtrap", "jpeg") === "HD/TRAIL/GREEN_DEWTRAP.JPG" &&
+      TRAIL_PICTURES.every((t, i) => JSON.stringify(parseTrailPath(paths[i])) === JSON.stringify({ phase: t.phase, kind: t.kind })) &&
+      parseTrailPath("HD/TRAIL/GREEN_DEBRIS.PNG") === null && parseTrailPath("hd/trail/dunes_cairn.webp")?.kind === "cairn" &&
+      parseTrailPath("HD/TRAIL/DUNES_CAIRN.GIF") === null && paths.every((p) => isHdFile(p)) && !isHdFile("HD/TRAIL/NOTES.TXT"),
+  );
+  const tf = trailFiles([{ path: "HD/TRAIL/DUNES_CAIRN.WEBP" }, { path: "HD/TRAIL/DUNES_CAIRN.PNG" }, { path: "HD/EVENT/WRECK.PNG" }, { path: "HD/TRAIL/GREEN_SEEDLINGS.PNG" }]);
+  ok("trail pictures: a profile's, one per clue", tf.size === 2 && tf.get("dunes/cairn")?.path === "HD/TRAIL/DUNES_CAIRN.WEBP" && tf.has("green/seedlings"));
+  const pr = trailPrompt("green", "dewtrap");
+  ok("trail pictures: the prompt asks for the template's size, daylight and the clue", pr.includes("1920") && pr.includes("1094") && /dew collector/.test(pr) && /green/.test(pr));
+  ok(
+    "desert views: the 19 dunes DN20–DN38 and the 10 green views VG01–VG10 (every view the walk on foot can show)",
+    DESERT_VIEWS.length === 29 && DESERT_VIEWS[0].name === "DN20" && DESERT_VIEWS[18].name === "DN38" && DESERT_VIEWS[19].name === "VG01" && DESERT_VIEWS[28].name === "VG10" &&
+      DESERT_VIEWS.filter((v) => v.green).length === 10 && desertViewsDone(new Set([hdViewId("DN24"), hdViewId("VG03"), hdViewId("VIL1")])) === 2,
+  );
+  if (HAS_GD) {
+    let bad: string[] = [];
+    let greenPal = 0;
+    for (const v of DESERT_VIEWS) {
+      const f = loadSpriteFile(read(join(GD, `${v.name}.HSQ`)));
+      const sp = decodeSprite(f.data, 0);
+      if (sp.width !== 320 || sp.height !== 152 || sp.depth !== 8) bad.push(v.name);
+      if (v.green && f.palette.size > 0) greenPal++;
+      if (!v.green && f.palette.size > 0) bad.push(`${v.name} has colours`);
+    }
+    ok("desert views: all decode as 320×152 8-bit pictures; the dunes take the sky's colours, the green views bring some of their own", bad.length === 0 && greenPal === 10, bad.join(", "));
+  } else skip("desert view files", "needs gamedata");
 }
 
 // ---------------------------------------------------------------------------

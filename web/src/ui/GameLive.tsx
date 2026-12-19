@@ -15,7 +15,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { GAME_STAGES } from "../codecs/constants";
 import { decodeMap } from "../codecs/map";
-import { onFoot } from "../engine/desert";
+import { desertView, onFoot } from "../engine/desert";
 import {
   acceptJoin,
   anyMeetingOn,
@@ -40,15 +40,16 @@ import {
   storyPlace,
   walkOn,
 } from "../engine/encounters";
-import { type FootMap, FootMaps, footStepTo } from "../engine/footMap";
+import { type FootMap, FootMaps, footStepTo, trailClue, type TrailClue } from "../engine/footMap";
 import type { GameMemory } from "../engine/memory";
 import { WorldMap } from "../engine/travel";
 import { gameTime, location, place } from "../engine/world";
 import { createAssetSource } from "../game/assetSource";
 import { browserQuestStore } from "../game/questStore";
-import { SceneFiles } from "../engine/scene";
+import { renderView, SceneFiles } from "../engine/scene";
 import { drawEventPicture, EVENT_MAX_W, eventFiles, eventHeight, eventScene, eventTint } from "../game/hdEvents";
-import { ROOM_H } from "../game/hdOverlay";
+import { ROOM_H, ROOM_W } from "../game/hdOverlay";
+import { drawTrailClue, trailFiles, trailKey } from "../game/trailClues";
 import { keyOf } from "../game/files";
 import { emulatorsBase } from "../game/emulator";
 import { type MemLink, whyNoLink } from "../game/memLink";
@@ -60,6 +61,8 @@ import { fetchGame, hex } from "./shared";
 /** DS:0x4735: the steps since you left a place (not saved; @0x3F49). */
 const STEPS_DS = 0x4735;
 const POLL_MS = 250;
+/** On foot: read often, so steps between two readings are rare (they're filled in when it happens). */
+const FOOT_POLL_MS = 80;
 const FIND_MS = 1500;
 const HUD_KEY = "redune.game.hudMap";
 /** How long the game runs before the screen says the link isn't there. */
@@ -86,6 +89,42 @@ function CanvasCopy(props: { canvas: HTMLCanvasElement; style: React.CSSProperti
   return <canvas ref={ref} style={props.style} data-testid={props.testid} />;
 }
 
+/**
+ * The trail's clue on a transparent layer over the game's picture, coloured
+ * from the sand in the game's frame (read again a moment later, once the
+ * game has drawn the new view). Sharp at the game's pixels with HD off,
+ * smooth at 3× with it on.
+ */
+function TrailClueLayer(props: {
+  clue: TrailClue;
+  smooth: boolean;
+  frame?: () => { w: number; h: number; rgb: Uint8Array | null; rgba: Uint8Array | null } | null;
+  redrawKey: string;
+  style: React.CSSProperties;
+}) {
+  const ref = useRef<HTMLCanvasElement>(null);
+  useEffect(() => {
+    const draw = () => {
+      const c = ref.current;
+      const f = props.frame?.();
+      if (!c || !f || f.w !== ROOM_W || f.h < ROOM_H) return;
+      const data = f.rgba ?? f.rgb;
+      if (!data) return;
+      const scale = props.smooth ? 3 : 1;
+      c.width = ROOM_W * scale;
+      c.height = ROOM_H * scale;
+      const ctx = c.getContext("2d")!;
+      ctx.clearRect(0, 0, c.width, c.height);
+      // the frame's first 152 rows are the view (the menu is below)
+      drawTrailClue(ctx, c.width, c.height, props.clue, { data, width: ROOM_W, height: ROOM_H, channels: f.rgba ? 4 : 3 });
+    };
+    draw();
+    const t = window.setTimeout(draw, 350);
+    return () => clearTimeout(t);
+  }, [props.redrawKey, props.smooth]); // eslint-disable-line react-hooks/exhaustive-deps
+  return <canvas ref={ref} data-testid="game-trail-clue" data-clue={`${props.clue.phase}/${props.clue.kind}`} style={{ ...props.style, imageRendering: props.smooth ? "auto" : "pixelated" }} />;
+}
+
 export function GameLive(props: {
   link: MemLink | null;
   /** the emulator is on (running or paused) */
@@ -100,6 +139,8 @@ export function GameLive(props: {
   hdOn?: boolean;
   /** where the game's picture is in the overlay host (CSS pixels) and the frame's height, for the meeting's picture */
   view?: () => { x: number; y: number; w: number; h: number; frameH: number } | null;
+  /** the game's last frame (320×200, RGBA or RGB): the trail's clue takes its colours from the sand there */
+  frame?: () => { w: number; h: number; rgb: Uint8Array | null; rgba: Uint8Array | null } | null;
 }) {
   const { link, on } = props;
   const profiles = useProfiles();
@@ -109,10 +150,21 @@ export function GameLive(props: {
   snapRef.current = snap;
   const footMaps = useRef(new FootMaps<EventKind>(browserQuestStore));
   const foot = useRef<FootMap<EventKind> | null>(null);
+  /** the last reading had you in a place (then the next one on foot is a walk out of it); null = not known yet */
+  const wasInside = useRef<boolean | null>(null);
   const eventState = useRef(newEventState());
   const [meeting, setMeeting] = useState<Meeting | null>(null);
   const meetingRef = useRef<Meeting | null>(null);
   meetingRef.current = meeting;
+  /** on a quest path's trail: its clue over the game (not in the original); `open`: the open desert, not a place's view */
+  const [trail, setTrail] = useState<{ clue: TrailClue; open: boolean; view: string; key: string } | null>(null);
+  const trailKeyRef = useRef("");
+  const showTrail = (t: { clue: TrailClue; open: boolean; view: string } | null, hour: number) => {
+    const key = t ? `${t.clue.phase}/${t.clue.kind}/${t.clue.seed}/${t.view}/${hour}` : "";
+    if (key === trailKeyRef.current) return;
+    trailKeyRef.current = key;
+    setTrail(t ? { ...t, key } : null);
+  };
   // the game has been on a while (then the screen says if the link isn't there)
   const lateRef = useRef(false);
   const [, setLate] = useState(false);
@@ -208,11 +260,34 @@ export function GameLive(props: {
       live = false;
     };
   }, [eventPic, meetingKind, sceneFiles]);
+  // A trail's own picture (HD/TRAIL/, game/trailClues.ts) in the open desert, recoloured to the hour; else the clue alone is drawn.
+  const trailPics = useMemo(() => trailFiles(profiles.active?.files ?? []), [profiles.active?.files]);
+  const trailPic = trail?.open && props.hdOn !== false && !meeting ? trailPics.get(trailKey(trail.clue.phase, trail.clue.kind)) ?? null : null;
+  const [trailCanvas, setTrailCanvas] = useState<HTMLCanvasElement | null>(null);
+  useEffect(() => {
+    const mem = snapRef.current?.mem;
+    if (!trailPic || !trail || !mem) {
+      setTrailCanvas(null);
+      return;
+    }
+    let live = true;
+    (async () => {
+      const scene = await renderView(mem, sceneFiles, trail.view);
+      const bmp = await createImageBitmap(trailPic.blob);
+      if (!live) return;
+      const w = Math.min(EVENT_MAX_W, bmp.width);
+      setTrailCanvas(drawEventPicture(bmp, w, eventHeight(w), scene.missing.length ? null : eventTint(scene)));
+      bmp.close?.();
+    })().catch(() => live && setTrailCanvas(null));
+    return () => {
+      live = false;
+    };
+  }, [trailPic, trail?.key, sceneFiles]); // eslint-disable-line react-hooks/exhaustive-deps
   // Follow the game picture's place on the stage (window resizes, full screen).
   const [, setViewRev] = useState(0);
   useEffect(() => {
     const host = props.overlayHost;
-    if (!eventCanvas || !host || typeof ResizeObserver === "undefined") return;
+    if ((!eventCanvas && !trail) || !host || typeof ResizeObserver === "undefined") return;
     const ro = new ResizeObserver(() => setViewRev((v) => v + 1));
     ro.observe(host);
     const t = window.setTimeout(() => setViewRev((v) => v + 1), 50);
@@ -220,7 +295,7 @@ export function GameLive(props: {
       ro.disconnect();
       clearTimeout(t);
     };
-  }, [eventCanvas, props.overlayHost]);
+  }, [eventCanvas, !!trail, props.overlayHost]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // The meetings, from the active profile (as in the Play tab).
   const eventsFile = profiles.active?.files.find((f) => keyOf(f.path) === EVENTS_PATH) ?? null;
@@ -251,6 +326,10 @@ export function GameLive(props: {
     let stop = false;
     let timer = 0;
     let rev = 0;
+    // the panel updates when you've moved, else 4 times a second
+    let shownAt = 0;
+    let shownKey = "";
+    wasInside.current = null;
     const tick = async () => {
       if (stop) return;
       if (link.ds === null) {
@@ -273,8 +352,15 @@ export function GameLive(props: {
       const mem = got.mem;
       const steps = got.extra[0][0];
       observeRef.current(mem, steps);
-      setSnap({ mem, steps, rev: ++rev });
-      timer = window.setTimeout(tick, POLL_MS);
+      const walking = onFoot(mem);
+      const key = `${mem.u16(4)}:${mem.u16(6)}:${steps}`;
+      const now = performance.now();
+      if (key !== shownKey || now - shownAt >= POLL_MS) {
+        shownKey = key;
+        shownAt = now;
+        setSnap({ mem, steps, rev: ++rev });
+      }
+      timer = window.setTimeout(tick, walking ? FOOT_POLL_MS : POLL_MS);
     };
     tick();
     return () => {
@@ -287,8 +373,12 @@ export function GameLive(props: {
   const observe = (mem: GameMemory, _steps: number) => {
     if (!onFoot(mem)) {
       foot.current = null;
+      wasInside.current = true;
+      showTrail(null, 0);
       return;
     }
+    const out = wasInside.current === true;
+    wasInside.current = false;
     const rules = rulesRef.current;
     const map = mapRef.current ?? undefined;
     // tracks can't lead to the sietch that moves the story on: only the game itself can do that
@@ -296,7 +386,12 @@ export function GameLive(props: {
     const kinds = pathKinds(mem, rules, map, skip);
     const fm = footMaps.current.at(mem, kinds, rules.quests, map);
     foot.current = fm;
-    if (!fm || !footStepTo(fm, mem.u16(4), mem.u16(6)) || meetingRef.current || !fm.path) return;
+    const atQ = !!fm && footStepTo(fm, mem.u16(4), mem.u16(6), out);
+    // the clue where you stand on the trail (the view the game shows there: loc_0380C)
+    const dv = fm && map ? desertView(mem, map) : null;
+    const c = dv && !meetingRef.current ? trailClue(fm!, dv.green) : null;
+    showTrail(c ? { clue: c, open: !dv!.place, view: dv!.file } : null, mem.u16(2) & 15);
+    if (!fm || !atQ || meetingRef.current || !fm.path) return;
     fm.met = true;
     if (map) map.mark(mem);
     const e = pathEncounter(mem, fm.path.kind, rules, eventState.current, map, undefined, skip, fm.place);
@@ -447,6 +542,30 @@ export function GameLive(props: {
         )
       : null;
 
+  // The trail's clue over the game: its picture in the open desert (with HD on), else the clue alone, coloured from the game's sand.
+  const tv = trail && !meeting ? props.view?.() ?? null : null;
+  const trailBox =
+    trail && !meeting && props.overlayHost && tv
+      ? createPortal(
+          trailCanvas ? (
+            <CanvasCopy
+              canvas={trailCanvas}
+              testid="game-trail-picture"
+              style={{ position: "absolute", left: tv.x, top: tv.y, width: tv.w, height: (tv.h * ROOM_H) / (tv.frameH || 200), zIndex: 3, pointerEvents: "none" }}
+            />
+          ) : (
+            <TrailClueLayer
+              clue={trail.clue}
+              smooth={props.hdOn !== false}
+              frame={props.frame}
+              redrawKey={trail.key}
+              style={{ position: "absolute", left: tv.x, top: tv.y, width: tv.w, height: (tv.h * ROOM_H) / (tv.frameH || 200), zIndex: 3, pointerEvents: "none" }}
+            />
+          ),
+          props.overlayHost,
+        )
+      : null;
+
   const hudBox =
     mem && fm && props.overlayHost && !meeting
       ? createPortal(
@@ -498,6 +617,7 @@ export function GameLive(props: {
   return (
     <div className="panel small" style={{ marginTop: 8 }} data-testid="game-live">
       {overlay}
+      {trailBox}
       {hudBox}
       {linkChip}
       <div className="row" style={{ gap: 8, flexWrap: "wrap", alignItems: "baseline" }}>
