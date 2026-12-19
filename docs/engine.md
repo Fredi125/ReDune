@@ -43,7 +43,8 @@ would have saved, and loads in it.
 | The desert's menu: WAIT FOR EVENING / MORNING, CALL A WORM | `waitCommand`, `waitFor`, `canCallWorm` | loc_02FAA @0x2FAA, @0x0F48, @0x0F67 |
 | Troops: who is at a location, Fremen or Harkonnen, their population; DS:0xAA / DS:0xAC | `engine/troops.ts`, `refreshPopulations` | DS:0x8AA, the chain from location +9; swift-dune `Troop.swift`, `refreshResultsPopulations` |
 | Meetings in the desert (WORLD/EVENTS.JSON): stray Fremen, tracks to a place not on your map; the mini-map's quests | `engine/encounters.ts` `rollEncounter`, `tracksTarget`, `followTracks`, `questMarks` | — (not in the original; which places tracks find: the rule of loc_04101). Also in the Game tab, below |
-| The mini-map and meetings on top of the original game (Game tab) | `game/memLink.ts`, `game/memLinkWorker.js`, `ui/GameLive.tsx` | — (the running program's memory, below) |
+| Your map on foot: one square a step, paths from B to a meeting at Q | `engine/footMap.ts` `stepSquare`, `layPath`, `footStepTo`, `FootMaps`; `ui/FootMapView.tsx` | — (not in the original; a step = loc_0B5CF's) |
+| The map and meetings on top of the original game (Game tab) | `game/memLink.ts`, `game/memLinkWorker.js`, `ui/GameLive.tsx` | — (the running program's memory, below) |
 | HD pictures of rooms, views and characters; new places' own pictures | `game/playHd.ts` `PlayHd`, `ui/PlacePictures.tsx` | — (the profile's `HD/` files, below) |
 
 ### Numbering
@@ -312,7 +313,36 @@ hour 12) or WAIT FOR MORNING after (to the next day's hour 0).
 16 steps before it). Walking onto a location's cell takes you in (also one
 not on your map yet: then it's found).
 
-**The mini-map** (Play tab, not in the original): 41 × 21 cells around
+**Your map** (not in the original; `engine/footMap.ts`, `ui/FootMapView.tsx`;
+with the original's steps, in the Play tab and over the original game in the
+Game tab). A step on foot moves you exactly one longitude unit (DS:4 ± 1) or
+a 256th of a row (DS:7, carrying into DS:6: loc_0B5CF), so a step is one
+square of a grid: x = longitude − the place's, y = (latitude·256 +
+fraction) − the place's latitude·256, north = −y. The place you left
+(DS:0x1150) is S at 0,0 (stepping back onto it takes you in, loc_04002); a
+map cell is ~165 squares wide, so a walk never leaves the cell, which is
+why this map has squares, not cells:
+
+```
+XXXXXXX     X  a square you've walked on
+XXBSXXX     S  the place you left
+X--XXXX     B  where a path starts, next to S
+X----QX     -  the path; Q its end, where a meeting waits
+```
+
+A place has a path on a day with the chance in WORLD/EVENTS.JSON's
+`"paths": { "chance": 0.75, "length": [6, 12] }` (`layPath`, seeded by the
+place and the day: going in and out doesn't change it). It starts on one of
+the four squares next to S and goes forward or sideways, never back, so it
+never crosses itself or returns to S. Nothing of it shows until you stand
+on B; on a path square the next one shows. At Q the meeting comes (`fm.met`;
+the kind is chosen among those ticked and ready, `pathKinds`; tracks only
+when there's a place for them to lead to). With all four squares next to S
+walked and no B, the map says there's no path from there today. The line
+under it gives the way back to S ("3 north, 2 west"). What you've walked is
+kept per place and day until the page closes (`FootMaps`, not saved).
+
+**The cell mini-map** (Play tab with longer walks, not in the original): 41 × 21 cells around
 you, the places you know, a dashed line to the nearest one; your **trail**
 since you left (`DesertWalk.trail`: DS:4 / DS:6 after each step, the place
 you left first) in white, **yellow** for a step towards a quest (within 45°
@@ -446,26 +476,34 @@ running program's memory (`game/memLink.ts`, `ui/GameLive.tsx`).
   dialogue table DS:0xAA76 (as the save holds them, `GameMemory.fromLive`),
   plus DS:0x4735, the steps since you left (not saved). The Live panel under
   the game shows where you are, the day, hour and chapter.
-* **On foot** (`onFoot`): the mini-map over the game screen (top right; ✕
-  puts it away, 🗺 brings it back, remembered per browser) and in full under
-  it (`ui/DesertMiniMap.tsx`, the Play tab's, with the same zooms). The trail
-  is DS:4 / DS:6 read after each step, from the place you left (DS:0x1150).
+* **On foot** (`onFoot`): your map (above) over the game screen (top right;
+  ✕ puts it away, 🗺 brings it back, remembered per browser) and under it,
+  from DS:4 / DS:6 read after each step and the place you left (DS:0x1150).
+  It needs no MAP.HSQ (meetings do, for the nearest troop and tracks).
 * **Meetings** (the profile's WORLD/EVENTS.JSON, the same switches as in the
-  Play tab): after each step the game counts, `rollEncounter` (not on the
-  sun's steps 20, 36, 52, 68). The game is paused (`ci.pause()`), the
-  meeting shown over it; GIVE THEM WATER / ACCEPT work on a fresh snapshot
-  and `writeChanges` writes back the bytes the engine changed (the troop's
-  population at +0x1A) before ▶ Back to the game resumes it. Tracks can't
-  take you anywhere in the original: 👣 NOTE THE WAY puts the place on the
-  mini-map (magenta ?) for you to walk or fly to.
+  Play tab): at the end of a path (Q). The game is paused (`ci.pause()`),
+  the meeting shown over it; GIVE THEM WATER / ACCEPT work on a fresh
+  snapshot and `writeChanges` writes back the bytes the engine changed (the
+  troop's population at +0x1A) before ▶ Back to the game resumes it. Tracks
+  can't walk you anywhere in the original: 👣 CLIMB A DUNE AND LOOK puts the
+  place on your map in the game (`revealPlace`, as loc_0425B: +0x0A bit 0x80
+  off, +0x0B = 0, DS:0x27 + 1 for a sietch), never the sietch whose finding
+  moves the story on (location word 0x0603, `storyPlace`: only the game can
+  do that).
+* **When there's no link**, the screen says why after 8 s (`whyNoLink`
+  fetches the emulator file the page gets: without our script it's an older
+  dev server or build). The worker's hello is taken whenever it comes, and
+  one that hasn't said it 3 s after the boot is asked once. The emulator
+  files are served with `Cache-Control: no-cache`.
 * **Not here:** new places (the original has its 70 location records) and
   longer walks. Those stay in the Play tab.
 
 Checked in headless Chromium with a stand-in DNCDPRG.EXE (a COM program that
 loads a data segment built from SampleSave.SAV and replays the engine's own
 steps out of Carthag-Tuek on a key): found at segment 0x1192, the where line,
-both mini-maps, a meeting on the second step, ACCEPT → the population in the
-program's own memory dump (190 → 255). Not yet with the real game.
+out onto (1,0), round to B, along the path, the meeting at Q, ACCEPT → 37
+Fremen in the program's memory (190 → 227), no second meeting. Not yet with
+the real game.
 
 ## Not rebuilt yet
 

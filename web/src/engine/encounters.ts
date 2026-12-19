@@ -29,7 +29,14 @@
  *
  * `chance` is per step out there, from the `after`-th step since you left a
  * place; each meeting comes at most once every `everyHours` hours of game
- * time (16 = a day), and there's one meeting at a time. `text` can replace
+ * time (16 = a day), and there's one meeting at a time.
+ *
+ * With the original's steps (a step is a fraction of a map cell: always in
+ * the Game tab) the meetings wait at the end of paths instead (footMap.ts):
+ * `"paths": { "chance": 0.75, "length": [6, 12] }` is the chance a place you
+ * walk out of has one that day, and how many steps it runs from the square
+ * next to the place (B) to the meeting (Q). `chance` and `after` are then
+ * not used; `everyHours` still is. `text` can replace
  * any of the lines (`{place}`, `{n}`, `{before}`, `{after}`, `{direction}`,
  * `{hours}` are filled in).
  */
@@ -42,6 +49,7 @@ import type { ViewFigure } from "./scene";
 import { addPopulation, allTroops, isFremen, MAX_POPULATION, type Troop, TROOP_BASE, TROOP_COUNT, TROOP_SIZE } from "./troops";
 import { currentRecord, enterPlace, headingTo, isPackPlace, type TravelNote, type WorldMap } from "./travel";
 import { locations, type LocationRec } from "./world";
+import { DEFAULT_PATHS, MAX_PATH_LENGTH, type PathRules } from "./footMap";
 
 export const EVENTS_PATH = "WORLD/EVENTS.JSON";
 
@@ -70,6 +78,8 @@ export interface TracksText {
   meetRuts: string;
   /** after FOLLOW THE TRACKS */
   followed: string;
+  /** at a path's end in the original game: the place is now on your map */
+  seen: string;
   /** walking on */
   left: string;
 }
@@ -104,6 +114,8 @@ export interface TracksRules extends Common {
 export interface EventRules {
   strayFremen: StrayFremenRules;
   tracks: TracksRules;
+  /** where the meetings wait with the original's steps */
+  paths: PathRules;
 }
 
 export const STRAY_FREMEN_TEXT: StrayFremenText = {
@@ -119,12 +131,14 @@ export const TRACKS_TEXT: TracksText = {
   meet: "In the sand you find fresh tracks, in the broken rhythm of Fremen feet that doesn't call the worm. They lead {direction}.",
   meetRuts: "In the sand you find the ruts of a heavy vehicle, not yet filled in by the wind. They lead {direction}.",
   followed: "You follow the tracks for {hours} and come to {place}.",
+  seen: "From the top of a dune you see where they lead: {place}, {direction} of here. It's on your map now.",
   left: "You leave the tracks to the wind.",
 };
 
 export const DEFAULT_EVENTS: EventRules = {
   strayFremen: { on: false, chance: 0.05, after: 10, troops: [25, 75], everyHours: 16, text: STRAY_FREMEN_TEXT },
   tracks: { on: false, chance: 0.05, after: 5, everyHours: 16, range: 40, hoursPerCell: 0.25, sense: 3, text: TRACKS_TEXT },
+  paths: DEFAULT_PATHS,
 };
 export const MAX_TRACKS_RANGE = 64;
 export const MAX_SENSE = 20;
@@ -139,6 +153,7 @@ export function parseEventRules(text: string): { rules: EventRules; problems: st
   const fresh = (): EventRules => ({
     strayFremen: { ...DEFAULT_EVENTS.strayFremen, troops: [...DEFAULT_EVENTS.strayFremen.troops], text: { ...STRAY_FREMEN_TEXT } },
     tracks: { ...DEFAULT_EVENTS.tracks, text: { ...TRACKS_TEXT } },
+    paths: { ...DEFAULT_PATHS, length: [...DEFAULT_PATHS.length] },
   });
   let json: unknown;
   try {
@@ -149,7 +164,24 @@ export function parseEventRules(text: string): { rules: EventRules; problems: st
   const top = json && typeof json === "object" && !Array.isArray(json) ? (json as Record<string, unknown>) : null;
   if (!top) return { rules: fresh(), problems: [`${EVENTS_PATH} should be an object like { "strayFremen": { "on": true } }`] };
   const out = fresh();
-  for (const k of Object.keys(top)) if (!(EVENT_KINDS as string[]).includes(k)) problems.push(`${EVENTS_PATH}: unknown event "${k}" (known: ${EVENT_KINDS.join(", ")})`);
+  for (const k of Object.keys(top)) if (k !== "paths" && !(EVENT_KINDS as string[]).includes(k)) problems.push(`${EVENTS_PATH}: unknown event "${k}" (known: ${EVENT_KINDS.join(", ")}, and "paths")`);
+  if (top.paths !== undefined) {
+    const o = top.paths as Record<string, unknown>;
+    if (!o || typeof o !== "object" || Array.isArray(o)) problems.push(`${EVENTS_PATH}: paths should be an object like { "chance": 0.75, "length": [6, 12] }`);
+    else {
+      for (const k of Object.keys(o)) if (k !== "chance" && k !== "length") problems.push(`paths: unknown setting "${k}"`);
+      if (o.chance !== undefined) {
+        if (typeof o.chance === "number" && o.chance >= 0 && o.chance <= 1) out.paths.chance = o.chance;
+        else problems.push("paths.chance should be a number from 0 to 1");
+      }
+      if (o.length !== undefined) {
+        const l = o.length;
+        if (Array.isArray(l) && l.length === 2 && l.every((v) => Number.isInteger(v) && v >= 1 && v <= MAX_PATH_LENGTH) && (l[0] as number) <= (l[1] as number))
+          out.paths.length = [l[0] as number, l[1] as number];
+        else problems.push(`paths.length should be [from, to], whole numbers of steps from 1 to ${MAX_PATH_LENGTH}`);
+      }
+    }
+  }
   const settings: Record<EventKind, string[]> = {
     strayFremen: ["on", "chance", "after", "everyHours", "troops", "text"],
     tracks: ["on", "chance", "after", "everyHours", "range", "hoursPerCell", "sense", "text"],
@@ -221,7 +253,7 @@ export function eventRulesJson(r: EventRules): string {
   const tt = changed(t.text, TRACKS_TEXT);
   if (Object.keys(st).length) stray.text = st;
   if (Object.keys(tt).length) tracks.text = tt;
-  return JSON.stringify({ strayFremen: stray, tracks }, null, 2) + "\n";
+  return JSON.stringify({ strayFremen: stray, tracks, paths: { chance: r.paths.chance, length: r.paths.length } }, null, 2) + "\n";
 }
 
 /** What the meetings remember (not saved: reopening a save starts afresh). */
@@ -298,24 +330,81 @@ export function rollEncounter(
     return last === undefined || now - last >= r.everyHours || now < last;
   };
   const roll = (chance: number) => rng.rand() % 10000 < Math.round(chance * 10000);
-  if (ready("strayFremen") && roll(rules.strayFremen.chance)) {
-    state.lastMet.strayFremen = now;
-    const [lo, hi] = rules.strayFremen.troops;
-    const bonus = lo + (rng.rand() % (hi - lo + 1));
-    return { kind: "strayFremen", stage: "met", bonus, figures: strayFigures(bonus), troop: null, named: false };
-  }
+  if (ready("strayFremen") && roll(rules.strayFremen.chance)) return strayMeeting(mem, rules, state, rng);
   if (map && ready("tracks")) {
     const target = tracksTarget(mem, map, rules.tracks.range);
-    if (target && roll(rules.tracks.chance)) {
-      state.lastMet.tracks = now;
-      state.seen = state.seen.filter((s) => s.place !== target.place.n);
-      state.seen.push({ place: target.place.n, dx: mem.u16(4), bx: mem.u16(6) });
-      const hours = Math.max(1, Math.round(target.cells * rules.tracks.hoursPerCell));
-      return { kind: "tracks", stage: "met", place: target.place, cells: target.cells, heading: target.heading, hours, ruts: target.place.kind >= 0x20 && !isPackPlace(target.place), figures: [] };
-    }
+    if (target && roll(rules.tracks.chance)) return tracksMeeting(mem, target, rules, state);
   }
   return null;
 }
+
+const isReady = (mem: GameMemory, rules: EventRules, state: EventState, kind: EventKind) => {
+  const r = rules[kind];
+  if (!r.on) return false;
+  const now = mem.u16(2);
+  const last = state.lastMet[kind];
+  return last === undefined || now - last >= r.everyHours || now < last;
+};
+
+function strayMeeting(mem: GameMemory, rules: EventRules, state: EventState, rng: { rand(): number }): StrayEncounter {
+  state.lastMet.strayFremen = mem.u16(2);
+  const [lo, hi] = rules.strayFremen.troops;
+  const bonus = lo + (rng.rand() % (hi - lo + 1));
+  return { kind: "strayFremen", stage: "met", bonus, figures: strayFigures(bonus), troop: null, named: false };
+}
+
+function tracksMeeting(mem: GameMemory, target: { place: LocationRec; cells: number; heading: number | null }, rules: EventRules, state: EventState): TracksEncounter {
+  state.lastMet.tracks = mem.u16(2);
+  state.seen = state.seen.filter((s) => s.place !== target.place.n);
+  state.seen.push({ place: target.place.n, dx: mem.u16(4), bx: mem.u16(6) });
+  const hours = Math.max(1, Math.round(target.cells * rules.tracks.hoursPerCell));
+  return { kind: "tracks", stage: "met", place: target.place, cells: target.cells, heading: target.heading, hours, ruts: target.place.kind >= 0x20 && !isPackPlace(target.place), figures: [] };
+}
+
+/** Places tracks can't lead to in the Game tab: finding this sietch moves the story on (story.ts discover), which only the game itself can do. */
+export const storyPlace = (mem: GameMemory, l: LocationRec) => mem.u16(l.ds) === 0x0603;
+
+/**
+ * The meetings a path can lead to now (footMap.ts layPath): the ones that
+ * are on and haven't come within their `everyHours`; tracks only when
+ * there's a place for them to lead to.
+ */
+export function pathKinds(mem: GameMemory, rules: EventRules, state: EventState, map?: WorldMap, skip?: (l: LocationRec) => boolean): EventKind[] {
+  return EVENT_KINDS.filter((k) => isReady(mem, rules, state, k) && (k !== "tracks" || (!!map && !!tracksTarget(mem, map, rules.tracks.range, skip))));
+}
+
+/** At a path's end (Q): its meeting, or null if it can't come now (tracks with nowhere left to lead). */
+export function pathEncounter(
+  mem: GameMemory,
+  kind: EventKind,
+  rules: EventRules,
+  state: EventState,
+  map?: WorldMap,
+  rng: { rand(): number } = random,
+  skip?: (l: LocationRec) => boolean,
+): Encounter | null {
+  if (kind === "strayFremen") return strayMeeting(mem, rules, state, rng);
+  const target = map ? tracksTarget(mem, map, rules.tracks.range, skip) : null;
+  return target ? tracksMeeting(mem, target, rules, state) : null;
+}
+
+/**
+ * The tracks' place goes on your map, as loc_0425B writes it (story.ts
+ * discover: +0x0A bit 0x80 off, +0x0B = 0, one more sietch found in DS:0x27),
+ * for the Game tab to write into the running game. Not for the place that
+ * moves the story on (storyPlace).
+ */
+export function revealPlace(mem: GameMemory, l: LocationRec): boolean {
+  const di = l.ds;
+  if (!(mem.u8(di + 0x0a) & 0x80) || storyPlace(mem, l)) return false;
+  mem.set8(di + 0x0a, mem.u8(di + 0x0a) & 0x7f);
+  mem.set8(di + 0x0b, 0);
+  if (mem.u8(di + 8) < 0x20) mem.set8(0x27, (mem.u8(0x27) + 1) & 0xff);
+  return true;
+}
+
+/** The line after revealPlace. */
+export const seenText = (e: TracksEncounter, rules: EventRules) => fill(rules.tracks.text.seen, { place: e.place.name, direction: compass(e.heading) });
 
 /** Two to four Fremen (troop leader look 0x0F), the more the more will join; some mirrored, the far ones smaller. */
 export function strayFigures(bonus: number): ViewFigure[] {
@@ -334,14 +423,14 @@ export function strayFigures(bonus: number): ViewFigure[] {
  * on your map yet and whose chapter has come (+0x0B ≤ GameStage, as for
  * the places your companions spot from the air), but the one you left.
  */
-export function tracksTarget(mem: GameMemory, map: WorldMap, range: number): { place: LocationRec; cells: number; heading: number | null } | null {
+export function tracksTarget(mem: GameMemory, map: WorldMap, range: number, skip?: (l: LocationRec) => boolean): { place: LocationRec; cells: number; heading: number | null } | null {
   const { lon, lat } = position(mem);
   const stage = mem.u8(0x2a);
   const left = mem.u16(0x1150);
   const here = (mem.u16(6) & 0xff) === 0x80 ? currentRecord(mem) : -1;
   let best: { place: LocationRec; cells: number; heading: number | null } | null = null;
   for (const l of locations(mem)) {
-    if (!(l.status & 0x80) || mem.u8(l.ds + 0x0b) > stage || l.ds === here || l.ds === left) continue;
+    if (!(l.status & 0x80) || mem.u8(l.ds + 0x0b) > stage || l.ds === here || l.ds === left || skip?.(l)) continue;
     const cells = cellsTo(mem, map, l, lon, lat);
     if (cells > range || (best && (cells > best.cells || (cells === best.cells && l.n > best.place.n)))) continue;
     best = { place: l, cells, heading: headingTo(lon, lat, mem.u16(l.ds + 2), (mem.u16(l.ds + 4) << 16) >> 16) };

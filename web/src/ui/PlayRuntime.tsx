@@ -37,6 +37,7 @@ import {
   desertView,
   type DesertRules,
   type DesertStep,
+  isOriginalDesert,
   newDesertWalk,
   onFoot,
   parseDesertRules,
@@ -60,10 +61,14 @@ import {
   meetText,
   newEventState,
   parseEventRules,
+  pathEncounter,
+  pathKinds,
   refuseJoin,
   rollEncounter,
+  type EventKind,
   walkOn,
 } from "../engine/encounters";
+import { FootMaps, footStepTo, layPath } from "../engine/footMap";
 import { formatString } from "../engine/text";
 import { downloadBytes, fetchGame, hex, Panel, Tag } from "./shared";
 import { useIncoming, useOpenIn } from "./routing";
@@ -145,6 +150,8 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
   /** the meetings' memory (not saved), and the one happening now */
   const eventRef = useRef(newEventState());
   const [meeting, setMeeting] = useState<Encounter | null>(null);
+  /** your map on foot, one square a step (with the original's steps) */
+  const footMaps = useRef(new FootMaps<EventKind>());
 
   // The map: MAP.HSQ and TABLAT.BIN.
   useEffect(() => {
@@ -248,6 +255,7 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
       setShowMap(false);
       walkRef.current = newDesertWalk();
       eventRef.current = newEventState();
+      footMaps.current = new FootMaps<EventKind>();
       setMeeting(null);
       clearTimers();
       setSun(0);
@@ -452,6 +460,12 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
     ]);
     bump();
   };
+  /** Your map for where you are on foot (the path laid for the meetings that can come now). */
+  const footMapOf = (m: GameMemory) => {
+    if (!travel) return null;
+    const ev = events.rules;
+    return footMaps.current.at(m, pathKinds(m, ev, eventRef.current, travel.map), (l, day, ks) => layPath(l.n, day, ks, ev.paths));
+  };
   /** After a step out there (loc_035AD): the sun, a collapse, walking in, whoever is with you speaking. */
   const desertStep = (r: DesertStep | null, out: boolean, intro: Said[] = []) => {
     if (!r || !mem || !texts?.cf) return;
@@ -477,8 +491,18 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
       setTalk(e.talk);
       setScript(e.id);
     } else setTalk(null);
-    // the profile's meetings (rebuilt game only), when nobody is talking
-    const m = !e && travel && onFoot(mem) ? rollEncounter(mem, r, events.rules, eventRef.current, travel.map) : null;
+    // the profile's meetings (rebuilt game only), when nobody is talking: at a path's end
+    // with the original's steps (your map), else now and then (rollEncounter)
+    let m: Encounter | null = null;
+    if (travel && onFoot(mem)) {
+      const fm = isOriginalDesert(rules) ? footMapOf(mem) : null;
+      if (fm) {
+        if (footStepTo(fm, mem.u16(4), mem.u16(6)) && fm.path && !e) {
+          fm.met = true;
+          m = pathEncounter(mem, fm.path.kind, events.rules, eventRef.current, travel.map);
+        }
+      } else if (!e) m = rollEncounter(mem, r, events.rules, eventRef.current, travel.map);
+    }
     if (m) {
       lines.push({ who: m.kind === "tracks" ? "In the sand" : "In the dunes", text: meetText(m, events.rules), note: "(a meeting from your profile, not in the original)" });
       setMeeting(m);
@@ -596,6 +620,9 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
   };
   const foot = !!mem && !!p && !p.inside && onFoot(mem);
   const mapOpen = !!p && (showMap || (!p.inside && !foot));
+  // with the original's steps: your map (a save made out there starts it where you stand)
+  const footNow = foot && mem && isOriginalDesert(rules) ? footMapOf(mem) : null;
+  if (footNow && mem && !footNow.walked.size) footStepTo(footNow, mem.u16(4), mem.u16(6));
   const saveRules = (r: DesertRules) => {
     profiles.addFiles([{ path: DESERT_PATH, blob: new Blob([desertRulesJson(r)], { type: "application/json" }) }], "play");
   };
@@ -937,6 +964,7 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
               <DesertPanel
                 mem={mem}
                 map={travel.map}
+                foot={footNow}
                 rev={rev}
                 rules={rules}
                 problems={desert.problems}

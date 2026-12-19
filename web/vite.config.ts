@@ -204,6 +204,8 @@ function serveEmulators() {
         if (!m || !EMULATOR_FILES.includes(m[1])) return next();
         res.statusCode = 200;
         res.setHeader("Content-Type", m[1].endsWith(".wasm") ? "application/wasm" : "text/javascript");
+        // always the latest (the worker carries our live link: an old copy has none)
+        res.setHeader("Cache-Control", "no-cache");
         if (m[1] === "wdosbox.js") res.end(emulatorFile(m[1]));
         else createReadStream(resolve(emulatorsDir, m[1])).pipe(res);
       });

@@ -110,24 +110,34 @@ export class MemLink {
   }
 }
 
+/** The id of the "are you there" asked of a worker that hasn't said hello (MemLink's own ids count up from 1). */
+const PROBE = -1;
+
 /**
  * Run `boot` (which starts the emulator) and catch the emulator's worker: it
- * says hello from our script. Gives the link, or null if no worker did (an
- * emulator build without the script).
+ * says hello from our script, whenever it does (reading a big DUNE.DAT can
+ * take a while), and `onLink` gets the link. A worker that hasn't said hello
+ * a few seconds after the boot is asked once whether our script is in it.
  */
-export async function catchWorkers<T>(boot: () => Promise<T>): Promise<{ result: T; link: Promise<MemLink | null> }> {
+export async function catchWorkers<T>(boot: () => Promise<T>, onLink: (link: MemLink) => void): Promise<T> {
   const Original = window.Worker;
-  let found: (w: Worker | null) => void = () => {};
-  const link = new Promise<Worker | null>((ok) => (found = ok));
-  const timer = setTimeout(() => found(null), 20000);
+  const spied: Worker[] = [];
+  let linked = false;
+  const take = (w: Worker) => {
+    if (linked) return;
+    linked = true;
+    console.info("[ReDune] live link: the emulator's worker answered");
+    onLink(new MemLink(w));
+  };
   class Spy extends Original {
     constructor(url: string | URL, opts?: WorkerOptions) {
       super(url, opts);
+      spied.push(this);
       const hello = (e: MessageEvent) => {
-        if (e.data?.redune !== "hello") return;
+        const d = e.data;
+        if (d?.redune !== "hello" && !(d?.redune === "mem" && d.id === PROBE)) return;
         this.removeEventListener("message", hello);
-        clearTimeout(timer);
-        found(this);
+        take(this);
       };
       this.addEventListener("message", hello);
     }
@@ -135,8 +145,30 @@ export async function catchWorkers<T>(boot: () => Promise<T>): Promise<{ result:
   window.Worker = Spy;
   try {
     const result = await boot();
-    return { result, link: link.then((w) => (w ? new MemLink(w) : null)) };
+    setTimeout(() => {
+      if (linked) return;
+      if (!spied.length) console.warn("[ReDune] live link: the emulator started no worker the page could see");
+      for (const w of spied) w.postMessage({ redune: "mem", op: "find", id: PROBE });
+    }, 3000);
+    return result;
   } finally {
     window.Worker = Original;
+  }
+}
+
+/**
+ * Why there's no link: is our script in the emulator file the page gets?
+ * (An emulator file served by an older dev server, or an older build, has none.)
+ */
+export async function whyNoLink(base: string): Promise<string> {
+  try {
+    const r = await fetch(new URL("wdosbox.js", base).href, { cache: "no-store" });
+    if (!r.ok) return `the emulator's file couldn't be read (${r.status})`;
+    const text = await r.text();
+    return text.includes('redune: "hello"')
+      ? "the emulator's worker didn't answer: stop and start the game again"
+      : "the emulator file this page gets has no live link in it: restart the dev server (npm run dev), or rebuild (npm run build), then reload the page";
+  } catch (e) {
+    return `the emulator's file couldn't be read (${(e as Error).message})`;
   }
 }

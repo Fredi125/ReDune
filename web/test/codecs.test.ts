@@ -82,7 +82,12 @@ import {
   type TracksEncounter,
   tracksTarget,
   walkOn,
+  pathEncounter,
+  pathKinds,
+  revealPlace,
+  storyPlace,
 } from "../src/engine/encounters";
+import { aroundWalked, FootMaps, footHint, type FootPath, footStepTo, knownSquares, layPath, leftPlace, newFootMap, squareAt, stepSquare, SQUARE_DIRS, wayBack } from "../src/engine/footMap";
 import { addPopulation, allTroops, troopsAt } from "../src/engine/troops";
 import { canTakeOrnithopter, destinations, enterPlace, fly, headingTo, headingVector, mapXY, moveTo, takeOff, WorldMap } from "../src/engine/travel";
 import { artFolder, installPlaces, parsePlaces, PLACES_PATH } from "../src/engine/places";
@@ -3608,6 +3613,165 @@ console.log("\nMeetings in the desert:");
         "tracks: a pack place marked onFoot isn't spotted from the air (the same place is without it), but tracks lead to it",
         air.spotted && !foot.spotted && foot.mem.extraOnFoot.has(hidden.n) && t?.place.n === hidden.n,
         `from the air: ${air.spotted} / ${foot.spotted}; tracks → ${t?.place.name}`,
+      );
+    }
+
+    // Your map on foot (engine/footMap.ts): one square a step, a path from B next to S to a meeting at Q.
+    {
+      // A step is one square: east +x, south +y, across the latitude's fraction too.
+      const lon0 = 0x1234;
+      const lat0 = 5;
+      const one = [1, 2, 3, 4].map((d) => {
+        const r = footStep(lon0, lat0 & 0xff, [0, 0xff00, 0x0001, 0x0100, 0x00ff][d]);
+        return stepSquare(r.dx, r.bx, lon0, lat0);
+      });
+      let at = { dx: lon0, bx: lat0 & 0xff };
+      for (let i = 0; i < 300; i++) at = footStep(at.dx, at.bx, 0xff00);
+      const north300 = stepSquare(at.dx, at.bx, lon0, lat0);
+      ok(
+        "your map: a step on foot (loc_0B5CF) is one square, north/east/south/west as SQUARE_DIRS, 300 steps north are 300 squares (the fraction carries)",
+        one.every((q, i) => q.x === SQUARE_DIRS[i].x && q.y === SQUARE_DIRS[i].y) && north300.x === 0 && north300.y === -300,
+        JSON.stringify(one),
+      );
+
+      // Paths: B next to S, never back to S nor across themselves, the same all day, as often and as long as the rules say.
+      const rules = { chance: 0.75, length: [6, 12] as [number, number] };
+      let laid = 0;
+      let bad = 0;
+      let lengths = new Set<number>();
+      for (let place = 1; place <= 70; place++)
+        for (let day = 1; day <= 20; day++) {
+          const p = layPath(place, day, ["strayFremen", "tracks"], rules);
+          const again = layPath(place, day, ["strayFremen", "tracks"], rules);
+          if (JSON.stringify(p) !== JSON.stringify(again)) bad++;
+          if (!p) continue;
+          laid++;
+          lengths.add(p.squares.length);
+          const keys = new Set(p.squares.map((q) => `${q.x},${q.y}`));
+          const b = p.squares[0];
+          const steps = p.squares.every((q, i) => i === 0 || Math.abs(q.x - p.squares[i - 1].x) + Math.abs(q.y - p.squares[i - 1].y) === 1);
+          if (Math.abs(b.x) + Math.abs(b.y) !== 1 || keys.size !== p.squares.length || keys.has("0,0") || !steps || p.squares.length < 6 || p.squares.length > 12) bad++;
+        }
+      const none = layPath(3, 4, [], rules);
+      const never = layPath(3, 4, ["tracks"], { chance: 0, length: [6, 12] });
+      const always = layPath(3, 4, ["tracks"], { chance: 1, length: [3, 3] });
+      ok(
+        "your map: paths start next to S, go on a square a step, never cross or come back, the same all day, ~75% of days, 6–12 long",
+        bad === 0 && laid > 1400 * 0.68 && laid < 1400 * 0.82 && lengths.size === 7 && none === null && never === null && always?.squares.length === 3 && always.kind === "tracks",
+        `${laid} of 1400 place-days have one, lengths ${[...lengths].sort((a, b) => a - b)}`,
+      );
+
+      // Walking it: X where you've been, B and the next square when you stand on B, each square on as you go, Q once.
+      const { mem } = fresh(savs[0]);
+      const home = location(mem, place(mem).location)!;
+      const path: FootPath<"strayFremen"> = { kind: "strayFremen", squares: [{ x: -1, y: 0 }, { x: -2, y: 0 }, { x: -2, y: 1 }, { x: -3, y: 1 }] };
+      const fm = newFootMap(home, 1000, 10, 1, path);
+      const bxOf = (y: number) => ((10 + Math.floor(y / 256)) & 0xff) | ((((y % 256) + 256) % 256) << 8);
+      const go = (x: number, y: number) => footStepTo(fm, (1000 + x) & 0xffff, bxOf(y));
+      go(1, 0);
+      go(1, 1);
+      const before = knownSquares(fm).map((k) => k.k).sort().join("");
+      const hint0 = footHint(fm, true);
+      go(0, 1);
+      go(-1, 1);
+      go(-1, 0); // B
+      const onB = [squareAt(fm, { x: -1, y: 0 }), squareAt(fm, { x: -2, y: 0 }), squareAt(fm, { x: -2, y: 1 })];
+      go(-2, 0);
+      const atQ = [go(-2, 1), go(-3, 1)];
+      fm.met = true;
+      go(-3, 0);
+      const backAgain = go(-3, 1);
+      ok(
+        "your map: walked squares are X, standing on B shows B and the next, each step along shows one more, Q comes once; the way back",
+        before === "SXX" && hint0.includes("next to S") && onB[0] === "B" && onB[1] === "-" && onB[2] === null && !atQ[0] && atQ[1] && !backAgain &&
+          squareAt(fm, { x: -3, y: 1 }) === "Q" && squareAt(fm, { x: 1, y: 1 }) === "X" && wayBack(fm) === "1 north, 3 east" && footHint(fm, true).includes("been"),
+        `${before} / ${onB} / ${atQ} / ${wayBack(fm)}`,
+      );
+      const empty = newFootMap(home, 1000, 10, 1, null);
+      for (const d of SQUARE_DIRS) footStepTo(empty, 1000 + d.x, bxOf(d.y));
+      ok(
+        "your map: all four squares next to S walked and no B: no path today; with no meetings on, it says so",
+        aroundWalked(empty) && footHint(empty, true).startsWith("No path leads from") && footHint(newFootMap(home, 0, 0, 1, null), false).includes("No meetings are on"),
+        footHint(empty, true),
+      );
+    }
+
+    // In a save: out of a place, along its path to Q, the meeting there; tracks reveal the place.
+    {
+      const { mem, map, ctx } = fresh(savs[0]);
+      const home = location(mem, place(mem).location)!;
+      const R = parseEventRules('{"strayFremen": {"on": true}, "paths": {"chance": 1, "length": [5, 5]}}').rules;
+      const st = newEventState();
+      const maps = new FootMaps<"strayFremen" | "tracks">();
+      const kinds = pathKinds(mem, R, st, map);
+      const lay = (l: { n: number }, day: number, ks: readonly ("strayFremen" | "tracks")[]) => layPath(l.n, day, ks, R.paths);
+      const w = newDesertWalk();
+      const outside = maps.at(mem, kinds, lay);
+      // walk out onto B, then along the path
+      const fm0 = (() => {
+        const probe = new FootMaps<"strayFremen" | "tracks">();
+        const m2 = fresh(savs[0]);
+        stepOut(m2.ctx, m2.map, 0xff, newDesertWalk());
+        return probe.at(m2.mem, kinds, lay)!;
+      })();
+      const sq = fm0.path!.squares;
+      const dirOf = (a: { x: number; y: number }, b: { x: number; y: number }) => SQUARE_DIRS.findIndex((d) => d.x === b.x - a.x && d.y === b.y - a.y) + 1;
+      stepOut(ctx, map, (0x100 - dirOf({ x: 0, y: 0 }, sq[0])) & 0xff, w);
+      const fm = maps.at(mem, pathKinds(mem, R, st, map), lay)!;
+      const arrived: boolean[] = [footStepTo(fm, mem.u16(4), mem.u16(6))];
+      for (let i = 1; i < sq.length; i++) {
+        walkDesert(ctx, map, dirOf(sq[i - 1], sq[i]) as 1 | 2 | 3 | 4, w);
+        arrived.push(footStepTo(fm, mem.u16(4), mem.u16(6)));
+      }
+      fm.met = true;
+      const e = pathEncounter(mem, fm.path!.kind, R, st, map);
+      const later = pathKinds(mem, R, st, map);
+      const sameDay = maps.at(mem, later, lay);
+      ok(
+        `your map in a save: out of ${home.name} (DS:0x1150) onto B, along the path, Q on the last step, stray Fremen there, then none for a day`,
+        outside === null && leftPlace(mem)?.n === home.n && fm.place.n === home.n && fm.you.x === sq[sq.length - 1].x && fm.you.y === sq[sq.length - 1].y &&
+          arrived.slice(0, -1).every((a) => !a) && arrived[arrived.length - 1] && e?.kind === "strayFremen" && later.length === 0 && sameDay === fm && !!fm.path,
+        `${sq.map((q) => `${q.x},${q.y}`).join(" ")}; arrived ${arrived}`,
+      );
+      // Ticking a meeting while out there lays a path for a map that had none.
+      const fresh2 = fresh(savs[0]);
+      stepOut(fresh2.ctx, fresh2.map, 0xfe, newDesertWalk());
+      const m3 = new FootMaps<"strayFremen" | "tracks">();
+      const noneYet = m3.at(fresh2.mem, [], lay)!;
+      const hadNone = noneYet.path === null;
+      const laidNow = m3.at(fresh2.mem, ["strayFremen"], lay)!;
+      ok("your map: a map without a path gets one when a meeting is ticked", hadNone && laidNow === noneYet && !!laidNow.path);
+    }
+    if (stilgar) {
+      const { mem, map } = fresh(stilgar);
+      const T = parseEventRules('{"tracks": {"on": true}, "paths": {"chance": 1}}').rules;
+      const st = newEventState();
+      const stage = mem.u8(0x2a);
+      const target = tracksTarget(mem, map, 64);
+      const kinds = pathKinds(mem, T, st, map);
+      const noMap = pathKinds(mem, T, st);
+      const e = target ? (pathEncounter(mem, "tracks", parseEventRules('{"tracks": {"on": true, "range": 64}}').rules, st, map) as TracksEncounter | null) : null;
+      const sietches = mem.u8(0x27);
+      const l = e?.place;
+      const revealed = l ? revealPlace(mem, l) : false;
+      const twice = l ? revealPlace(mem, l) : true;
+      const story = locations(mem).find((x) => mem.u16(x.ds) === 0x0603);
+      ok(
+        `tracks at Q in the Game tab: lead to ${l?.name}, which goes on your map as loc_0425B does (+0x0A 0x80 off, +0x0B 0, DS:0x27 + 1 for a sietch), once; never to ${story?.name ?? "the story's sietch"}`,
+        !!target && kinds.includes("tracks") && !noMap.includes("tracks") && !!l && revealed && !twice && !(mem.u8(l.ds + 0x0a) & 0x80) && mem.u8(l.ds + 0x0b) === 0 &&
+          mem.u8(0x27) === sietches + (l.kind < 0x20 ? 1 : 0) && (!story || (storyPlace(mem, story) && !revealPlace(mem, story))) && stage === mem.u8(0x2a),
+        `${l?.name}, sietches ${sietches} → ${mem.u8(0x27)}`,
+      );
+    }
+    {
+      const p = parseEventRules('{"paths": {"chance": 0.5, "length": [3, 8]}}');
+      const back = parseEventRules(eventRulesJson(p.rules));
+      const bad = parseEventRules('{"paths": {"chance": 2, "length": [9, 3], "wide": 1}}');
+      ok(
+        "WORLD/EVENTS.JSON paths: read, written back the same, bad values reported and left at 75% / 6–12",
+        p.rules.paths.chance === 0.5 && p.rules.paths.length.join() === "3,8" && JSON.stringify(back.rules.paths) === JSON.stringify(p.rules.paths) && back.problems.length === 0 &&
+          bad.problems.length === 3 && bad.rules.paths.chance === 0.75 && bad.rules.paths.length.join() === "6,12" && parseEventRules("{}").rules.paths.chance === 0.75,
+        bad.problems.join(" | "),
       );
     }
   } else skip("meetings in the desert", "needs MAP.HSQ, TABLAT.BIN, CONDIT.HSQ and a save");

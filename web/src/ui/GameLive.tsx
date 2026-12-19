@@ -3,24 +3,24 @@
  * from (and written into) its memory while it runs (game/memLink.ts).
  *
  * - Where you are, the day and hour, the chapter.
- * - Out in the desert on foot: the mini-map (DesertMiniMap) with your trail,
- *   recorded from the game's DS:4 / DS:6 as you walk, the place you came
- *   from (DS:0x1150), the nearest places and the meetings' quests.
- * - Meetings in the desert (the profile's WORLD/EVENTS.JSON, as in the Play
- *   tab): after each step the game counts (DS:0x4735), one may come; the
- *   game is paused, the choice shown over it, and what it changes (a
- *   troop's population) written into the game's memory before it goes on.
+ * - Out in the desert on foot: your map (engine/footMap.ts, FootMapView),
+ *   one square a step, read from the game's DS:4 / DS:6 as you walk, S the
+ *   place you came from (DS:0x1150), over the game screen and below it.
+ * - Meetings in the desert (the profile's WORLD/EVENTS.JSON): at the end of
+ *   a path (Q) the game is paused, the choice shown over it, and what it
+ *   changes (a troop's population, a place on your map) written into the
+ *   game's memory before it goes on.
  */
 import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { GAME_STAGES } from "../codecs/constants";
 import { decodeMap } from "../codecs/map";
-import { compass, onFoot } from "../engine/desert";
+import { onFoot } from "../engine/desert";
 import {
   acceptJoin,
-  rollEncounter,
   DEFAULT_EVENTS,
   type Encounter,
+  type EventKind,
   EVENTS_PATH,
   eventRulesJson,
   type EventRules,
@@ -28,17 +28,23 @@ import {
   meetText,
   newEventState,
   parseEventRules,
-  questMarks,
+  pathEncounter,
+  pathKinds,
   refuseJoin,
+  revealPlace,
+  seenText,
+  storyPlace,
   walkOn,
 } from "../engine/encounters";
+import { type FootMap, FootMaps, footStepTo, layPath } from "../engine/footMap";
 import type { GameMemory } from "../engine/memory";
 import { WorldMap } from "../engine/travel";
 import { gameTime, location, place } from "../engine/world";
 import { createAssetSource } from "../game/assetSource";
 import { keyOf } from "../game/files";
-import type { MemLink } from "../game/memLink";
-import { cameFrom, DesertMiniMap } from "./DesertMiniMap";
+import { emulatorsBase } from "../game/emulator";
+import { type MemLink, whyNoLink } from "../game/memLink";
+import { FootMapView } from "./FootMapView";
 import { EventsEditor } from "./PlayDesert";
 import { useProfiles } from "./ProfileContext";
 import { fetchGame, hex } from "./shared";
@@ -48,6 +54,8 @@ const STEPS_DS = 0x4735;
 const POLL_MS = 250;
 const FIND_MS = 1500;
 const HUD_KEY = "redune.game.hudMap";
+/** How long the game runs before the screen says the link isn't there. */
+const LINK_GRACE_MS = 8000;
 
 type Status = { kind: "off" } | { kind: "looking"; reason: string } | { kind: "linked"; ds: number };
 
@@ -72,12 +80,42 @@ export function GameLive(props: {
   const profiles = useProfiles();
   const [status, setStatus] = useState<Status>({ kind: "off" });
   const [snap, setSnap] = useState<{ mem: GameMemory; steps: number; rev: number } | null>(null);
-  const trail = useRef<{ dx: number; bx: number }[]>([]);
-  const lastSteps = useRef(-1);
+  const footMaps = useRef(new FootMaps<EventKind>());
+  const foot = useRef<FootMap<EventKind> | null>(null);
   const eventState = useRef(newEventState());
   const [meeting, setMeeting] = useState<Meeting | null>(null);
   const meetingRef = useRef<Meeting | null>(null);
   meetingRef.current = meeting;
+  // the game has been on a while (then the screen says if the link isn't there)
+  const lateRef = useRef(false);
+  const [, setLate] = useState(false);
+  const [chipHidden, setChipHidden] = useState(false);
+  /** why there's no link, once the game has run a while without one */
+  const [why, setWhy] = useState<string | null>(null);
+  useEffect(() => {
+    lateRef.current = false;
+    setLate(false);
+    setChipHidden(false);
+    if (!on) return;
+    const t = window.setTimeout(() => {
+      lateRef.current = true;
+      setLate(true);
+    }, LINK_GRACE_MS);
+    return () => clearTimeout(t);
+  }, [on]);
+  useEffect(() => {
+    setWhy(null);
+    if (!on || link || !lateRef.current) return;
+    let live = true;
+    whyNoLink(emulatorsBase()).then((w) => {
+      if (!live) return;
+      setWhy(w);
+      console.warn(`[ReDune] no live link: ${w}`);
+    });
+    return () => {
+      live = false;
+    };
+  }, [on, link, lateRef.current]); // eslint-disable-line react-hooks/exhaustive-deps
   // The mini-map over the game screen while on foot (remembered per browser).
   const [hud, setHudState] = useState(() => {
     try {
@@ -140,8 +178,7 @@ export function GameLive(props: {
     if (!link || !on) {
       setStatus({ kind: "off" });
       setSnap(null);
-      trail.current = [];
-      lastSteps.current = -1;
+      foot.current = null;
       return;
     }
     let stop = false;
@@ -179,34 +216,26 @@ export function GameLive(props: {
     };
   }, [link, on]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  /** Each reading: the trail while on foot, and a meeting after a new step. */
-  const observe = (mem: GameMemory, steps: number) => {
+  /** Each reading: your square on the map while on foot, and the meeting when you come to a path's end. */
+  const observe = (mem: GameMemory, _steps: number) => {
     if (!onFoot(mem)) {
-      trail.current = [];
-      lastSteps.current = -1;
+      foot.current = null;
       return;
     }
-    const t = trail.current;
-    if (!t.length) {
-      const from = cameFrom(mem);
-      if (from) t.push({ dx: mem.u16(from.ds + 2), bx: mem.u16(from.ds + 4) & 0xff });
-    }
-    const dx = mem.u16(4);
-    const bx = mem.u16(6);
-    const last = t[t.length - 1];
-    if (!last || last.dx !== dx || last.bx !== bx) t.push({ dx, bx });
-    if (t.length > 4096) t.splice(1, t.length - 4096);
-    const prev = lastSteps.current;
-    lastSteps.current = steps;
-    const map = mapRef.current;
-    if (prev < 0 || steps <= prev || meetingRef.current || !map) return;
-    // The sun comes at steps 20, 36, 52 and the collapse at 68 (the game's own scenes): no meeting then.
-    const k = (68 - steps) / 16;
-    const sun = Number.isInteger(k) && k >= 0 && k <= 3 ? 4 - k : 0;
-    const e = rollEncounter(mem, { entered: null, sun, rescued: null, steps, notes: [] }, rulesRef.current, eventState.current, map);
+    const rules = rulesRef.current;
+    const map = mapRef.current ?? undefined;
+    // tracks can't lead to the sietch that moves the story on: only the game itself can do that
+    const skip = (l: Parameters<typeof storyPlace>[1]) => storyPlace(mem, l);
+    const kinds = pathKinds(mem, rules, eventState.current, map, skip);
+    const fm = footMaps.current.at(mem, kinds, (l, day, ks) => layPath(l.n, day, ks, rules.paths));
+    foot.current = fm;
+    if (!fm || !footStepTo(fm, mem.u16(4), mem.u16(6)) || meetingRef.current || !fm.path) return;
+    fm.met = true;
+    if (map) map.mark(mem);
+    const e = pathEncounter(mem, fm.path.kind, rules, eventState.current, map, undefined, skip);
     if (!e) return;
     props.pause();
-    setMeeting({ e, lines: [meetText(e, rulesRef.current)] });
+    setMeeting({ e, lines: [meetText(e, rules)] });
     props.onMeeting(true);
   };
   const observeRef = useRef(observe);
@@ -226,7 +255,7 @@ export function GameLive(props: {
     const got = link ? await link.snapshot() : null;
     const map = mapRef.current;
     if (!got || !map || !link) {
-      setMeeting({ ...m, lines: [...m.lines, "The game's memory can't be read right now: nothing was changed."] });
+      setMeeting({ ...m, lines: [...m.lines, got && !map ? "MAP.HSQ or TABLAT.BIN isn't in your game files: nothing was changed." : "The game's memory can't be read right now: nothing was changed."] });
       return;
     }
     const mem = got.mem;
@@ -246,7 +275,12 @@ export function GameLive(props: {
       else lines.push(walkOn(e, rules));
     } else if (what === "mark") {
       e.stage = "done";
-      lines.push(`You note where they lead: ${compass(e.heading)}, ${e.cells} cell${e.cells === 1 ? "" : "s"} away. The mini-map shows the way (the magenta ?).`);
+      const before = mem.clone();
+      if (!revealPlace(mem, e.place)) lines.push(`${e.place.name} is already on your map.`);
+      else {
+        const n = await link.writeChanges(before, mem);
+        lines.push(n < 0 ? "The game's memory couldn't be written: the place isn't on your map." : seenText(e, rules));
+      }
     } else {
       eventState.current.seen = eventState.current.seen.filter((s) => s.place !== e.place.n);
       lines.push(walkOn(e, rules));
@@ -259,11 +293,11 @@ export function GameLive(props: {
   const p = mem ? place(mem) : null;
   const time = mem ? gameTime(mem) : null;
   const stage = mem ? mem.u8(0x2a) : 0;
-  const foot = mem ? onFoot(mem) : false;
+  const walking = mem ? onFoot(mem) : false;
   const flying = mem ? !!(mem.u8(0x11c9) & 3) : false;
   const here = mem && p?.inside ? location(mem, p.location) : null;
-  if (mem && map) map.mark(mem);
-  const quests = mem && map && foot ? questMarks(mem, map, events.rules, eventState.current) : [];
+  const fm = walking ? foot.current : null;
+  const meetingsOn = events.rules.strayFremen.on || events.rules.tracks.on;
 
   const overlay =
     meeting && props.overlayHost
@@ -296,7 +330,7 @@ export function GameLive(props: {
               {meeting.e.kind === "tracks" && meeting.e.stage === "met" && (
                 <>
                   <button className="btn primary" data-testid="meet-mark" onClick={() => choose("mark")}>
-                    👣 NOTE THE WAY
+                    👣 CLIMB A DUNE AND LOOK
                   </button>
                   <button className="btn" data-testid="meet-walk" onClick={() => choose("walk")}>
                     WALK ON
@@ -315,10 +349,10 @@ export function GameLive(props: {
       : null;
 
   const hudBox =
-    mem && map && foot && props.overlayHost && !meeting
+    mem && fm && props.overlayHost && !meeting
       ? createPortal(
           hud ? (
-            <DesertMiniMap mem={mem} map={map} rev={snap!.rev} trail={trail.current} quests={quests} compact={{ onHide: () => setHud(false) }} />
+            <FootMapView fm={fm} rev={snap!.rev} meetingsOn={meetingsOn} compact={{ onHide: () => setHud(false) }} />
           ) : (
             <button
               className="btn tiny game-hud-show"
@@ -338,16 +372,43 @@ export function GameLive(props: {
         )
       : null;
 
+  // On the game screen when the link isn't there after a while: without it there's no map.
+  const linkChip =
+    on && props.overlayHost && status.kind !== "linked" && lateRef.current && !chipHidden
+      ? createPortal(
+          <div
+            className="game-link-chip"
+            data-testid="game-link-chip"
+            onPointerDown={(e) => e.stopPropagation()}
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <span>
+              {!link
+                ? `No live link, so no desert map: ${why ?? "checking why…"}`
+                : `Looking for the game in memory (${status.kind === "looking" ? status.reason : "not started"}): no desert map yet.`}
+            </span>
+            <button className="btn tiny" title="Hide" onClick={() => setChipHidden(true)}>
+              ✕
+            </button>
+          </div>,
+          props.overlayHost,
+        )
+      : null;
+
   return (
     <div className="panel small" style={{ marginTop: 8 }} data-testid="game-live">
       {overlay}
       {hudBox}
+      {linkChip}
       <div className="row" style={{ gap: 8, flexWrap: "wrap", alignItems: "baseline" }}>
         <b>Live</b>
         <span className="muted">(read from the running game: not in the original)</span>
         <span data-testid="game-live-status">
           {!link
-            ? "this emulator has no live link"
+            ? lateRef.current
+              ? `no live link: ${why ?? "checking why…"}`
+              : "waiting for the emulator to answer…"
             : status.kind === "linked"
               ? `linked to the game (data segment ${hex(status.ds, 4)})`
               : status.kind === "looking"
@@ -363,7 +424,7 @@ export function GameLive(props: {
             </>
           ) : flying ? (
             "Flying"
-          ) : foot ? (
+          ) : walking ? (
             <>
               In the desert, <b>{snap!.steps}</b> step{snap!.steps === 1 ? "" : "s"} since you left
             </>
@@ -379,12 +440,13 @@ export function GameLive(props: {
           )}
         </div>
       )}
-      {mem && map && foot && (
+      {mem && fm && (
         <div style={{ marginTop: 6, maxWidth: 352 }}>
-          <DesertMiniMap mem={mem} map={map} rev={snap!.rev} trail={trail.current} quests={quests} />
+          <FootMapView fm={fm} rev={snap!.rev} meetingsOn={meetingsOn} />
         </div>
       )}
-      {mem && !map && foot && <div className="muted">MAP.HSQ or TABLAT.BIN isn't in your game files: no mini-map.</div>}
+      {mem && walking && !fm && <div className="muted">You're on foot, but the place you left (DS:0x1150) isn't one of the game's locations: no map.</div>}
+      {mem && walking && !map && meetingsOn && <div className="muted">MAP.HSQ or TABLAT.BIN isn't in your game files: tracks can't lead anywhere.</div>}
       {link && (
         <div style={{ maxWidth: 420 }}>
           <EventsEditor events={events.rules} onEvents={saveEvents} where="game" />

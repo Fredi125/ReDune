@@ -203,6 +203,7 @@ tr.clickable:hover { background: #ffffff08; cursor: pointer; }
 .game-hud-map { position: absolute; top: 8px; right: 8px; width: min(30%, 300px); padding: 4px; border-radius: 6px; background: #0b0805d9; border: 1px solid var(--border-hi); font-size: 11px; z-index: 4; cursor: default; }
 .game-hud-line { min-height: 1.3em; margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .game-hud-show { position: absolute; top: 8px; right: 8px; z-index: 4; opacity: 0.85; }
+.game-link-chip { position: absolute; top: 8px; left: 8px; max-width: calc(100% - 120px); display: flex; gap: 6px; align-items: center; padding: 3px 6px; border-radius: 6px; background: #2a0f08e0; border: 1px solid var(--red); font-size: 11px; z-index: 4; cursor: default; }
 .btn.tiny { font-size: 11px; padding: 1px 6px; line-height: 1.4; }
 .game-hint { position: absolute; left: 50%; bottom: 10px; transform: translateX(-50%); padding: 4px 12px; border-radius: 999px; background: #000000cc; border: 1px solid var(--border-hi); font-size: 11px; color: var(--amber); pointer-events: none; }
 .btn.big { font-size: 15px; padding: 10px 22px; }

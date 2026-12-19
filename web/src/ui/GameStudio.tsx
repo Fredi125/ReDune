@@ -655,15 +655,24 @@ export function GameStudio(props: { active?: boolean }) {
         const { blob, hidden } = await hideDatEntries(datFile.blob, check.loose.map((f) => f.path));
         if (hidden.length) list = list.map((f) => (f === datFile ? { path: f.path, blob } : f));
       }
-      const { result: ci, link: linkP } = await catchWorkers(() =>
-        bootDos(list, conf, (p) => {
-          if (p.stage === "loading-emulator") setProgress("Loading the DOS emulator…");
-          else if (p.stage === "reading-files") setProgress(`Reading game files… ${formatSize(p.done || 0)} / ${formatSize(p.total || 0)}`);
-          else setProgress("Starting DOSBox…");
-        }),
+      // The live link can answer before the boot is over (then it waits for it) or long after.
+      let booted: CommandInterface | null = null;
+      let early: MemLink | null = null;
+      const ci = await catchWorkers(
+        () =>
+          bootDos(list, conf, (p) => {
+            if (p.stage === "loading-emulator") setProgress("Loading the DOS emulator…");
+            else if (p.stage === "reading-files") setProgress(`Reading game files… ${formatSize(p.done || 0)} / ${formatSize(p.total || 0)}`);
+            else setProgress("Starting DOSBox…");
+          }),
+        (l) => {
+          if (!booted) early = l;
+          else if (ciRef.current === booted) setLink(l);
+        },
       );
+      booted = ci;
       ciRef.current = ci;
-      linkP.then((l) => ciRef.current === ci && setLink(l));
+      if (early) setLink(early);
       const r = rendererRef.current!;
       ci.events().onFrame((rgb, rgba) => {
         frames.current++;

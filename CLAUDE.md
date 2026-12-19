@@ -400,6 +400,14 @@ python3 tools/condit_decompiler.py samples/CONDIT.HSQ --chains
   quest), where you came from (ring / edge arrow), quest cells (magenta);
   zooms close / region / all of Dune, names on hover (`ui/desertMapView.ts`).
   Game tab → 🚶 Continue in Play tab opens its latest save there.
+  **Your map on foot** (`engine/footMap.ts`, `ui/FootMapView.tsx`, Dec
+  2026): a step on foot is exactly one square (loc_0B5CF: ±1 longitude or a
+  256th of a row), so the map is a grid of squares round S = the place you
+  left (DS:0x1150): X walked, B a path's start next to S, `-` the path, Q
+  its end where the meeting waits (WORLD/EVENTS.JSON `paths`: chance per
+  place and day, length 6–12; seeded, so the same all day). Used with the
+  original's steps in the Play tab and over the original game in the Game
+  tab (meetings only at Q there); the cell mini-map stays for longer walks.
   **The mini-map and meetings in the original game** (Game tab, Dec 2026):
   a live link reads/writes the running program's memory
   (`game/memLinkWorker.js` appended to the emulator's worker by

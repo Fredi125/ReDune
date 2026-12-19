@@ -10,9 +10,11 @@
 import { useEffect, useState } from "react";
 import { type DesertRules, type DesertWalk, isOriginalDesert, MAX_CELLS_PER_STEP, MAX_COLLAPSE, ORIGINAL_DESERT } from "../engine/desert";
 import { EVENTS_PATH, type EventRules, type EventState, questMarks, withEvent } from "../engine/encounters";
+import type { FootMap } from "../engine/footMap";
 import type { GameMemory } from "../engine/memory";
 import type { WorldMap } from "../engine/travel";
 import { DesertMiniMap } from "./DesertMiniMap";
+import { FootMapView } from "./FootMapView";
 import { MAP_W } from "./desertMapView";
 
 /** A radio or checkbox with its text beside it, wrapping beside it in the narrow panel. */
@@ -22,6 +24,8 @@ const CHOICE: React.CSSProperties = { display: "flex", gap: 6, alignItems: "flex
 export function DesertPanel(props: {
   mem: GameMemory;
   map: WorldMap;
+  /** your map, one square a step (with the original's steps; else the cell mini-map) */
+  foot?: FootMap | null;
   rev: number;
   rules: DesertRules;
   problems: string[];
@@ -43,14 +47,18 @@ export function DesertPanel(props: {
 
   return (
     <div className="panel small" data-testid="desert-panel" style={{ width: MAP_W + 24, boxSizing: "border-box" }}>
-      <DesertMiniMap
-        mem={mem}
-        map={map}
-        rev={rev}
-        trail={props.walk.trail}
-        quests={quests}
-        fromNote={isOriginalDesert(rules) && steps > 0 && <span className="muted"> (as in the original, your steps stay inside its cell)</span>}
-      />
+      {props.foot ? (
+        <FootMapView fm={props.foot} rev={rev} meetingsOn={props.events.strayFremen.on || props.events.tracks.on} />
+      ) : (
+        <DesertMiniMap
+          mem={mem}
+          map={map}
+          rev={rev}
+          trail={props.walk.trail}
+          quests={quests}
+          fromNote={isOriginalDesert(rules) && steps > 0 && <span className="muted"> (as in the original, your steps stay inside its cell)</span>}
+        />
+      )}
       <div style={{ marginTop: 6 }} data-testid="desert-steps">
         {steps} step{steps === 1 ? "" : "s"} since you left
         {left !== null && nextSun !== null && (
@@ -148,11 +156,20 @@ function DesertRulesEditor({ rules, onRules }: { rules: DesertRules; onRules: (r
 /** WORLD/EVENTS.JSON: who you may meet out there (the Play tab, and the Game tab through the game's memory). */
 export function EventsEditor({ events, onEvents, where = "play" }: { events: EventRules; onEvents: (r: EventRules) => void; where?: "play" | "game" }) {
   const often = (r: { chance: number; after: number; everyHours: number }) => {
+    if (where === "game") return `at most once every ${r.everyHours} hours${r.everyHours === 16 ? " (a day)" : ""}`;
     const oneIn = r.chance > 0 ? Math.round(1 / r.chance) : null;
     return `${oneIn === 1 ? "every step" : oneIn ? `about 1 step in ${oneIn}` : "never (chance 0)"}, from step ${r.after} out, at most once every ${r.everyHours} hours${r.everyHours === 16 ? " (a day)" : ""}`;
   };
   const s = events.strayFremen;
   const t = events.tracks;
+  const paths = events.paths;
+  const pathNote =
+    s.on || t.on ? (
+      <div className="muted" style={{ marginTop: 2 }} data-testid="event-paths">
+        {where === "play" ? "With the original's steps, a" : "A"} meeting waits at the end of a path (Q on your map): a place has one on {Math.round(paths.chance * 100)}% of days,{" "}
+        {paths.length[0] === paths.length[1] ? paths.length[0] : `${paths.length[0]}–${paths.length[1]}`} steps long, starting next to it (B).{where === "play" ? " With longer walks they come by chance, as below." : ""}
+      </div>
+    ) : null;
   return (
     <div style={{ marginTop: 8, borderTop: "1px solid var(--line)", paddingTop: 6 }} data-testid="desert-events">
       <div>
@@ -181,10 +198,12 @@ export function EventsEditor({ events, onEvents, where = "play" }: { events: Eve
       </label>
       {t.on && (
         <div className="muted" style={{ marginLeft: 18 }}>
-          {often(t)}; following them takes {t.hoursPerCell === 0.25 ? "a quarter of an hour" : `${t.hoursPerCell} hours`} a cell
-          {t.sense > 0 ? `; the mini-map senses such a place ${t.sense} cell${t.sense === 1 ? "" : "s"} away` : ""}
+          {often(t)}
+          {where === "play" ? `; following them takes ${t.hoursPerCell === 0.25 ? "a quarter of an hour" : `${t.hoursPerCell} hours`} a cell` : "; from a dune you see where they lead, and it goes on your map"}
+          {t.sense > 0 && where === "play" ? `; the mini-map senses such a place ${t.sense} cell${t.sense === 1 ? "" : "s"} away` : ""}
         </div>
       )}
+      {pathNote}
     </div>
   );
 }
