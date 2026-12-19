@@ -297,6 +297,22 @@ export class GameRenderer {
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
       this.tintTexs.push(t);
     }
+    // Every sampler gets its own texture unit once, for good. A sampler left at
+    // unit 0 would share it with uTex, and WebGL refuses to draw when samplers of
+    // different types (uCharCov is an integer one) share a unit: a black screen
+    // until a frame with characters set it.
+    gl.useProgram(this.out);
+    const unit = (n: string, i: number) => gl.uniform1i(gl.getUniformLocation(this.out!, n), i);
+    unit("uTex", 0);
+    unit("uHd", 1);
+    unit("uMask", 2);
+    for (let i = 0; i < 3; i++) unit(`uT${i}`, 3 + i);
+    unit("uCharIdx", 6);
+    unit("uCharPic", 7);
+    unit("uCharCov", 8);
+    gl.activeTexture(gl.TEXTURE8);
+    gl.bindTexture(gl.TEXTURE_2D, this.charCovTex);
+    gl.activeTexture(gl.TEXTURE0);
     gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
   }
 
