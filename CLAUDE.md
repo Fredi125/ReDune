@@ -403,10 +403,13 @@ python3 tools/condit_decompiler.py samples/CONDIT.HSQ --chains
   **Your map on foot** (`engine/footMap.ts`, `ui/FootMapView.tsx`, Dec
   2026): a step on foot is exactly one square (loc_0B5CF: ±1 longitude or a
   256th of a row), so the map is a grid of squares round S = the place you
-  left (DS:0x1150): X walked, B a path's start next to S, `-` the path, Q
-  its end where the meeting waits (WORLD/EVENTS.JSON `paths`: chance per
-  place and day, length 6–12; seeded, so the same all day; B shows once
-  you're out, path squares when you're next to them). Used with the
+  left (DS:0x1150): X walked, B a quest's start up to 4 squares from S,
+  `-` the path, Q its end where the meeting waits (WORLD/EVENTS.JSON
+  `quests`: half the sietches, a new one every 2–4 days that waits until
+  done, length 6–12; seeded; B shows once you're out, path squares when
+  you're next to them; meetings on by default). Finds at Q: a spice cache
+  (DS:0xA0), a wreck's laser guns (+0x17 at the sietch), a Harkonnen
+  patrol (nearest Harkonnen troop −10–30). Used with the
   original's steps in the Play tab and over the original game in the Game
   tab (meetings only at Q there); the cell mini-map stays for longer walks.
   **The mini-map and meetings in the original game** (Game tab, Dec 2026):

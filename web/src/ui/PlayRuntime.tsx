@@ -51,6 +51,9 @@ import { framebufToRGBA, HnmFile } from "../codecs/hnm";
 import { DesertPanel } from "./PlayDesert";
 import {
   acceptJoin,
+  FIND_INFO,
+  isFind,
+  takeFind,
   DEFAULT_EVENTS,
   type Encounter,
   EVENTS_PATH,
@@ -68,7 +71,7 @@ import {
   type EventKind,
   walkOn,
 } from "../engine/encounters";
-import { FootMaps, footStepTo, layPath } from "../engine/footMap";
+import { FootMaps, footStepTo } from "../engine/footMap";
 import { formatString } from "../engine/text";
 import { downloadBytes, fetchGame, hex, Panel, Tag } from "./shared";
 import { useIncoming, useOpenIn } from "./routing";
@@ -464,7 +467,7 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
   const footMapOf = (m: GameMemory) => {
     if (!travel) return null;
     const ev = events.rules;
-    return footMaps.current.at(m, pathKinds(m, ev, eventRef.current, travel.map), (l, day, ks) => layPath(l.n, day, ks, ev.paths));
+    return footMaps.current.at(m, pathKinds(m, ev, travel.map), ev.quests, travel.map ?? undefined);
   };
   /** After a step out there (loc_035AD): the sun, a collapse, walking in, whoever is with you speaking. */
   const desertStep = (r: DesertStep | null, out: boolean, intro: Said[] = []) => {
@@ -499,12 +502,12 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
       if (fm) {
         if (footStepTo(fm, mem.u16(4), mem.u16(6)) && fm.path && !e) {
           fm.met = true;
-          m = pathEncounter(mem, fm.path.kind, events.rules, eventRef.current, travel.map);
+          m = pathEncounter(mem, fm.path.kind, events.rules, eventRef.current, travel.map, undefined, undefined, fm.place);
         }
       } else if (!e) m = rollEncounter(mem, r, events.rules, eventRef.current, travel.map);
     }
     if (m) {
-      lines.push({ who: m.kind === "tracks" ? "In the sand" : "In the dunes", text: meetText(m, events.rules), note: "(a meeting from your profile, not in the original)" });
+      lines.push({ who: m.kind === "strayFremen" || m.kind === "scouts" ? "In the dunes" : "In the sand", text: meetText(m, events.rules), note: "(a meeting from your profile, not in the original)" });
       setMeeting(m);
     }
     setLog(lines);
@@ -630,12 +633,15 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
     profiles.addFiles([{ path: EVENTS_PATH, blob: new Blob([eventRulesJson(r)], { type: "application/json" }) }], "play");
   };
   /** The meeting's choices: water or walk on, then ACCEPT or REFUSE; or follow the tracks. */
-  const meetingChoice = (c: "water" | "walk" | "accept" | "refuse" | "follow") => {
+  const meetingChoice = (c: "water" | "walk" | "accept" | "refuse" | "follow" | "take") => {
     if (!mem || !meeting || !travel || !texts?.cf) return;
     const ev = events.rules;
     const add: Said[] = [];
     if (c === "walk") add.push({ who: "Paul", text: "", you: true, note: walkOn(meeting, ev) });
-    else if (meeting.kind === "tracks") {
+    else if (isFind(meeting)) {
+      if (c !== "take") return;
+      add.push({ who: "Paul", text: "", you: true, note: FIND_INFO[meeting.kind].action.toLowerCase() }, { who: "Paul", text: "", you: true, note: takeFind(mem, travel.map, meeting, ev).replace(/\.$/, "") + " (the save keeps it)." });
+    } else if (meeting.kind === "tracks") {
       if (c !== "follow") return;
       const r = followTracks(makeCtx(texts.cf, mem, phraseText), meeting, ev, walkRef.current);
       if (!r) return;
@@ -907,7 +913,16 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
               )}
               {meeting && meeting.stage !== "done" && (
                 <div className="row small" style={{ gap: 6, flexWrap: "wrap" }} data-testid="meeting">
-                  {meeting.kind === "tracks" ? (
+                  {isFind(meeting) ? (
+                    <>
+                      <button className="btn primary" onClick={() => meetingChoice("take")} data-testid="meeting-take">
+                        {FIND_INFO[meeting.kind].action}
+                      </button>
+                      <button className="btn" onClick={() => meetingChoice("walk")} data-testid="meeting-walk">
+                        WALK ON
+                      </button>
+                    </>
+                  ) : meeting.kind === "tracks" ? (
                     <>
                       <button
                         className="btn primary"
@@ -965,6 +980,7 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
                 mem={mem}
                 map={travel.map}
                 foot={footNow}
+                questsDone={footMaps.current.done}
                 rev={rev}
                 rules={rules}
                 problems={desert.problems}

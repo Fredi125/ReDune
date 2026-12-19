@@ -9,12 +9,12 @@
  */
 import { useEffect, useState } from "react";
 import { type DesertRules, type DesertWalk, isOriginalDesert, MAX_CELLS_PER_STEP, MAX_COLLAPSE, ORIGINAL_DESERT } from "../engine/desert";
-import { EVENTS_PATH, type EventRules, type EventState, questMarks, withEvent } from "../engine/encounters";
+import { anyMeetingOn, EVENTS_PATH, type EventRules, type EventState, FIND_INFO, FIND_KINDS, questMarks, withEvent } from "../engine/encounters";
 import type { FootMap } from "../engine/footMap";
 import type { GameMemory } from "../engine/memory";
 import type { WorldMap } from "../engine/travel";
 import { DesertMiniMap } from "./DesertMiniMap";
-import { FootMapView } from "./FootMapView";
+import { FootMapView, QuestsNow } from "./FootMapView";
 import { MAP_W } from "./desertMapView";
 
 /** A radio or checkbox with its text beside it, wrapping beside it in the narrow panel. */
@@ -26,6 +26,8 @@ export function DesertPanel(props: {
   map: WorldMap;
   /** your map, one square a step (with the original's steps; else the cell mini-map) */
   foot?: FootMap | null;
+  /** the quests you've done (with your map) */
+  questsDone?: ReadonlySet<string>;
   rev: number;
   rules: DesertRules;
   problems: string[];
@@ -48,7 +50,10 @@ export function DesertPanel(props: {
   return (
     <div className="panel small" data-testid="desert-panel" style={{ width: MAP_W + 24, boxSizing: "border-box" }}>
       {props.foot ? (
-        <FootMapView fm={props.foot} rev={rev} meetingsOn={props.events.strayFremen.on || props.events.tracks.on} />
+        <>
+          <FootMapView fm={props.foot} rev={rev} meetingsOn={anyMeetingOn(props.events)} />
+          {anyMeetingOn(props.events) && <QuestsNow mem={mem} rules={props.events.quests} done={props.questsDone ?? new Set()} map={map} />}
+        </>
       ) : (
         <DesertMiniMap
           mem={mem}
@@ -162,12 +167,15 @@ export function EventsEditor({ events, onEvents, where = "play" }: { events: Eve
   };
   const s = events.strayFremen;
   const t = events.tracks;
-  const paths = events.paths;
+  const q = events.quests;
+  const span = (r: [number, number]) => (r[0] === r[1] ? `${r[0]}` : `${r[0]}–${r[1]}`);
   const pathNote =
-    s.on || t.on ? (
+    anyMeetingOn(events) ? (
       <div className="muted" style={{ marginTop: 2 }} data-testid="event-paths">
-        {where === "play" ? "With the original's steps, a" : "A"} meeting waits at the end of a path (Q on your map): a place has one on {Math.round(paths.chance * 100)}% of days,{" "}
-        {paths.length[0] === paths.length[1] ? paths.length[0] : `${paths.length[0]}–${paths.length[1]}`} steps long, starting next to it (B).{where === "play" ? " With longer walks they come by chance, as below." : ""}
+        {where === "play" ? "With the original's steps they're quests: " : "They're quests: "}
+        {q.sietches >= 1 ? "every sietch has them" : `${Math.round(q.sietches * 100)}% of the sietches have them`}, a new one every {span(q.every)} days (it waits until
+        you've done it). Its path starts at B, at most {q.near} square{q.near === 1 ? "" : "s"} from the sietch, and runs {span(q.length)} steps to the meeting at Q.
+        {where === "play" ? " With longer walks they come by chance, as below." : ""}
       </div>
     ) : null;
   return (
@@ -203,6 +211,18 @@ export function EventsEditor({ events, onEvents, where = "play" }: { events: Eve
           {t.sense > 0 && where === "play" ? `; the mini-map senses such a place ${t.sense} cell${t.sense === 1 ? "" : "s"} away` : ""}
         </div>
       )}
+      {FIND_KINDS.map((k) => (
+        <label key={k} style={CHOICE}>
+          <input
+            type="checkbox"
+            checked={events[k].on}
+            data-testid={`event-${k}`}
+            onChange={(e) => (e.currentTarget.blur(), onEvents(withEvent(events, k, e.currentTarget.checked)))}
+          />
+          {FIND_INFO[k].label(events[k])}
+          {where === "play" ? " (quests only)" : ""}
+        </label>
+      ))}
       {pathNote}
     </div>
   );

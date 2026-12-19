@@ -4,14 +4,17 @@
  *
  *     XXXXXXX     X  a square you've walked on
  *     XXBSXXX     S  the place you left
- *     X--XXXX     B  where a path starts (shown once you're out)
+ *     X--XXXX     B  where a quest's path starts (shown once you're out)
  *     X----QX     -  the path, Q its end (a meeting)
  *
- * You're the white ring. The view keeps you and S in it while they fit, else
- * follows you, with an arrow on the edge towards S.
+ * You're the white ring. The view keeps you, S and a quest's B in it while
+ * they fit, then you and S, else follows you, with an arrow on the edge
+ * towards S.
  */
 import { useEffect, useRef } from "react";
-import { footHint, knownSquares, type FootMap, type SquareKind, wayBack } from "../engine/footMap";
+import type { GameMemory } from "../engine/memory";
+import type { WorldMap } from "../engine/travel";
+import { footHint, knownSquares, type FootMap, type QuestRules, questsUp, type Square, type SquareKind, wayBack } from "../engine/footMap";
 
 /** The squares' colours (the letters are drawn on them). */
 export const SQUARE_COLOURS: Record<SquareKind, { fill: string; text: string }> = {
@@ -26,12 +29,42 @@ const LETTER: Record<SquareKind, string> = { S: "S", X: "X", B: "B", "-": "–",
 
 /** Where the view starts (its top-left square) for a view w×h squares wide. */
 export function footView(fm: FootMap, w: number, h: number): { x0: number; y0: number } {
-  const { x, y } = fm.you;
-  // you and S both fit: centre the box that holds them
-  const fits = Math.abs(x) <= w - 3 && Math.abs(y) <= h - 3;
-  const cx = fits ? Math.round(x / 2) : x;
-  const cy = fits ? Math.round(y / 2) : y;
-  return { x0: cx - (w >> 1), y0: cy - (h >> 1) };
+  const box = (pts: Square[]) => {
+    const xs = pts.map((p) => p.x);
+    const ys = pts.map((p) => p.y);
+    const [x1, x2, y1, y2] = [Math.min(...xs), Math.max(...xs), Math.min(...ys), Math.max(...ys)];
+    // a square's margin all round
+    return x2 - x1 <= w - 3 && y2 - y1 <= h - 3 ? { cx: Math.round((x1 + x2) / 2), cy: Math.round((y1 + y2) / 2) } : null;
+  };
+  const s = { x: 0, y: 0 };
+  const b = fm.path && !fm.met ? [fm.path.squares[0]] : [];
+  const c = box([s, fm.you, ...b]) ?? box([s, fm.you]) ?? { cx: fm.you.x, cy: fm.you.y };
+  return { x0: c.cx - (w >> 1), y0: c.cy - (h >> 1) };
+}
+
+/** The sietches on your map with a quest waiting, nearest first (the Live panel and the Play tab). */
+export function QuestsNow(props: { mem: GameMemory; rules: QuestRules; done: ReadonlySet<string>; map?: WorldMap | null; max?: number }) {
+  const up = questsUp(props.mem, props.rules, props.done, props.map ?? undefined);
+  const max = props.max ?? 6;
+  return (
+    <div className="muted" style={{ marginTop: 4 }} data-testid="quests-now">
+      {up.length ? (
+        <>
+          Quests waiting at:{" "}
+          {up.slice(0, max).map((o, i) => (
+            <span key={o.place.n}>
+              {i ? ", " : ""}
+              <b style={{ color: "var(--fg)" }}>{o.place.name}</b>
+              {o.cells === 0 ? " (here)" : o.cells !== null ? ` (${o.cells} cell${o.cells === 1 ? "" : "s"})` : ""}
+            </span>
+          ))}
+          {up.length > max ? `, and ${up.length - max} more` : ""}. Walk out of one to find its path.
+        </>
+      ) : (
+        "No sietch on your map has a quest waiting now."
+      )}
+    </div>
+  );
 }
 
 export function FootMapView(props: {

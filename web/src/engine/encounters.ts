@@ -1,13 +1,18 @@
 /**
- * Meetings in the desert (the rebuilt game only, not in the original).
+ * Meetings in the desert (not in the original: the Play tab, and the Game
+ * tab through the running game's memory).
  *
- * A profile's `WORLD/EVENTS.JSON` turns them on and tunes them:
+ * A profile's `WORLD/EVENTS.JSON` tunes them (all on unless it turns them
+ * off):
  *
  * - **stray Fremen**: walking in the desert you may come upon a band of
  *   Fremen in need; you give them water (it isn't counted, nothing is
  *   needed), and they offer to join the troop at the nearest sietch: ACCEPT
  *   adds 25–75 people to the nearest Fremen troop (+0x1A, up to 255), which
  *   the game's own save keeps, so the original plays on with the bigger troop.
+ * - **finds**, only at a quest's end: a spice cache (spice for your stock),
+ *   a wrecked Harkonnen ornithopter (laser guns for the sietch you left), a
+ *   Harkonnen patrol (your Fremen ambush it): FIND_INFO / takeFind.
  * - **tracks**: fresh tracks in the sand lead to a place that isn't on your
  *   map yet (one whose chapter has come, the rule your companions use when
  *   they spot places from the air: loc_04101), within `range` map cells.
@@ -32,11 +37,13 @@
  * time (16 = a day), and there's one meeting at a time.
  *
  * With the original's steps (a step is a fraction of a map cell: always in
- * the Game tab) the meetings wait at the end of paths instead (footMap.ts):
- * `"paths": { "chance": 0.75, "length": [6, 12] }` is the chance a place you
- * walk out of has one that day, and how many steps it runs from the square
- * next to the place (B) to the meeting (Q). `chance` and `after` are then
- * not used; `everyHours` still is. `text` can replace
+ * the Game tab) the meetings are quests instead, waiting at the end of a
+ * path (footMap.ts): `"quests": { "sietches": 0.5, "every": [2, 4],
+ * "near": 4, "length": [6, 12] }` = half the sietches have quests, each gets
+ * a new one every 2–4 days (it stays until you've done it), its path starts
+ * (B) at most 4 squares from the sietch and runs 6–12 steps to the meeting
+ * (Q). `chance`, `after` and `everyHours` are then not used. Both meetings
+ * are on unless the file turns them off. `text` can replace
  * any of the lines (`{place}`, `{n}`, `{before}`, `{after}`, `{direction}`,
  * `{hours}` are filled in).
  */
@@ -49,12 +56,18 @@ import type { ViewFigure } from "./scene";
 import { addPopulation, allTroops, isFremen, MAX_POPULATION, type Troop, TROOP_BASE, TROOP_COUNT, TROOP_SIZE } from "./troops";
 import { currentRecord, enterPlace, headingTo, isPackPlace, type TravelNote, type WorldMap } from "./travel";
 import { locations, type LocationRec } from "./world";
-import { DEFAULT_PATHS, MAX_PATH_LENGTH, type PathRules } from "./footMap";
+import { kg } from "./smuggler";
+import { DEFAULT_QUESTS, MAX_EVERY, MAX_NEAR, MAX_PATH_LENGTH, type QuestRules } from "./footMap";
 
 export const EVENTS_PATH = "WORLD/EVENTS.JSON";
 
-export type EventKind = "strayFremen" | "tracks";
-export const EVENT_KINDS: EventKind[] = ["strayFremen", "tracks"];
+/** Meetings that come by chance on longer walks (the Play tab), and at quests. */
+type RolledKind = "strayFremen" | "tracks";
+/** Meetings only at a quest's end (Q): something found, one choice. */
+export type FindKind = "spiceCache" | "wreck" | "scouts";
+export type EventKind = RolledKind | FindKind;
+export const FIND_KINDS: FindKind[] = ["spiceCache", "wreck", "scouts"];
+export const EVENT_KINDS: EventKind[] = ["strayFremen", "tracks", ...FIND_KINDS];
 
 export interface StrayFremenText {
   /** what you see */
@@ -111,11 +124,75 @@ export interface TracksRules extends Common {
   text: TracksText;
 }
 
+/** The lines of a find: what you see, after the choice, when there's nothing to take, walking on. */
+export interface FindText {
+  meet: string;
+  done: string;
+  nothing: string;
+  left: string;
+}
+
+/** A find at a quest's end: how much, from..to (kg of spice, laser guns, Harkonnen men). */
+export interface FindRules {
+  on: boolean;
+  amount: [number, number];
+  text: FindText;
+}
+
+/** Each find: its setting's name in the file and its limits, the button, the switch's line. */
+export const FIND_INFO: Record<FindKind, { key: string; lo: number; hi: number; action: string; label: (r: FindRules) => string }> = {
+  spiceCache: {
+    key: "kg",
+    lo: 10,
+    hi: 10000,
+    action: "TAKE THE SPICE",
+    label: (r) => `a spice cache: ${r.amount[0]}–${r.amount[1]} kg of spice for your stock (DS:0xA0)`,
+  },
+  wreck: {
+    key: "guns",
+    lo: 1,
+    hi: 50,
+    action: "SALVAGE THE WRECK",
+    label: (r) => `a wrecked Harkonnen ornithopter: ${r.amount[0]}–${r.amount[1]} laser guns for the sietch you left`,
+  },
+  scouts: {
+    key: "men",
+    lo: 1,
+    hi: 200,
+    action: "SEND YOUR FREMEN",
+    label: (r) => `a Harkonnen patrol: your Fremen ambush it, the nearest Harkonnen troop loses ${r.amount[0]}–${r.amount[1]} men`,
+  },
+};
+
+export const FIND_TEXT: Record<FindKind, FindText> = {
+  spiceCache: {
+    meet: "Where a dune has slid, the wind has bared a cache: sealed jars with a smuggler's mark scratched on the lids. They're full of spice.",
+    done: "You carry the jars back: {kg} of spice for your stock ({before} → {after}).",
+    nothing: "Your stores can't hold any more spice: you leave the jars where they are.",
+    left: "You leave the jars to the sand.",
+  },
+  wreck: {
+    meet: "The wreck of a Harkonnen ornithopter lies half buried in the sand. Nobody lived through the crash, but its weapons rack is whole.",
+    done: "You salvage {what} for your troops at {place}.",
+    nothing: "There's no room for more weapons at {place}: you leave the wreck as it is.",
+    left: "You leave the wreck to the sand.",
+  },
+  scouts: {
+    meet: "From the crest of a dune you see a Harkonnen patrol camped below, around their ornithopter. They haven't seen you.",
+    done: "You send word to your Fremen, and they fall on the camp at dusk: {n} Harkonnen won't fight again (the troop at {place}: {before} → {after}).",
+    nothing: "You have no troops to send against them, and slip away before they see you.",
+    left: "You slip away before they see you.",
+  },
+};
+
 export interface EventRules {
   strayFremen: StrayFremenRules;
   tracks: TracksRules;
-  /** where the meetings wait with the original's steps */
-  paths: PathRules;
+  spiceCache: FindRules;
+  wreck: FindRules;
+  scouts: FindRules;
+  /** where the meetings wait with the original's steps: quests at some sietches */
+  quests: QuestRules;
 }
 
 export const STRAY_FREMEN_TEXT: StrayFremenText = {
@@ -136,10 +213,16 @@ export const TRACKS_TEXT: TracksText = {
 };
 
 export const DEFAULT_EVENTS: EventRules = {
-  strayFremen: { on: false, chance: 0.05, after: 10, troops: [25, 75], everyHours: 16, text: STRAY_FREMEN_TEXT },
-  tracks: { on: false, chance: 0.05, after: 5, everyHours: 16, range: 40, hoursPerCell: 0.25, sense: 3, text: TRACKS_TEXT },
-  paths: DEFAULT_PATHS,
+  strayFremen: { on: true, chance: 0.05, after: 10, troops: [25, 75], everyHours: 16, text: STRAY_FREMEN_TEXT },
+  tracks: { on: true, chance: 0.05, after: 5, everyHours: 16, range: 40, hoursPerCell: 0.25, sense: 3, text: TRACKS_TEXT },
+  spiceCache: { on: true, amount: [250, 750], text: FIND_TEXT.spiceCache },
+  wreck: { on: true, amount: [1, 3], text: FIND_TEXT.wreck },
+  scouts: { on: true, amount: [10, 30], text: FIND_TEXT.scouts },
+  quests: DEFAULT_QUESTS,
 };
+
+/** Any meeting is on (else there are no quests). */
+export const anyMeetingOn = (r: EventRules) => EVENT_KINDS.some((k) => r[k].on);
 export const MAX_TRACKS_RANGE = 64;
 export const MAX_SENSE = 20;
 
@@ -153,7 +236,10 @@ export function parseEventRules(text: string): { rules: EventRules; problems: st
   const fresh = (): EventRules => ({
     strayFremen: { ...DEFAULT_EVENTS.strayFremen, troops: [...DEFAULT_EVENTS.strayFremen.troops], text: { ...STRAY_FREMEN_TEXT } },
     tracks: { ...DEFAULT_EVENTS.tracks, text: { ...TRACKS_TEXT } },
-    paths: { ...DEFAULT_PATHS, length: [...DEFAULT_PATHS.length] },
+    spiceCache: { ...DEFAULT_EVENTS.spiceCache, amount: [...DEFAULT_EVENTS.spiceCache.amount], text: { ...FIND_TEXT.spiceCache } },
+    wreck: { ...DEFAULT_EVENTS.wreck, amount: [...DEFAULT_EVENTS.wreck.amount], text: { ...FIND_TEXT.wreck } },
+    scouts: { ...DEFAULT_EVENTS.scouts, amount: [...DEFAULT_EVENTS.scouts.amount], text: { ...FIND_TEXT.scouts } },
+    quests: { ...DEFAULT_QUESTS, every: [...DEFAULT_QUESTS.every], length: [...DEFAULT_QUESTS.length] },
   });
   let json: unknown;
   try {
@@ -164,29 +250,72 @@ export function parseEventRules(text: string): { rules: EventRules; problems: st
   const top = json && typeof json === "object" && !Array.isArray(json) ? (json as Record<string, unknown>) : null;
   if (!top) return { rules: fresh(), problems: [`${EVENTS_PATH} should be an object like { "strayFremen": { "on": true } }`] };
   const out = fresh();
-  for (const k of Object.keys(top)) if (k !== "paths" && !(EVENT_KINDS as string[]).includes(k)) problems.push(`${EVENTS_PATH}: unknown event "${k}" (known: ${EVENT_KINDS.join(", ")}, and "paths")`);
-  if (top.paths !== undefined) {
-    const o = top.paths as Record<string, unknown>;
-    if (!o || typeof o !== "object" || Array.isArray(o)) problems.push(`${EVENTS_PATH}: paths should be an object like { "chance": 0.75, "length": [6, 12] }`);
+  for (const k of Object.keys(top))
+    if (k !== "quests" && k !== "paths" && !(EVENT_KINDS as string[]).includes(k)) problems.push(`${EVENTS_PATH}: unknown event "${k}" (known: ${EVENT_KINDS.join(", ")}, and "quests")`);
+  const range = (o: Record<string, unknown>, k: string, lo: number, hi: number, what: string): [number, number] | null => {
+    const l = o[k];
+    if (l === undefined) return null;
+    if (Array.isArray(l) && l.length === 2 && l.every((v) => Number.isInteger(v) && v >= lo && v <= hi) && (l[0] as number) <= (l[1] as number)) return [l[0] as number, l[1] as number];
+    problems.push(`quests.${k} should be [from, to], whole numbers of ${what} from ${lo} to ${hi}`);
+    return null;
+  };
+  // "paths" (Dec 2026, before quests): its length is still read, its chance a day no longer means anything
+  const legacy = top.paths as Record<string, unknown> | undefined;
+  if (legacy && typeof legacy === "object" && !Array.isArray(legacy) && top.quests === undefined) out.quests.length = range(legacy, "length", 1, MAX_PATH_LENGTH, "steps") ?? out.quests.length;
+  if (top.quests !== undefined) {
+    const o = top.quests as Record<string, unknown>;
+    if (!o || typeof o !== "object" || Array.isArray(o)) problems.push(`${EVENTS_PATH}: quests should be an object like { "sietches": 0.5, "every": [2, 4], "near": 4, "length": [6, 12] }`);
     else {
-      for (const k of Object.keys(o)) if (k !== "chance" && k !== "length") problems.push(`paths: unknown setting "${k}"`);
-      if (o.chance !== undefined) {
-        if (typeof o.chance === "number" && o.chance >= 0 && o.chance <= 1) out.paths.chance = o.chance;
-        else problems.push("paths.chance should be a number from 0 to 1");
+      for (const k of Object.keys(o)) if (!["sietches", "every", "near", "length"].includes(k)) problems.push(`quests: unknown setting "${k}" (known: sietches, every, near, length)`);
+      if (o.sietches !== undefined) {
+        if (typeof o.sietches === "number" && o.sietches >= 0 && o.sietches <= 1) out.quests.sietches = o.sietches;
+        else problems.push("quests.sietches should be a number from 0 to 1 (the share of sietches with quests)");
       }
-      if (o.length !== undefined) {
-        const l = o.length;
-        if (Array.isArray(l) && l.length === 2 && l.every((v) => Number.isInteger(v) && v >= 1 && v <= MAX_PATH_LENGTH) && (l[0] as number) <= (l[1] as number))
-          out.paths.length = [l[0] as number, l[1] as number];
-        else problems.push(`paths.length should be [from, to], whole numbers of steps from 1 to ${MAX_PATH_LENGTH}`);
+      if (o.near !== undefined) {
+        if (Number.isInteger(o.near) && (o.near as number) >= 1 && (o.near as number) <= MAX_NEAR) out.quests.near = o.near as number;
+        else problems.push(`quests.near should be a whole number of squares from 1 to ${MAX_NEAR}`);
       }
+      out.quests.every = range(o, "every", 1, MAX_EVERY, "days") ?? out.quests.every;
+      out.quests.length = range(o, "length", 1, MAX_PATH_LENGTH, "steps") ?? out.quests.length;
     }
   }
-  const settings: Record<EventKind, string[]> = {
+  const settings: Record<RolledKind, string[]> = {
     strayFremen: ["on", "chance", "after", "everyHours", "troops", "text"],
     tracks: ["on", "chance", "after", "everyHours", "range", "hoursPerCell", "sense", "text"],
   };
-  for (const kind of EVENT_KINDS) {
+  const readText = (kind: EventKind, o: Record<string, unknown>, lines: Record<string, string>, known: object) => {
+    if (o.text === undefined) return;
+    if (!o.text || typeof o.text !== "object" || Array.isArray(o.text)) problems.push(`${kind}.text should be an object of lines`);
+    else
+      for (const [k, v] of Object.entries(o.text as Record<string, unknown>)) {
+        if (!(k in known)) problems.push(`${kind}.text: unknown line "${k}" (known: ${Object.keys(known).join(", ")})`);
+        else if (typeof v !== "string" || !v.trim()) problems.push(`${kind}.text.${k} should be some text`);
+        else lines[k] = v;
+      }
+  };
+  for (const kind of FIND_KINDS) {
+    const s = top[kind];
+    if (s === undefined) continue;
+    if (!s || typeof s !== "object" || Array.isArray(s)) {
+      problems.push(`${EVENTS_PATH}: ${kind} should be an object`);
+      continue;
+    }
+    const o = s as Record<string, unknown>;
+    const r = out[kind];
+    const info = FIND_INFO[kind];
+    if (o.on !== undefined) {
+      if (typeof o.on === "boolean") r.on = o.on;
+      else problems.push(`${kind}.on should be true or false`);
+    }
+    const a = o[info.key];
+    if (a !== undefined) {
+      if (Array.isArray(a) && a.length === 2 && a.every((v) => Number.isInteger(v) && v >= info.lo && v <= info.hi) && (a[0] as number) <= (a[1] as number)) r.amount = [a[0] as number, a[1] as number];
+      else problems.push(`${kind}.${info.key} should be [from, to], whole numbers from ${info.lo} to ${info.hi}`);
+    }
+    readText(kind, o, r.text as unknown as Record<string, string>, FIND_TEXT[kind]);
+    for (const k of Object.keys(o)) if (!["on", info.key, "text"].includes(k)) problems.push(`${kind}: unknown setting "${k}" (known: on, ${info.key}, text)`);
+  }
+  for (const kind of ["strayFremen", "tracks"] as RolledKind[]) {
     const s = top[kind];
     if (s === undefined) continue;
     if (!s || typeof s !== "object" || Array.isArray(s)) {
@@ -222,17 +351,7 @@ export function parseEventRules(text: string): { rules: EventRules; problems: st
       out.tracks.hoursPerCell = num("hoursPerCell", 0, 16, false) ?? out.tracks.hoursPerCell;
       out.tracks.sense = num("sense", 0, MAX_SENSE, true) ?? out.tracks.sense;
     }
-    if (o.text !== undefined) {
-      const lines = r.text as unknown as Record<string, string>;
-      const known = kind === "strayFremen" ? STRAY_FREMEN_TEXT : TRACKS_TEXT;
-      if (!o.text || typeof o.text !== "object" || Array.isArray(o.text)) problems.push(`${kind}.text should be an object of lines`);
-      else
-        for (const [k, v] of Object.entries(o.text as Record<string, unknown>)) {
-          if (!(k in known)) problems.push(`${kind}.text: unknown line "${k}" (known: ${Object.keys(known).join(", ")})`);
-          else if (typeof v !== "string" || !v.trim()) problems.push(`${kind}.text.${k} should be some text`);
-          else lines[k] = v;
-        }
-    }
+    readText(kind, o, r.text as unknown as Record<string, string>, kind === "strayFremen" ? STRAY_FREMEN_TEXT : TRACKS_TEXT);
     for (const k of Object.keys(o)) if (!settings[kind].includes(k)) problems.push(`${kind}: unknown setting "${k}"`);
   }
   return { rules: out, problems };
@@ -253,7 +372,15 @@ export function eventRulesJson(r: EventRules): string {
   const tt = changed(t.text, TRACKS_TEXT);
   if (Object.keys(st).length) stray.text = st;
   if (Object.keys(tt).length) tracks.text = tt;
-  return JSON.stringify({ strayFremen: stray, tracks, paths: { chance: r.paths.chance, length: r.paths.length } }, null, 2) + "\n";
+  const finds: Record<string, unknown> = {};
+  for (const k of FIND_KINDS) {
+    const f: Record<string, unknown> = { on: r[k].on, [FIND_INFO[k].key]: r[k].amount };
+    const ft = changed(r[k].text, FIND_TEXT[k]);
+    if (Object.keys(ft).length) f.text = ft;
+    finds[k] = f;
+  }
+  const q = r.quests;
+  return JSON.stringify({ strayFremen: stray, tracks, ...finds, quests: { sietches: q.sietches, every: q.every, near: q.near, length: q.length } }, null, 2) + "\n";
 }
 
 /** What the meetings remember (not saved: reopening a save starts afresh). */
@@ -296,13 +423,27 @@ export interface TracksEncounter {
   figures: ViewFigure[];
 }
 
-export type Encounter = StrayEncounter | TracksEncounter;
+/** A find at a quest's end: one choice (FIND_INFO action) or walking on. */
+export interface FindEncounter {
+  kind: FindKind;
+  stage: "met" | "done";
+  /** kg of spice, laser guns, Harkonnen men */
+  amount: number;
+  /** the sietch you left (a wreck's guns go there) */
+  place: LocationRec | null;
+  /** nobody stands in the view */
+  figures: ViewFigure[];
+}
+
+export type Encounter = StrayEncounter | TracksEncounter | FindEncounter;
+export const isFind = (e: Encounter): e is FindEncounter => (FIND_KINDS as string[]).includes(e.kind);
 
 const fill = (t: string, v: Record<string, string | number>) => t.replace(/\{(\w+)\}/g, (m, k) => (k in v ? String(v[k]) : m));
 const hoursText = (n: number) => (n === 1 ? "an hour" : `${n} hours`);
 
 /** A meeting's first line, what you see. */
 export function meetText(e: Encounter, rules: EventRules): string {
+  if (isFind(e)) return rules[e.kind].text.meet;
   if (e.kind === "strayFremen") return rules.strayFremen.text.meet;
   return fill(e.ruts ? rules.tracks.text.meetRuts : rules.tracks.text.meet, { direction: compass(e.heading) });
 }
@@ -323,7 +464,7 @@ export function rollEncounter(
 ): Encounter | null {
   if (step.entered || step.rescued || step.sun) return null;
   const now = mem.u16(2);
-  const ready = (kind: EventKind) => {
+  const ready = (kind: RolledKind) => {
     const r = rules[kind];
     if (!r.on || r.chance <= 0 || step.steps < r.after) return false;
     const last = state.lastMet[kind];
@@ -337,14 +478,6 @@ export function rollEncounter(
   }
   return null;
 }
-
-const isReady = (mem: GameMemory, rules: EventRules, state: EventState, kind: EventKind) => {
-  const r = rules[kind];
-  if (!r.on) return false;
-  const now = mem.u16(2);
-  const last = state.lastMet[kind];
-  return last === undefined || now - last >= r.everyHours || now < last;
-};
 
 function strayMeeting(mem: GameMemory, rules: EventRules, state: EventState, rng: { rand(): number }): StrayEncounter {
   state.lastMet.strayFremen = mem.u16(2);
@@ -365,12 +498,69 @@ function tracksMeeting(mem: GameMemory, target: { place: LocationRec; cells: num
 export const storyPlace = (mem: GameMemory, l: LocationRec) => mem.u16(l.ds) === 0x0603;
 
 /**
- * The meetings a path can lead to now (footMap.ts layPath): the ones that
- * are on and haven't come within their `everyHours`; tracks only when
- * there's a place for them to lead to.
+ * The meetings a quest can lead to now (footMap.ts layPath): the ones that
+ * are on; tracks only when there's a place for them to lead to, a patrol
+ * only when you've troops to send and there's a Harkonnen troop to hit.
+ * (A quest keeps its own pace: `everyHours` isn't used.)
  */
-export function pathKinds(mem: GameMemory, rules: EventRules, state: EventState, map?: WorldMap, skip?: (l: LocationRec) => boolean): EventKind[] {
-  return EVENT_KINDS.filter((k) => isReady(mem, rules, state, k) && (k !== "tracks" || (!!map && !!tracksTarget(mem, map, rules.tracks.range, skip))));
+export function pathKinds(mem: GameMemory, rules: EventRules, map?: WorldMap, skip?: (l: LocationRec) => boolean): EventKind[] {
+  return EVENT_KINDS.filter((k) => {
+    if (!rules[k].on) return false;
+    if (k === "tracks") return !!map && !!tracksTarget(mem, map, rules.tracks.range, skip);
+    if (k === "scouts") return !!map && allTroops(mem).some((t) => t.yours) && !!nearestHarkonnenTroop(mem, map);
+    return true;
+  });
+}
+
+/** The Harkonnen troop a patrol comes from: the nearest with more than 20 men. */
+export function nearestHarkonnenTroop(mem: GameMemory, map: WorldMap): { troop: Troop; cells: number } | null {
+  const { lon, lat } = position(mem);
+  let best: { troop: Troop; cells: number } | null = null;
+  for (const t of allTroops(mem)) {
+    if (!t.harkonnen || t.population <= 20 || !t.location) continue;
+    const cells = cellsTo(mem, map, t.location, lon, lat);
+    if (!best || cells < best.cells || (cells === best.cells && t.id < best.troop.id)) best = { troop: t, cells };
+  }
+  return best;
+}
+
+function findMeeting(kind: FindKind, rules: EventRules, rng: { rand(): number }, from?: LocationRec | null): FindEncounter {
+  const [lo, hi] = rules[kind].amount;
+  let amount = lo + (rng.rand() % (hi - lo + 1));
+  if (kind === "spiceCache") amount = Math.max(10, Math.round(amount / 10) * 10);
+  return { kind, stage: "met", amount, place: from ?? null, figures: [] };
+}
+
+/** The find's action (FIND_INFO): spice to your stock, guns to the sietch you left, an ambush on the patrol's troop. */
+export function takeFind(mem: GameMemory, map: WorldMap | undefined, e: FindEncounter, rules: EventRules): string {
+  if (e.stage !== "met") return "";
+  e.stage = "done";
+  const t = rules[e.kind].text;
+  if (e.kind === "spiceCache") {
+    const before = mem.u16(0xa0);
+    const after = Math.min(0xffff, before + e.amount / 10);
+    if (after === before) return t.nothing;
+    mem.set16(0xa0, after);
+    return fill(t.done, { kg: kg(after - before), before: kg(before), after: kg(after) });
+  }
+  if (e.kind === "wreck") {
+    const l = e.place;
+    if (!l || !mem.has(l.ds + 0x17)) return fill(t.nothing, { place: "the sietch" });
+    // laser guns: item 3, counted at +0x14 + item (smuggler.ts)
+    const before = mem.u8(l.ds + 0x17);
+    const after = Math.min(255, before + e.amount);
+    if (after === before) return fill(t.nothing, { place: l.name });
+    mem.set8(l.ds + 0x17, after);
+    const n = after - before;
+    return fill(t.done, { what: n === 1 ? "a laser gun" : `${n} laser guns`, place: l.name, n });
+  }
+  const target = map && allTroops(mem).some((x) => x.yours) ? nearestHarkonnenTroop(mem, map) : null;
+  if (!target) return t.nothing;
+  const tr = target.troop;
+  const r = addPopulation(mem, tr, -Math.min(e.amount, tr.population - 10));
+  refreshPopulations(mem);
+  const place = tr.location && !(tr.location.status & 0x80) ? tr.location.name : "a Harkonnen fortress";
+  return fill(t.done, { n: r.before - r.after, place, before: r.before, after: r.after });
 }
 
 /** At a path's end (Q): its meeting, or null if it can't come now (tracks with nowhere left to lead). */
@@ -382,7 +572,10 @@ export function pathEncounter(
   map?: WorldMap,
   rng: { rand(): number } = random,
   skip?: (l: LocationRec) => boolean,
+  /** the sietch you walked out of */
+  from?: LocationRec | null,
 ): Encounter | null {
+  if ((FIND_KINDS as string[]).includes(kind)) return findMeeting(kind as FindKind, rules, rng, from);
   if (kind === "strayFremen") return strayMeeting(mem, rules, state, rng);
   const target = map ? tracksTarget(mem, map, rules.tracks.range, skip) : null;
   return target ? tracksMeeting(mem, target, rules, state) : null;
@@ -538,7 +731,7 @@ export function refuseJoin(e: StrayEncounter, rules: EventRules): string {
 /** Walking on: without giving them water, or leaving the tracks. */
 export function walkOn(e: Encounter, rules: EventRules): string {
   e.stage = "done";
-  return e.kind === "strayFremen" ? rules.strayFremen.text.left : rules.tracks.text.left;
+  return rules[e.kind].text.left;
 }
 
 /**

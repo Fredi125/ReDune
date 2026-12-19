@@ -43,7 +43,7 @@ would have saved, and loads in it.
 | The desert's menu: WAIT FOR EVENING / MORNING, CALL A WORM | `waitCommand`, `waitFor`, `canCallWorm` | loc_02FAA @0x2FAA, @0x0F48, @0x0F67 |
 | Troops: who is at a location, Fremen or Harkonnen, their population; DS:0xAA / DS:0xAC | `engine/troops.ts`, `refreshPopulations` | DS:0x8AA, the chain from location +9; swift-dune `Troop.swift`, `refreshResultsPopulations` |
 | Meetings in the desert (WORLD/EVENTS.JSON): stray Fremen, tracks to a place not on your map; the mini-map's quests | `engine/encounters.ts` `rollEncounter`, `tracksTarget`, `followTracks`, `questMarks` | — (not in the original; which places tracks find: the rule of loc_04101). Also in the Game tab, below |
-| Your map on foot: one square a step, paths from B to a meeting at Q | `engine/footMap.ts` `stepSquare`, `layPath`, `footStepTo`, `FootMaps`; `ui/FootMapView.tsx` | — (not in the original; a step = loc_0B5CF's) |
+| Your map on foot: one square a step; quests at some sietches, a path from B to a meeting at Q | `engine/footMap.ts` `stepSquare`, `questTime`, `layPath`, `footStepTo`, `FootMaps`, `questsUp`; `ui/FootMapView.tsx` | — (not in the original; a step = loc_0B5CF's) |
 | The map and meetings on top of the original game (Game tab) | `game/memLink.ts`, `game/memLinkWorker.js`, `ui/GameLive.tsx` | — (the running program's memory, below) |
 | HD pictures of rooms, views and characters; new places' own pictures | `game/playHd.ts` `PlayHd`, `ui/PlacePictures.tsx` | — (the profile's `HD/` files, below) |
 
@@ -326,22 +326,38 @@ why this map has squares, not cells:
 ```
 XXXXXXX     X  a square you've walked on
 XXBSXXX     S  the place you left
-X--XXXX     B  where a path starts, next to S
+X--XXXX     B  where a quest's path starts, at most 4 squares from S
 X----QX     -  the path; Q its end, where a meeting waits
 ```
 
-A place has a path on a day with the chance in WORLD/EVENTS.JSON's
-`"paths": { "chance": 0.75, "length": [6, 12] }` (`layPath`, seeded by the
-place and the day: going in and out doesn't change it). It starts on one of
-the four squares next to S and goes forward or sideways, never back, so it
-never crosses itself or returns to S. B shows as soon as you're out, and
-every square of the path shows once you stand on it or next to it
-(`showAround`), so a missed turn doesn't lose it and Q shows a step early.
-At Q the meeting comes (`fm.met`; the kind is chosen among those ticked and
-ready, `pathKinds`; tracks only when there's a place for them to lead to).
-With no path from there today the map says so on the first step out. The line
-under it gives the way back to S ("3 north, 2 west"). What you've walked is
-kept per place and day until the page closes (`FootMaps`, not saved).
+**Quests.** Some sietches have them (appearance below 0x20; `sietches`, a
+share, the same ones all game: seeded by the location number), and each
+of those gets a new one every few days (`every`, its own pace and phase:
+`questTime` gives the quest's number k and the day the next comes). A quest
+waits until you've been to its Q (`FootMaps.done`, "place:k", not saved),
+then nothing until the next one; one not done is replaced by the next.
+Its path (`layPath`, seeded by the place and k, so walking in and out
+doesn't change it) starts at B, any square up to `near` from S in any
+direction, then goes on away from S along an axis B is off it, forward or
+sideways, never back, so it never crosses itself or returns to S. B shows
+as soon as you're out (the view keeps S, you and B in it), and every square
+of the path shows once you stand on it or next to it (`showAround`), so a
+missed turn doesn't lose it and Q shows a step early. At Q the meeting
+comes (`fm.met`; the kind is picked among those on, `pathKinds`, apart from
+the squares; tracks only when there's a place for them to lead to, a
+patrol only with troops of yours). Out of a place without quests the map
+says so on the first step and names the nearest sietch on your map that
+has one waiting; the Live panel / desert panel list them all, nearest
+first (`questsUp`). The line under the map gives the way back to S
+("3 north, 2 west"). What you've walked is kept per place and day until the
+page closes (`FootMaps`, not saved).
+
+```json
+{ "quests": { "sietches": 0.5, "every": [2, 4], "near": 4, "length": [6, 12] } }
+```
+
+An older file's `"paths"` (Dec 2026: a chance a day at every place) still
+gives the length.
 
 **The cell mini-map** (Play tab with longer walks, not in the original): 41 × 21 cells around
 you, the places you know, a dashed line to the nearest one; your **trail**
@@ -363,8 +379,11 @@ the save the game wrote last.
 
 ### Meetings in the desert
 
-Rebuilt game only, turned on per profile in `WORLD/EVENTS.JSON` (the Play
-tab's desert panel has the switch). The first one: **stray Fremen**. After a
+Not in the original: `WORLD/EVENTS.JSON` in the profile, every meeting on
+unless the file turns it off (the Play tab's desert panel and the Game
+tab's Live panel have the switches). With the original's steps they wait
+at quests' ends (above); with the Play tab's longer walks stray Fremen and
+tracks come by chance as below. The first one: **stray Fremen**. After a
 step out there (not one that took you in, showed the sun or ended in a
 collapse, and not while someone with you speaks), from the `after`-th step
 since you left, a `chance` per step (the game's `rand` @0xE3CC) and at most
@@ -414,6 +433,20 @@ A pack place with `"onFoot": true` (WORLD/PLACES.JSON, the map's place
 editor: 👣 only on foot) is never spotted from the air, only found by its
 tracks or by walking onto it. When they last met you and the tracks you've
 seen aren't saved: reopening a save starts afresh.
+
+Three **finds**, only at quests' ends (`FIND_KINDS`, `takeFind`), each one
+choice or WALK ON; the save (or the running game) keeps what they change:
+
+| Meeting | Choice | What it changes |
+|---|---|---|
+| `spiceCache`: a smuggler's buried jars | TAKE THE SPICE | your spice, DS:0xA0 (tens of kg), + `kg` (250–750, a whole number of tens; at most 0xFFFF) |
+| `wreck`: a crashed Harkonnen ornithopter | SALVAGE THE WRECK | laser guns at the sietch you left, +0x14 + item 3 (the count the smuggler's sale adds to), + `guns` (1–3, at most 255) |
+| `scouts`: a Harkonnen patrol | SEND YOUR FREMEN | the nearest Harkonnen troop with more than 20 men loses `men` (10–30, never below 10; +0x1A), DS:0xAA / DS:0xAC recomputed; only when you have troops of your own |
+
+```json
+{ "spiceCache": { "on": true, "kg": [250, 750] }, "wreck": { "on": true, "guns": [1, 3] }, "scouts": { "on": true, "men": [10, 30],
+  "text": { "meet": "...", "done": "... {n} ... {place}: {before} → {after}.", "nothing": "...", "left": "..." } } }
+```
 
 ### HD pictures
 
@@ -482,10 +515,12 @@ running program's memory (`game/memLink.ts`, `ui/GameLive.tsx`).
   from DS:4 / DS:6 read after each step and the place you left (DS:0x1150).
   It needs no MAP.HSQ (meetings do, for the nearest troop and tracks).
 * **Meetings** (the profile's WORLD/EVENTS.JSON, the same switches as in the
-  Play tab): at the end of a path (Q). The game is paused (`ci.pause()`),
-  the meeting shown over it; GIVE THEM WATER / ACCEPT work on a fresh
-  snapshot and `writeChanges` writes back the bytes the engine changed (the
-  troop's population at +0x1A) before ▶ Back to the game resumes it. Tracks
+  Play tab): at the end of a quest's path (Q). The game is paused
+  (`ci.pause()`), the meeting shown over it; GIVE THEM WATER / ACCEPT and
+  the finds' choices work on a fresh snapshot and `writeChanges` writes back
+  the bytes the engine changed (a troop's population at +0x1A, your spice,
+  a sietch's laser guns) before ▶ Back to the game resumes it. Under the
+  game, the sietches with a quest waiting, nearest first. Tracks
   can't walk you anywhere in the original: 👣 CLIMB A DUNE AND LOOK puts the
   place on your map in the game (`revealPlace`, as loc_0425B: +0x0A bit 0x80
   off, +0x0B = 0, DS:0x27 + 1 for a sietch), never the sietch whose finding

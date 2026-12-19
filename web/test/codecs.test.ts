@@ -86,8 +86,30 @@ import {
   pathKinds,
   revealPlace,
   storyPlace,
+  type EventKind,
+  FIND_KINDS,
+  isFind,
+  nearestHarkonnenTroop,
+  takeFind,
 } from "../src/engine/encounters";
-import { FootMaps, footHint, type FootPath, footStepTo, knownSquares, layPath, leftPlace, newFootMap, squareAt, stepSquare, SQUARE_DIRS, wayBack } from "../src/engine/footMap";
+import {
+  DEFAULT_QUESTS,
+  FootMaps,
+  footHint,
+  type FootPath,
+  footStepTo,
+  gameDay,
+  isSietch,
+  knownSquares,
+  layPath,
+  newFootMap,
+  questsUp,
+  questTime,
+  squareAt,
+  stepSquare,
+  SQUARE_DIRS,
+  wayBack,
+} from "../src/engine/footMap";
 import { addPopulation, allTroops, troopsAt } from "../src/engine/troops";
 import { canTakeOrnithopter, destinations, enterPlace, fly, headingTo, headingVector, mapXY, moveTo, takeOff, WorldMap } from "../src/engine/travel";
 import { artFolder, installPlaces, parsePlaces, PLACES_PATH } from "../src/engine/places";
@@ -3320,9 +3342,9 @@ console.log("\nMeetings in the desert:");
     const back = parseEventRules(eventRulesJson(ON));
     const bad = parseEventRules('{"strayFremen": {"on": "yes", "chance": 2, "troops": [80, 20], "colour": 1, "text": {"meet": "", "hello": "x"}}, "worms": {}}');
     ok(
-      "WORLD/EVENTS.JSON: off unless turned on, defaults filled in, written back the same, bad values reported",
-      !def.rules.strayFremen.on && on.rules.strayFremen.on && on.rules.strayFremen.troops[0] === 25 && on.rules.strayFremen.troops[1] === 75 &&
-        JSON.stringify(back.rules) === JSON.stringify(ON) && back.problems.length === 0 && bad.problems.length === 7 && !bad.rules.strayFremen.on,
+      "WORLD/EVENTS.JSON: on unless turned off, defaults filled in, written back the same, bad values reported (and left at the default)",
+      def.rules.strayFremen.on && !parseEventRules('{"strayFremen": {"on": false}}').rules.strayFremen.on && on.rules.strayFremen.on && on.rules.strayFremen.troops[0] === 25 && on.rules.strayFremen.troops[1] === 75 &&
+        JSON.stringify(back.rules) === JSON.stringify(ON) && back.problems.length === 0 && bad.problems.length === 7 && bad.rules.strayFremen.on,
       bad.problems.join(" | "),
     );
 
@@ -3425,9 +3447,9 @@ console.log("\nMeetings in the desert:");
       const back = parseEventRules(eventRulesJson(both));
       const bad = parseEventRules('{"tracks": {"on": 1, "range": 0, "hoursPerCell": -1, "troops": [1, 2], "text": {"meet": "", "hi": "x"}}}');
       ok(
-        "tracks: off unless turned on (an older file keeps them off), defaults, written back the same, bad values reported",
-        !old.rules.tracks.on && tr.rules.tracks.on && tr.rules.tracks.range === 40 && tr.rules.tracks.hoursPerCell === 0.25 && !tr.rules.strayFremen.on &&
-          JSON.stringify(back.rules) === JSON.stringify(both) && back.problems.length === 0 && back.rules.tracks.text.left === "Bye." && bad.problems.length === 6 && !bad.rules.tracks.on,
+        "tracks: on unless turned off (also in a file that doesn't name them), defaults, written back the same, bad values reported",
+        old.rules.tracks.on && !parseEventRules('{"tracks": {"on": false}}').rules.tracks.on && tr.rules.tracks.on && tr.rules.tracks.range === 40 && tr.rules.tracks.hoursPerCell === 0.25 && tr.rules.strayFremen.on &&
+          JSON.stringify(back.rules) === JSON.stringify(both) && back.problems.length === 0 && back.rules.tracks.text.left === "Bye." && bad.problems.length === 6 && bad.rules.tracks.on,
         bad.problems.join(" | "),
       );
     }
@@ -3634,31 +3656,61 @@ console.log("\nMeetings in the desert:");
         JSON.stringify(one),
       );
 
-      // Paths: B next to S, never back to S nor across themselves, the same all day, as often and as long as the rules say.
-      const rules = { chance: 0.75, length: [6, 12] as [number, number] };
-      let laid = 0;
+      // Quests: some sietches have them, a new one every few days (each its own pace), never at a village or fortress.
+      const Q = { sietches: 0.5, every: [2, 4] as [number, number], near: 4, length: [6, 12] as [number, number] };
+      let withQuests = 0;
+      let paceBad = 0;
+      const paces = new Set<number>();
+      for (let n = 1; n <= 400; n++) {
+        let last = questTime({ n, kind: 0 }, 0, Q);
+        if (!last) continue;
+        withQuests++;
+        let from = -1;
+        for (let day = 1; day <= 60; day++) {
+          const q = questTime({ n, kind: 0 }, day, Q)!;
+          if (q.k !== last.k) {
+            if (q.k !== last.k + 1 || day !== last.next) paceBad++;
+            if (from >= 0) paces.add(day - from);
+            from = day;
+          } else if (q.next !== last.next) paceBad++;
+          if (q.next <= day || q.next - day > 4) paceBad++;
+          last = q;
+        }
+      }
+      ok(
+        "quests: about half the sietches have them, a new one every 2–4 days (each sietch its own pace), none at a village or fortress",
+        withQuests > 400 * 0.4 && withQuests < 400 * 0.6 && paceBad === 0 && paces.size === 3 && [...paces].every((p) => p >= 2 && p <= 4) && questTime({ n: 5, kind: 0x21 }, 3, { ...Q, sietches: 1 }) === null,
+        `${withQuests} of 400 sietches have quests, paces ${[...paces].sort()}`,
+      );
+
+      // Their paths: B at most `near` squares from S in any direction, then on away from S a square a step.
       let bad = 0;
-      let lengths = new Set<number>();
+      let far = 0;
+      const lengths = new Set<number>();
+      const starts = new Set<string>();
       for (let place = 1; place <= 70; place++)
-        for (let day = 1; day <= 20; day++) {
-          const p = layPath(place, day, ["strayFremen", "tracks"], rules);
-          const again = layPath(place, day, ["strayFremen", "tracks"], rules);
-          if (JSON.stringify(p) !== JSON.stringify(again)) bad++;
-          if (!p) continue;
-          laid++;
+        for (let k = 0; k < 20; k++) {
+          const p = layPath(place, k, ["strayFremen", "tracks"], Q);
+          const again = layPath(place, k, ["tracks"], Q);
+          if (!p || !again || JSON.stringify(p.squares) !== JSON.stringify(again.squares)) {
+            bad++;
+            continue;
+          }
           lengths.add(p.squares.length);
           const keys = new Set(p.squares.map((q) => `${q.x},${q.y}`));
           const b = p.squares[0];
+          const off = Math.max(Math.abs(b.x), Math.abs(b.y));
+          starts.add(`${b.x},${b.y}`);
+          if (off > 2) far++;
           const steps = p.squares.every((q, i) => i === 0 || Math.abs(q.x - p.squares[i - 1].x) + Math.abs(q.y - p.squares[i - 1].y) === 1);
-          if (Math.abs(b.x) + Math.abs(b.y) !== 1 || keys.size !== p.squares.length || keys.has("0,0") || !steps || p.squares.length < 6 || p.squares.length > 12) bad++;
+          if (off > 4 || keys.size !== p.squares.length || keys.has("0,0") || !steps || p.squares.length < 6 || p.squares.length > 12) bad++;
         }
-      const none = layPath(3, 4, [], rules);
-      const never = layPath(3, 4, ["tracks"], { chance: 0, length: [6, 12] });
-      const always = layPath(3, 4, ["tracks"], { chance: 1, length: [3, 3] });
+      const none = layPath(3, 4, [], Q);
+      const close = layPath(3, 4, ["tracks"], { ...Q, near: 1, length: [3, 3] });
       ok(
-        "your map: paths start next to S, go on a square a step, never cross or come back, the same all day, ~75% of days, 6–12 long",
-        bad === 0 && laid > 1400 * 0.68 && laid < 1400 * 0.82 && lengths.size === 7 && none === null && never === null && always?.squares.length === 3 && always.kind === "tracks",
-        `${laid} of 1400 place-days have one, lengths ${[...lengths].sort((a, b) => a - b)}`,
+        "quests: B at most 4 squares from the sietch, any direction (all 80 squares round it), the path a square a step away from it, never crossing itself, 6–12 long, the same whichever meetings are on",
+        bad === 0 && lengths.size === 7 && starts.size === 80 && far > 0 && none === null && close?.squares.length === 3 && Math.max(Math.abs(close.squares[0].x), Math.abs(close.squares[0].y)) === 1 && close.kind === "tracks",
+        `${starts.size} starting squares, lengths ${[...lengths].sort((a, b) => a - b)}`,
       );
 
       // Walking it: X where you've been, B from the start, the path's squares when you're next to them, Q once.
@@ -3687,72 +3739,109 @@ console.log("\nMeetings in the desert:");
         "your map: walked squares are X, B shows from the start, path squares when you're next to them, Q comes once; the way back",
         before === "BSXX" && hint0.includes("starts at B") && beside[0] === null && beside[1] === "-" && onB[0] === "B" && onB[1] === "-" && onB[2] === null &&
           hint1.includes("Follow") && !atQ[0] && atQ[1] && !backAgain && squareAt(fm, { x: -3, y: 1 }) === "Q" && squareAt(fm, { x: 1, y: 1 }) === "X" &&
-          wayBack(fm) === "1 north, 3 east" && footHint(fm, true).includes("been"),
+          wayBack(fm) === "1 north, 3 east" && footHint(fm, true).includes("done"),
         `${before} / ${beside} / ${onB} / ${atQ} / ${wayBack(fm)}`,
-      );
-      const empty = newFootMap(home, 1000, 10, 1, null);
-      footStepTo(empty, 1001, bxOf(0));
-      ok(
-        "your map: no path today shows on the first step out; with no meetings on, it says so",
-        footHint(empty, true).startsWith("No path leads from") && footHint(newFootMap(home, 0, 0, 1, null), false).includes("No meetings are on"),
-        footHint(empty, true),
       );
     }
 
-    // In a save: out of a place, along its path to Q, the meeting there; tracks reveal the place.
+    // In a save: out of a sietch, round to B, along its path to Q, the meeting there; done until the next quest comes.
     {
+      type Sq = { x: number; y: number };
+      const key = (s: Sq) => `${s.x},${s.y}`;
+      const routeTo = (from: Sq, to: Sq, blocked: (s: Sq) => boolean): Sq[] => {
+        const prev = new Map<string, Sq | null>([[key(from), null]]);
+        const queue = [from];
+        while (queue.length) {
+          const a = queue.shift()!;
+          if (a.x === to.x && a.y === to.y) break;
+          for (const d of SQUARE_DIRS) {
+            const b = { x: a.x + d.x, y: a.y + d.y };
+            if (Math.abs(b.x) > 8 || Math.abs(b.y) > 8 || prev.has(key(b)) || (blocked(b) && key(b) !== key(to))) continue;
+            prev.set(key(b), a);
+            queue.push(b);
+          }
+        }
+        const out: Sq[] = [];
+        for (let s: Sq | null | undefined = to; s && key(s) !== key(from); s = prev.get(key(s))) out.unshift(s);
+        return out;
+      };
+      const dirOf = (a: Sq, b: Sq) => (SQUARE_DIRS.findIndex((d) => d.x === b.x - a.x && d.y === b.y - a.y) + 1) as 1 | 2 | 3 | 4;
       const { mem, map, ctx } = fresh(savs[0]);
       const home = location(mem, place(mem).location)!;
-      const R = parseEventRules('{"strayFremen": {"on": true}, "paths": {"chance": 1, "length": [5, 5]}}').rules;
+      const R = parseEventRules('{"tracks": {"on": false}, "spiceCache": {"on": false}, "wreck": {"on": false}, "scouts": {"on": false}, "quests": {"sietches": 1, "length": [5, 5]}}').rules;
       const st = newEventState();
-      const maps = new FootMaps<"strayFremen" | "tracks">();
-      const kinds = pathKinds(mem, R, st, map);
-      const lay = (l: { n: number }, day: number, ks: readonly ("strayFremen" | "tracks")[]) => layPath(l.n, day, ks, R.paths);
+      const maps = new FootMaps<EventKind>();
+      const kinds = pathKinds(mem, R, map);
+      const outside = maps.at(mem, kinds, R.quests, map);
       const w = newDesertWalk();
-      const outside = maps.at(mem, kinds, lay);
-      // walk out onto B, then along the path
-      const fm0 = (() => {
-        const probe = new FootMaps<"strayFremen" | "tracks">();
-        const m2 = fresh(savs[0]);
-        stepOut(m2.ctx, m2.map, 0xff, newDesertWalk());
-        return probe.at(m2.mem, kinds, lay)!;
-      })();
-      const sq = fm0.path!.squares;
-      const dirOf = (a: { x: number; y: number }, b: { x: number; y: number }) => SQUARE_DIRS.findIndex((d) => d.x === b.x - a.x && d.y === b.y - a.y) + 1;
-      stepOut(ctx, map, (0x100 - dirOf({ x: 0, y: 0 }, sq[0])) & 0xff, w);
-      const fm = maps.at(mem, pathKinds(mem, R, st, map), lay)!;
-      const arrived: boolean[] = [footStepTo(fm, mem.u16(4), mem.u16(6))];
-      for (let i = 1; i < sq.length; i++) {
-        walkDesert(ctx, map, dirOf(sq[i - 1], sq[i]) as 1 | 2 | 3 | 4, w);
+      stepOut(ctx, map, 0xff, w);
+      const fm = maps.at(mem, kinds, R.quests, map)!;
+      footStepTo(fm, mem.u16(4), mem.u16(6));
+      const sq = fm.path!.squares;
+      const b = sq[0];
+      const route = routeTo(fm.you, b, (s) => (!s.x && !s.y) || sq.slice(1).some((q) => q.x === s.x && q.y === s.y));
+      const arrived: boolean[] = [];
+      let at: Sq = fm.you;
+      for (const s of [...route, ...sq.slice(1)]) {
+        walkDesert(ctx, map, dirOf(at, s), w);
         arrived.push(footStepTo(fm, mem.u16(4), mem.u16(6)));
+        at = s;
       }
       fm.met = true;
       const e = pathEncounter(mem, fm.path!.kind, R, st, map);
-      const later = pathKinds(mem, R, st, map);
-      const sameDay = maps.at(mem, later, lay);
+      const sameDay = maps.at(mem, kinds, R.quests, map);
+      const q = fm.quest!;
+      const day = gameDay(mem);
+      const shiftDays = (n: number) => mem.set16(2, (mem.u16(2) + 16 * n) & 0xffff);
+      let doneNextDay: boolean | null = null;
+      if (q.next - day > 1) {
+        shiftDays(1);
+        doneNextDay = maps.at(mem, kinds, R.quests, map)!.met;
+        shiftDays(-1);
+      }
+      shiftDays(q.next - day);
+      const next = maps.at(mem, kinds, R.quests, map)!;
       ok(
-        `your map in a save: out of ${home.name} (DS:0x1150) onto B, along the path, Q on the last step, stray Fremen there, then none for a day`,
-        outside === null && leftPlace(mem)?.n === home.n && fm.place.n === home.n && fm.you.x === sq[sq.length - 1].x && fm.you.y === sq[sq.length - 1].y &&
-          arrived.slice(0, -1).every((a) => !a) && arrived[arrived.length - 1] && e?.kind === "strayFremen" && later.length === 0 && sameDay === fm && !!fm.path,
-        `${sq.map((q) => `${q.x},${q.y}`).join(" ")}; arrived ${arrived}`,
+        `your map in a save: out of ${home.name}, round to B (${b.x},${b.y}), along the path, Q on the last step, stray Fremen there; done (also the next day) until the next quest comes, with a new path`,
+        outside === null && fm.place.n === home.n && Math.max(Math.abs(b.x), Math.abs(b.y)) <= 4 && arrived.slice(0, -1).every((a) => !a) && arrived[arrived.length - 1] &&
+          e?.kind === "strayFremen" && sameDay === fm && maps.done.has(`${home.n}:${q.k}`) && footHint(fm, true).includes("done") && doneNextDay !== false &&
+          next !== fm && next.quest?.k === q.k + 1 && !next.met && !!next.path && JSON.stringify(next.path.squares) !== JSON.stringify(sq),
+        `route ${route.map(key).join(" ")} then ${sq.slice(1).map(key).join(" ")}; arrived ${arrived}; quest ${q.k} until day ${q.next} (now ${day})`,
       );
-      // Ticking a meeting while out there lays a path for a map that had none.
-      const fresh2 = fresh(savs[0]);
-      stepOut(fresh2.ctx, fresh2.map, 0xfe, newDesertWalk());
-      const m3 = new FootMaps<"strayFremen" | "tracks">();
-      const noneYet = m3.at(fresh2.mem, [], lay)!;
-      const hadNone = noneYet.path === null;
-      const laidNow = m3.at(fresh2.mem, ["strayFremen"], lay)!;
-      ok("your map: a map without a path gets one (B shown) when a meeting is ticked", hadNone && laidNow === noneYet && !!laidNow.path && laidNow.shown.has(0));
+
+      // Ticking a meeting while out there lays the quest's path.
+      const f3 = fresh(savs[0]);
+      stepOut(f3.ctx, f3.map, 0xfe, newDesertWalk());
+      const m3 = new FootMaps<EventKind>();
+      const off = m3.at(f3.mem, [], R.quests, f3.map)!;
+      const hadNone = off.path === null && !!off.quest && footHint(off, false).includes("No meetings are on");
+      const laidNow = m3.at(f3.mem, ["strayFremen"], R.quests, f3.map)!;
+      ok("your map: no path while no meeting is on; ticking one lays the quest's path (B shown)", hadNone && laidNow === off && !!laidNow.path && laidNow.shown.has(0));
+
+      // Out of a place without quests: the map says so and names the nearest sietch on your map that has one.
+      const f2 = fresh(savs[0]);
+      stepOut(f2.ctx, f2.map, 0xff, newDesertWalk());
+      const fort = locations(f2.mem).find((l) => !isSietch(l) && !(l.status & 0x80))!;
+      f2.mem.set16(0x1150, fort.ds);
+      const m2 = new FootMaps<EventKind>();
+      const plain = m2.at(f2.mem, ["strayFremen"], R.quests, f2.map)!;
+      const up = questsUp(f2.mem, R.quests, m2.done, f2.map);
+      const known = locations(f2.mem).filter((l) => isSietch(l) && !(l.status & 0x80));
+      ok(
+        `your map: out of ${fort.name} (no quests) the map names the nearest sietch with one (${plain.nearest}); the list has every sietch on your map, nearest first`,
+        plain.quest === null && plain.path === null && plain.nearest === home.name && footHint(plain, true).includes("has no quests") && footHint(plain, true).includes(home.name) &&
+          up.length === known.length && up[0].place.n === home.n && up.every((o, i) => i === 0 || o.cells! >= up[i - 1].cells!),
+        `${up.map((o) => `${o.place.name} ${o.cells}`).join(", ")}`,
+      );
     }
     if (stilgar) {
       const { mem, map } = fresh(stilgar);
-      const T = parseEventRules('{"tracks": {"on": true}, "paths": {"chance": 1}}').rules;
+      const T = parseEventRules('{"tracks": {"on": true}}').rules;
       const st = newEventState();
       const stage = mem.u8(0x2a);
       const target = tracksTarget(mem, map, 64);
-      const kinds = pathKinds(mem, T, st, map);
-      const noMap = pathKinds(mem, T, st);
+      const kinds = pathKinds(mem, T, map);
+      const noMap = pathKinds(mem, T);
       const e = target ? (pathEncounter(mem, "tracks", parseEventRules('{"tracks": {"on": true, "range": 64}}').rules, st, map) as TracksEncounter | null) : null;
       const sietches = mem.u8(0x27);
       const l = e?.place;
@@ -3767,13 +3856,81 @@ console.log("\nMeetings in the desert:");
       );
     }
     {
-      const p = parseEventRules('{"paths": {"chance": 0.5, "length": [3, 8]}}');
+      const p = parseEventRules('{"quests": {"sietches": 0.25, "every": [3, 5], "near": 2, "length": [3, 8]}}');
       const back = parseEventRules(eventRulesJson(p.rules));
-      const bad = parseEventRules('{"paths": {"chance": 2, "length": [9, 3], "wide": 1}}');
+      const bad = parseEventRules('{"quests": {"sietches": 2, "every": [5, 3], "near": 0, "length": [9, 3], "wide": 1}}');
+      const legacy = parseEventRules('{"paths": {"chance": 0.5, "length": [4, 9]}}');
+      const plain = parseEventRules("{}").rules;
       ok(
-        "WORLD/EVENTS.JSON paths: read, written back the same, bad values reported and left at 75% / 6–12",
-        p.rules.paths.chance === 0.5 && p.rules.paths.length.join() === "3,8" && JSON.stringify(back.rules.paths) === JSON.stringify(p.rules.paths) && back.problems.length === 0 &&
-          bad.problems.length === 3 && bad.rules.paths.chance === 0.75 && bad.rules.paths.length.join() === "6,12" && parseEventRules("{}").rules.paths.chance === 0.75,
+        "WORLD/EVENTS.JSON quests: read, written back the same, bad values reported and left at the defaults; an older file's paths length still read; meetings on unless turned off",
+        p.rules.quests.sietches === 0.25 && p.rules.quests.every.join() === "3,5" && p.rules.quests.near === 2 && p.rules.quests.length.join() === "3,8" &&
+          JSON.stringify(back.rules.quests) === JSON.stringify(p.rules.quests) && back.problems.length === 0 && bad.problems.length === 5 &&
+          JSON.stringify(bad.rules.quests) === JSON.stringify(DEFAULT_QUESTS) && legacy.problems.length === 0 && legacy.rules.quests.length.join() === "4,9" &&
+          plain.strayFremen.on && plain.tracks.on && !parseEventRules('{"tracks": {"on": false}}').rules.tracks.on,
+        bad.problems.join(" | "),
+      );
+    }
+
+    // The finds at a quest's end: a spice cache, a wreck's laser guns, a Harkonnen patrol.
+    {
+      const { mem, map } = fresh(savs[0]);
+      const home = location(mem, place(mem).location)!;
+      const R = parseEventRules("{}").rules;
+      const st = newEventState();
+      setSeed(11);
+      const all = pathKinds(mem, R, map);
+      const meet = (k: EventKind) => pathEncounter(mem, k, R, st, map, undefined, undefined, home);
+      // spice: to your stock (DS:0xA0, tens of kg), a whole number of tens; none past 0xFFFF
+      const cache = meet("spiceCache")!;
+      const spice0 = mem.u16(0xa0);
+      const cacheText = isFind(cache) ? takeFind(mem, map, cache, R) : "";
+      const spice1 = mem.u16(0xa0);
+      const amount = isFind(cache) ? cache.amount : 0;
+      mem.set16(0xa0, 0xffff);
+      const full = meet("spiceCache")!;
+      const fullText = isFind(full) ? takeFind(mem, map, full, R) : "";
+      const stillFull = mem.u16(0xa0) === 0xffff;
+      mem.set16(0xa0, spice1);
+      // the wreck: laser guns (item 3, +0x14 + 3) at the sietch you left
+      const wreck = meet("wreck")!;
+      const guns0 = mem.u8(home.ds + 0x17);
+      const wreckText = isFind(wreck) ? takeFind(mem, map, wreck, R) : "";
+      const guns1 = mem.u8(home.ds + 0x17);
+      // the patrol: the nearest Harkonnen troop loses men (never below 10), DS:0xAC follows
+      const target = nearestHarkonnenTroop(mem, map)!;
+      const pop0 = target.troop.population;
+      const scouts = meet("scouts")!;
+      const scoutsText = isFind(scouts) ? takeFind(mem, map, scouts, R) : "";
+      const pop1 = mem.u8(target.troop.ds + 0x1a);
+      const sums = refreshPopulations(mem);
+      const walked = meet("wreck")!;
+      const walkText = walkOn(walked, R);
+      ok(
+        `finds: a spice cache (+${amount} kg: ${spice0 * 10} → ${spice1 * 10} kg), a wreck's laser guns at ${home.name} (${guns0} → ${guns1}), a patrol from the troop at ${target.troop.location?.name} (${pop0} → ${pop1}); all three can come (tracks only with a place to lead to)`,
+        all.includes("strayFremen") && FIND_KINDS.every((k) => all.includes(k)) && isFind(cache) && amount >= 250 && amount <= 750 && amount % 10 === 0 && spice1 === spice0 + amount / 10 &&
+          cacheText.includes(`${amount} kg`) && fullText === R.spiceCache.text.nothing && stillFull && isFind(wreck) && wreck.place?.n === home.n &&
+          guns1 === guns0 + wreck.amount && wreck.amount >= 1 && wreck.amount <= 3 && wreckText.includes(home.name) && isFind(scouts) &&
+          pop1 === pop0 - Math.min(scouts.amount, pop0 - 10) && pop1 >= 10 && scoutsText.includes(`${pop0} → ${pop1}`) && mem.u16(0xac) === sums.harkonnen &&
+          walked.stage === "done" && walkText === R.wreck.text.left && mem.u8(home.ds + 0x17) === guns1,
+        `${all} | ${cacheText} | ${wreckText} | ${scoutsText}`,
+      );
+      // No troops of yours: no patrols (nothing to send), and one that came anyway says so and changes nothing.
+      const f2 = fresh(savs[0]);
+      for (const t of allTroops(f2.mem)) if (t.yours) f2.mem.set8(t.ds + 3, f2.mem.u8(t.ds + 3) | 0x80);
+      const noneYours = allTroops(f2.mem).every((t) => !t.yours);
+      const kinds2 = pathKinds(f2.mem, R, f2.map);
+      const before = f2.mem.clone();
+      const late = pathEncounter(f2.mem, "scouts", R, st, f2.map, undefined, undefined, home)!;
+      const lateText = isFind(late) ? takeFind(f2.mem, f2.map, late, R) : "";
+      const p = parseEventRules('{"spiceCache": {"on": false, "kg": [100, 200]}, "wreck": {"guns": [2, 2], "text": {"left": "Bye."}}, "scouts": {"men": [5, 9]}}');
+      const back = parseEventRules(eventRulesJson(p.rules));
+      const bad = parseEventRules('{"spiceCache": {"kg": [5, 1]}, "wreck": {"on": 1, "guns": [0, 2], "colour": 1}, "scouts": {"text": {"hi": "x"}}}');
+      ok(
+        "finds: with no troops of yours there are no patrols (one that comes anyway changes nothing); WORLD/EVENTS.JSON reads and writes them, bad values reported",
+        noneYours && !kinds2.includes("scouts") && kinds2.includes("wreck") && lateText === R.scouts.text.nothing && before.data.every((b, i) => b === f2.mem.data[i]) &&
+          !p.rules.spiceCache.on && p.rules.spiceCache.amount.join() === "100,200" && p.rules.wreck.amount.join() === "2,2" && p.rules.wreck.text.left === "Bye." &&
+          p.rules.scouts.amount.join() === "5,9" && p.problems.length === 0 && JSON.stringify(back.rules) === JSON.stringify(p.rules) && back.problems.length === 0 &&
+          bad.problems.length === 5 && bad.rules.wreck.on && bad.rules.spiceCache.amount.join() === "250,750",
         bad.problems.join(" | "),
       );
     }

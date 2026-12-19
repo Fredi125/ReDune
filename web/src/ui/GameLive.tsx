@@ -18,6 +18,10 @@ import { decodeMap } from "../codecs/map";
 import { onFoot } from "../engine/desert";
 import {
   acceptJoin,
+  anyMeetingOn,
+  FIND_INFO,
+  isFind,
+  takeFind,
   DEFAULT_EVENTS,
   type Encounter,
   type EventKind,
@@ -36,7 +40,7 @@ import {
   storyPlace,
   walkOn,
 } from "../engine/encounters";
-import { type FootMap, FootMaps, footStepTo, layPath } from "../engine/footMap";
+import { type FootMap, FootMaps, footStepTo } from "../engine/footMap";
 import type { GameMemory } from "../engine/memory";
 import { WorldMap } from "../engine/travel";
 import { gameTime, location, place } from "../engine/world";
@@ -44,7 +48,7 @@ import { createAssetSource } from "../game/assetSource";
 import { keyOf } from "../game/files";
 import { emulatorsBase } from "../game/emulator";
 import { type MemLink, whyNoLink } from "../game/memLink";
-import { FootMapView } from "./FootMapView";
+import { FootMapView, QuestsNow } from "./FootMapView";
 import { EventsEditor } from "./PlayDesert";
 import { useProfiles } from "./ProfileContext";
 import { fetchGame, hex } from "./shared";
@@ -226,13 +230,13 @@ export function GameLive(props: {
     const map = mapRef.current ?? undefined;
     // tracks can't lead to the sietch that moves the story on: only the game itself can do that
     const skip = (l: Parameters<typeof storyPlace>[1]) => storyPlace(mem, l);
-    const kinds = pathKinds(mem, rules, eventState.current, map, skip);
-    const fm = footMaps.current.at(mem, kinds, (l, day, ks) => layPath(l.n, day, ks, rules.paths));
+    const kinds = pathKinds(mem, rules, map, skip);
+    const fm = footMaps.current.at(mem, kinds, rules.quests, map);
     foot.current = fm;
     if (!fm || !footStepTo(fm, mem.u16(4), mem.u16(6)) || meetingRef.current || !fm.path) return;
     fm.met = true;
     if (map) map.mark(mem);
-    const e = pathEncounter(mem, fm.path.kind, rules, eventState.current, map, undefined, skip);
+    const e = pathEncounter(mem, fm.path.kind, rules, eventState.current, map, undefined, skip, fm.place);
     if (!e) return;
     props.pause();
     setMeeting({ e, lines: [meetText(e, rules)] });
@@ -242,7 +246,7 @@ export function GameLive(props: {
   observeRef.current = observe;
 
   /** A choice in a meeting: on the game's memory read now (the game is paused), written back after. */
-  const choose = async (what: "water" | "accept" | "refuse" | "walk" | "mark" | "close") => {
+  const choose = async (what: "water" | "accept" | "refuse" | "walk" | "mark" | "take" | "close") => {
     const m = meeting;
     if (!m) return;
     const rules = events.rules;
@@ -273,6 +277,13 @@ export function GameLive(props: {
         }
       } else if (what === "refuse") lines.push(refuseJoin(e, rules));
       else lines.push(walkOn(e, rules));
+    } else if (isFind(e)) {
+      if (what === "take") {
+        const before = mem.clone();
+        const text = takeFind(mem, map, e, rules);
+        const n = await link.writeChanges(before, mem);
+        lines.push(n < 0 ? "The game's memory couldn't be written: nothing was changed." : text);
+      } else lines.push(walkOn(e, rules));
     } else if (what === "mark") {
       e.stage = "done";
       const before = mem.clone();
@@ -297,7 +308,7 @@ export function GameLive(props: {
   const flying = mem ? !!(mem.u8(0x11c9) & 3) : false;
   const here = mem && p?.inside ? location(mem, p.location) : null;
   const fm = walking ? foot.current : null;
-  const meetingsOn = events.rules.strayFremen.on || events.rules.tracks.on;
+  const meetingsOn = anyMeetingOn(events.rules);
 
   const overlay =
     meeting && props.overlayHost
@@ -331,6 +342,16 @@ export function GameLive(props: {
                 <>
                   <button className="btn primary" data-testid="meet-mark" onClick={() => choose("mark")}>
                     👣 CLIMB A DUNE AND LOOK
+                  </button>
+                  <button className="btn" data-testid="meet-walk" onClick={() => choose("walk")}>
+                    WALK ON
+                  </button>
+                </>
+              )}
+              {isFind(meeting.e) && meeting.e.stage === "met" && (
+                <>
+                  <button className="btn primary" data-testid="meet-take" onClick={() => choose("take")}>
+                    {FIND_INFO[meeting.e.kind].action}
                   </button>
                   <button className="btn" data-testid="meet-walk" onClick={() => choose("walk")}>
                     WALK ON
@@ -445,6 +466,7 @@ export function GameLive(props: {
           <FootMapView fm={fm} rev={snap!.rev} meetingsOn={meetingsOn} />
         </div>
       )}
+      {mem && meetingsOn && <QuestsNow mem={mem} rules={events.rules.quests} done={footMaps.current.done} map={map} />}
       {mem && walking && !fm && <div className="muted">You're on foot, but the place you left (DS:0x1150) isn't one of the game's locations: no map.</div>}
       {mem && walking && !map && meetingsOn && <div className="muted">MAP.HSQ or TABLAT.BIN isn't in your game files: tracks can't lead anywhere.</div>}
       {link && (
