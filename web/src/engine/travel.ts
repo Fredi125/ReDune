@@ -144,7 +144,7 @@ export function mapPosition(mem: GameMemory): { lon: number; lat: number } {
 }
 
 /** DS:0x114E, the record of the location you're in (0 outside); from DS:6 if it doesn't point at it. */
-function currentRecord(mem: GameMemory): number {
+export function currentRecord(mem: GameMemory): number {
   const n = mem.u16(6) >> 8;
   const fromDs6 = LOCATION_BASE + LOCATION_SIZE * n;
   const si = mem.u16(0x114e);
@@ -323,7 +323,7 @@ function followersTo(mem: GameMemory, dx: number, bx: number): void {
 }
 
 /** loc_04057: you (and your followers) are at dx/bx; DS:0x0B/0x0D = this room and the last. */
-function moveTo(mem: GameMemory, dx: number, bx: number): void {
+export function moveTo(mem: GameMemory, dx: number, bx: number): void {
   followersTo(mem, dx, bx);
   mem.set16(4, dx);
   mem.set8(0x0d, mem.u8(0x0b));
@@ -471,40 +471,46 @@ export function land(ctx: Ctx, map: WorldMap, flight: Flight): void {
 
 /**
  * loc_04002: arriving at a position. On a location's cell (bit 0x40, the
- * record's +6, the same longitude) you're in its first room: it's yours to
- * enter (DS:0x114E/0x1150), it appears on the map (loc_0425B), DS:8/9 = its
- * kind and number, a fortress or village is marked visited. Anywhere else
- * you're in the desert there.
+ * record's +6, the same longitude) you walk into its first room
+ * (enterPlace). Anywhere else you're in the desert there, DS:6 = the
+ * latitude with a fraction of 0 (`xor bh, bh` @0x400A).
  */
 export function enterAt(ctx: Ctx, map: WorldMap, lon: number, lat: number, notes: TravelNote[] = []): LocationRec | null {
-  const { mem } = ctx;
   const bx = s8(lat);
   const { cell } = map.locate(lon, bx);
-  let dx = lon & 0xffff;
-  let bxw = bx & 0xffff;
-  let found: LocationRec | null = null;
+  const dx = lon & 0xffff;
   if (map.cells[cell] & 0x40) {
-    const l = locationAtCell(mem, cell);
-    if (l && mem.u16(l.ds + 2) === dx) {
-      found = l;
-      mem.set16(0x114e, l.ds);
-      mem.set16(0x1150, l.ds);
-      arrivalState(mem, l, notes);
-      mem.set16(0x9a, 0);
-      mem.set16(0x98, 0);
-      discover(ctx, l.ds);
-      const n = (l.ds - LOCATION_BASE) / LOCATION_SIZE;
-      dx = (mem.u8(l.ds + 8) << 8) | 1;
-      bxw = (n << 8) | 0x80;
-      mem.set8(8, dx >> 8);
-      mem.set8(9, n);
-      if (dx >> 8 >= 0x20) mem.set8(l.ds + 0x0a, mem.u8(l.ds + 0x0a) | 0x10);
-      notes.push({ text: `the characters at ${l.name} may move on your arrival (loc_02170)`, rebuilt: false });
+    const l = locationAtCell(ctx.mem, cell);
+    if (l && ctx.mem.u16(l.ds + 2) === dx) {
+      enterPlace(ctx, l, notes);
+      return l;
     }
   }
-  moveTo(mem, dx, bxw);
-  if (found) markPresent(mem);
-  return found;
+  moveTo(ctx.mem, dx, bx & 0xff);
+  return null;
+}
+
+/**
+ * @0x401F: walking into a location's first room. It's yours to enter
+ * (DS:0x114E/0x1150), it appears on the map (loc_0425B), DS:8/9 = its kind
+ * and number, a fortress or village is marked visited, then loc_04057.
+ */
+export function enterPlace(ctx: Ctx, l: LocationRec, notes: TravelNote[] = []): void {
+  const { mem } = ctx;
+  mem.set16(0x114e, l.ds);
+  mem.set16(0x1150, l.ds);
+  arrivalState(mem, l, notes);
+  mem.set16(0x9a, 0);
+  mem.set16(0x98, 0);
+  discover(ctx, l.ds);
+  const n = (l.ds - LOCATION_BASE) / LOCATION_SIZE;
+  const dx = (mem.u8(l.ds + 8) << 8) | 1;
+  mem.set8(8, dx >> 8);
+  mem.set8(9, n);
+  if (dx >> 8 >= 0x20) mem.set8(l.ds + 0x0a, mem.u8(l.ds + 0x0a) | 0x10);
+  notes.push({ text: `the characters at ${l.name} may move on your arrival (loc_02170)`, rebuilt: false });
+  moveTo(mem, dx, (n << 8) | 0x80);
+  markPresent(mem);
 }
 
 /**

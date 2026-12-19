@@ -47,7 +47,7 @@ dune1992-re/
 │   ├── src/codecs/         ← TS ports: compression, sprite, sal, text, voc, map, font, dialogue, condit, conditVM, save, globdata, dat, hnm, herad, tablat, palette, lop (validated vs Python)
 │   ├── src/ui/             ← Game, Sprites, Rooms, Map, Font, Text, Audio, Music, Video, Story, Play, SaveEditor, ConditStudio, Archive
 │   ├── src/game/           ← Game tab: DOSBox boot (emulators pkg), WebGL filters, audio, input, file loading
-│   ├── src/engine/         ← the game's logic rebuilt (Play tab): memory, world (walk), events (leave/arrive), talk, lines, actions, story (chapters, book), smuggler (shop, bills), travel (map, flying), places (new places from packs), random, scene, text
+│   ├── src/engine/         ← the game's logic rebuilt (Play tab): memory, world (walk), events (leave/arrive), talk, lines, actions, story (chapters, book), smuggler (shop, bills), travel (map, flying), places (new places from packs), desert (on foot), random, scene, text
 │   └── test/codecs.test.ts ← Byte-for-byte cross-check against lib/ using gamedata (83 checks)
 ├── docs/               ← Technical documentation
 │   ├── save_format.md      ← Complete save file map
@@ -377,9 +377,16 @@ python3 tools/condit_decompiler.py samples/CONDIT.HSQ --chains
   used to read 38 troop records as locations. **New places**: a profile's
   `WORLD/PLACES.JSON` (`engine/places.ts`, editor on the Play tab's map),
   records from location 160 past the saved data, rooms "like" a game
-  location; rebuilt game only. Not yet (shown as "not rebuilt"): scripted
-  scenes, the shipment leaving the comms room, daily restocking, the final
-  attack, pictures, the desert on foot, worms, the hourly update.
+  location; rebuilt game only. **The desert on foot** (`engine/desert.ts`,
+  `ui/PlayDesert.tsx`): out through exits 0xFC–0xFF (loc_03FD2), the exact
+  step (loc_0B5CF: a 256th of a row or one longitude unit), back in on the
+  place's cell, the sun at steps 20/36/52/68 and the collapse (DEAD3.HNM,
+  +5 hours, woken in the last place: loc_03723, @0x401F), the views
+  (loc_0380C: the place's own, dunes DN20–38, green VG01–10), WAIT FOR
+  EVENING/MORNING; a mini-map back to the nearest place and
+  `WORLD/DESERT.JSON` longer walks (rebuilt game only). Not yet (shown as
+  "not rebuilt"): scripted scenes, the shipment leaving the comms room,
+  daily restocking, the final attack, pictures, worms, the hourly update.
 - [ ] Stage 2: own emulator core with replacement gfx/music/sound drivers + a
   harness that diffs against the original. Stage 3: HD presentation. Stage 4:
   gradual logic port.

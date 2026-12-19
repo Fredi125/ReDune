@@ -44,7 +44,20 @@ import {
 import { loadTextTable, encodeTextTable, exportTextHsq, bytesToEditable, editableToBytes } from "../src/codecs/text";
 import { loadDialogue, encodeDialogue, conditEntry, phrasePart, phraseRef, phraseSibling } from "../src/codecs/dialogue";
 import { GameMemory } from "../src/engine/memory";
-import { inRoom, location, locations, markPresent, place, walk } from "../src/engine/world";
+import { inRoom, location, locations, markPresent, place, roomRecord, walk } from "../src/engine/world";
+import {
+  compass,
+  desertView,
+  footStep,
+  nearestPlaces,
+  newDesertWalk,
+  onFoot,
+  parseDesertRules,
+  stepOut,
+  waitCommand,
+  waitFor,
+  walkDesert,
+} from "../src/engine/desert";
 import { canTakeOrnithopter, destinations, fly, headingTo, headingVector, takeOff, WorldMap } from "../src/engine/travel";
 import { installPlaces, parsePlaces } from "../src/engine/places";
 import { bookPages, entryPtr, makeCtx, phraseIndex, Talk } from "../src/engine/talk";
@@ -2879,6 +2892,184 @@ console.log("\nMap and travel:");
       ok("pack places: bad JSON is reported", parsePlaces("{").problems.length === 1 && parsePlaces("{}").problems.length === 1);
     }
   } else skip("map and travel", "needs MAP.HSQ, TABLAT.BIN, CONDIT.HSQ and a save");
+}
+
+// The desert on foot (engine/desert.ts): out of a place, walking, the sun, collapsing, waiting.
+console.log("\nThe desert on foot:");
+{
+  const mapPath = join(GD, "MAP.HSQ");
+  const tabPath = join(GD, "TABLAT.BIN");
+  const savs = ["SampleSave.SAV", "Stilgar.SAV", "ModMe.SAV"].map((f) => join(ROOT, f)).filter((p) => existsSync(p));
+  if (existsSync(mapPath) && existsSync(tabPath) && existsSync(join(GD, "CONDIT.HSQ")) && savs.length) {
+    const mapBytes = decodeMap(read(mapPath));
+    const tab = read(tabPath);
+    const cf = loadCondit(read(join(GD, "CONDIT.HSQ")));
+    const fresh = (f: string) => {
+      const mem = new GameMemory(new DuneSave(read(f)).data);
+      const map = new WorldMap(mapBytes, tab);
+      map.mark(mem);
+      return { mem, map, ctx: makeCtx(cf, mem) };
+    };
+    /** stand in location `l`'s first room */
+    const standAt = (mem: GameMemory, l: { n: number; ds: number }) => {
+      mem.set16(4, (mem.u8(l.ds + 8) << 8) | 1);
+      mem.set16(6, (l.n << 8) | 0x80);
+      mem.set16(0x114e, l.ds);
+      mem.set16(0x1150, l.ds);
+      mem.set8(8, mem.u8(l.ds + 8));
+      mem.set8(9, l.n);
+    };
+    const opposite = { 1: 3, 2: 4, 3: 1, 4: 2 } as const;
+
+    // loc_0B5CF: the fraction carries into the latitude, the longitude moves by one.
+    const f1 = footStep(1000, 10, 0x0100);
+    const f2 = footStep(1000, 10, 0xff00);
+    const f3 = footStep(1000, 0xff00 | 9, 0x0100);
+    const f4 = footStep(1000, 0xff00 | 0x61, 0x0100);
+    const f5 = footStep(0, 10, 0x00ff);
+    ok(
+      "loc_0B5CF: south adds to the fraction, north from 0 is a row up at 0xFF, the fraction carries, ±0x61 holds, west wraps",
+      f1.bx === 0x010a && f1.dx === 1000 && f2.bx === 0xff09 && f3.bx === 10 && f4.bx === (0xff00 | 0x61) && f5.dx === 0xffff && footStep(1000, 10, 1).dx === 1001,
+    );
+
+    // Out through every first room's desert exit of every place, and back the way you came.
+    let tries = 0;
+    let back = 0;
+    let outside = 0;
+    for (const f of savs) {
+      const { mem, map, ctx } = fresh(f);
+      for (const l of locations(mem)) {
+        const rec = roomRecord(mem, mem.u8(l.ds + 8), 1);
+        if (!rec) continue;
+        for (let d = 1; d <= 4; d++) {
+          const exit = rec[d];
+          if (exit < 0xfc) continue;
+          standAt(mem, l);
+          const w = newDesertWalk();
+          const out = stepOut(ctx, map, exit, w);
+          tries++;
+          if (out && !out.entered && onFoot(mem) && mem.u8(8) === 0xff && mem.u16(0x114e) === 0) outside++;
+          const dir = (-exit & 0xff) as 1 | 2 | 3 | 4;
+          const r = walkDesert(ctx, map, opposite[dir], w);
+          const p = place(mem);
+          if (r?.entered?.n === l.n && p.inside && p.location === l.n && p.room === 1 && mem.u16(0x1150) === l.ds) back++;
+        }
+      }
+    }
+    ok("loc_03FD2: every desert exit of every first room takes you out on foot", tries > 0 && outside === tries, `${outside}/${tries}`);
+    ok("loc_04002: one step back the way you came and you're in the place's first room again", back === tries, `${back}/${tries}`);
+
+    // What you see (loc_0380C): the sietch further and further away going south, then dunes.
+    {
+      const { mem, map, ctx } = fresh(savs[0]);
+      const sietch = locations(mem).find((l) => l.kind < 0x20 && roomRecord(mem, l.kind, 1)?.[3] === 0xfd)!;
+      standAt(mem, sietch);
+      const w = newDesertWalk();
+      stepOut(ctx, map, 0xfd, w);
+      const views = [desertView(mem, map).file];
+      for (let i = 0; i < 4; i++) {
+        walkDesert(ctx, map, 3, w);
+        views.push(desertView(mem, map).file);
+      }
+      ok("loc_0380C: walking south from a sietch shows DS1..DS4, then dunes", views.slice(0, 4).join() === "DS1.HSQ,DS2.HSQ,DS3.HSQ,DS4.HSQ" && /^DN\d\d\.HSQ$/.test(views[4]), views.join(" "));
+      walkDesert(ctx, map, 2, w);
+      const bx = mem.u16(6);
+      const key = (((((bx & 0xff) << 8) | (bx >> 8)) ^ mem.u16(4)) + 1) & 0xffff;
+      const plain = desertView(mem, map);
+      mem.set8(sietch.ds + 0x0a, mem.u8(sietch.ds + 0x0a) | 1);
+      const green = desertView(mem, map);
+      ok(
+        "loc_0384A: dunes DN20 + key mod 19, green VG01 + key mod 10 when the last place is green",
+        plain.file === `DN${20 + (key % 19)}.HSQ` && green.green && green.file === `VG${String(1 + (key % 10)).padStart(2, "0")}.HSQ`,
+        `${plain.file} ${green.file}`,
+      );
+    }
+
+    // The sun from step 20, every 16 steps; at 68 you collapse and wake up in the last place.
+    {
+      const { mem, map, ctx } = fresh(savs[0]);
+      const here = location(mem, place(mem).location)!;
+      standAt(mem, here);
+      const w = newDesertWalk();
+      const t0 = mem.u16(2);
+      stepOut(ctx, map, 0xfe, w);
+      const suns: string[] = [];
+      let r = null;
+      for (let i = 0; i < 80 && !r?.rescued; i++) {
+        r = walkDesert(ctx, map, 2, w)!;
+        if (r.sun) suns.push(`${r.steps}:${r.sun}`);
+      }
+      const p = place(mem);
+      ok("loc_03723: the sun at steps 20, 36, 52 and 68, a little longer each time", suns.join() === "20:1,36:2,52:3,68:4", suns.join());
+      ok(
+        "@0x3757: at step 68 you collapse, five hours pass, you wake up in the sietch's room 2 (DS:0xE7 = 1)",
+        !!r?.rescued && r.rescued.at.n === here.n && r.rescued.room === 2 && p.inside && p.location === here.n && p.room === 2 && mem.u16(2) === t0 + 5 && mem.u8(0xe7) === 1 && w.steps === 0,
+        `${p.location} room ${p.room}`,
+      );
+      ok("@0x3F59: every step outside counts in DS:0xF4, up to 0x14", mem.u8(0xf4) === 0x14);
+      const palace = location(mem, 1)!;
+      standAt(mem, palace);
+      mem.set16(4, 0x1234);
+      mem.set16(6, 5);
+      w.steps = 67;
+      const pr = walkDesert(ctx, map, 2, w);
+      ok("@0x3788: collapsing after leaving the palace, you wake up in its room 10", pr?.rescued?.room === 10 && place(mem).location === 1 && place(mem).room === 10);
+    }
+
+    // Followers walk with you; a save made out there opens out there.
+    {
+      const { mem, map, ctx } = fresh(savs[0]);
+      const here = location(mem, place(mem).location)!;
+      standAt(mem, here);
+      const c = 0xfd8 + 16 * 2;
+      mem.set8(c + 0x0f, mem.u8(c + 0x0f) | 0x40);
+      const w = newDesertWalk();
+      stepOut(ctx, map, 0xfd, w);
+      walkDesert(ctx, map, 3, w);
+      ok("loc_040C3: whoever follows you walks with you", mem.u16(c) === mem.u16(4) && mem.u16(c + 2) === mem.u16(6) && mem.u16(6) >> 8 === 2);
+      const again = new GameMemory(new DuneSave(new DuneSave(read(savs[0])).serialize()).data);
+      const sav = new DuneSave(read(savs[0]));
+      sav.data.set(mem.data);
+      const re = new GameMemory(new DuneSave(sav.serialize()).data);
+      ok("a save made in the desert opens in the desert, at the same spot", onFoot(re) && re.u16(4) === mem.u16(4) && re.u16(6) === mem.u16(6) && !onFoot(again));
+    }
+
+    // Waiting (@0x0F48, @0x0F67).
+    {
+      const { mem } = fresh(savs[0]);
+      mem.set16(2, 0x45);
+      const cmdA = waitCommand(mem).cmd;
+      const ev = waitFor(mem, "evening");
+      const evening = mem.u16(2);
+      mem.set16(2, 0x4d);
+      const cmdB = waitCommand(mem).cmd;
+      const mo = waitFor(mem, "morning");
+      ok(
+        "WAIT FOR EVENING before hour 11 (to hour 12), WAIT FOR MORNING from then (to hour 0 of the next day)",
+        cmdA === 164 && ev.hours === 7 && evening === 0x4c && cmdB === 165 && mo.hours === 3 && mem.u16(2) === 0x50,
+      );
+    }
+
+    // Longer walks (rebuilt game only): a cell a step, to the next place.
+    {
+      const { mem, map, ctx } = fresh(savs[0]);
+      const here = location(mem, place(mem).location)!;
+      standAt(mem, here);
+      const rules = parseDesertRules('{"cellsPerStep": 1, "collapseAfter": 400}');
+      const w = newDesertWalk();
+      stepOut(ctx, map, 0xfe, w, rules.rules);
+      const target = nearestPlaces(mem, map, 3).find((n) => n.place.n !== here.n)!;
+      let entered = null;
+      for (let i = 0; i < 200 && !entered; i++) {
+        const n = nearestPlaces(mem, map, 70).find((x) => x.place.n === target.place.n)!;
+        const dir = ((Math.round((n.heading ?? 0) / 64) & 3) + 1) as 1 | 2 | 3 | 4;
+        entered = walkDesert(ctx, map, dir, w, rules.rules)?.entered ?? null;
+      }
+      ok("WORLD/DESERT.JSON: a cell a step walks you to the next place", rules.problems.length === 0 && entered?.n === target.place.n && place(mem).location === target.place.n, `${target.place.name} ${target.cells} cells ${compass(target.heading)}`);
+      const bad = parseDesertRules('{"cellsPerStep": 99, "collapseAfter": "soon"}');
+      ok("WORLD/DESERT.JSON: bad values are reported, the original's kept", bad.problems.length === 2 && bad.rules.cellsPerStep === 0 && bad.rules.collapseAfter === 68 && parseDesertRules('{"collapseAfter": null}').rules.collapseAfter === null);
+    }
+  } else skip("the desert on foot", "needs MAP.HSQ, TABLAT.BIN, CONDIT.HSQ and a save");
 }
 
 // ---------------------------------------------------------------------------

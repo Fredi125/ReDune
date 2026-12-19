@@ -137,8 +137,8 @@ export type Way =
   | { kind: "room"; room: number }
   /** 0x80 | room: a door the story opens later */
   | { kind: "locked"; room: number }
-  /** out into the desert: not part of the rebuilt engine yet */
-  | { kind: "outside" };
+  /** out into the desert on foot (exit 0xFC–0xFF: engine/desert.ts stepOut) */
+  | { kind: "outside"; exit: number };
 
 /** The current room's record [section, up, right, down, left], live from the save where it holds it. */
 export function roomRecord(mem: GameMemory, kind: number, room: number): Uint8Array | null {
@@ -165,7 +165,8 @@ export function roomInfo(mem: GameMemory): RoomInfo | null {
   const ways = {} as Record<Dir, Way>;
   DIRS.forEach((d, i) => {
     const e = decodeExit(rec[i + 1]);
-    ways[d] = e.kind === "room" ? (e.locked ? { kind: "locked", room: e.room } : { kind: "room", room: e.room }) : e;
+    ways[d] =
+      e.kind === "room" ? (e.locked ? { kind: "locked", room: e.room } : { kind: "room", room: e.room }) : e.kind === "outside" ? { kind: "outside", exit: rec[i + 1] } : e;
   });
   return { salFile: salFileForType(p.kind), sectionByte: rec[0], salSection: v.salSection, sheet: v.sheet, ways };
 }

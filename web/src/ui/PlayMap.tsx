@@ -33,7 +33,7 @@ const W = 398;
 const H = 2 * MAX_LAT + 1;
 const SCALE = 2;
 
-function kindOf(l: LocationRec): { label: string; color: string } {
+export function kindOf(l: LocationRec): { label: string; color: string } {
   if (isPackPlace(l)) return { label: "from a pack", color: "#c58cff" };
   if (l.kind < 0x20) return { label: "sietch", color: "#5fd38d" };
   if (l.kind === 0x20) return { label: "palace", color: "#6ab0ff" };

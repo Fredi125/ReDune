@@ -220,6 +220,40 @@ export async function renderScene(mem: GameMemory, files: SceneFiles): Promise<S
   };
 }
 
+/**
+ * A full-screen picture outside (the desert, the sun, a place seen from
+ * afar): the sky's colours for the hour (set_sky_palette @0x388D), then the
+ * picture's own (the green dunes have some), as loc_0380C draws it.
+ */
+export async function renderView(mem: GameMemory, files: SceneFiles, name: string): Promise<Scene> {
+  const missing: string[] = [];
+  const file = await files.sheet(name);
+  if (!file) missing.push(name);
+  const palette = new Map<number, RGB>([[0, [0, 0, 0]]]);
+  const skydn = await files.sheet("SKYDN.HSQ");
+  let sky: number | null = null;
+  if (!skydn) missing.push("SKYDN.HSQ");
+  else {
+    const t = mem.u16(2);
+    sky = skyPaletteId(t & 15, (t >> 4) & 7);
+    skyPalette(skydn.file, sky)?.forEach((v, k) => palette.set(k, v));
+  }
+  file?.file.palette.forEach((v, k) => palette.set(k, v));
+  const index = new Uint8Array(ROOM_W * ROOM_H);
+  const drawn = new Uint8Array(ROOM_W * ROOM_H);
+  const owner = new Int16Array(ROOM_W * ROOM_H).fill(OWNER_NONE);
+  const pic = file?.sprites[0];
+  if (pic)
+    drawBackdrop(pic, (x, y, v) => {
+      if (x < 0 || x >= ROOM_W || y < 0 || y >= ROOM_H) return;
+      const i = y * ROOM_W + x;
+      index[i] = v & 0xff;
+      drawn[i] = 1;
+      owner[i] = OWNER_ROOM;
+    });
+  return { index, drawn, owner, palette, salFile: "", salSection: -1, sheet: null, backdrop: name, sky, shown: [], unplaced: [], missing };
+}
+
 /** RGBA pixels of a scene (undrawn pixels black, as the game clears the room). */
 export function sceneRgba(s: Scene, rows = 152): Uint8ClampedArray<ArrayBuffer> {
   const out = new Uint8ClampedArray(new ArrayBuffer(ROOM_W * rows * 4));

@@ -25,7 +25,27 @@ import { TravelMap } from "./PlayMap";
 import { characters, gameTime, inRoom, location, place, roomInfo, type Way } from "../engine/world";
 import { ACTION_NAMES, bookPages, conditionHolds, DIALOGUE_ENTRIES, entryPtr, ITEMS, kg, phraseIndex, SMUGGLER, smugglers, Talk, type Effect, type Line } from "../engine/talk";
 import { tryWalk, type RoomEvent } from "../engine/events";
-import { renderScene, sceneRgba, SceneFiles, type Scene } from "../engine/scene";
+import { renderScene, renderView, sceneRgba, SceneFiles, type Scene } from "../engine/scene";
+import {
+  canCallWorm,
+  COLLAPSE_VIDEO,
+  DESERT_PATH,
+  DIR_NUMBER,
+  desertRulesJson,
+  desertView,
+  type DesertRules,
+  type DesertStep,
+  newDesertWalk,
+  onFoot,
+  parseDesertRules,
+  stepOut,
+  SUN_PICTURE,
+  waitCommand,
+  waitFor,
+  walkDesert,
+} from "../engine/desert";
+import { framebufToRGBA, HnmFile } from "../codecs/hnm";
+import { DesertPanel } from "./PlayDesert";
 import { formatString } from "../engine/text";
 import { downloadBytes, fetchGame, hex, Panel, Tag } from "./shared";
 import { useIncoming, useOpenIn } from "./routing";
@@ -66,7 +86,7 @@ interface Texts {
 function wayTitle(w: Way): string {
   if (w.kind === "room") return `to room ${w.room}`;
   if (w.kind === "locked") return `room ${w.room}: a door the story opens later`;
-  if (w.kind === "outside") return "out into the desert on foot (not rebuilt yet: take an ornithopter from the map)";
+  if (w.kind === "outside") return "out into the desert on foot";
   return "";
 }
 
@@ -92,6 +112,16 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
   const [world, setWorld] = useState<{ map: Uint8Array; tablat: Uint8Array } | null | "missing">(null);
   const [placesText, setPlacesText] = useState<string | null>(null);
   const [showMap, setShowMap] = useState(false);
+  const [desertText, setDesertText] = useState<string | null>(null);
+  /** DS:0x4735, which the game doesn't save: steps since you left a place */
+  const walkRef = useRef(newDesertWalk());
+  /** the sun (QSUN.HSQ) on screen for a moment, how strong */
+  const [sun, setSun] = useState(0);
+  const [sunScene, setSunScene] = useState<Scene | null>(null);
+  /** the collapse: DEAD3.HNM's frames, and the one shown */
+  const [cut, setCut] = useState<ImageData[] | null>(null);
+  const [cutAt, setCutAt] = useState(0);
+  const timers = useRef<number[]>([]);
 
   // The map: MAP.HSQ and TABLAT.BIN.
   useEffect(() => {
@@ -121,6 +151,19 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
       live = false;
     };
   }, [placesFile]);
+
+  // How walking in the desert goes, from the active profile (WORLD/DESERT.JSON).
+  const desertFile = profiles.active?.files.find((f) => keyOf(f.path) === DESERT_PATH) ?? null;
+  useEffect(() => {
+    let live = true;
+    if (!desertFile) setDesertText(null);
+    else desertFile.blob.text().then((t) => live && setDesertText(t));
+    return () => {
+      live = false;
+    };
+  }, [desertFile]);
+  const desert = useMemo(() => (desertText ? parseDesertRules(desertText) : { rules: { cellsPerStep: 0, collapseAfter: 68 } as DesertRules, problems: [] }), [desertText]);
+  const rules = desert.rules;
 
   // The game's own text files, from the player's game files (or the repo's gamedata under npm run dev).
   useEffect(() => {
@@ -168,7 +211,11 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
       setLog([]);
       setScript(null);
       setShowMap(false);
-      setError(place(mem).inside ? "" : "This save was made out in the desert or on the way somewhere: the map shows where.");
+      walkRef.current = newDesertWalk();
+      clearTimers();
+      setSun(0);
+      setCut(null);
+      setError(place(mem).inside ? "" : onFoot(mem) ? "This save was made out in the desert: walk with the arrow keys." : "This save was made on the way somewhere: the map shows where.");
       bump();
     } catch (e) {
       setError("Couldn't read that save: " + e);
@@ -190,21 +237,64 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
     return { map, problems };
   }, [mem, world, placesText]);
 
+  // The room, or out in the desert the picture you see there (loc_0380C).
   useEffect(() => {
     if (!mem) return;
     let live = true;
-    renderScene(mem, files).then((s) => live && setScene(s));
+    const job = !place(mem).inside && onFoot(mem) && travel ? renderView(mem, files, desertView(mem, travel.map, rules).file) : renderScene(mem, files);
+    job.then((s) => live && setScene(s));
     return () => {
       live = false;
     };
-  }, [mem, rev, files]);
+  }, [mem, rev, files, travel, rules]);
+  useEffect(() => {
+    if (!mem || !sun) return;
+    let live = true;
+    renderView(mem, files, SUN_PICTURE).then((s) => live && setSunScene(s));
+    return () => {
+      live = false;
+    };
+  }, [mem, sun, files]);
 
   useEffect(() => {
     const c = canvas.current;
-    if (!c || !scene) return;
+    if (!c) return;
     const ctx = c.getContext("2d")!;
-    ctx.putImageData(new ImageData(sceneRgba(scene, ROOM_ROWS), 320, ROOM_ROWS), 0, 0);
-  }, [scene, showMap]);
+    if (cut) {
+      ctx.putImageData(cut[Math.min(cutAt, cut.length - 1)], 0, 0);
+      return;
+    }
+    const s = sun && sunScene && !sunScene.missing.includes(SUN_PICTURE) ? sunScene : scene;
+    if (s) ctx.putImageData(new ImageData(sceneRgba(s, ROOM_ROWS), 320, ROOM_ROWS), 0, 0);
+  }, [scene, sunScene, sun, cut, cutAt, showMap]);
+
+  const clearTimers = () => {
+    timers.current.forEach((t) => clearTimeout(t));
+    timers.current = [];
+  };
+  const later = (ms: number, f: () => void) => timers.current.push(window.setTimeout(f, ms));
+  useEffect(() => clearTimers, []);
+  /** loc_00E77: DEAD3.HNM, a frame at a time (the original fades between them). */
+  const playCollapse = async () => {
+    const b = (await source.find(COLLAPSE_VIDEO))?.bytes;
+    if (!b) return;
+    try {
+      const h = new HnmFile(b);
+      const fb = new Uint8Array(64000);
+      const pal = h.palette.slice();
+      const frames: ImageData[] = [];
+      for (let i = 0; i < h.frameCount; i++) {
+        h.decodeFrame(i, fb, pal);
+        frames.push(new ImageData(framebufToRGBA(fb, pal).slice(0, 320 * ROOM_ROWS * 4), 320, ROOM_ROWS));
+      }
+      setCutAt(0);
+      setCut(frames);
+      frames.forEach((_, i) => later(700 * (i + 1), () => (i + 1 < frames.length ? setCutAt(i + 1) : setCut(null))));
+    } catch {
+      /* the video doesn't decode: straight to the room */
+    }
+  };
+  const busy = sun > 0 || !!cut;
 
   const phraseText = (line: Line) => {
     const t = texts?.phrase[line.part] ?? null;
@@ -260,8 +350,60 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
     ]);
     bump();
   };
+  /** After a step out there (loc_035AD): the sun, a collapse, walking in, whoever is with you speaking. */
+  const desertStep = (r: DesertStep | null, out: boolean) => {
+    if (!r || !mem || !texts?.cf) return;
+    setHover(null);
+    setShowMap(false);
+    const lines: Said[] = [];
+    if (out) lines.push({ who: "Paul", text: "", you: true, note: "you walk out into the desert" });
+    if (r.entered) lines.push({ who: "Paul", text: "", you: true, note: `you walk into ${r.entered.name}`, effects: r.notes });
+    if (r.rescued)
+      lines.push({
+        who: "Paul",
+        text: "",
+        you: true,
+        note: `the sun is too much after ${r.steps} steps: you collapse, and ${r.rescued.hours} hours later you wake up in ${r.rescued.at.name}, room ${r.rescued.room}`,
+        effects: r.notes,
+      });
+    else if (r.sun) lines.push({ who: "Paul", text: "", you: true, note: `☀ the sun (step ${r.steps})` });
+    mem.set8(0x1a, 1);
+    const e = roomEvent(texts.cf, mem, phraseText);
+    if (e) {
+      lines.push(said(e.line, "arrive"));
+      setTalk(e.talk);
+      setScript(e.id);
+    } else setTalk(null);
+    setLog(lines);
+    if (r.sun) {
+      setSun(r.sun);
+      later(450 * r.sun, () => {
+        setSun(0);
+        if (r.rescued) playCollapse();
+      });
+    }
+    bump();
+  };
+  const wait = () => {
+    if (!mem) return;
+    const w = waitCommand(mem);
+    const r = waitFor(mem, w.to);
+    setLog([{ who: "Paul", text: "", you: true, note: `${cmd(w.cmd, w.to === "evening" ? "WAIT FOR EVENING" : "WAIT FOR MORNING").toLowerCase()}: ${r.hours} hour${r.hours === 1 ? "" : "s"}`, effects: r.notes }]);
+    setTalk(null);
+    bump();
+  };
   const go = (d: Dir) => {
-    if (!mem || !texts?.cf) return;
+    if (!mem || !texts?.cf || busy) return;
+    const ctx = () => makeCtx(texts.cf!, mem, phraseText);
+    if (!place(mem).inside) {
+      if (onFoot(mem) && travel) desertStep(walkDesert(ctx(), travel.map, DIR_NUMBER[d], walkRef.current, rules), false);
+      return;
+    }
+    const way = roomInfo(mem)?.ways[d];
+    if (way?.kind === "outside") {
+      if (travel) desertStep(stepOut(ctx(), travel.map, way.exit, walkRef.current, rules), true);
+      return;
+    }
     const r = tryWalk(texts.cf, mem, d, phraseText);
     if (!r) return;
     setHover(null);
@@ -340,7 +482,12 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
     setLog(out);
     bump();
   };
-  const mapOpen = !!p && (showMap || !p.inside);
+  const foot = !!mem && !!p && !p.inside && onFoot(mem);
+  const mapOpen = !!p && (showMap || (!p.inside && !foot));
+  const saveRules = (r: DesertRules) => {
+    profiles.addFiles([{ path: DESERT_PATH, blob: new Blob([desertRulesJson(r)], { type: "application/json" }) }], "play");
+  };
+  const waitCmd = mem ? waitCommand(mem) : null;
 
   return (
     <div className="col walk-talk">
@@ -435,6 +582,21 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
                   </button>
                 </>
               )}
+              {foot && (
+                <>
+                  <button className="btn small" data-testid="show-map" onClick={() => setShowMap((m) => !m)} disabled={!travel || busy}>
+                    🗺 {mapOpen ? "back to the desert" : cmd(151, "SEE DUNE MAP")}
+                  </button>
+                  <button className="btn small" disabled title={canCallWorm(mem) ? "riding a worm isn't rebuilt yet" : "offered from GameStage 0x4F"}>
+                    🪱 {cmd(167, "CALL A WORM")}
+                  </button>
+                  {waitCmd && (
+                    <button className="btn small" data-testid="desert-wait" disabled={busy} onClick={wait} title={waitCmd.to === "evening" ? "to hour 12 (@0x0F48)" : "to hour 0 of the next day (@0x0F67)"}>
+                      ⏳ {cmd(waitCmd.cmd, waitCmd.to === "evening" ? "WAIT FOR EVENING" : "WAIT FOR MORNING")}
+                    </button>
+                  )}
+                </>
+              )}
             </div>
             {mapOpen ? (
               <div style={{ width: 960, maxWidth: "100%" }}>
@@ -480,13 +642,15 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
                 const w = info.ways[d];
                 const pos: React.CSSProperties =
                   d === "up" ? { top: 4, left: "50%", transform: "translateX(-50%)" } : d === "down" ? { bottom: 4, left: "50%", transform: "translateX(-50%)" } : d === "left" ? { left: 4, top: "50%", transform: "translateY(-50%)" } : { right: 4, top: "50%", transform: "translateY(-50%)" };
+                const open = w.kind === "room" || w.kind === "outside";
                 return w.kind === "none" ? null : (
                   <button
                     key={d}
-                    className={"btn" + (w.kind === "room" ? " primary" : "")}
-                    disabled={w.kind !== "room"}
+                    className={"btn" + (open ? " primary" : "")}
+                    disabled={!open || busy}
                     title={wayTitle(w)}
-                    style={{ position: "absolute", ...pos, opacity: w.kind === "room" ? 0.85 : 0.45 }}
+                    data-testid={w.kind === "outside" ? "walk-out" : undefined}
+                    style={{ position: "absolute", ...pos, opacity: open ? 0.85 : 0.45 }}
                     onClick={() => go(d)}
                   >
                     {ARROW[d]}
@@ -494,6 +658,26 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
                   </button>
                 );
               })}
+              {foot &&
+                DIRS.map((d) => {
+                  const pos: React.CSSProperties =
+                    d === "up" ? { top: 4, left: "50%", transform: "translateX(-50%)" } : d === "down" ? { bottom: 4, left: "50%", transform: "translateX(-50%)" } : d === "left" ? { left: 4, top: "50%", transform: "translateY(-50%)" } : { right: 4, top: "50%", transform: "translateY(-50%)" };
+                  return (
+                    <button key={d} className="btn primary" data-testid={`desert-${d}`} disabled={busy} title={["north", "east", "south", "west"][DIR_NUMBER[d] - 1]} style={{ position: "absolute", ...pos, opacity: 0.85 }} onClick={() => go(d)}>
+                      {ARROW[d]}
+                    </button>
+                  );
+                })}
+              {sun > 0 && sunScene?.missing.includes(SUN_PICTURE) && (
+                <div style={{ position: "absolute", inset: 0, background: "rgba(255, 244, 214, 0.75)", display: "grid", placeItems: "center", fontSize: 48 }} title="QSUN.HSQ isn't in your game files">
+                  ☀
+                </div>
+              )}
+              {cut && (
+                <button className="btn small" style={{ position: "absolute", right: 8, bottom: 8 }} onClick={() => (clearTimers(), setCut(null))}>
+                  skip ⏭
+                </button>
+              )}
             </div>
             )}
             <div className="panel" style={{ minHeight: 92, width: 960, maxWidth: "100%", boxSizing: "border-box" }} data-testid="walk-dialogue">
@@ -535,6 +719,9 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
           </div>
 
           <div className="col grow" style={{ minWidth: 260 }}>
+            {foot && travel && (
+              <DesertPanel mem={mem} map={travel.map} rev={rev} rules={rules} problems={desert.problems} steps={walkRef.current.steps} onRules={saveRules} />
+            )}
             <Panel title="Here" accent="var(--amber)">
               <div data-testid="walk-here">
               {here && here.list.length ? (

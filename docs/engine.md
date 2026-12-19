@@ -37,6 +37,10 @@ would have saved, and loads in it.
 | Flying: take-off, steering, each step, landing | `takeOff`, `travelStep`, `step`, `fly`, `land`, `enterAt` | loc_042D9, loc_050DB, loc_04703, loc_04944, loc_05124 / loc_05133, loc_05198, loc_051CB, loc_05206, loc_04B3B, loc_04FFB, loc_04FC3, loc_04002 |
 | Companions spotting places on the way | `travelStep` → `spotPlaces` | loc_04101 @0x4101, loc_0B56C |
 | New places from packs (WORLD/PLACES.JSON) | `engine/places.ts` | — (the rebuilt game only) |
+| Walking out into the desert, each step, walking back in | `engine/desert.ts` `stepOut`, `walkDesert`, `footStep` | `ui_click_move_room` @0x3F27 → loc_03FD2, @0x3F49, loc_03FF5, loc_0B5CF @0xB5CF, loc_04002 |
+| The sun, collapsing, waking up in the last place | `walkDesert` → `collapse` | loc_02DBF → loc_03723 @0x3723, loc_00E77, loc_00FD9, @0x401F, @0x3780 |
+| What you see out there (the place's own views, dunes, green dunes) | `desertView` | loc_0380C @0x380C, the table DS:0x1972 |
+| The desert's menu: WAIT FOR EVENING / MORNING, CALL A WORM | `waitCommand`, `waitFor`, `canCallWorm` | loc_02FAA @0x2FAA, @0x0F48, @0x0F67 |
 
 ### Numbering
 
@@ -257,6 +261,52 @@ it's spotted. The Play tab's map has an editor for this file (📍 New places:
 written to the save, and a save made at one won't open there in the
 original (the Play tab warns).
 
+### The desert on foot
+
+A room's exits 0xFC–0xFF lead outside (sietch room 1 is `[1, 2, 0xFE,
+0xFD, 0xFC]`): `ui_click_move_room` @0x3F27 → loc_03FD2 takes the direction
+`−exit` (0xFF north, 0xFE east, 0xFD south, 0xFC west), clears DS:0xE7 and
+the place you're in (DS:0x114E; DS:0x1150 keeps it), puts you at the
+place's position (record +2, +4 & 0xFF) and sets DS:8 = DS:9 = 0xFF.
+
+Each step takes the word at DS:0x1454 + 2·direction (`[_, 0xFF00, 0x0001,
+0x0100, 0x00FF]`) into loc_0B5CF: its high byte is added to the latitude
+fraction (DS:6's high byte); a carry or borrow moves the latitude one row
+(not past ±0x61), and its low byte, sign-extended, is added to the
+longitude. So a step is a 256th of a row north or south, or one longitude
+unit east or west: you barely move. With a fraction of 0 you're back on a
+row, and loc_04002 lets you in when the cell is a location's (bit 0x40)
+with the same longitude: walking back the way you came takes you home.
+
+Each step outside also counts: [4735h] (not saved) up to 0x7F, and DS:0xF4
+up to 0x14 (the hourly update takes it down; ≥ 0x10 is Paul's sunburnt
+face, loc_0917A). After drawing, loc_03723 shows the sun (QSUN.HSQ) at the
+20th, 36th, 52nd and 68th step, longer each time, and at the 68th you
+collapse: loc_00E77 (DEAD3.HNM to the WORMSUIT music), 5 hours pass
+(loc_00FD9), and @0x401F you wake up in the last place (DS:0x1150): room 2
+of a sietch or Harkonnen place, room 10 of the palace, room 1 of a village
+(@0x3780). DS:0xE7 goes up, which the arrival talk reads (Gurney: "You were
+found unconscious in the desert...").
+
+What you see (loc_0380C): close to the place you left, on its longitude,
+its own views (sietch DS0–4, palace DP1/DP0/DP2/DP3, village VIL1–6 by
+region, Harkonnen DF1–4 or DH0–3, by how many rows you are from it, the
+table DS:0x1972); further away the dunes DN20–38, or VG01–10 when the place
+you left is green (+0x0A bit 0) or a nearby cell is (& 0x30 == 0x10),
+picked by `((lat << 8 | fraction) ^ lon) + 1` modulo 19 or 10. All under
+the SKYDN sky for the hour.
+
+The menu out there (loc_02FAA): SEE DUNE MAP, CALL A WORM (from stage
+0x4F; riding a worm isn't rebuilt), WAIT FOR EVENING before hour 11 (to
+hour 12) or WAIT FOR MORNING after (to the next day's hour 0).
+
+**Longer walks** (rebuilt game only): a profile's `WORLD/DESERT.JSON`
+`{ "cellsPerStep": 1, "collapseAfter": 400 }` makes a step a whole map cell
+(up to 8) and moves the collapse (`null` = never; the sun comes 48, 32 and
+16 steps before it). Walking onto a location's cell takes you in. The Play
+tab has a mini-map with the places you know and the way to the nearest one
+(not in the original), and the walking rules.
+
 ## Not rebuilt yet
 
 * Scripted scenes (action 3, some chapters), pictures and the map (actions
@@ -266,8 +316,8 @@ original (the Play tab warns).
   makes before talking at DS:0xC2 = 4 (loc_09F40 → loc_01243).
 * The vision after the Water of Life (3 hours, then an arrival event with
   DS:0x23 = 0x11) and the game over.
-* Autosaves; walking in the desert, worms (CALL A WORM, from stage 0x4F), the
-  globe; the hourly update while time passes (loc_01B23: troops, spice, the
+* Autosaves; worms (CALL A WORM, from stage 0x4F), the globe, the music
+  (WORMSUIT on collapsing); the hourly update while time passes (loc_01B23: troops, spice, the
   Harkonnen), dangers on the way (loc_04182: cells with bits 0x30), what
   happens on arriving (loc_02170 characters moving, loc_0503C battles).
 * Phrase voices (WHAT? replays one) and the talking heads.
