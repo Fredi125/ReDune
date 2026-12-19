@@ -3387,7 +3387,8 @@ console.log("\nMeetings in the desert:");
       ok(
         "meetings: 25 to 75 join (both ends reached), a 0.05 chance meets about 1 step in 20, 2 to 4 figures",
         Math.min(...bonuses) === 25 && Math.max(...bonuses) === 75 && hits > 120 && hits < 300 &&
-          strayFigures(25).length === 2 && strayFigures(50).length === 3 && strayFigures(75).length === 4,
+          strayFigures(25).length === 2 && strayFigures(50).length === 3 && strayFigures(75).length === 4 &&
+          [25, 50, 75].every((b) => new Set(strayFigures(b).map((f) => f.look)).size === 2),
         `${hits} of 4000`,
       );
     }
@@ -4166,13 +4167,15 @@ console.log("\nClose-ups, character prompts, meeting pictures, quests remembered
     EVENT_PICTURES.length === EVENT_KINDS.length && EVENT_PICTURES.every((e) => { const t = eventPrompt(e.kind); return t.includes(e.scene) && t.includes("daylight") && t.includes("1920×1094"); }),
   );
   {
-    const people = EVENT_PICTURES.filter((e) => e.people).map((e) => `${e.kind}:${e.people!.look}`).join(",");
+    const people = EVENT_PICTURES.filter((e) => e.people).map((e) => `${e.kind}:${e.people!.looks.map((l) => l.look).join("+")}`).join(",");
     const fremen = eventPrompt("strayFremen", undefined, true);
     const patrol = eventPrompt("scouts", undefined, true);
     ok(
-      "meeting prompts with the remaster's own people: stray Fremen keep the troop leader's look, the patrol the captain's; meetings without people don't change",
-      people === "strayFremen:15,scouts:12" &&
-        /already painted/.test(fremen) && fremen.includes(CHAR_INFO[0x0f].quirks) && fremen.includes(CHAR_INFO[0x0f].clothes) && !fremen.includes("sand-coloured stillsuits") &&
+      "meeting prompts with the remaster's own people: stray Fremen keep the chief's and the troop leader's looks, the patrol the captain's; meetings without people don't change",
+      people === "strayFremen:14+15,scouts:12" &&
+        /already painted/.test(fremen) && /two kinds/.test(fremen) && fremen.includes(`the chief (${CHAR_INFO[0x0e].quirks}; a fitted blue stillsuit (with a huge ribbed blue collar))`) &&
+        fremen.includes(CHAR_INFO[0x0f].quirks) && fremen.includes(CHAR_INFO[0x0f].clothes) && !fremen.includes("sand-coloured stillsuits") && !fremen.includes("in the close-up") &&
+        !/two kinds/.test(patrol) &&
         /already painted/.test(patrol) && patrol.includes(CHAR_INFO[0x0c].clothes) && /Paint the people in/.test(patrol) &&
         eventPrompt("wreck", undefined, true) === eventPrompt("wreck") && eventPrompt("strayFremen") !== fremen,
       people,

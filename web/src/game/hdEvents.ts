@@ -35,11 +35,12 @@ export interface EventPictureInfo {
   /** What to paint. */
   scene: string;
   /**
-   * The people in it (the figures' look): with the profile's HD picture of
-   * that look, the template shows them as painted for the remaster and the
-   * prompt says to keep that look (`scene` instead of the one above).
+   * The people in it (the figures' looks, `as` = what the prompt calls each
+   * kind): with the profile's HD pictures of them, the template shows them
+   * as painted for the remaster and the prompt says to keep each look
+   * (`scene` instead of the one above).
    */
-  people?: { look: number; who: string; scene: string; state: string };
+  people?: { looks: { look: number; as: string }[]; who: string; scene: string; state: string };
 }
 
 export const EVENT_PICTURES: EventPictureInfo[] = [
@@ -51,7 +52,10 @@ export const EVENT_PICTURES: EventPictureInfo[] = [
     scene:
       "a band of Fremen, lost and close to death, standing on the sand in the middle distance where the attachment's figures stand: two to four men in torn sand-coloured stillsuits and hooded cloaks, mouth filters hanging loose, the blue-in-blue eyes of the Fremen, one leaning on another, their water gone. Paint the people in: the game draws nothing on top of this picture",
     people: {
-      look: 0x0f,
+      looks: [
+        { look: 0x0e, as: "the chief" },
+        { look: 0x0f, as: "the troop leader" },
+      ],
       who: "Fremen",
       scene: "a band of Fremen, lost and close to death, standing on the sand in the middle distance where the attachment's figures stand, one leaning on another, their water gone",
       state: "Show them worn and dusty from days in the open desert, their clothes torn, but keep their faces, hair and clothes recognisable",
@@ -89,7 +93,7 @@ export const EVENT_PICTURES: EventPictureInfo[] = [
     scene:
       "seen from the crest of a dune, looking down: a Harkonnen patrol camped in the hollow below, small in the middle distance, around their landed ornithopter: three or four soldiers in black quilted armour with rust-red shoulder guards and lasguns, a low tent, a small fire, unaware of you. Paint the people in: the game draws nothing on top of this picture",
     people: {
-      look: 0x0c,
+      looks: [{ look: 0x0c, as: "the captain" }],
       who: "Harkonnen soldiers",
       scene:
         "a Harkonnen patrol camped in the sand where the attachment's figures stand, around their landed ornithopter, with a low tent and a small fire, unaware of you",
@@ -199,13 +203,23 @@ export async function drawEventTemplate(scene: Scene, w: number, h: number, hd: 
   return { canvas: c, hdFigures };
 }
 
+/** A look's quirks and clothes for a meeting's prompt (the figure is the attachment's, so no close-up asides). */
+function lookOf(look: number): string | null {
+  const c = CHAR_INFO[look];
+  return c ? `${c.quirks}; ${c.clothes.replace(/\(in the close-up, ([^)]*)\)/, "($1)")}` : null;
+}
+
 /** What the prompt asks to paint: with `hdPeople`, the people kept as the remaster's own pictures of them. */
 export function eventScenePrompt(kind: EventKind, hdPeople = false): string {
   const info = eventInfo(kind);
   const p = hdPeople ? info.people : undefined;
-  const c = p ? CHAR_INFO[p.look] : undefined;
-  if (!p || !c) return info.scene;
-  return `${p.scene}. The people in the attachment are this remaster's own ${p.who}, already painted for it: keep their look (${c.quirks}; ${c.clothes}) so they match the rest of the game. ${p.state}. Paint the people in: the game draws nothing on top of this picture`;
+  const looks = p ? p.looks.map((l) => ({ ...l, text: lookOf(l.look) })).filter((l) => l.text) : [];
+  if (!p || !looks.length) return info.scene;
+  const keep =
+    looks.length === 1
+      ? `keep their look (${looks[0].text}) so they match the rest of the game`
+      : `there are ${looks.length === 2 ? "two" : looks.length} kinds of them, keep each one's look so they match the rest of the game: ${looks.map((l) => `${l.as} (${l.text})`).join(" and ")}. Keep both kinds where the attachment has them`;
+  return `${p.scene}. The people in the attachment are this remaster's own ${p.who}, already painted for it: ${keep}. ${p.state}. Paint the people in: the game draws nothing on top of this picture`;
 }
 
 /**

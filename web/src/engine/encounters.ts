@@ -608,12 +608,16 @@ export function revealPlace(mem: GameMemory, l: LocationRec): boolean {
 /** The line after revealPlace. */
 export const seenText = (e: TracksEncounter, rules: EventRules) => fill(rules.tracks.text.seen, { place: e.place.name, direction: compass(e.heading) });
 
-/** Two to four Fremen (troop leader look 0x0F), the more the more will join; some mirrored, the far ones smaller. */
+/**
+ * Two to four Fremen, the more the more will join: the chief's look (0x0E)
+ * and the troop leader's (0x0F) in turn, so even two show both; some
+ * mirrored, the far ones smaller.
+ */
 export function strayFigures(bonus: number): ViewFigure[] {
   const all: ViewFigure[] = [
-    { look: 0x0f, x: 120, feet: 130, flags: 0x03 },
+    { look: 0x0e, x: 120, feet: 130, flags: 0x03 },
     { look: 0x0f, x: 216, feet: 128, flags: 0x14 },
-    { look: 0x0f, x: 185, feet: 135, flags: 0x11 },
+    { look: 0x0e, x: 185, feet: 135, flags: 0x11 },
     { look: 0x0f, x: 150, feet: 140, flags: 0 },
   ];
   const n = bonus >= 60 ? 4 : bonus >= 40 ? 3 : 2;

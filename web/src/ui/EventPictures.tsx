@@ -53,11 +53,9 @@ export function EventPictures(props: { source: AssetSource }) {
       live = false;
     };
   }, [hdIndex, files]);
-  /** The meeting's people have an HD picture in the profile (its look), or null. */
-  const hdPeople = (kind: EventKind): number | null => {
-    const look = eventInfo(kind).people?.look;
-    return hd && look !== undefined && hdIndex.chars.has(look) ? look : null;
-  };
+  /** The meeting's people that have an HD picture in the profile (their looks; none = the game's pixels). */
+  const hdPeople = (kind: EventKind): number[] =>
+    hd ? (eventInfo(kind).people?.looks ?? []).map((l) => l.look).filter((l) => hdIndex.chars.has(l)) : [];
 
   const template = async (kind: EventKind) => {
     const scene = await eventScene(memoryAt(6), files, kind, true);
@@ -65,14 +63,17 @@ export function EventPictures(props: { source: AssetSource }) {
       setMsg(`Not in your game files: ${scene.missing.join(", ")}. Add them in the 🕹 Game tab.`);
       return;
     }
-    const look = hdPeople(kind);
-    const { canvas, hdFigures } = await drawEventTemplate(scene, HD_TEMPLATE.w, HD_TEMPLATE.h, look !== null ? hd : null);
+    const looks = hdPeople(kind);
+    const { canvas, hdFigures } = await drawEventTemplate(scene, HD_TEMPLATE.w, HD_TEMPLATE.h, looks.length ? hd : null);
     const b = await toBlob(canvas);
     if (b) downloadBytes(`EVENT_${kind.toUpperCase()}_${HD_TEMPLATE.w}x${HD_TEMPLATE.h}.png`, new Uint8Array(await b.arrayBuffer()));
-    if (hdFigures) setMsg(`Template with your HD ${lookName(look!)} picture (${hdFigures} figure${hdFigures === 1 ? "" : "s"}): 📋 prompt asks to keep that look.`);
+    if (hdFigures)
+      setMsg(
+        `Template with your HD ${looks.map(lookName).join(" and ")} picture${looks.length === 1 ? "" : "s"} (${hdFigures} figure${hdFigures === 1 ? "" : "s"}): 📋 prompt asks to keep ${looks.length === 1 ? "that look" : "each look"}.`,
+      );
   };
   const prompt = (kind: EventKind) => {
-    const text = eventPrompt(kind, HD_TEMPLATE, hdPeople(kind) !== null);
+    const text = eventPrompt(kind, HD_TEMPLATE, hdPeople(kind).length > 0);
     navigator.clipboard?.writeText(text).then(
       () => setMsg(`Prompt for “${eventInfo(kind).name}” copied: attach the ⤓ template with it.`),
       () => setMsg(text),
@@ -148,7 +149,7 @@ export function EventPictures(props: { source: AssetSource }) {
           const pic = pics.get(e.kind);
           return (
             <div key={e.kind} className="col" style={{ gap: 4 }} data-testid={`event-${e.kind}`}>
-              <EventPreview files={files} kind={e.kind} hour={hour} pic={pic?.blob ?? null} hd={hdPeople(e.kind) !== null ? hd : null} />
+              <EventPreview files={files} kind={e.kind} hour={hour} pic={pic?.blob ?? null} hd={hdPeople(e.kind).length ? hd : null} />
               <div className="row" style={{ gap: 6, alignItems: "center", flexWrap: "wrap" }}>
                 <span style={{ flex: "1 1 120px" }}>
                   {e.name}

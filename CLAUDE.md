@@ -511,7 +511,7 @@ python3 tools/condit_decompiler.py samples/CONDIT.HSQ --chains
   close-ups themselves stay the game's own. **Desert meetings' pictures**
   (`HD/EVENT/<KIND>.PNG`, `game/hdEvents.ts`, Rooms tab → 🏜 Desert
   meetings: preview per hour, template, prompt in the remaster's style;
-  the template draws the profile's own HD Fremen 0x0F / captain 0x0C and
+  the template draws the profile's own HD Fremen 0x0E + 0x0F / captain 0x0C and
   the prompt asks to keep their look): painted in daylight, recoloured by
   height, shown in place of the desert view (Play tab) or over the paused
   game (Game tab).
