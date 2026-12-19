@@ -1,16 +1,19 @@
 /**
  * Rooms tab → 🏜 Desert meetings: the HD pictures of the meetings in the
  * desert (game/hdEvents.ts), one per meeting: a template (the game's desert
- * with the figures the Play tab shows), a prompt for an image generator,
- * add / replace / download / remove, and a preview recoloured for the hour.
+ * with the figures the Play tab shows, from the profile's HD character
+ * pictures when it has them), a prompt for an image generator, add /
+ * replace / download / remove, and a preview recoloured for the hour.
  */
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { EventKind } from "../engine/encounters";
-import { sceneRgba, SceneFiles } from "../engine/scene";
+import { SceneFiles } from "../engine/scene";
 import type { AssetSource } from "../game/assetSource";
 import { keyOf } from "../game/files";
-import { drawEventPicture, EVENT_PICTURES, eventFiles, eventPrompt, eventScene, eventTint, hdEventPath, memoryAt } from "../game/hdEvents";
+import { lookName } from "../game/hdChars";
+import { drawEventPicture, drawEventTemplate, EVENT_PICTURES, eventFiles, eventInfo, eventPrompt, eventScene, eventTint, hdEventPath, memoryAt } from "../game/hdEvents";
+import { indexPlayHd, PlayHd } from "../game/playHd";
 import { HD_TEMPLATE } from "./HdPicture";
 import { useProfiles } from "./ProfileContext";
 import { downloadBytes } from "./shared";
@@ -29,21 +32,6 @@ function toBlob(c: HTMLCanvasElement): Promise<Blob | null> {
   return new Promise((res) => c.toBlob(res, "image/png"));
 }
 
-/** The original 320×152 view scaled to the HD template, sharp. */
-function scaleUp(rgba: Uint8ClampedArray<ArrayBuffer>, w = HD_TEMPLATE.w, h = HD_TEMPLATE.h): HTMLCanvasElement {
-  const small = document.createElement("canvas");
-  small.width = 320;
-  small.height = 152;
-  small.getContext("2d")!.putImageData(new ImageData(rgba, 320, 152), 0, 0);
-  const big = document.createElement("canvas");
-  big.width = w;
-  big.height = h;
-  const ctx = big.getContext("2d")!;
-  ctx.imageSmoothingEnabled = false;
-  ctx.drawImage(small, 0, 0, w, h);
-  return big;
-}
-
 export function EventPictures(props: { source: AssetSource }) {
   const { source } = props;
   const pf = useProfiles();
@@ -54,6 +42,22 @@ export function EventPictures(props: { source: AssetSource }) {
   const [busy, setBusy] = useState<EventKind | null>(null);
   const input = useRef<HTMLInputElement>(null);
   const forKind = useRef<EventKind>("strayFremen");
+  // The profile's HD character pictures, to draw the meetings' people in the templates and previews.
+  const hdIndex = useMemo(() => indexPlayHd(pf.active?.files ?? []), [pf.active?.files]);
+  const [hd, setHd] = useState<PlayHd | null>(null);
+  useEffect(() => {
+    let live = true;
+    if (!hdIndex.chars.size) setHd(null);
+    else void files.sheet("PERS.HSQ").then((p) => live && setHd(new PlayHd(hdIndex, p?.file ?? null)));
+    return () => {
+      live = false;
+    };
+  }, [hdIndex, files]);
+  /** The meeting's people have an HD picture in the profile (its look), or null. */
+  const hdPeople = (kind: EventKind): number | null => {
+    const look = eventInfo(kind).people?.look;
+    return hd && look !== undefined && hdIndex.chars.has(look) ? look : null;
+  };
 
   const template = async (kind: EventKind) => {
     const scene = await eventScene(memoryAt(6), files, kind, true);
@@ -61,13 +65,16 @@ export function EventPictures(props: { source: AssetSource }) {
       setMsg(`Not in your game files: ${scene.missing.join(", ")}. Add them in the 🕹 Game tab.`);
       return;
     }
-    const b = await toBlob(scaleUp(sceneRgba(scene, 152)));
+    const look = hdPeople(kind);
+    const { canvas, hdFigures } = await drawEventTemplate(scene, HD_TEMPLATE.w, HD_TEMPLATE.h, look !== null ? hd : null);
+    const b = await toBlob(canvas);
     if (b) downloadBytes(`EVENT_${kind.toUpperCase()}_${HD_TEMPLATE.w}x${HD_TEMPLATE.h}.png`, new Uint8Array(await b.arrayBuffer()));
+    if (hdFigures) setMsg(`Template with your HD ${lookName(look!)} picture (${hdFigures} figure${hdFigures === 1 ? "" : "s"}): 📋 prompt asks to keep that look.`);
   };
   const prompt = (kind: EventKind) => {
-    const text = eventPrompt(kind, HD_TEMPLATE);
+    const text = eventPrompt(kind, HD_TEMPLATE, hdPeople(kind) !== null);
     navigator.clipboard?.writeText(text).then(
-      () => setMsg(`Prompt for “${EVENT_PICTURES.find((e) => e.kind === kind)!.name}” copied: attach the ⤓ template with it.`),
+      () => setMsg(`Prompt for “${eventInfo(kind).name}” copied: attach the ⤓ template with it.`),
       () => setMsg(text),
     );
   };
@@ -122,7 +129,7 @@ export function EventPictures(props: { source: AssetSource }) {
         One picture per meeting on foot in the desert, the people in it included: the Play tab shows it in place of the desert view while
         the meeting is on, the Game tab over the paused game. Paint it in daylight: it's recoloured for every other hour. Get a picture
         from an image generator with <b>📋 prompt</b> and the <b>⤓ template</b> attached (the game's desert there, with the figures the Play
-        tab shows).
+        tab shows, painted from your HD character pictures when the profile has them).
       </div>
       <input
         ref={input}
@@ -141,7 +148,7 @@ export function EventPictures(props: { source: AssetSource }) {
           const pic = pics.get(e.kind);
           return (
             <div key={e.kind} className="col" style={{ gap: 4 }} data-testid={`event-${e.kind}`}>
-              <EventPreview files={files} kind={e.kind} hour={hour} pic={pic?.blob ?? null} />
+              <EventPreview files={files} kind={e.kind} hour={hour} pic={pic?.blob ?? null} hd={hdPeople(e.kind) !== null ? hd : null} />
               <div className="row" style={{ gap: 6, alignItems: "center", flexWrap: "wrap" }}>
                 <span style={{ flex: "1 1 120px" }}>
                   {e.name}
@@ -193,8 +200,8 @@ export function EventPictures(props: { source: AssetSource }) {
 }
 
 /** The meeting's picture recoloured for the hour, or the game's own desert there (with the figures). */
-function EventPreview(props: { files: SceneFiles; kind: EventKind; hour: number; pic: Blob | null }) {
-  const { files, kind, hour, pic } = props;
+function EventPreview(props: { files: SceneFiles; kind: EventKind; hour: number; pic: Blob | null; hd: PlayHd | null }) {
+  const { files, kind, hour, pic, hd } = props;
   const ref = useRef<HTMLCanvasElement>(null);
   const [note, setNote] = useState("");
   useEffect(() => {
@@ -219,15 +226,16 @@ function EventPreview(props: { files: SceneFiles; kind: EventKind; hour: number;
         ctx.fillRect(0, 0, w, h);
         setNote(`missing ${scene.missing.join(", ")}`);
       } else {
-        ctx.imageSmoothingEnabled = false;
-        ctx.drawImage(scaleUp(sceneRgba(scene, 152), 320, 152), 0, 0, w, h);
-        setNote("the game's desert (no picture yet)");
+        const t = await drawEventTemplate(scene, w, h, hd);
+        if (!live) return;
+        ctx.drawImage(t.canvas, 0, 0);
+        setNote(t.hdFigures ? "the game's desert, your HD characters (no picture yet)" : "the game's desert (no picture yet)");
       }
     })().catch(() => live && setNote("couldn't draw it"));
     return () => {
       live = false;
     };
-  }, [files, kind, hour, pic]);
+  }, [files, kind, hour, pic, hd]);
   return (
     <div style={{ position: "relative" }}>
       <canvas ref={ref} style={{ width: "100%", display: "block", borderRadius: 4, background: "#000" }} data-testid={`event-preview-${kind}`} />

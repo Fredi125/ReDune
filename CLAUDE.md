@@ -510,9 +510,11 @@ python3 tools/condit_decompiler.py samples/CONDIT.HSQ --chains
   game's quirks (📋 prompt, `game/hdPrompts.ts`, docs/hd_prompts.md); the
   close-ups themselves stay the game's own. **Desert meetings' pictures**
   (`HD/EVENT/<KIND>.PNG`, `game/hdEvents.ts`, Rooms tab → 🏜 Desert
-  meetings: preview per hour, template, prompt in the remaster's style):
-  painted in daylight, recoloured by height, shown in place of the desert
-  view (Play tab) or over the paused game (Game tab).
+  meetings: preview per hour, template, prompt in the remaster's style;
+  the template draws the profile's own HD Fremen 0x0F / captain 0x0C and
+  the prompt asks to keep their look): painted in daylight, recoloured by
+  height, shown in place of the desert view (Play tab) or over the paused
+  game (Game tab).
   Everything else (sprites, UI, fonts, video) still needs the own-core hooks.
 
 ### Medium Priority

@@ -329,6 +329,15 @@ preview at the hour picked (day, evening, night, morning), **⤓ template**
 figures the Play tab draws for stray Fremen and the patrol), **📋 prompt**,
 **🖼 add…**, **⤓** download and **✕** remove.
 
+**Your own characters in the meetings.** Stray Fremen are look 0x0F (the
+Fremen troop leader) and the patrol look 0x0C (the Harkonnen captain). When
+the profile has their pictures (`HD/CHAR/0X0F.PNG`, `HD/CHAR/0X0C.PNG`), the
+template draws them, not the game's pixels: on an empty desert, at the
+figures' spots and sizes. The prompt then asks to keep that look, with the
+character's quirks and clothes from the characters table above, and adds
+only how the meeting changes them (the Fremen worn and dusty, the patrol
+camped). Paint the characters first and the meetings will match them.
+
 | Meeting | File | Desert view | What to paint |
 |---|---|---|---|
 | Stray Fremen | `HD/EVENT/STRAYFREMEN.PNG` | DN20 | two to four Fremen close to death, torn stillsuits, one leaning on another; paint them in |

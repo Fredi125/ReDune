@@ -10,17 +10,19 @@
  * desert view as the game shows it in daylight to the same view now.
  *
  * The Rooms tab's "🏜 Desert meetings" (ui/EventPictures.tsx) has a template
- * (the game's desert with the figures the Play tab shows), a prompt, add,
+ * (the game's desert with the figures the Play tab shows, drawn from the
+ * profile's HD character pictures when it has them), a prompt, add,
  * download and remove for each.
  */
 
 import { type EventKind, EVENT_KINDS, scoutFigures, strayFigures } from "../engine/encounters";
 import { DS_SAVED, GameMemory } from "../engine/memory";
-import { renderView, type Scene, type SceneFiles, type ViewFigure } from "../engine/scene";
+import { renderView, sceneRgba, type Scene, type SceneFiles, type ViewFigure } from "../engine/scene";
 import { keyOf } from "./files";
 import { REF_SKY, ROOM_H, ROOM_W } from "./hdOverlay";
+import { CHAR_INFO } from "./hdPrompts";
 import { bandTransfer, packPalette, tintPicture } from "./hdSky";
-import { roomImage } from "./playHd";
+import { roomImage, type PlayHd } from "./playHd";
 
 export interface EventPictureInfo {
   kind: EventKind;
@@ -32,6 +34,12 @@ export interface EventPictureInfo {
   figures: ViewFigure[];
   /** What to paint. */
   scene: string;
+  /**
+   * The people in it (the figures' look): with the profile's HD picture of
+   * that look, the template shows them as painted for the remaster and the
+   * prompt says to keep that look (`scene` instead of the one above).
+   */
+  people?: { look: number; who: string; scene: string; state: string };
 }
 
 export const EVENT_PICTURES: EventPictureInfo[] = [
@@ -42,6 +50,12 @@ export const EVENT_PICTURES: EventPictureInfo[] = [
     figures: strayFigures(75),
     scene:
       "a band of Fremen, lost and close to death, standing on the sand in the middle distance where the attachment's figures stand: two to four men in torn sand-coloured stillsuits and hooded cloaks, mouth filters hanging loose, the blue-in-blue eyes of the Fremen, one leaning on another, their water gone. Paint the people in: the game draws nothing on top of this picture",
+    people: {
+      look: 0x0f,
+      who: "Fremen",
+      scene: "a band of Fremen, lost and close to death, standing on the sand in the middle distance where the attachment's figures stand, one leaning on another, their water gone",
+      state: "Show them worn and dusty from days in the open desert, their clothes torn, but keep their faces, hair and clothes recognisable",
+    },
   },
   {
     kind: "tracks",
@@ -74,6 +88,13 @@ export const EVENT_PICTURES: EventPictureInfo[] = [
     figures: scoutFigures(),
     scene:
       "seen from the crest of a dune, looking down: a Harkonnen patrol camped in the hollow below, small in the middle distance, around their landed ornithopter: three or four soldiers in black quilted armour with rust-red shoulder guards and lasguns, a low tent, a small fire, unaware of you. Paint the people in: the game draws nothing on top of this picture",
+    people: {
+      look: 0x0c,
+      who: "Harkonnen soldiers",
+      scene:
+        "a Harkonnen patrol camped in the sand where the attachment's figures stand, around their landed ornithopter, with a low tent and a small fire, unaware of you",
+      state: "Three or four of them, armed as in the attachment",
+    },
   },
 ];
 
@@ -148,10 +169,52 @@ export function drawEventPicture(img: CanvasImageSource, w: number, h: number, c
 export const EVENT_MAX_W = 1920;
 export const eventHeight = (w: number) => Math.round((w * ROOM_H) / ROOM_W);
 
-/** A prompt for an image generator (attach the template with it). */
-export function eventPrompt(kind: EventKind, size = { w: 1920, h: 1094 }): string {
+/**
+ * The template: the meeting's desert view (the game's pixels, sharp) at
+ * `w`×`h`, with its figures drawn by `hd` (PlayHd.drawFigures: the
+ * profile's HD character pictures where it has them, else the game's
+ * figures). Without `hd`, the game's figures as they are.
+ */
+export async function drawEventTemplate(scene: Scene, w: number, h: number, hd: PlayHd | null): Promise<{ canvas: HTMLCanvasElement; hdFigures: number }> {
+  const withHd = !!hd && scene.figures.length > 0;
+  const small = document.createElement("canvas");
+  small.width = ROOM_W;
+  small.height = ROOM_H;
+  small.getContext("2d")!.putImageData(new ImageData(sceneRgba(scene, ROOM_H, withHd), ROOM_W, ROOM_H), 0, 0);
+  const c = document.createElement("canvas");
+  c.width = w;
+  c.height = h;
+  const ctx = c.getContext("2d")!;
+  ctx.imageSmoothingEnabled = false;
+  ctx.drawImage(small, 0, 0, w, h);
+  if (!withHd) return { canvas: c, hdFigures: 0 };
+  // The figures on a layer in the room's own shape, then stretched like the room.
+  const layer = document.createElement("canvas");
+  layer.width = w;
+  layer.height = eventHeight(w);
+  const { hdFigures } = await hd!.drawFigures(scene, layer.getContext("2d")!, w);
+  ctx.imageSmoothingEnabled = hdFigures > 0;
+  ctx.imageSmoothingQuality = "high";
+  ctx.drawImage(layer, 0, 0, w, h);
+  return { canvas: c, hdFigures };
+}
+
+/** What the prompt asks to paint: with `hdPeople`, the people kept as the remaster's own pictures of them. */
+export function eventScenePrompt(kind: EventKind, hdPeople = false): string {
   const info = eventInfo(kind);
-  return `Paint a high-resolution picture of a meeting in the deep desert of Arrakis, for a remastered version of the 1992 Dune video game by Cryo: ${info.scene}.
+  const p = hdPeople ? info.people : undefined;
+  const c = p ? CHAR_INFO[p.look] : undefined;
+  if (!p || !c) return info.scene;
+  return `${p.scene}. The people in the attachment are this remaster's own ${p.who}, already painted for it: keep their look (${c.quirks}; ${c.clothes}) so they match the rest of the game. ${p.state}. Paint the people in: the game draws nothing on top of this picture`;
+}
+
+/**
+ * A prompt for an image generator (attach the template with it).
+ * `hdPeople`: the template shows the meeting's people from the profile's
+ * HD character pictures.
+ */
+export function eventPrompt(kind: EventKind, size = { w: 1920, h: 1094 }, hdPeople = false): string {
+  return `Paint a high-resolution picture of a meeting in the deep desert of Arrakis, for a remastered version of the 1992 Dune video game by Cryo: ${eventScenePrompt(kind, hdPeople)}.
 
 The attached picture is the game's own desert at that spot, as a guide: keep its camera, its horizon line and its wide view, so the picture sits in the game like the game's other desert views. The dunes and the details can change.
 

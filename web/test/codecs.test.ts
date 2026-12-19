@@ -4165,6 +4165,19 @@ console.log("\nClose-ups, character prompts, meeting pictures, quests remembered
     "meeting pictures: a prompt for each, with its scene, daylight and the screen's shape",
     EVENT_PICTURES.length === EVENT_KINDS.length && EVENT_PICTURES.every((e) => { const t = eventPrompt(e.kind); return t.includes(e.scene) && t.includes("daylight") && t.includes("1920×1094"); }),
   );
+  {
+    const people = EVENT_PICTURES.filter((e) => e.people).map((e) => `${e.kind}:${e.people!.look}`).join(",");
+    const fremen = eventPrompt("strayFremen", undefined, true);
+    const patrol = eventPrompt("scouts", undefined, true);
+    ok(
+      "meeting prompts with the remaster's own people: stray Fremen keep the troop leader's look, the patrol the captain's; meetings without people don't change",
+      people === "strayFremen:15,scouts:12" &&
+        /already painted/.test(fremen) && fremen.includes(CHAR_INFO[0x0f].quirks) && fremen.includes(CHAR_INFO[0x0f].clothes) && !fremen.includes("sand-coloured stillsuits") &&
+        /already painted/.test(patrol) && patrol.includes(CHAR_INFO[0x0c].clothes) && /Paint the people in/.test(patrol) &&
+        eventPrompt("wreck", undefined, true) === eventPrompt("wreck") && eventPrompt("strayFremen") !== fremen,
+      people,
+    );
+  }
   const need = [...new Set(EVENT_PICTURES.map((e) => e.view)), "PERS.HSQ", "SKYDN.HSQ"].every((f) => existsSync(join(GD, f)));
   if (need) {
     const files = new SceneFiles(async (n) => (existsSync(join(GD, n)) ? read(join(GD, n)) : null));

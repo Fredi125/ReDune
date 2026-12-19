@@ -344,10 +344,19 @@ export class PlayHd {
       ctx.drawImage(await this.tint(scene, found.id, pick.file.path, bmp, width, height, lit), 0, 0);
     } else ctx.drawImage(bmp, 0, 0, width, height);
 
-    // The figures.
-    const atlas = scene.figures.length ? await this.charAtlas() : null;
-    // Views have no character slots of their own; the balcony and the garden do.
+    // The figures. Views have no character slots of their own; the balcony and the garden do.
     const spots = found.id.startsWith("view/") ? {} : await this.spots(found.id);
+    const { placed, cover, hdFigures } = await this.drawFigures(scene, ctx, width, spots);
+    return { canvas: out, width, height, owner: hdOwnerMap(scene, placed, cover), path: pick.file.path, tinted: tintFrom, hdFigures };
+  }
+
+  /**
+   * The scene's figures drawn onto a canvas `width` wide in the room's shape
+   * (320×152 scaled evenly): from their HD pictures where the profile has
+   * them, else the game's pixels scaled up sharp, at their spots.
+   */
+  async drawFigures(scene: Scene, ctx: Ctx2D, width: number, spots: Spots = {}): Promise<{ placed: PlacedFigure[]; cover: Uint8Array | null; hdFigures: number }> {
+    const atlas = scene.figures.length ? await this.charAtlas() : null;
     const pics = atlas ? new Set(atlas.rects.keys()) : null;
     const placed = placeFigures(scene, spots, pics);
     const cover = placed.some((f) => f.pic) ? this.coverOf(scene) : null;
@@ -359,7 +368,7 @@ export class PlayHd {
       if (f.pic) hdFigures++;
       ctx.drawImage(layer.canvas as CanvasImageSource, layer.x, layer.y);
     }
-    return { canvas: out, width, height, owner: hdOwnerMap(scene, placed, cover), path: pick.file.path, tinted: tintFrom, hdFigures };
+    return { placed, cover, hdFigures };
   }
 
   /** A sky-lit picture recoloured from the light it was painted for to the scene's (kept per light). */

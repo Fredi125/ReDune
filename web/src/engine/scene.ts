@@ -452,11 +452,13 @@ export async function renderView(mem: GameMemory, files: SceneFiles, name: strin
   };
 }
 
-/** RGBA pixels of a scene (undrawn pixels black, as the game clears the room). */
-export function sceneRgba(s: Scene, rows = 152): Uint8ClampedArray<ArrayBuffer> {
+/** RGBA pixels of a scene (undrawn pixels black, as the game clears the room); `empty`: without its characters and figures. */
+export function sceneRgba(s: Scene, rows = 152, empty = false): Uint8ClampedArray<ArrayBuffer> {
   const out = new Uint8ClampedArray(new ArrayBuffer(ROOM_W * rows * 4));
+  const index = empty ? s.room : s.index;
+  const drawn = empty ? s.roomDrawn : s.drawn;
   for (let i = 0; i < ROOM_W * rows; i++) {
-    const c = s.palette.get(s.drawn[i] ? s.index[i] : 0) ?? [0, 0, 0];
+    const c = s.palette.get(drawn[i] ? index[i] : 0) ?? [0, 0, 0];
     out[i * 4] = c[0];
     out[i * 4 + 1] = c[1];
     out[i * 4 + 2] = c[2];

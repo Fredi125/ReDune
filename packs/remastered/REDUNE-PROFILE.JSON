@@ -126,7 +126,7 @@
     {
       "path": "HD/ROOM/PALACE/0X26.JSON",
       "from": "rooms",
-      "updated": "2026-12-19T01:47:23.822Z",
+      "updated": "2026-12-19T12:00:00.000Z",
       "note": "character spots: who sits where in this picture"
     },
     {
@@ -135,9 +135,21 @@
       "updated": "2026-12-18T20:13:38.585Z"
     },
     {
+      "path": "HD/ROOM/PALACE/0X27.JSON",
+      "from": "rooms",
+      "updated": "2026-12-19T12:00:00.000Z",
+      "note": "character spots: who sits where in this picture"
+    },
+    {
       "path": "HD/ROOM/PALACE/0X27.PNG",
       "from": "rooms",
       "updated": "2026-12-18T20:14:00.256Z"
+    },
+    {
+      "path": "HD/ROOM/PALACE/0X28.JSON",
+      "from": "rooms",
+      "updated": "2026-12-19T12:00:00.000Z",
+      "note": "character spots: who sits where in this picture"
     },
     {
       "path": "HD/ROOM/PALACE/0X28.PNG",
