@@ -25,7 +25,7 @@
  * colours is used, and recoloured the rest of the way.
  */
 import type { RGB, SpriteFile } from "../codecs/sprite";
-import { skyPalette } from "../codecs/sky";
+import { skyPalette, type SkyFile } from "../codecs/sky";
 import { ROOM_H, ROOM_W, type Plate } from "./hdOverlay";
 
 export { REF_SKY } from "./hdOverlay";
@@ -57,9 +57,9 @@ export function skyName(id: number): string {
  * palette over it, then the room's own sheet (none for the views; the
  * balcony's BALCON.HSQ has none either).
  */
-export function skyLitPalette(sky: SpriteFile, id: number, base: Map<number, RGB>, sheet?: Map<number, RGB> | null): Map<number, RGB> {
+export function skyLitPalette(sky: SpriteFile, id: number, base: Map<number, RGB>, sheet?: Map<number, RGB> | null, file: SkyFile = "SKYDN.HSQ"): Map<number, RGB> {
   const m = new Map(base);
-  skyPalette(sky, id)?.forEach((v, k) => m.set(k, v));
+  skyPalette(sky, id, file)?.forEach((v, k) => m.set(k, v));
   sheet?.forEach((v, k) => m.set(k, v));
   if (!m.has(0)) m.set(0, [0, 0, 0]);
   return m;

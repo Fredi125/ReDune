@@ -572,21 +572,19 @@ export function GameStudio(props: { active?: boolean }) {
     const room = hd.rooms.find((x) => x.plate === found.plate)!;
     const rect = { x: 0, y: 0, w: ROOM_W, h: ROOM_H };
     const mask = buildMask(frame, stride, found.plate, found.match, hd.mask, hd.raw);
-    if (!room.sky) {
-      // A picture with its own spots for the characters, or HD pictures of
-      // them: the renderer draws the figures the game shows there (not
-      // mid-transition, when they're half drawn).
-      let chars: CharLayer | undefined;
-      if (room.chars && found.match.mode !== "reveal") {
-        const hits = findCharacters(frame, stride, room.chars.stamps, found.match.gain);
-        if (hits.length) {
-          chars = placeCharacters(mask, hd.raw, hits, room.chars.spots, hd.chars, hd.charAtlas?.rects);
-          chars.cover = room.chars.cover;
-          chars.coverKey = room.id;
-        }
+    // A picture with its own spots for the characters, or HD pictures of
+    // them: the renderer draws the figures the game shows there (not
+    // mid-transition, when they're half drawn).
+    let chars: CharLayer | undefined;
+    if (room.chars && found.match.mode !== "reveal") {
+      const hits = findCharacters(frame, stride, room.chars.stamps, found.match.gain);
+      if (hits.length) {
+        chars = placeCharacters(mask, hd.raw, hits, room.chars.spots, hd.chars, hd.charAtlas?.rects);
+        chars.cover = room.chars.cover;
+        chars.coverKey = room.id;
       }
-      return { key: room.id, image: room.image, rect, mask, gain: found.match.gain, chars };
     }
+    if (!room.sky) return { key: room.id, image: room.image, rect, mask, gain: found.match.gain, chars };
 
     // Lit by the sky: recolour the picture to the colours the game shows now.
     // Mid-dissolve the undrawn pixels aren't the view, so its colours are the
@@ -616,7 +614,7 @@ export function GameStudio(props: { active?: boolean }) {
       hd.tintKey = key.key;
       hd.curVersion++;
     }
-    return { key: key.key, image: key.image, rect, mask, gain: 1, tint: { coeffs: hd.coeffs, version: hd.curVersion } };
+    return { key: key.key, image: key.image, rect, mask, gain: 1, tint: { coeffs: hd.coeffs, version: hd.curVersion }, chars };
   };
 
   // Upload the pictures to the GPU as soon as they're loaded, not on first sight.

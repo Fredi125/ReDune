@@ -5,7 +5,9 @@
  * sheet (resource 0x13 + nibble), or, for a location's view from outside,
  * the backdrop the game picks (loc_0380C @0x380C: resource [DS:0x1972 + kind]
  * + 0 when inside; villages take VIL1..6 by region). Sky-lit rooms take
- * their colours from SKYDN.HSQ by the time of day.
+ * their colours from SKYDN.HSQ by the time of day, a sietch's garden from
+ * SKY.HSQ; the balcony and the garden are drawn over SKY.HSQ's sky
+ * (loc_039EC @0x39EC → draw_sky @0x38B4).
  *
  * Characters (sal_read_position_markers @0x3D83, loc_03D12 @0x3D12): a
  * section starts with its number of character slots. Each character drawn
@@ -19,7 +21,7 @@
 import type { SalFile, SalSection } from "../codecs/sal";
 import { loadSal } from "../codecs/sal";
 import { decodeSprite, loadSpriteFile, type RGB, type Sprite, type SpriteFile } from "../codecs/sprite";
-import { skyPalette, skyPaletteId } from "../codecs/sky";
+import { roomSky, skyPalette, skyPaletteId, skyTiles, type SkyFile } from "../codecs/sky";
 import { OUTSIDE_BACKDROPS } from "../codecs/roomGraph";
 import { blitSprite, drawBackdrop, drawLine, fillPolygon, type PixelSink, ROOM_H, ROOM_W } from "../game/roomRender";
 import { lookSize, type CharSlot } from "../game/hdChars";
@@ -178,27 +180,37 @@ export async function renderScene(mem: GameMemory, files: SceneFiles): Promise<S
   if (!pers) missing.push("PERS.HSQ");
 
   // Colours: what stays in the DAC (colour 0, the characters), the sky for
-  // sky-lit rooms, the room's sheet on top.
+  // sky-lit rooms, the room's sheet on top. The balcony and the garden are
+  // drawn over the sky (loc_039EC @0x39EC → draw_sky); the garden's colours
+  // come from SKY.HSQ, the others' from SKYDN.HSQ.
   const palette = new Map<number, RGB>([[0, [0, 0, 0]]]);
   pers?.file.palette.forEach((v, k) => palette.set(k, v));
-  const skyLit = !info.sheet || (info.salFile === "PALACE.SAL" && p.room === 5);
+  const overSky = info.sheet ? roomSky(p.kind, p.room) : null;
+  const skyFile: SkyFile | null = info.sheet ? overSky : "SKYDN.HSQ";
+  const skyLit = skyFile !== null;
   let sky: number | null = null;
   let paletteAt: Scene["paletteAt"] = null;
-  if (skyLit) {
-    const skydn = await files.sheet("SKYDN.HSQ");
-    if (!skydn) missing.push("SKYDN.HSQ");
+  if (skyFile) {
+    const skyHsq = await files.sheet(skyFile);
+    if (!skyHsq) missing.push(skyFile);
     else {
       const t = mem.u16(2);
       sky = skyPaletteId(t & 15, (t >> 4) & 7);
       const base = new Map(palette);
       paletteAt = (id) => {
         const m = new Map(base);
-        skyPalette(skydn.file, id)?.forEach((v, k) => m.set(k, v));
+        skyPalette(skyHsq.file, id, skyFile)?.forEach((v, k) => m.set(k, v));
         sheet?.file.palette.forEach((v, k) => m.set(k, v));
         return m;
       };
-      skyPalette(skydn.file, sky)?.forEach((v, k) => palette.set(k, v));
+      skyPalette(skyHsq.file, sky, skyFile)?.forEach((v, k) => palette.set(k, v));
     }
+  }
+  let tiles: Sprite | null = null;
+  if (overSky) {
+    const f = await files.sheet("SKY.HSQ");
+    if (!f) missing.push("SKY.HSQ");
+    else tiles = skyTiles(f.file);
   }
   sheet?.file.palette.forEach((v, k) => palette.set(k, v));
 
@@ -233,6 +245,7 @@ export async function renderScene(mem: GameMemory, files: SceneFiles): Promise<S
   });
   const slots = section ? characterSlots(mem, section.spriteSlots) : [];
   if (backdrop) drawBackdrop(backdrop, put);
+  if (tiles) drawBackdrop(tiles, put);
   if (section) {
     section.commands.forEach((cmd, order) => {
       cmdNo = order;

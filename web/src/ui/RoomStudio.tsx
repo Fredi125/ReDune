@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { encodeSal, loadSal, sectionCounts, type SalFile } from "../codecs/sal";
 import { loadSpriteFile, type RGB, type Sprite, type SpriteFile } from "../codecs/sprite";
-import { skyPalette, skyPaletteId } from "../codecs/sky";
+import { skyPalette, skyPaletteId, skyTiles, type SkyFile } from "../codecs/sky";
 import { loadGradientTables, type GradTable } from "../codecs/globdata";
 import { recommendedDecoration, SAL_FURNITURE_SHEETS } from "../codecs/constants";
 import {
@@ -15,6 +15,8 @@ import {
   SHEET_BY_NIBBLE,
   VIEW_LABELS,
   usesSkyPalette,
+  skyFileOf,
+  drawnOverSky,
   type Dir,
   type Layout,
 } from "../codecs/roomGraph";
@@ -122,7 +124,8 @@ export function RoomStudio(props: { active?: boolean } = {}) {
   const [layoutIdx, setLayoutIdx] = useState(0);
   const [room, setRoom] = useState<number | null>(null);
   const [outsideIdx, setOutsideIdx] = useState(0);
-  const [sky, setSky] = useState<SpriteFile | null | "missing">(null);
+  // The sky files: SKYDN.HSQ (views, balcony) and SKY.HSQ (the garden's colours and its sky).
+  const [skies, setSkies] = useState<Partial<Record<SkyFile, SpriteFile | "missing">>>({});
   const [baseReady, setBaseReady] = useState(!!basePalette);
   const [hour, setHour] = useState(4);
   const [day, setDay] = useState(0);
@@ -215,7 +218,14 @@ export function RoomStudio(props: { active?: boolean } = {}) {
     return st && typeof st === "object" && st.sprites[0]?.depth === 8 ? st.sprites[0] : null;
   }, [backdropName, backdropSheet, sheets]);
   const tip = sheetName ?? undefined;
-  const skyLit = inRoom && layout ? usesSkyPalette(layout, roomRec!) : false;
+  const skyFile = inRoom && layout ? skyFileOf(layout, roomRec!) : null;
+  const skyLit = skyFile !== null;
+  const sky = skyFile ? skies[skyFile] ?? null : null;
+  // The balcony and the garden are drawn over the sky (draw_sky @0x38B4: SKY.HSQ's tiles).
+  const overSky = inRoom && layout ? drawnOverSky(layout, roomRec!) : false;
+  const tilesFile = skies["SKY.HSQ"];
+  const tiles = useMemo(() => (tilesFile && tilesFile !== "missing" ? skyTiles(tilesFile) : null), [tilesFile]);
+  const behind = backdrop ?? (overSky ? tiles : null);
   // What an HD picture would replace here: the room's look, or the view from outside it shows.
   const hdT = useMemo(
     () => (inRoom && salName ? hdTarget(baseName(salName).replace(/\.SAL$/, ""), look!, skyLit && backdrops.length ? backdropName : null, skyLit) : null),
@@ -223,15 +233,15 @@ export function RoomStudio(props: { active?: boolean } = {}) {
   );
   const hdPics = useHdPictures(hdT);
   const [hdPreview, setHdPreview] = useState({ on: false, opacity: 1 });
-  const skyPal = useMemo(() => (sky && sky !== "missing" ? skyPalette(sky, skyPaletteId(hour, day)) : null), [sky, hour, day]);
+  const skyPal = useMemo(() => (sky && sky !== "missing" ? skyPalette(sky, skyPaletteId(hour, day), skyFile!) : null), [sky, skyFile, hour, day]);
   const sheetKey = sheetName ? baseName(sheetName) : "";
   const curEdits = colorEdits.get(sheetKey) ?? NO_EDITS;
   const sheetPal = useMemo(() => (sheet ? applyPaletteEdits(sheet.palette, curEdits) : null), [sheet, curEdits]);
   const roomPalette = useMemo(() => mergePalettes(skyLit ? skyPal : null, sheetPal), [skyLit, skyPal, sheetPal, baseReady]); // eslint-disable-line react-hooks/exhaustive-deps
   // A sky-lit room's palette in any light (for HD pictures painted for another one).
   const paletteAt = useCallback(
-    (l: number) => (sky && sky !== "missing" ? mergePalettes(skyPalette(sky, l), sheetPal) : null),
-    [sky, sheetPal, baseReady], // eslint-disable-line react-hooks/exhaustive-deps
+    (l: number) => (sky && sky !== "missing" ? mergePalettes(skyPalette(sky, l, skyFile!), sheetPal) : null),
+    [sky, skyFile, sheetPal, baseReady], // eslint-disable-line react-hooks/exhaustive-deps
   );
   const light = skyLit && sky && sky !== "missing" ? skyPaletteId(hour, day) : null;
   // "Show where": blink the selected colours in magenta.
@@ -264,7 +274,7 @@ export function RoomStudio(props: { active?: boolean } = {}) {
     });
     requested.current = new Set(keep.keys());
     setSheets(keep);
-    setSky(null);
+    setSkies({});
     setSrcGen((g) => g + 1);
   };
   const wasActive = useRef(active);
@@ -328,17 +338,29 @@ export function RoomStudio(props: { active?: boolean } = {}) {
     });
   }, [layout, source]);
 
-  // The sky palettes, for the views from outside.
+  // The sky files this layout's rooms need: SKYDN.HSQ for its views (and the
+  // balcony), SKY.HSQ for a garden.
   useEffect(() => {
-    if (!layout || sky) return;
-    source.find("SKYDN.HSQ").then((f) => {
-      try {
-        setSky(f ? loadSpriteFile(f.bytes) : "missing");
-      } catch {
-        setSky("missing");
-      }
-    });
-  }, [layout, sky, source]);
+    if (!layout) return;
+    const want = new Set<SkyFile>();
+    for (const r of layout.rooms) {
+      const f = skyFileOf(layout, r);
+      if (f) want.add(f);
+      if (drawnOverSky(layout, r)) want.add("SKY.HSQ");
+    }
+    for (const name of want) {
+      if (skies[name]) continue;
+      source.find(name).then((f) => {
+        let v: SpriteFile | "missing" = "missing";
+        try {
+          if (f) v = loadSpriteFile(f.bytes);
+        } catch {
+          /* keep "missing" */
+        }
+        setSkies((m) => (m[name] ? m : { ...m, [name]: v }));
+      });
+    }
+  }, [layout, skies, source]);
 
   // Fetch what the current room needs, and every room's sheet for the map.
   useEffect(() => {
@@ -371,12 +393,16 @@ export function RoomStudio(props: { active?: boolean } = {}) {
       const bd = sheetOf(bdName)?.sprites[0] ?? null;
       if (v.sheet && !sh) continue; // not loaded yet
       const shKey = baseName((r.room === room && sheetOverride) || v.sheet || "");
-      const pal = mergePalettes(usesSkyPalette(layout, r) ? skyPal : null, sh ? applyPaletteEdits(sh.palette, thumbEdits.get(shKey)) : null);
-      out.set(r.room, thumbUrl(sec, sh?.sprites ?? null, pal, bd && bd.depth === 8 ? bd : null));
+      const sf = skyFileOf(layout, r);
+      const sfile = sf ? skies[sf] : undefined;
+      const spal = sf && sfile && sfile !== "missing" ? skyPalette(sfile, skyPaletteId(hour, day), sf) : null;
+      const pal = mergePalettes(spal, sh ? applyPaletteEdits(sh.palette, thumbEdits.get(shKey)) : null);
+      const under = bd && bd.depth === 8 ? bd : drawnOverSky(layout, r) ? tiles : null;
+      out.set(r.room, thumbUrl(sec, sh?.sprites ?? null, pal, under));
     }
     return out;
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [sal, layout, sheets, room, look, sheetOverride, outsideIdx, skyPal, thumbEdits, rev.current, baseReady]);
+  }, [sal, layout, sheets, room, look, sheetOverride, outsideIdx, skies, tiles, hour, day, thumbEdits, rev.current, baseReady]);
 
   const goRoom = (n: number, sectionByte?: number) => {
     if (!layout) return;
@@ -394,9 +420,9 @@ export function RoomStudio(props: { active?: boolean } = {}) {
 
   // Which piece drew each pixel, for click-to-pick and the colours' "used by".
   const owners = useMemo(
-    () => (section ? renderRoomIndexed(section, sheet?.sprites ?? null, show, backdrop) : null),
+    () => (section ? renderRoomIndexed(section, sheet?.sprites ?? null, show, behind) : null),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [section, sheet, show, backdrop, rev.current],
+    [section, sheet, show, behind, rev.current],
   );
   const hdShown = useHdShown(hdPics, hdT, light, owners, paletteAt, hdPreview.on);
   // Where the characters stand in an indoor room's HD picture.
@@ -408,10 +434,10 @@ export function RoomStudio(props: { active?: boolean } = {}) {
     sprites: sheet?.sprites ?? null,
     palette: roomPalette,
     source,
-    enabled: inRoom && !!hdT && !hdT.sky && hdPics.length > 0,
+    enabled: inRoom && !!hdT && !hdT.id.startsWith("view/") && hdPics.length > 0,
   });
   const pieceLabel = (ci: number): string => {
-    if (ci === OWNER_BACKDROP) return `outside picture (${backdropName ?? "backdrop"})`;
+    if (ci === OWNER_BACKDROP) return backdropName ? `outside picture (${backdropName})` : "the sky (SKY.HSQ)";
     if (ci === OWNER_NONE || !section) return "nothing";
     const c = section.commands[ci];
     if (!c) return "nothing";
@@ -680,7 +706,7 @@ export function RoomStudio(props: { active?: boolean } = {}) {
                   )}
                   {skyLit && sky && sky !== "missing" && (
                     <div className="row small" style={{ gap: 4, marginTop: 6 }}>
-                      <span className="muted" title="Outside views take their colours from SKYDN.HSQ, picked by the time of day (the save's DateTime word).">
+                      <span className="muted" title={`This room takes its colours from ${skyFile}, picked by the time of day (the save's DateTime word).`}>
                         light:
                       </span>
                       <select value={hour} onChange={(e) => setHour(+e.target.value)} title="Game hour (0–15)">
@@ -732,7 +758,7 @@ export function RoomStudio(props: { active?: boolean } = {}) {
                       }}
                     />
                   )}
-                  {inRoom && hdT && !hdT.sky && (
+                  {inRoom && hdT && !hdT.id.startsWith("view/") && (
                     <SpotsControls
                       ed={spotsEd}
                       havePicture={hdPics.length > 0}
@@ -749,7 +775,7 @@ export function RoomStudio(props: { active?: boolean } = {}) {
                     {skyLit && sky === "missing" && (
                       <>
                         {" "}
-                        This view takes its colours from SKYDN.HSQ, which isn't in your game files, so it shows in grey.
+                        This room takes its colours from {skyFile}, which isn't in your game files, so it shows in grey.
                       </>
                     )}
                   </div>
@@ -847,7 +873,7 @@ export function RoomStudio(props: { active?: boolean } = {}) {
                       palette={shownPalette}
                       onPick={onPick}
                       onHover={setHover}
-                      backdrop={backdrop}
+                      backdrop={behind}
                       gradTables={gradTables}
                       scale={scale}
                       show={show}
@@ -952,7 +978,7 @@ export function RoomStudio(props: { active?: boolean } = {}) {
                           {!sheet.palette.has(picked.index) && (
                             <div style={{ color: "var(--amber)", marginTop: 4 }}>
                               {skyLit && skyPal?.has(picked.index)
-                                ? "This colour comes from the sky palette (SKYDN.HSQ), which changes with the time of day, so it can't be changed here."
+                                ? `This colour comes from the sky palette (${skyFile}), which changes with the time of day, so it can't be changed here.`
                                 : `This colour isn't in ${sheetName}'s palette (the game takes it from another file), so it can't be changed here.`}
                             </div>
                           )}

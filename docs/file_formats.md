@@ -219,6 +219,21 @@ segment (DNCDPRG.EXE CD v3.7; `web/src/codecs/roomGraph.ts`):
   coloured by a sky palette from `SKYDN.HSQ` (sub-resource
   `table[hour] + 4·(day & 7)`, table @DS:0x2280; colours 73–223 and 240–255;
   `web/src/codecs/sky.ts`). The palace balcony (room 5) uses it too.
+- **Rooms drawn over the sky** (`loc_039EC` @0x39EC, by DS:4): the palace
+  balcony (0x2005) and the garden of sietch layout 0x10 (0x1005: room 5,
+  section byte 0xDE, BOTA.HSQ). Both call `draw_sky` @0x38B4 before the SAL
+  section: `SKY.HSQ` sprites 0–3 (40×20, the last 40×18, colours 0x80–0xAF,
+  opaque) in rows 0/20/40/60, each tiled every 40 px, 320×78 in all
+  (`skyTiles`). The balcony's picture covers it; the garden leaves its top
+  73 rows to it (13,526 px). DS:0x22E3 picks the palette file
+  (`open_sky_or_skydn_palette_al_sub_bl` @0x3971 opens resource 0x28 +
+  [0x22E3]): 1 = `SKYDN.HSQ` for the balcony (and the views), 0 = `SKY.HSQ`
+  for the garden. **SKY.HSQ** = those 4 sky sprites + 32 palettes (ids 8–39,
+  the same `table[hour] + 4·(day & 7)`), 291 bytes each: 0xF0 bytes to
+  colours 128–207 and 0x30 to 240–255 (the last colour comes from the next
+  entry's first bytes, as the game reads it); 30 of the 32 lights differ
+  (daytime differs per day, unlike SKYDN's). `roomSky`, `sectionSky`,
+  `roomGraph.ts skyFileOf`.
 - **Later looks**: the story rewrites some section bytes: the equipment room
   0x3A → 0x39 (`dec byte [122Ah]` @0x1011) and the communications room
   0x26 → 0x27/0x28 (`mov [1248h], ch` @0x2F83). With these, the palace uses

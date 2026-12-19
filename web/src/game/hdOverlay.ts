@@ -24,6 +24,7 @@
  */
 import type { RGB, Sprite } from "../codecs/sprite";
 import type { SalSection } from "../codecs/sal";
+import { sectionSky, type SkyFile } from "../codecs/sky";
 import { keyOf } from "./files";
 import { renderRoomIndexed } from "./roomRender";
 
@@ -99,10 +100,14 @@ export function parseHdPath(path: string): HdRef | null {
 export const REF_SKY = 9;
 
 /**
- * Is this picture lit by the sky (a view from outside, or the palace balcony,
- * PALACE section byte 0x4B: BALCON.HSQ has no colours of its own)?
+ * Is this picture lit by the sky (a view from outside; the palace balcony,
+ * PALACE section byte 0x4B: BALCON.HSQ has no colours of its own; a sietch's
+ * garden, SIET 0xDE, drawn over the sky)?
  */
-export const isSkyLitRef = (ref: HdRef) => !!ref.view || (ref.room?.sal === "PALACE" && ref.room.sectionByte === 0x4b);
+export const isSkyLitRef = (ref: HdRef) => !!ref.view || (!!ref.room && sectionSky(ref.room.sal, ref.room.sectionByte) !== null);
+
+/** The file whose palettes light a sky-lit picture (SKY.HSQ for the garden, else SKYDN.HSQ). */
+export const skyFileOfRef = (ref: HdRef): SkyFile => (ref.room && sectionSky(ref.room.sal, ref.room.sectionByte)) || "SKYDN.HSQ";
 
 /** The light a sky-lit picture was painted for (null for an indoor room, which has one picture). */
 export const pictureLight = (ref: HdRef): number | null => (isSkyLitRef(ref) ? ref.sky ?? REF_SKY : null);

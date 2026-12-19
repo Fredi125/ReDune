@@ -23,6 +23,7 @@
  * with `and byte [..], 7Fh` @0x1027, 0x102F, 0x10A4, 0x1188), and 0xFC..0xFF to
  * walk out into the desert (ui_click_move_room @0x3F27, `js` branch).
  */
+import { roomSky, type SkyFile } from "./sky";
 
 /** DS:0x1225..0x13C3, the 5-byte room records of every layout. */
 const TABLE_BASE = 0x1225;
@@ -256,12 +257,24 @@ export function roomForSection(l: Layout, salSection: number): { room: Room; sec
 }
 
 /**
- * Rooms lit by the sky palette (SKYDN.HSQ): every location's outside view,
- * and the palace balcony (room 5, `cmp ax, 2005h` @0x39F8 → draw_sky).
+ * Which sky palette lights a room, if any: every location's outside view
+ * (SKYDN.HSQ), the palace balcony (room 5, `cmp ax, 2005h` @0x39F8 →
+ * draw_sky, SKYDN.HSQ) and the garden of sietch layout 0x10 (room 5,
+ * `cmp ax, 1005h` @0x39FD, SKY.HSQ). The last two are drawn over the sky.
  */
-export function usesSkyPalette(l: Layout, r: Room): boolean {
-  return r.room === 1 || (l.salFile === "PALACE.SAL" && r.room === 5);
+export function skyFileOf(l: Layout, r: Room): SkyFile | null {
+  if (r.room === 1) return "SKYDN.HSQ";
+  for (const t of l.types) {
+    const f = roomSky(t, r.room);
+    if (f) return f;
+  }
+  return null;
 }
+
+export const usesSkyPalette = (l: Layout, r: Room): boolean => skyFileOf(l, r) !== null;
+
+/** Drawn over the sky (draw_sky: the balcony and the garden), not a view of its own. */
+export const drawnOverSky = (l: Layout, r: Room): boolean => r.room !== 1 && skyFileOf(l, r) !== null;
 
 /** The backdrop behind a room, if it is a location's outside view. */
 export function outsideBackdrops(l: Layout, r: Room): readonly string[] {

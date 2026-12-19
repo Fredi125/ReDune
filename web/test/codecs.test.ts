@@ -112,7 +112,7 @@ import { detectCycleRanges, rotatePalette, ENGINE_CYCLE_RANGE, engineCycleRange,
 import type { RGB } from "../src/codecs/sprite";
 import { evalExpr, evalCondit, type VarStore } from "../src/codecs/conditVM";
 import { buildDosboxConf, checkArgs, fitRect, KEY_CODES, mouseButton, pointerToDos } from "../src/game/config";
-import { buildPlate, buildMask, findRoom, matchFrame, ENTER, hdRoomId, hdRoomPath, parseHdRoomPath, isHdPath, hdViewPath, parseHdPath, pictureLight, transitionMatch, ROOM_W, ROOM_H, SCREEN_H, type Plate } from "../src/game/hdOverlay";
+import { buildPlate, buildMask, findRoom, matchFrame, ENTER, hdRoomId, hdRoomPath, parseHdRoomPath, isHdPath, hdViewPath, parseHdPath, pictureLight, skyFileOfRef, transitionMatch, ROOM_W, ROOM_H, SCREEN_H, type Plate } from "../src/game/hdOverlay";
 import { bandTransfer, colourTransfer, coloursImage, frameVotes, lightOf, packPalette, pickKey, refImage, refStats, relightPlate, skyLitPalette, SKY_IDS, tintPicture, indexHistogram } from "../src/game/hdSky";
 import { checkGameFiles, collectGameFiles, hideDatEntries, readZip, writeZip } from "../src/game/files";
 import {
@@ -128,11 +128,11 @@ import {
   WORLD_FILES,
 } from "../src/game/profiles";
 import { defaultPackFolder, packPathOk, planPackSave, PACK_MANIFEST } from "../src/game/packFiles";
-import { decodeExit, DIRS, LAYOUTS, layoutsFor, mapLayout, OPPOSITE, roomForSection, roomLooks, roomName, roomView } from "../src/codecs/roomGraph";
+import { decodeExit, DIRS, drawnOverSky, LAYOUTS, layoutsFor, mapLayout, OPPOSITE, roomForSection, roomLooks, roomName, roomView, skyFileOf } from "../src/codecs/roomGraph";
 import { DAT_RESOURCES } from "../src/game/resources";
 import { hdDone, hdIdsOf, placeInfo } from "../src/ui/RoomPlaces";
 import { FLAT_H, FLAT_W, insideView, MAP_W, markAt, miniView } from "../src/ui/desertMapView";
-import { skyPalette, skyPaletteId } from "../src/codecs/sky";
+import { roomSky, sectionSky, skyPalette, skyPaletteId, skyTiles, SKY_H } from "../src/codecs/sky";
 import { deflateRawSync, crc32 } from "node:zlib";
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -1781,6 +1781,61 @@ console.log("\nRoom graph (exit table DS:0x1225, layouts DS:0x13C4):");
     ok("the sietch outside view (DS0) only uses sky colours", covered === ds0.pixels.length, `${covered}/${ds0.pixels.length}`);
   } else skip("sky palette", "needs gamedata");
 }
+console.log("\nRooms drawn over the sky (loc_039EC: the balcony and the garden):");
+{
+  ok("roomSky: 0x2005 the balcony (SKYDN.HSQ), 0x1005 a sietch's garden (SKY.HSQ), nothing else", roomSky(0x20, 5) === "SKYDN.HSQ" && roomSky(0x10, 5) === "SKY.HSQ" && roomSky(0x10, 4) === null && roomSky(0x11, 5) === null && roomSky(0x20, 1) === null);
+  ok("sectionSky: PALACE 0x4B and SIET 0xDE", sectionSky("PALACE.SAL", 0x4b) === "SKYDN.HSQ" && sectionSky("siet", 0xde) === "SKY.HSQ" && sectionSky("SIET", 0xdd) === null && sectionSky("PALACE", 0xde) === null);
+  const over = LAYOUTS.flatMap((l) => l.rooms.filter((r) => drawnOverSky(l, r)).map((r) => `${l.salFile}#${r.room}:${r.sectionByte.toString(16)}:${skyFileOf(l, r)}`));
+  const usersOfDE = LAYOUTS.flatMap((l) => (l.salFile === "SIET.SAL" ? l.rooms.filter((r) => roomLooks(r).includes(0xde)) : []));
+  ok("drawn over the sky: the balcony and one garden (the only room drawing SIET 0xDE)", over.join(" ") === "SIET.SAL#5:de:SKY.HSQ PALACE.SAL#5:4b:SKYDN.HSQ" && usersOfDE.length === 1, over.join(" "));
+  const gref = parseHdPath("HD/ROOM/SIET/0XDE.PNG")!;
+  ok("an untagged garden picture is lit by SKY.HSQ, painted for daytime (light 9)", pictureLight(gref) === 9 && skyFileOfRef(gref) === "SKY.HSQ" && skyFileOfRef(parseHdPath("HD/ROOM/PALACE/0X4B@0B.PNG")!) === "SKYDN.HSQ");
+  const need = ["SKY.HSQ", "SIET.SAL", "BOTA.HSQ", "PERS.HSQ"];
+  if (need.every((n) => existsSync(join(GD, n)))) {
+    const load = (n: string) => loadSpriteFile(new Uint8Array(readFileSync(join(GD, n))));
+    const skyf = load("SKY.HSQ");
+    const pal = skyPalette(skyf, 9, "SKY.HSQ");
+    ok("SKY palette 9 fills colours 128–207 and 240–255 (291-byte entries: 255 from the next one)", pal?.size === 80 + 16 && pal.has(128) && pal.has(207) && !pal.has(208) && pal.has(240) && pal.has(255) && !pal.has(73));
+    const lights = new Set(Array.from({ length: 32 }, (_, i) => JSON.stringify([...skyPalette(skyf, 8 + i, "SKY.HSQ")!])));
+    ok("SKY.HSQ has its own light for most hours and days (30 different of 32)", lights.size === 30, `${lights.size}`);
+    const tiles = skyTiles(skyf);
+    ok("draw_sky: 320×78 from SKY.HSQ's sprites 0–3 tiled every 40 px, colours 0x80–0xAF", tiles?.width === 320 && tiles.height === SKY_H && tiles.pixels.every((v) => v >= 0x80 && v <= 0xaf) && tiles.pixels[0] === tiles.pixels[40] && tiles.pixels[21 * 320 + 3] === tiles.pixels[21 * 320 + 283]);
+    const siet = loadSal(new Uint8Array(readFileSync(join(GD, "SIET.SAL"))));
+    const bota = load("BOTA.HSQ");
+    const sprites = Array.from({ length: bota.count }, (_, i) => {
+      try {
+        const sp = decodeSprite(bota.data, i);
+        return sp.width && sp.height ? sp : null;
+      } catch {
+        return null;
+      }
+    });
+    const sec = siet.sections[roomView(0xde).salSection];
+    const bare = renderRoomIndexed(sec, sprites);
+    const full = renderRoomIndexed(sec, sprites, undefined, tiles);
+    const holes = (r: typeof bare) => r.drawn.subarray(0, ROOM_W * ROOM_H).reduce((n, d) => n + (d ? 0 : 1), 0);
+    let holesLow = 0;
+    for (let i = 0; i < ROOM_W * ROOM_H; i++) if (!bare.drawn[i] && i >= 73 * ROOM_W) holesLow++;
+    ok("the garden leaves its top rows undrawn (the sky); draw_sky fills all of them", holes(bare) > 13000 && holesLow === 0 && holes(full) === 0, `${holes(bare)} → ${holes(full)}`);
+    const base = new Map<number, RGB>([[0, [0, 0, 0]], ...load("PERS.HSQ").palette]);
+    const gpal = skyLitPalette(skyf, 9, base, bota.palette, "SKY.HSQ");
+    let undefinedColours = 0;
+    for (let i = 0; i < ROOM_W * ROOM_H; i++) if (!gpal.has(full.index[i])) undefinedColours++;
+    ok("every colour the garden shows is in SKY.HSQ or BOTA.HSQ", undefinedColours === 0, `${undefinedColours}`);
+    // The Play tab draws it the same way, from a save.
+    const sample = join(ROOT, "SampleSave.SAV");
+    if (existsSync(sample)) {
+      const mem = new GameMemory(new DuneSave(read(sample)).data);
+      const g = locations(mem).find((l) => l.kind === 0x10);
+      const files = new SceneFiles(async (n) => (existsSync(join(GD, n)) ? read(join(GD, n)) : null));
+      const sc = g ? await renderScene(emptyRoomAt(mem, g.n, 5)!, files) : null;
+      let same = 0;
+      if (sc) for (let i = 0; i < ROOM_W * ROOM_H; i++) if (sc.roomDrawn[i] && sc.room[i] === full.index[i]) same++;
+      const t = sc ? hdTargetOf(sc) : null;
+      ok("Play tab: a sietch's garden is drawn over the sky, lit by SKY.HSQ, and its HD picture is sky-lit", !!sc && sc.skyLit && sc.sectionByte === 0xde && same === ROOM_W * ROOM_H && !!sc.paletteAt && t?.id === "room/SIET/0xDE" && t.skyLit, sc ? `${same} px, missing ${sc.missing.join(",")}` : "no garden");
+    }
+  } else skip("the garden over the sky", "needs gamedata");
+}
 // ---------------------------------------------------------------------------
 console.log("\nHD room pictures (Game tab overlay):");
 {
@@ -2080,7 +2135,7 @@ console.log("\nHD pictures in every place (palace, sietches, fortresses):");
 {
   const info = (n: string) => placeInfo(n);
   ok("places: the palace has 13 indoor pictures (10 rooms, 3 later looks)", info("PALACE.SAL").interior.length === 13, String(info("PALACE.SAL").interior.length));
-  ok("places: the sietches share 13 indoor pictures over 17 layouts", info("SIET.SAL").interior.length === 13 && info("SIET.SAL").layouts === 17);
+  ok("places: the sietches share 12 indoor pictures over 17 layouts, and the garden is lit by the sky", info("SIET.SAL").interior.length === 12 && info("SIET.SAL").layouts === 17 && info("SIET.SAL").outsideIds.includes("room/SIET/0xDE"));
   ok("places: villages are outside views only (VIL1–6 close up, DV1–4 from afar)", info("VILG.SAL").interior.length === 0 && info("VILG.SAL").outside === 10, String(info("VILG.SAL").outside));
   ok("places: the fortresses share 3 bunker rooms over 5 layouts", info("HARK.SAL").interior.length === 3 && info("HARK.SAL").layouts === 5);
   const ids = hdIdsOf([{ path: "HD/ROOM/PALACE/0X61.WEBP" }, { path: "HD/ROOM/SIET/0X72.PNG" }, { path: "COMMAND1.HSQ" }]);
@@ -2126,7 +2181,7 @@ console.log("\nHD pictures in every place (palace, sietches, fortresses):");
     }
     const plates = rooms.map((r) => r.plate);
     const wrong = rooms.filter((r) => findRoom(r.frame, 4, ROOM_W, SCREEN_H, plates, null)?.plate !== r.plate).map((r) => r.plate.id);
-    ok(`every indoor room is recognised as itself among all ${rooms.length}`, rooms.length === 29 && wrong.length === 0, wrong.join(" ") || `${rooms.length} rooms`);
+    ok(`every indoor room is recognised as itself among all ${rooms.length}`, rooms.length === 28 && wrong.length === 0, wrong.join(" ") || `${rooms.length} rooms`);
     // A look-alike shown last must give way to the room now on screen.
     let sticky: string[] = [];
     for (const a of rooms)
@@ -2178,15 +2233,22 @@ console.log("\nHD views from outside (lit by the sky):");
     const EMPTY = { index: 0, offset: 0, size: 0, spriteSlots: 0, commands: [] } as unknown as Parameters<typeof buildPlate>[1];
     type SkyRoom = { plate: Plate; img: Uint8Array; pals: Map<number, Int32Array>; hist: Uint32Array };
     const skyRooms: SkyRoom[] = [];
-    const add = (id: string, sec: Parameters<typeof buildPlate>[1], sprites: ReturnType<typeof spritesOf> | null, sheet: Map<number, RGB> | null, bd: ReturnType<typeof decodeSprite> | null) => {
-      const plate = buildPlate(id, sec, sprites, skyLitPalette(sky, 9, base, sheet), bd);
-      const pals = new Map(SKY_IDS.map((l) => [l, packPalette(skyLitPalette(sky, l, base, sheet))] as const));
+    const add = (id: string, sec: Parameters<typeof buildPlate>[1], sprites: ReturnType<typeof spritesOf> | null, sheet: Map<number, RGB> | null, bd: ReturnType<typeof decodeSprite> | null, lit = sky, file: "SKYDN.HSQ" | "SKY.HSQ" = "SKYDN.HSQ") => {
+      const plate = buildPlate(id, sec, sprites, skyLitPalette(lit, 9, base, sheet, file), bd);
+      const pals = new Map(SKY_IDS.map((l) => [l, packPalette(skyLitPalette(lit, l, base, sheet, file))] as const));
       skyRooms.push({ plate, img: renderRoomIndexed(sec, sprites, undefined, bd).index, pals, hist: indexHistogram(plate) });
     };
     for (const name of VIEWS) add(`view/${name}`, EMPTY, null, null, spritesOf(name + ".HSQ")[0]);
     const palace = loadSal(new Uint8Array(readFileSync(join(GD, "PALACE.SAL"))));
     const balcon = load("BALCON.HSQ");
     add("room/PALACE/0x4B", palace.sections[10], spritesOf("BALCON.HSQ"), balcon.palette, null);
+    // The garden: SIET 0xDE over SKY.HSQ's sky, in SKY.HSQ's colours.
+    const garden = ["SKY.HSQ", "SIET.SAL", "BOTA.HSQ"].every((n) => existsSync(join(GD, n)));
+    if (garden) {
+      const skyf = load("SKY.HSQ");
+      const siet = loadSal(new Uint8Array(readFileSync(join(GD, "SIET.SAL"))));
+      add("room/SIET/0xDE", siet.sections[roomView(0xde).salSection], spritesOf("BOTA.HSQ"), load("BOTA.HSQ").palette, skyTiles(skyf), skyf, "SKY.HSQ");
+    }
     // An indoor room too, so a view isn't taken for it (or it for a view).
     const por = load("POR.HSQ");
     const throne = buildPlate("room/PALACE/0x61", palace.sections[0], spritesOf("POR.HSQ"), por.palette);
@@ -2218,7 +2280,7 @@ console.log("\nHD views from outside (lit by the sky):");
         const l = lightOf(frameVotes(fr, 4, r.plate, votes), r.hist, r.pals);
         if (l === null || r.pals.get(l)!.some((c, i) => r.hist[i] > 0 && c !== r.pals.get(light)![i])) lightWrong++;
       }
-    ok(`sky HD: all ${skyRooms.length} sky-lit pictures (${VIEWS.length} views and the balcony) recognised in every light (${tested} frames)`, wrong === 0, `${wrong} wrong`);
+    ok(`sky HD: all ${skyRooms.length} sky-lit pictures (${VIEWS.length} views, the balcony${garden ? ", the garden" : ""}) recognised in every light (${tested} frames)`, wrong === 0, `${wrong} wrong`);
     ok("sky HD: the light each frame shows is found", lightWrong === 0, `${lightWrong} wrong`);
 
     // A dissolve in at night: 6 of the 16 passes drawn, the rest still black.

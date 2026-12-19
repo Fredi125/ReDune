@@ -346,7 +346,8 @@ export class PlayHd {
 
     // The figures.
     const atlas = scene.figures.length ? await this.charAtlas() : null;
-    const spots = found.skyLit ? {} : await this.spots(found.id);
+    // Views have no character slots of their own; the balcony and the garden do.
+    const spots = found.id.startsWith("view/") ? {} : await this.spots(found.id);
     const pics = atlas ? new Set(atlas.rects.keys()) : null;
     const placed = placeFigures(scene, spots, pics);
     const cover = placed.some((f) => f.pic) ? this.coverOf(scene) : null;

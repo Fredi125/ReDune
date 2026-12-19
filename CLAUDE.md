@@ -169,8 +169,14 @@ dune1992-re/
   left]`, section byte → SAL section `(b-1)&0xF` + sheet `0x13+((b-1)>>4)`,
   exit 0x80|n = door opened later by the story, 0xFC–0xFF = out to the desert.
   Room 1 = outside view (DS*/DP*/DV*/DF*/DH* backdrop + SKYDN.HSQ sky palette).
-  **Places**: palace 13 indoor pictures (10 rooms + 3 story looks), sietches 13
-  caves/garden shared by 17 layouts, fortresses 3 bunkers shared by 5, villages
+  **Rooms drawn over the sky**: the balcony (DS:4 = 0x2005) and the garden of
+  sietch layout 0x10 (0x1005, SIET 0xDE) call `draw_sky` @0x38B4 first
+  (SKY.HSQ sprites 0–3 tiled, 320×78); the garden takes **SKY.HSQ**'s colours
+  (128–207, 240–255; 30 lights), the balcony SKYDN's (`loc_039EC` @0x39EC,
+  `codecs/sky.ts` `roomSky`/`skyTiles`). Fixed Dec 2026: the garden's sky
+  was undrawn, so the Game tab never matched it (0.67 → 0.95 on a capture).
+  **Places**: palace 13 indoor pictures (10 rooms + 3 story looks), sietches 12
+  caves shared by 17 layouts + the sky-lit garden, fortresses 3 bunkers shared by 5, villages
   outside views only (`ui/RoomPlaces.tsx`: one-click place picker, HD progress
   per place, HD badges on the minimap). HD ids are per section byte, so one
   picture covers every layout that reuses the room.
@@ -430,14 +436,15 @@ python3 tools/condit_decompiler.py samples/CONDIT.HSQ --chains
   movement when leaning on the previous frame). Pictures are pre-uploaded to
   the GPU per profile. Look-alikes (two sietch caves at 0.64, the comm room's
   looks at 0.95–0.98) are checked whenever the last room isn't a perfect match
-  (`rivalsOf`), so walking between any two of the 29 indoor rooms switches
-  picture (tested over all 812 pairs). HD ⇄ Original switch: Game-tab header button, on-screen
+  (`rivalsOf`), so walking between any two of the 28 indoor rooms switches
+  picture (tested over all 756 pairs). HD ⇄ Original switch: Game-tab header button, on-screen
   button, `` ` `` key. Pictures are profile files `HD/ROOM/<SAL>/0X<NN>.PNG`
   (kept off the DOS drive), added via the Rooms tab's 🖼 HD picture (template +
   preview). Verified end-to-end in headless Chromium with a DOS program showing
   the real in-game capture (match, fade, HD off).
   **Views from outside are HD too** (`web/src/game/hdSky.ts`): one picture per
-  view, `HD/VIEW/DS1@09.PNG` (balcony `HD/ROOM/PALACE/0X4B@09.PNG`), painted
+  view, `HD/VIEW/DS1@09.PNG` (balcony `HD/ROOM/PALACE/0X4B@09.PNG`, garden
+  `HD/ROOM/SIET/0XDE@09.PNG`, both with character spots), painted
   for the sky palette in its name (SKYDN: 9 = daytime on all 8 days; mornings,
   sunsets, nights differ per day: 25 looks), recoloured every time the game's
   colours change: per-index colours now (majority vote), then per original
@@ -448,7 +455,8 @@ python3 tools/condit_decompiler.py samples/CONDIT.HSQ --chains
   red/blue edges at night). GPU in the output shader (`TINT_GLSL`, 3 RGBA32F
   maps), CPU twin `tintPicture` for the Rooms preview + tests: ~1.5/255 off
   the game's own sunset/night/morning, the same 2 px off). Extra pictures for other lights = keyframes (closest
-  used). Views are recognised in all 736 view×light frames; a light shown
+  used). Views are recognised in all 928 view×light frames (27 views, the
+  balcony, the garden); a light shown
   exactly relights every sky plate (`lightOf`/`relightPlate`) so dissolves are
   followed from the first pass (the first dissolve into a new light shows the
   original until ~70 % is drawn). Rooms tab: pictures per light, template and
