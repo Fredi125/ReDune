@@ -246,6 +246,58 @@ export function decodeSprite(data: Uint8Array, spriteIdx: number): Sprite {
   return { width, height, paletteOffset: palOffset, compressed: compression, pixels };
 }
 
+/**
+ * Where sprite `i`'s pixel stream ends in `data` (the byte after it, row
+ * padding included), read the way decodeSprite reads it. The talking heads
+ * keep their animation block right after the last sprite (codecs/portrait.ts).
+ */
+export function spriteEnd(data: Uint8Array, i: number): number {
+  const palEnd = u16(data, 0);
+  let pos = palEnd + u16(data, palEnd + i * 2);
+  if (pos + 4 > data.length) return data.length;
+  const width = data[pos] | ((data[pos + 1] & 0x7f) << 8);
+  const compressed = (data[pos + 1] & 0x80) !== 0;
+  const height = data[pos + 2];
+  const palOffset = data[pos + 3];
+  pos += 4;
+  if (!width || !height) return pos;
+  if (palOffset >= 0xfe) {
+    const n = width * height;
+    if (!compressed) return Math.min(data.length, pos + n);
+    for (let o = 0; o < n && pos < data.length; ) {
+      let rep = data[pos++];
+      if (rep >= 128) rep -= 256;
+      if (rep < 0) {
+        pos++;
+        o += -rep + 1;
+      } else {
+        pos += rep + 1;
+        o += rep + 1;
+      }
+    }
+    return Math.min(data.length, pos);
+  }
+  if (!compressed) return Math.min(data.length, pos + Math.ceil(width / 4) * 2 * height);
+  let row = 0;
+  let col = 0;
+  let alignment = 0;
+  while (row < height && pos < data.length) {
+    let rep = data[pos++];
+    if (rep >= 128) rep -= 256;
+    const k = rep < 0 ? -rep + 1 : rep + 1;
+    pos += rep < 0 ? 1 : k;
+    col += 2 * k;
+    alignment += 2 * k;
+    if (col >= width) {
+      col = 0;
+      row++;
+      pos += (4 - (alignment % 4)) % 4;
+      alignment = 0;
+    }
+  }
+  return Math.min(data.length, pos);
+}
+
 export interface SpriteAnim {
   start: number; // first sprite index
   count: number; // number of frames

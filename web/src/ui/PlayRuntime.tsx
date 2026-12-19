@@ -27,6 +27,8 @@ import { ACTION_NAMES, bookPages, conditionHolds, DIALOGUE_ENTRIES, entryPtr, IT
 import { tryWalk, type RoomEvent } from "../engine/events";
 import { renderScene, renderView, sceneRgba, SceneFiles, type Scene } from "../engine/scene";
 import { hdTargetOf, indexPlayHd, placePicturePath, PlayHd, type HdFrame } from "../game/playHd";
+import { drawEventPicture, EVENT_MAX_W, eventFiles, eventHeight, eventTint } from "../game/hdEvents";
+import { browserQuestStore } from "../game/questStore";
 import { hdRoomPath, hdViewPath } from "../game/hdOverlay";
 import {
   canCallWorm,
@@ -154,7 +156,7 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
   const eventRef = useRef(newEventState());
   const [meeting, setMeeting] = useState<Encounter | null>(null);
   /** your map on foot, one square a step (with the original's steps) */
-  const footMaps = useRef(new FootMaps<EventKind>());
+  const footMaps = useRef(new FootMaps<EventKind>(browserQuestStore));
 
   // The map: MAP.HSQ and TABLAT.BIN.
   useEffect(() => {
@@ -258,7 +260,7 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
       setShowMap(false);
       walkRef.current = newDesertWalk();
       eventRef.current = newEventState();
-      footMaps.current = new FootMaps<EventKind>();
+      footMaps.current = new FootMaps<EventKind>(browserQuestStore);
       setMeeting(null);
       clearTimers();
       setSun(0);
@@ -369,17 +371,40 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
       live = false;
     };
   }, [hd, hdOn, showing, hdFolder]);
-  const hdShown = !!hdFrame && hdOn && !cut;
+  // A meeting in the desert with its own picture (HD/EVENT/, game/hdEvents.ts):
+  // shown whole in place of the view while the meeting is on, recoloured to the hour.
+  const eventPics = useMemo(() => eventFiles(profiles.active?.files ?? []), [profiles.active?.files]);
+  const eventPic = meeting ? eventPics.get(meeting.kind) ?? null : null;
+  const [eventFrame, setEventFrame] = useState<{ canvas: HTMLCanvasElement; path: string } | null>(null);
+  useEffect(() => {
+    if (!eventPic || !hdOn || !showing || cut) {
+      setEventFrame(null);
+      return;
+    }
+    let live = true;
+    createImageBitmap(eventPic.blob)
+      .then((bmp) => {
+        if (!live) return;
+        const w = Math.min(EVENT_MAX_W, bmp.width);
+        setEventFrame({ canvas: drawEventPicture(bmp, w, eventHeight(w), eventTint(showing)), path: eventPic.path });
+        bmp.close?.();
+      })
+      .catch(() => live && setEventFrame(null));
+    return () => {
+      live = false;
+    };
+  }, [eventPic, hdOn, showing, cut]);
+  const hdShown = (!!hdFrame || !!eventFrame) && hdOn && !cut;
   useEffect(() => {
     const c = hdCanvas.current;
-    if (!c || !hdFrame) return;
-    const f = hdFrame.frame;
-    if (c.width !== f.width) c.width = f.width;
-    if (c.height !== f.height) c.height = f.height;
+    const f = eventFrame ?? hdFrame?.frame;
+    if (!c || !f) return;
+    if (c.width !== f.canvas.width) c.width = f.canvas.width;
+    if (c.height !== f.canvas.height) c.height = f.canvas.height;
     const ctx = c.getContext("2d")!;
-    ctx.clearRect(0, 0, f.width, f.height);
+    ctx.clearRect(0, 0, c.width, c.height);
     ctx.drawImage(f.canvas as CanvasImageSource, 0, 0);
-  }, [hdFrame, hdShown]);
+  }, [hdFrame, eventFrame, hdShown]);
 
   const clearTimers = () => {
     timers.current.forEach((t) => clearTimeout(t));
@@ -582,7 +607,7 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
     const r = e.currentTarget.getBoundingClientRect();
     const x = Math.floor(((e.clientX - r.left) / r.width) * 320);
     const y = Math.floor(((e.clientY - r.top) / r.height) * ROOM_ROWS);
-    const o = (hdShown ? hdFrame!.frame.owner : scene?.owner)?.[y * 320 + x] ?? -1;
+    const o = (hdShown && hdFrame && !eventFrame ? hdFrame.frame.owner : scene?.owner)?.[y * 320 + x] ?? -1;
     return o >= 0 && mem ? characters(mem)[o] : null;
   };
 
@@ -753,7 +778,7 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
               {time && <span className="muted">day {time.day}, hour {time.hour}</span>}
               <span className="muted" title={`GameStage ${hex(stage)}`}>{stageName}</span>
               <span className="grow" />
-              {hd && (
+              {(hd || eventPics.size > 0) && (
                 <button
                   className={"btn small" + (hdOn ? " primary" : "")}
                   data-testid="play-hd"
@@ -834,7 +859,7 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
               <canvas
                 ref={hdCanvas}
                 data-testid="walk-hd"
-                data-path={hdFrame?.frame.path ?? ""}
+                data-path={eventFrame?.path ?? hdFrame?.frame.path ?? ""}
                 style={{ width: "100%", aspectRatio: "320 / 152", display: hdShown ? "block" : "none", cursor: hover ? "pointer" : "default", background: "#000" }}
                 onMouseMove={(e) => setHover(at(e)?.name ?? null)}
                 onMouseLeave={() => setHover(null)}
@@ -981,6 +1006,10 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
                 map={travel.map}
                 foot={footNow}
                 questsDone={footMaps.current.done}
+                onForgetQuests={() => {
+                  footMaps.current.clear();
+                  setRev((r) => r + 1);
+                }}
                 rev={rev}
                 rules={rules}
                 problems={desert.problems}
@@ -1056,9 +1085,11 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
                 {scene ? `${scene.salFile} room ${scene.salSection}${scene.sheet ? ` + ${scene.sheet}` : ""}${scene.backdrop ? ` · ${scene.backdrop}` : ""}${scene.sky !== null ? ` · sky ${scene.sky}` : ""}` : ""}
                 {scene?.missing.length ? ` · missing ${scene.missing.join(", ")}` : ""}
               </div>
-              {hd && showing && (
+              {(hd || eventFrame) && showing && (
                 <div className="small muted" style={{ marginTop: 4 }} data-testid="play-hd-status">
-                  {hdLine(showing, hdOn, hdFrame?.scene === showing ? hdFrame.frame : null, hdBusy, hdFolder)}
+                  {eventFrame && hdOn
+                    ? `HD: ${eventFrame.path}, the meeting's picture (recoloured to the hour)`
+                    : hdLine(showing, hdOn, hdFrame?.scene === showing ? hdFrame.frame : null, hdBusy, hdFolder)}
                 </div>
               )}
             </Panel>

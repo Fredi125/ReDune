@@ -233,11 +233,20 @@ the Harkonnen captain in chains. The game draws the picture in every room
 with an HD picture, mirrored where the game mirrors the figure, smaller
 further back, hidden behind the same furniture.
 
+The figures are tiny (about 30 × 75 pixels), so the room painting follows the
+character's **close-up**, the big animated portrait shown while you talk to
+them (LETO.HSQ, JESS.HSQ, …), which is where the game's art shows who they
+are. The close-ups themselves stay the game's own.
+
 1. Rooms tab → any room with an HD picture → **👥 Characters in the
-   picture** → **🖼 HD pictures of the characters** → **⤓ template** next to
-   the character (e.g. `CHAR_03_Duncan_Idaho_216x540.png`): the game's
-   figure, blown up, on transparency.
-2. Attach the template to the image generator, with the prompt below.
+   picture** → **🖼 HD pictures of the characters**. Next to the character:
+   - **⤓ template** (e.g. `CHAR_03_Duncan_Idaho_216x540.png`): the game's
+     figure, blown up, on transparency: the pose and size to keep;
+   - **⤓ close-up** (e.g. `CHAR_03_Duncan_Idaho_closeup_IDAH.png`): the
+     close-up at rest, ×4: the face, hair and clothes to follow (it needs the
+     game's files in the 🕹 Game tab);
+   - **📋 prompt**: copies the prompt below, filled in for that character.
+2. Attach the template first and the close-up second, then paste the prompt.
 3. **🖼 add…** the result. Any size works: if it isn't the template's
    shape, it is laid over the game's figure head to feet, so ask for the whole
    figure with nothing cropped. A plain background is taken out; keep it one
@@ -247,29 +256,115 @@ further back, hidden behind the same furniture.
    all up (only in the preview: in the game each spot shows whoever the story
    puts there).
 
+The prompt, for Duncan (📋 fills in each character's face, quirks, clothes
+and pose from `web/src/game/hdPrompts.ts`):
+
 ```
-Repaint the attached figure as a high-resolution painting of the same
-character: [Duncan Idaho], from the 1992 Dune video game.
+Repaint the first attached picture (a character figure from the 1992 Dune
+video game by Cryo, blown up) as a high-resolution painting of the same
+character: Duncan Idaho.
 
-Keep the pose, the proportions and the direction the figure faces exactly as
-in the attachment, with the same clothes and colours: the game draws this
-painting exactly where the original figure stands, mirrored in some places,
-so the head, shoulders and feet must stay where they are. Show the whole
-figure from the top of the head to the feet, nothing cropped, standing on
-nothing (no floor, no shadow on the ground).
+The second attached picture is the same character's close-up from the game,
+shown while you talk to them. Make the figure look like that close-up: a
+broad, scowling face with a square jaw and heavy black brows; jet-black hair
+with a widow's peak, swept out at the sides into two sharp points like horns.
+Keep the quirks of the game's own art, they are what makes the character:
+the two horn-like points of hair, the scowl, the arms folded across the chest
+of a swordmaster. It is the game's character, not a likeness of any film
+actor.
 
-Style: detailed painted concept art in the spirit of the original game, with
-even, neutral light (the figure is shown in many different rooms), sharp
-edges around the figure.
+Keep the figure's pose, proportions and the direction it faces exactly as in
+the first picture (standing with his arms folded across his chest): the game
+draws this painting exactly where its figure stands, mirrored in some rooms,
+so the head, shoulders and feet must stay where they are. Clothes: the black
+Atreides uniform with grey piping on the shoulders and the red hawk on the
+chest, black boots. Show the whole figure from the top of the head to the
+feet, nothing cropped, on nothing (no floor, no shadow on the ground).
 
-Background: transparent. If that isn't possible, one flat plain colour
-(pure green #00FF00) that appears nowhere in the figure, with no gradient,
-texture or vignette. No text, frame, border or logo.
+Style: detailed painted concept art like the close-up, with even, neutral
+light (the figure is shown in many different rooms), sharp edges around the
+figure.
+
+Background: transparent. If that isn't possible, one flat plain colour (pure
+green #00FF00) that appears nowhere in the figure, with no gradient, texture
+or vignette. No text, frame, border or logo.
 
 Portrait format, the figure filling the height of the picture.
 ```
 
-For Gurney lying down (stages 0x15–0x1F) say "lying on his back, wounded" and
-"landscape format"; for the captain in chains, "a Harkonnen officer, his arms
-chained". The talking close-ups shown during a conversation (LETO.HSQ,
-JESS.HSQ, …, with their moving faces) are other pictures, not covered yet.
+The quirks each prompt asks to keep (read off the close-ups):
+
+| Look | Character | Close-up | Kept |
+|---|---|---|---|
+| 0x00 | Duke Leto | LETO | the pointed crest of grey-streaked hair, the deep frown lines, the stiff bearing; black uniform, grey and red striped collar, silver cord |
+| 0x01 | Jessica | JESS | the tall heart-shaped copper hair, the blue collar curling out like waves |
+| 0x02 | Thufir Hawat | HAWA | short dark cropped hair, the sapho-red lips of a Mentat, the wide stiff grey collar, the hunched old age |
+| 0x03 | Duncan Idaho | IDAH | the two horn-like points of black hair, the scowl, the folded arms |
+| 0x04 | Gurney Halleck | GURN | bald with wild blond tufts, the inkvine scar, the crooked grin |
+| 0x05 | Stilgar | STIL | the hood, the forked black beard, the blue-in-blue eyes, the staff |
+| 0x06 | Liet Kynes | KYNE | the huge wind-blown ginger mane and beard, the warm smile, the bandolier |
+| 0x07 | Chani | CHAN | the long dark curls, the tall ribbed blue collar |
+| 0x08 | Harah | HARA | the smooth helmet of hair flaring at the sides |
+| 0x09 | Baron Harkonnen | BARO | the floating bulk, the gaping mouth, the purple harness with hexagonal suspensor buckles |
+| 0x0A | Feyd-Rautha | FEYD | the spiky copper hair, the narrow cruel eyes, hands on hips (a purple ribbed collar in the close-up) |
+| 0x0B | Emperor Shaddam IV | EMPR | the three horns of hair like a crown, the gold diamond clasp |
+| 0x0C | Harkonnen captain | HARK | the grimace with bared teeth, the quilted armour, the sword point down (the close-up is lit purple: the figure keeps its black and rust-red) |
+| 0x0D | Smuggler | SMUG | the shaven head with two horn-like tufts, the thick beard, the sly look |
+| 0x0E | Fremen chief | FRM1 | the spiky slicked-back hair, the goatee |
+| 0x0F | Fremen troop leader | FRM2 (FRM3) | the spiky black hair, the goatee, the tall pointed collar |
+| 0x11 | Gurney, lying down | GURN | as Gurney, lying on his back (landscape format) |
+| 0x12 | Harkonnen captain, in chains | HARK | as the captain, wrists chained in front |
+
+## Desert meetings (quests on foot)
+
+The meetings on foot in the desert (the rebuilt game's own events) have one
+picture each, `HD/EVENT/<KIND>.PNG`. The Play tab shows it instead of the
+desert view while the meeting is on; the Game tab shows it over the paused
+game. It is painted in daylight and recoloured for the hour by height, like
+the new places' outside views.
+
+Rooms tab → place cards → **🏜 Desert meetings**: one card per meeting with a
+preview at the hour picked (day, evening, night, morning), **⤓ template**
+(`EVENT_SPICECACHE_1920x1094.png`: the game's desert view there, with the
+figures the Play tab draws for stray Fremen and the patrol), **📋 prompt**,
+**🖼 add…**, **⤓** download and **✕** remove.
+
+| Meeting | File | Desert view | What to paint |
+|---|---|---|---|
+| Stray Fremen | `HD/EVENT/STRAYFREMEN.PNG` | DN20 | two to four Fremen close to death, torn stillsuits, one leaning on another; paint them in |
+| Tracks in the sand | `HD/EVENT/TRACKS.PNG` | DN26 | a line of fresh Fremen footprints running over the dunes; no one in sight |
+| A smuggler's spice cache | `HD/EVENT/SPICECACHE.PNG` | DN32 | sealed jars half buried where a dune slid, one spilling spice; no people |
+| A wrecked ornithopter | `HD/EVENT/WRECK.PNG` | DN29 | a Harkonnen ornithopter half buried, wings broken, weapons rack whole; no fire |
+| A Harkonnen patrol | `HD/EVENT/SCOUTS.PNG` | DN35 | a patrol camped in the hollow below, by their ornithopter; paint them in |
+
+The prompt, for the spice cache (📋 fills in each meeting's scene):
+
+```
+Paint a high-resolution picture of a meeting in the deep desert of Arrakis,
+for a remastered version of the 1992 Dune video game by Cryo: where a dune
+has slid, the wind has bared a smuggler's cache in the foreground: a cluster
+of sealed clay and metal jars half buried in the sand, a smuggler's mark
+scratched on their lids, one cracked open and spilling rust-orange spice
+that stains the sand around it. No people.
+
+The attached picture is the game's own desert at that spot, as a guide: keep
+its camera, its horizon line and its wide view, so the picture sits in the
+game like the game's other desert views. The dunes and the details can
+change.
+
+Style: the same as the remastered rooms and views of the game: detailed
+painted concept art in the spirit of the original, wind-rippled sand with
+fine texture, soft haze toward the horizon, warm rose and ochre sand under a
+deep blue sky. Paint it in full daylight: the game recolours it for
+mornings, sunsets and nights by height (sky at the top, sand at the bottom),
+so keep the sky above and the sand below, and the light even.
+
+No text, frame, border, logo or interface. The bottom edge must stay sand:
+the game's menu bar sits right below it.
+
+Output the same wide landscape format as the attachment (1920×1094, about
+1.75:1), with nothing cropped.
+```
+
+For a new meeting of your own, keep the second to fifth paragraphs as they
+are and change only the scene: that's what keeps it in the remaster's style.

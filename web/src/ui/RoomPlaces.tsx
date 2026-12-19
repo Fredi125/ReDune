@@ -70,6 +70,8 @@ export function PlacePicker(props: {
   busy: string;
   msg: string;
   onOpen: (sal: string) => void;
+  /** The desert meetings' pictures: how many painted, open / shut. */
+  meetings?: { done: number; of: number; open: boolean; onToggle: () => void };
 }) {
   const cur = props.current.toUpperCase();
   return (
@@ -80,7 +82,7 @@ export function PlacePicker(props: {
           const n = info.interior.length;
           const done = hdDone(p.sal, props.hdIds, info.interior);
           const views = info.outsideIds.filter((id) => props.hdIds.has(id)).length;
-          const sel = cur.endsWith(p.sal);
+          const sel = !props.meetings?.open && cur.endsWith(p.sal);
           return (
             <button
               key={p.sal}
@@ -106,6 +108,25 @@ export function PlacePicker(props: {
             </button>
           );
         })}
+        {props.meetings && (
+          <button
+            className={"place" + (props.meetings.open ? " sel" : "")}
+            onClick={props.meetings.onToggle}
+            data-testid="place-meetings"
+            title="The pictures of the meetings on foot in the desert (stray Fremen, tracks, the quests' finds), with templates and prompts"
+          >
+            <span className="place-icon" aria-hidden>
+              🏜
+            </span>
+            <span className="place-text">
+              <b>Desert meetings</b>
+              <span className="muted">{props.meetings.of} meeting pictures</span>
+              <span className={"place-hd" + (props.meetings.done ? " some" : "") + (props.meetings.done === props.meetings.of ? " all" : "")}>
+                HD {props.meetings.done} of {props.meetings.of}
+              </span>
+            </span>
+          </button>
+        )}
       </div>
       {props.msg && <div className="small muted">{props.msg}</div>}
     </div>

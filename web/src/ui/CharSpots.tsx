@@ -13,6 +13,7 @@
  */
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
 import type { SalSection } from "../codecs/sal";
+import { parsePortrait, portraitImage } from "../codecs/portrait";
 import { loadSpriteFile, type RGB, type Sprite, type SpriteFile } from "../codecs/sprite";
 import type { AssetSource } from "../game/assetSource";
 import { keyOf } from "../game/files";
@@ -50,6 +51,7 @@ import {
   type Spots,
 } from "../game/hdChars";
 import { hdRoomId, ROOM_H, ROOM_W } from "../game/hdOverlay";
+import { charPrompt, CHAR_INFO } from "../game/hdPrompts";
 import { renderRoomIndexed } from "../game/roomRender";
 import { useProfiles } from "./ProfileContext";
 import { downloadBytes } from "./shared";
@@ -108,6 +110,8 @@ export interface SpotsEditor {
   figures: ({ stamp: CharStamp; image: HTMLCanvasElement; cover: HTMLCanvasElement; pic: CharPicture | null } | null)[];
   /** The characters' sprites (PERS.HSQ) and the room's colours, for templates. */
   pers: SpriteFile;
+  /** Where the game files are found (the close-ups, LETO.HSQ …). */
+  source: AssetSource;
   palette: Map<number, RGB> | null;
   /** The characters' HD pictures in the active profile, by look. */
   pics: Map<number, CharPicture>;
@@ -312,6 +316,7 @@ export function useSpotsEditor(opts: {
     slots,
     figures,
     pers,
+    source,
     palette,
     pics,
     spots,
@@ -828,6 +833,9 @@ export function useCharPictures(pers: SpriteFile | null | undefined, enabled = t
   return pics;
 }
 
+/** How much the close-up is blown up (sharp pixels): 148×152 → 592×608 for Leto. */
+const CLOSE_UP_SCALE = 4;
+
 const fileStem = (look: number) => `CHAR_${look.toString(16).toUpperCase().padStart(2, "0")}_${lookName(look).replace(/[^A-Za-z0-9]+/g, "_").replace(/^_|_$/g, "")}`;
 
 function toPng(img: { width: number; height: number; data: Uint8ClampedArray }): Promise<Blob | null> {
@@ -902,6 +910,42 @@ export function CharPictures(props: { ed: SpotsEditor; onPreview: (look: number)
     if (!t) return;
     await saveBlob(`${fileStem(look)}_${t.width}x${t.height}.png`, await toPng(t));
   };
+  /** The character's close-up (the talking head at rest), blown up sharp, to attach with the template. */
+  const closeUp = async (look: number) => {
+    const info = CHAR_INFO[look];
+    if (!info) return;
+    const found = await ed.source.find(info.portrait).catch(() => null);
+    if (!found) {
+      setMsg(`${info.portrait} isn't in your game files: add them in the 🕹 Game tab.`);
+      return;
+    }
+    const file = loadSpriteFile(found.bytes);
+    const p = parsePortrait(file);
+    if (!p) {
+      setMsg(`${info.portrait} has no close-up in it.`);
+      return;
+    }
+    const img = portraitImage(file, p);
+    const k = CLOSE_UP_SCALE;
+    const big = { width: img.width * k, height: img.height * k, data: new Uint8ClampedArray(img.width * k * img.height * k * 4) };
+    for (let y = 0; y < big.height; y++)
+      for (let x = 0; x < big.width; x++) {
+        const o = (y * big.width + x) * 4;
+        const i = (Math.floor(y / k) * img.width + Math.floor(x / k)) * 4;
+        big.data[o] = img.data[i];
+        big.data[o + 1] = img.data[i + 1];
+        big.data[o + 2] = img.data[i + 2];
+        big.data[o + 3] = img.data[i + 3];
+      }
+    await saveBlob(`${fileStem(look)}_closeup_${info.portrait.replace(/\.HSQ$/i, "")}.png`, await toPng(big));
+  };
+  const prompt = (look: number) => {
+    const text = charPrompt(look);
+    navigator.clipboard?.writeText(text).then(
+      () => setMsg(`Prompt for ${lookName(look)} copied. Attach the ⤓ template first, then the ⤓ close-up.`),
+      () => setMsg(text),
+    );
+  };
   const add = async (look: number, file: File) => {
     setBusy(look);
     setMsg("");
@@ -952,7 +996,9 @@ export function CharPictures(props: { ed: SpotsEditor; onPreview: (look: number)
       <div className="muted" style={{ marginTop: 6, lineHeight: 1.5 }}>
         One picture per look (the pose a character is drawn with). Paint over the template: the whole figure at full size, facing the same
         way, on a transparent background (a plain one is taken out). The Game tab draws it wherever the game shows that character in a room
-        with an HD picture: shrunk with distance, mirrored, behind the same furniture, at your spots.
+        with an HD picture: shrunk with distance, mirrored, behind the same furniture, at your spots. To make a figure look like the
+        character's close-up (the face shown while you talk), give an image generator <b>📋 prompt</b> with the <b>⤓ template</b> and
+        the <b>⤓ close-up</b> attached.
       </div>
       <input
         ref={input}
@@ -981,6 +1027,28 @@ export function CharPictures(props: { ed: SpotsEditor; onPreview: (look: number)
               <button className="btn" style={{ padding: "1px 6px" }} onClick={() => void template(l.look)} title="The original figure blown up to the size to paint at">
                 ⤓ template
               </button>
+              {CHAR_INFO[l.look] && (
+                <>
+                  <button
+                    className="btn"
+                    style={{ padding: "1px 6px" }}
+                    data-testid={`char-closeup-${l.look}`}
+                    onClick={() => void closeUp(l.look)}
+                    title={`The character's close-up from the game (${CHAR_INFO[l.look].portrait}), to attach with the template: the face, hair and clothes to give the figure`}
+                  >
+                    ⤓ close-up
+                  </button>
+                  <button
+                    className="btn"
+                    style={{ padding: "1px 6px" }}
+                    data-testid={`char-prompt-${l.look}`}
+                    onClick={() => prompt(l.look)}
+                    title="Copy a prompt for an image generator: the figure, made to look like its close-up (attach the template, then the close-up)"
+                  >
+                    📋 prompt
+                  </button>
+                </>
+              )}
               <button
                 className="btn"
                 style={{ padding: "1px 6px" }}

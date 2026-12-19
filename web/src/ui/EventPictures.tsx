@@ -1,0 +1,241 @@
+/**
+ * Rooms tab → 🏜 Desert meetings: the HD pictures of the meetings in the
+ * desert (game/hdEvents.ts), one per meeting: a template (the game's desert
+ * with the figures the Play tab shows), a prompt for an image generator,
+ * add / replace / download / remove, and a preview recoloured for the hour.
+ */
+
+import { useEffect, useMemo, useRef, useState } from "react";
+import type { EventKind } from "../engine/encounters";
+import { sceneRgba, SceneFiles } from "../engine/scene";
+import type { AssetSource } from "../game/assetSource";
+import { keyOf } from "../game/files";
+import { drawEventPicture, EVENT_PICTURES, eventFiles, eventPrompt, eventScene, eventTint, hdEventPath, memoryAt } from "../game/hdEvents";
+import { HD_TEMPLATE } from "./HdPicture";
+import { useProfiles } from "./ProfileContext";
+import { downloadBytes } from "./shared";
+
+/** The hours to preview at (day 1): their sky lights are daylight, the evening, the night and the morning. */
+const HOURS: { hour: number; name: string }[] = [
+  { hour: 6, name: "day" },
+  { hour: 11, name: "evening" },
+  { hour: 14, name: "night" },
+  { hour: 1, name: "morning" },
+];
+
+const PREVIEW_W = 480;
+
+function toBlob(c: HTMLCanvasElement): Promise<Blob | null> {
+  return new Promise((res) => c.toBlob(res, "image/png"));
+}
+
+/** The original 320×152 view scaled to the HD template, sharp. */
+function scaleUp(rgba: Uint8ClampedArray<ArrayBuffer>, w = HD_TEMPLATE.w, h = HD_TEMPLATE.h): HTMLCanvasElement {
+  const small = document.createElement("canvas");
+  small.width = 320;
+  small.height = 152;
+  small.getContext("2d")!.putImageData(new ImageData(rgba, 320, 152), 0, 0);
+  const big = document.createElement("canvas");
+  big.width = w;
+  big.height = h;
+  const ctx = big.getContext("2d")!;
+  ctx.imageSmoothingEnabled = false;
+  ctx.drawImage(small, 0, 0, w, h);
+  return big;
+}
+
+export function EventPictures(props: { source: AssetSource }) {
+  const { source } = props;
+  const pf = useProfiles();
+  const files = useMemo(() => new SceneFiles((n) => source.find(n).then((f) => f?.bytes ?? null)), [source]);
+  const pics = useMemo(() => eventFiles(pf.active?.files ?? []), [pf.active?.files]);
+  const [hour, setHour] = useState(6);
+  const [msg, setMsg] = useState("");
+  const [busy, setBusy] = useState<EventKind | null>(null);
+  const input = useRef<HTMLInputElement>(null);
+  const forKind = useRef<EventKind>("strayFremen");
+
+  const template = async (kind: EventKind) => {
+    const scene = await eventScene(memoryAt(6), files, kind, true);
+    if (scene.missing.length) {
+      setMsg(`Not in your game files: ${scene.missing.join(", ")}. Add them in the 🕹 Game tab.`);
+      return;
+    }
+    const b = await toBlob(scaleUp(sceneRgba(scene, 152)));
+    if (b) downloadBytes(`EVENT_${kind.toUpperCase()}_${HD_TEMPLATE.w}x${HD_TEMPLATE.h}.png`, new Uint8Array(await b.arrayBuffer()));
+  };
+  const prompt = (kind: EventKind) => {
+    const text = eventPrompt(kind, HD_TEMPLATE);
+    navigator.clipboard?.writeText(text).then(
+      () => setMsg(`Prompt for “${EVENT_PICTURES.find((e) => e.kind === kind)!.name}” copied: attach the ⤓ template with it.`),
+      () => setMsg(text),
+    );
+  };
+  const add = async (kind: EventKind, file: File) => {
+    setBusy(kind);
+    setMsg("");
+    try {
+      const ext = /\.(jpe?g|webp)$/i.exec(file.name)?.[1] ?? "png";
+      const old = pics.get(kind);
+      const path = hdEventPath(kind, ext);
+      const saved = await pf.addFiles([{ path, blob: file }], "rooms");
+      if (!saved) throw new Error("no profile to add it to");
+      if (old && keyOf(old.path) !== keyOf(path)) await pf.revert(keyOf(old.path));
+      const bmp = await createImageBitmap(file);
+      const shape = bmp.width / bmp.height;
+      bmp.close?.();
+      const want = HD_TEMPLATE.w / HD_TEMPLATE.h;
+      setMsg(
+        `Added to “${saved.profile.name}” as ${path}. The Play tab shows it during that meeting, and the Game tab over the paused game, recoloured for the hour.${
+          Math.abs(shape / want - 1) > 0.03 ? ` Note: it's ${shape.toFixed(2)}:1, the screen is ${want.toFixed(2)}:1, so it's stretched to fit.` : ""
+        }`,
+      );
+    } catch (e) {
+      setMsg(`Couldn't add the picture: ${e instanceof Error ? e.message : e}`);
+    } finally {
+      setBusy(null);
+    }
+  };
+  const remove = async (kind: EventKind) => {
+    const f = pics.get(kind);
+    if (!f) return;
+    await pf.revert(keyOf(f.path));
+    setMsg(`Removed ${f.path}: that meeting shows the game's desert again.`);
+  };
+
+  return (
+    <div className="panel" data-testid="event-pictures" style={{ padding: 12 }}>
+      <div className="row" style={{ alignItems: "baseline", flexWrap: "wrap", gap: 8 }}>
+        <b>🏜 Desert meetings</b>
+        <span className="muted small">
+          {pics.size} of {EVENT_PICTURES.length} painted
+        </span>
+        <span className="grow" />
+        <span className="small muted">preview at</span>
+        {HOURS.map((h) => (
+          <button key={h.hour} className={"btn tiny" + (hour === h.hour ? " primary" : "")} data-testid={`event-hour-${h.name}`} onClick={() => setHour(h.hour)}>
+            {h.name}
+          </button>
+        ))}
+      </div>
+      <div className="muted small" style={{ marginTop: 6, lineHeight: 1.5 }}>
+        One picture per meeting on foot in the desert, the people in it included: the Play tab shows it in place of the desert view while
+        the meeting is on, the Game tab over the paused game. Paint it in daylight: it's recoloured for every other hour. Get a picture
+        from an image generator with <b>📋 prompt</b> and the <b>⤓ template</b> attached (the game's desert there, with the figures the Play
+        tab shows).
+      </div>
+      <input
+        ref={input}
+        type="file"
+        accept="image/png,image/jpeg,image/webp"
+        style={{ display: "none" }}
+        data-testid="event-picture-input"
+        onChange={(e) => {
+          const f = e.target.files?.[0];
+          e.target.value = "";
+          if (f) void add(forKind.current, f);
+        }}
+      />
+      <div style={{ display: "grid", gridTemplateColumns: `repeat(auto-fill, minmax(${Math.min(PREVIEW_W, 300)}px, 1fr))`, gap: 10, marginTop: 10 }}>
+        {EVENT_PICTURES.map((e) => {
+          const pic = pics.get(e.kind);
+          return (
+            <div key={e.kind} className="col" style={{ gap: 4 }} data-testid={`event-${e.kind}`}>
+              <EventPreview files={files} kind={e.kind} hour={hour} pic={pic?.blob ?? null} />
+              <div className="row" style={{ gap: 6, alignItems: "center", flexWrap: "wrap" }}>
+                <span style={{ flex: "1 1 120px" }}>
+                  {e.name}
+                  {pic ? <span style={{ color: "var(--green, #7c7)" }}> ✓</span> : null}
+                </span>
+                <button className="btn tiny" data-testid={`event-template-${e.kind}`} onClick={() => void template(e.kind)} title="The game's desert at this meeting, blown up (with the figures the Play tab shows)">
+                  ⤓ template
+                </button>
+                <button className="btn tiny" data-testid={`event-prompt-${e.kind}`} onClick={() => prompt(e.kind)} title="Copy a prompt for an image generator (attach the template with it)">
+                  📋 prompt
+                </button>
+                <button
+                  className={"btn tiny" + (pic ? "" : " primary")}
+                  disabled={busy !== null}
+                  data-testid={`event-add-${e.kind}`}
+                  onClick={() => {
+                    forKind.current = e.kind;
+                    input.current?.click();
+                  }}
+                >
+                  {busy === e.kind ? "adding…" : pic ? "🖼 replace…" : "🖼 add…"}
+                </button>
+                {pic && (
+                  <>
+                    <button
+                      className="btn tiny"
+                      title={`Download ${pic.path}`}
+                      onClick={async () => downloadBytes(pic.path.split("/").pop()!, new Uint8Array(await pic.blob.arrayBuffer()))}
+                    >
+                      ⤓
+                    </button>
+                    <button className="btn tiny" title="Remove it: the game's desert again" onClick={() => void remove(e.kind)}>
+                      ✕
+                    </button>
+                  </>
+                )}
+              </div>
+            </div>
+          );
+        })}
+      </div>
+      {msg && (
+        <div className="small muted" style={{ marginTop: 8 }} data-testid="event-pictures-status">
+          {msg}
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** The meeting's picture recoloured for the hour, or the game's own desert there (with the figures). */
+function EventPreview(props: { files: SceneFiles; kind: EventKind; hour: number; pic: Blob | null }) {
+  const { files, kind, hour, pic } = props;
+  const ref = useRef<HTMLCanvasElement>(null);
+  const [note, setNote] = useState("");
+  useEffect(() => {
+    let live = true;
+    (async () => {
+      const scene = await eventScene(memoryAt(hour), files, kind, !pic);
+      const c = ref.current;
+      if (!live || !c) return;
+      const w = PREVIEW_W;
+      const h = Math.round((w * HD_TEMPLATE.h) / HD_TEMPLATE.w);
+      c.width = w;
+      c.height = h;
+      const ctx = c.getContext("2d")!;
+      if (pic) {
+        const bmp = await createImageBitmap(pic);
+        if (!live) return;
+        ctx.drawImage(drawEventPicture(bmp, w, h, eventTint(scene)), 0, 0);
+        bmp.close?.();
+        setNote("");
+      } else if (scene.missing.length) {
+        ctx.fillStyle = "#000";
+        ctx.fillRect(0, 0, w, h);
+        setNote(`missing ${scene.missing.join(", ")}`);
+      } else {
+        ctx.imageSmoothingEnabled = false;
+        ctx.drawImage(scaleUp(sceneRgba(scene, 152), 320, 152), 0, 0, w, h);
+        setNote("the game's desert (no picture yet)");
+      }
+    })().catch(() => live && setNote("couldn't draw it"));
+    return () => {
+      live = false;
+    };
+  }, [files, kind, hour, pic]);
+  return (
+    <div style={{ position: "relative" }}>
+      <canvas ref={ref} style={{ width: "100%", display: "block", borderRadius: 4, background: "#000" }} data-testid={`event-preview-${kind}`} />
+      {note && (
+        <span className="small" style={{ position: "absolute", left: 6, bottom: 4, color: "#fff", textShadow: "0 1px 2px #000", opacity: 0.8 }}>
+          {note}
+        </span>
+      )}
+    </div>
+  );
+}

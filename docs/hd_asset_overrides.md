@@ -169,8 +169,15 @@ screen), sharp, on transparency, e.g. `CHAR_02_Thufir_Hawat_162x540.png`.
   show in every room that has an HD picture.
 - **Rooms tab:** the panel lists the 18 looks (thumbnail, ⤓ template, 🖼 add /
   replace, ⤓ download, ✕ remove); the spot preview draws the pictures the
-  same way. Not covered: the talking close-ups (LETO.HSQ, JESS.HSQ… with
-  their animated faces), which are other files.
+  same way, plus ⤓ close-up (the character's talking close-up at rest,
+  LETO.HSQ…, composed from its animation block, `codecs/portrait.ts`) and
+  📋 prompt (`game/hdPrompts.ts`) to paint the figure after the close-up.
+  The close-ups themselves (with their animated faces) stay the game's own.
+- **Desert meetings** (rebuilt game, `HD/EVENT/<KIND>.PNG`,
+  `game/hdEvents.ts`): one picture per meeting on foot, in place of the
+  desert view while it is on (Play tab) or over the paused game (Game tab),
+  painted in daylight and recoloured by height for the hour. Rooms tab →
+  🏜 Desert meetings.
 
 **Consequence:** frame matching covers rooms already, but sprites, UI chrome,
 fonts and video frames need IDs the frames don't carry. Those need

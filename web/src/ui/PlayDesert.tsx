@@ -10,7 +10,7 @@
 import { useEffect, useState } from "react";
 import { type DesertRules, type DesertWalk, isOriginalDesert, MAX_CELLS_PER_STEP, MAX_COLLAPSE, ORIGINAL_DESERT } from "../engine/desert";
 import { anyMeetingOn, EVENTS_PATH, type EventRules, type EventState, FIND_INFO, FIND_KINDS, questMarks, withEvent } from "../engine/encounters";
-import type { FootMap } from "../engine/footMap";
+import type { FootMap, QuestsDone } from "../engine/footMap";
 import type { GameMemory } from "../engine/memory";
 import type { WorldMap } from "../engine/travel";
 import { DesertMiniMap } from "./DesertMiniMap";
@@ -27,7 +27,9 @@ export function DesertPanel(props: {
   /** your map, one square a step (with the original's steps; else the cell mini-map) */
   foot?: FootMap | null;
   /** the quests you've done (with your map) */
-  questsDone?: ReadonlySet<string>;
+  questsDone?: QuestsDone & { size?: number };
+  /** forget the quests done */
+  onForgetQuests?: () => void;
   rev: number;
   rules: DesertRules;
   problems: string[];
@@ -52,7 +54,7 @@ export function DesertPanel(props: {
       {props.foot ? (
         <>
           <FootMapView fm={props.foot} rev={rev} meetingsOn={anyMeetingOn(props.events)} />
-          {anyMeetingOn(props.events) && <QuestsNow mem={mem} rules={props.events.quests} done={props.questsDone ?? new Set()} map={map} />}
+          {anyMeetingOn(props.events) && <QuestsNow mem={mem} rules={props.events.quests} done={props.questsDone ?? new Set<string>()} map={map} onForget={props.onForgetQuests} />}
         </>
       ) : (
         <DesertMiniMap

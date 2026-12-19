@@ -40,10 +40,14 @@ import {
   placeCharacters,
   slotsOf,
   spotKey,
+  lookName,
 } from "../src/game/hdChars";
 import { loadTextTable, encodeTextTable, exportTextHsq, bytesToEditable, editableToBytes } from "../src/codecs/text";
 import { loadDialogue, encodeDialogue, conditEntry, phrasePart, phraseRef, phraseSibling } from "../src/codecs/dialogue";
-import { GameMemory } from "../src/engine/memory";
+import { DS_SAVED, GameMemory } from "../src/engine/memory";
+import { parsePortrait, portraitImage } from "../src/codecs/portrait";
+import { CHAR_INFO, charPrompt, portraitOf } from "../src/game/hdPrompts";
+import { EVENT_PICTURES, eventFiles, eventPrompt, eventScene, eventTint, hdEventPath, memoryAt, parseEventPath } from "../src/game/hdEvents";
 import { MemLink } from "../src/game/memLink";
 import { inRoom, location, locations, markPresent, place, roomRecord, walk } from "../src/engine/world";
 import {
@@ -91,6 +95,8 @@ import {
   isFind,
   nearestHarkonnenTroop,
   takeFind,
+  DEFAULT_EVENTS,
+  EVENT_KINDS,
 } from "../src/engine/encounters";
 import {
   DEFAULT_QUESTS,
@@ -109,6 +115,8 @@ import {
   stepSquare,
   SQUARE_DIRS,
   wayBack,
+  MAX_QUESTS_DONE,
+  QuestLog,
 } from "../src/engine/footMap";
 import { addPopulation, allTroops, troopsAt } from "../src/engine/troops";
 import { canTakeOrnithopter, destinations, enterPlace, fly, headingTo, headingVector, mapXY, moveTo, takeOff, WorldMap } from "../src/engine/travel";
@@ -1526,12 +1534,12 @@ console.log("\nGame tab (DOSBox config, input, file loading):");
     [...hdZip.files, ...hdPlain.files].map((f) => f.path).join(","),
   );
   const hdOthers = await importProfileEntries(
-    ["remastered/HD/ROOM/PALACE/0X26.JSON", "remastered/HD/CHAR/0X05.PNG", "remastered/HD/CHAR/0X13.PNG", "remastered/HD/NOTES.JSON"].map((path) => ({ path, blob: blob("x") })),
+    ["remastered/HD/ROOM/PALACE/0X26.JSON", "remastered/HD/CHAR/0X05.PNG", "remastered/HD/CHAR/0X13.PNG", "remastered/HD/NOTES.JSON", "remastered/hd/event/spicecache.png", "remastered/HD/EVENT/NOTES.TXT"].map((path) => ({ path, blob: blob("x") })),
     "remastered",
   );
   ok(
-    "packs keep their character spots and character pictures (not other HD files)",
-    hdOthers.files.map((f) => f.path).join(",") === "HD/CHAR/0X05.PNG,HD/ROOM/PALACE/0X26.JSON" && hdOthers.skipped.length === 2,
+    "packs keep their character spots, character pictures and meeting pictures (not other HD files)",
+    hdOthers.files.map((f) => f.path).join(",") === "HD/CHAR/0X05.PNG,HD/EVENT/SPICECACHE.PNG,HD/ROOM/PALACE/0X26.JSON" && hdOthers.skipped.length === 3,
     hdOthers.files.map((f) => f.path).join(",") + " | skipped " + hdOthers.skipped.join(","),
   );
   ok("the manifest name is reserved", MANIFEST === "REDUNE-PROFILE.JSON" && PACK_MANIFEST === MANIFEST);
@@ -3804,7 +3812,7 @@ console.log("\nMeetings in the desert:");
       ok(
         `your map in a save: out of ${home.name}, round to B (${b.x},${b.y}), along the path, Q on the last step, stray Fremen there; done (also the next day) until the next quest comes, with a new path`,
         outside === null && fm.place.n === home.n && Math.max(Math.abs(b.x), Math.abs(b.y)) <= 4 && arrived.slice(0, -1).every((a) => !a) && arrived[arrived.length - 1] &&
-          e?.kind === "strayFremen" && sameDay === fm && maps.done.has(`${home.n}:${q.k}`) && footHint(fm, true).includes("done") && doneNextDay !== false &&
+          e?.kind === "strayFremen" && sameDay === fm && maps.done.has(`${home.n}:${q.k}`, gameDay(mem)) && footHint(fm, true).includes("done") && doneNextDay !== false &&
           next !== fm && next.quest?.k === q.k + 1 && !next.met && !!next.path && JSON.stringify(next.path.squares) !== JSON.stringify(sq),
         `route ${route.map(key).join(" ")} then ${sq.slice(1).map(key).join(" ")}; arrived ${arrived}; quest ${q.k} until day ${q.next} (now ${day})`,
       );
@@ -4110,6 +4118,111 @@ console.log("\nHD in the Play tab:");
 
 // The live link to the original game (game/memLinkWorker.js in the emulator's
 // worker, game/memLink.ts on the page): on a made-up emulator heap.
+console.log("\nClose-ups, character prompts, meeting pictures, quests remembered:");
+{
+  // The talking heads: pieces + an animation block after the last sprite.
+  const heads = ["LETO", "JESS", "HAWA", "IDAH", "GURN", "STIL", "KYNE", "CHAN", "HARA", "BARO", "FEYD", "EMPR", "HARK", "SMUG", "FRM1", "FRM2", "FRM3", "PAUL"];
+  const have = heads.filter((n) => existsSync(join(GD, n + ".HSQ")));
+  if (have.length === heads.length) {
+    const got = heads.map((n) => {
+      const f = loadSpriteFile(read(join(GD, n + ".HSQ")));
+      const p = parsePortrait(f);
+      if (!p) return { n, ok: false, why: "no block" };
+      const bad = p.groups.flat().filter((q) => q.sprite !== 254 && (q.sprite < 0 || q.sprite >= f.count)).length;
+      const framesOk = p.anims.length > 0 && p.anims.every((a) => a.length > 0 && a.every((fr) => fr.every((g) => g >= 0 && g < p.groups.length)));
+      const img = portraitImage(f, p);
+      let lit = 0;
+      for (let i = 3; i < img.data.length; i += 4) if (img.data[i]) lit++;
+      return { n, ok: !bad && framesOk && p.height === 152 && lit > img.width * img.height * 0.3, why: `${p.width}×${p.height} bad ${bad} lit ${lit}`, w: p.width };
+    });
+    ok("close-ups: all 18 talking heads parse (pieces, groups, animations), the character at rest covers most of its box", got.every((g) => g.ok), got.filter((g) => !g.ok).map((g) => `${g.n}: ${g.why}`).join("; ") || got.map((g) => `${g.n} ${g.w}`).join(" "));
+    const leto = got.find((g) => g.n === "LETO")!;
+    ok("close-ups: Leto's box is 148×152, Kynes's 256×152 (his mane)", leto.w === 148 && got.find((g) => g.n === "KYNE")!.w === 256);
+    const notHeads = ["PERS", "CHANKISS"].filter((n) => existsSync(join(GD, n + ".HSQ"))).map((n) => parsePortrait(loadSpriteFile(read(join(GD, n + ".HSQ")))));
+    ok("close-ups: sheets without an animation block (PERS, CHANKISS) have none", notHeads.every((p) => p === null));
+  } else skip("close-ups", `needs ${heads.filter((n) => !have.includes(n)).join(", ")}`);
+
+  const looks = CHAR_LOOKS.map((l) => l.look);
+  const prompts = looks.map((l) => charPrompt(l));
+  ok(
+    "character prompts: every look has its close-up and a prompt naming the character, its quirks, the pose kept and a plain background",
+    looks.every((l, i) => !!portraitOf(l) && prompts[i].includes(CHAR_INFO[l].quirks) && prompts[i].includes(CHAR_INFO[l].pose) && prompts[i].includes("#00FF00") && prompts[i].includes(lookName(l).replace(/,.*$/, ""))),
+    `${looks.length} looks`,
+  );
+  ok("character prompts: Thufir keeps his sapho-stained lips, Duncan his horns of hair, the captain the figure's colours", /sapho/.test(charPrompt(2)) && /horn/.test(charPrompt(3)) && /lit purple/.test(charPrompt(0x0c)) && /Landscape/.test(charPrompt(0x11)));
+
+  // Meeting pictures.
+  const paths = EVENT_KINDS.map((k) => hdEventPath(k));
+  ok(
+    "meeting pictures: one path per meeting (HD/EVENT/<KIND>.PNG), read back; other HD files aren't meeting pictures",
+    EVENT_KINDS.every((k, i) => parseEventPath(paths[i]) === k && parseEventPath(paths[i].replace(".PNG", ".webp")) === k) &&
+      parseEventPath("HD/ROOM/PALACE/0X61.PNG") === null && parseEventPath("HD/EVENT/NOTHING.PNG") === null && parseHdPath(paths[0]) === null,
+    paths.join(" "),
+  );
+  const ef = eventFiles([{ path: "hd/event/wreck.jpg" }, { path: "HD/CHAR/0X00.PNG" }, { path: "HD/EVENT/SCOUTS.PNG" }]);
+  ok("meeting pictures: a profile's files sorted by meeting", ef.size === 2 && ef.get("wreck")?.path === "hd/event/wreck.jpg" && ef.has("scouts"));
+  ok(
+    "meeting pictures: a prompt for each, with its scene, daylight and the screen's shape",
+    EVENT_PICTURES.length === EVENT_KINDS.length && EVENT_PICTURES.every((e) => { const t = eventPrompt(e.kind); return t.includes(e.scene) && t.includes("daylight") && t.includes("1920×1094"); }),
+  );
+  const need = [...new Set(EVENT_PICTURES.map((e) => e.view)), "PERS.HSQ", "SKYDN.HSQ"].every((f) => existsSync(join(GD, f)));
+  if (need) {
+    const files = new SceneFiles(async (n) => (existsSync(join(GD, n)) ? read(join(GD, n)) : null));
+    const day = await Promise.all(EVENT_PICTURES.map((e) => eventScene(memoryAt(6), files, e.kind, true)));
+    ok(
+      "meeting pictures: each template draws its desert view, the stray Fremen and the patrol with their figures",
+      day.every((sc, i) => !sc.missing.length && sc.figures.length === EVENT_PICTURES[i].figures.length) && day[0].figures.length === 4 && day[4].figures.length === 3,
+      day.map((sc) => sc.figures.length).join(" "),
+    );
+    const noon = eventTint(day[0]);
+    const night = await eventScene(memoryAt(14), files, "strayFremen");
+    const tint = eventTint(night);
+    // A daylight-painted picture (the view itself) recoloured for the night comes out like the game's own night view.
+    const dayImg = roomImage(night, packPalette(night.paletteAt!(9)));
+    const nightImg = roomImage(night, packPalette(night.palette));
+    let before = 0;
+    let after = 0;
+    let n = 0;
+    if (tint) {
+      const out = tintPicture(dayImg, 320, 152, tint);
+      for (let i = 0; i < 320 * 152; i++) {
+        if (!dayImg[i * 4 + 3]) continue;
+        n++;
+        for (let c = 0; c < 3; c++) {
+          before += Math.abs(dayImg[i * 4 + c] - nightImg[i * 4 + c]);
+          after += Math.abs(out[i * 4 + c] - nightImg[i * 4 + c]);
+        }
+      }
+    }
+    ok(
+      "meeting pictures: painted in daylight, recoloured by height for the night (nothing to do at noon)",
+      noon === null && !!tint && n > 0 && after < before * 0.35,
+      `mean error ${(before / n / 3).toFixed(1)} → ${(after / n / 3).toFixed(1)} of 255`,
+    );
+  } else skip("meeting picture templates", "needs the dune views, PERS.HSQ and SKYDN.HSQ");
+  const scouts = pathEncounter(GameMemory.fromLive(new Uint8Array(DS_SAVED)), "scouts", DEFAULT_EVENTS, newEventState());
+  ok("the Harkonnen patrol is seen in the Play tab (three soldiers in the hollow)", !!scouts && scouts.figures.length === 3 && scouts.figures.every((f) => f.look === 0x0c));
+
+  // Quests done, kept between visits.
+  let kept: [string, number][] = [];
+  const store = { load: () => kept, save: (e: [string, number][]) => (kept = e) };
+  const a = new QuestLog(store);
+  a.add("12:3", 40);
+  a.add("12:3", 45); // done before: stays at day 40
+  a.add("7:1", 41);
+  const b = new QuestLog(store);
+  ok(
+    "quests done: kept in the store and read back, from the day they were done (a save from before brings the quest back)",
+    kept.length === 2 && b.has("12:3", 40) && b.has("12:3", 60) && !b.has("12:3", 39) && b.has("7:1", 41) && !b.has("9:9", 50) && b.size === 2,
+    JSON.stringify(kept),
+  );
+  for (let i = 0; i < MAX_QUESTS_DONE + 20; i++) b.add(`x:${i}`, 1);
+  const c = new QuestLog(store);
+  ok("quests done: the latest kept (at most " + MAX_QUESTS_DONE + "), forget clears the store", c.size === MAX_QUESTS_DONE && c.has(`x:${MAX_QUESTS_DONE + 19}`, 1) && !c.has("12:3", 99) && (c.clear(), kept.length === 0 && new QuestLog(store).size === 0));
+  const broken = new QuestLog({ load: () => { throw new Error("no storage"); }, save: () => undefined });
+  ok("quests done: no storage, nothing kept (no error)", broken.size === 0 && (broken.add("1:1", 2), broken.has("1:1", 2)));
+}
+
 console.log("\nLive link to the original game:");
 {
   const savPath = join(ROOT, "SampleSave.SAV");

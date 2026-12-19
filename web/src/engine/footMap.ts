@@ -273,7 +273,7 @@ export function wayBack(fm: FootMap): string {
 }
 
 /** The sietches on your map with a quest up now (not done), nearest to where you are first. */
-export function questsUp(mem: GameMemory, rules: QuestRules, done: ReadonlySet<string> = new Set(), map?: WorldMap): { place: LocationRec; cells: number | null }[] {
+export function questsUp(mem: GameMemory, rules: QuestRules, done: QuestsDone = new Set<string>(), map?: WorldMap): { place: LocationRec; cells: number | null }[] {
   const day = gameDay(mem);
   const lon = mem.u16(4);
   const lat = s8(mem.u16(6));
@@ -282,7 +282,7 @@ export function questsUp(mem: GameMemory, rules: QuestRules, done: ReadonlySet<s
   for (const l of locations(mem)) {
     if (l.status & 0x80) continue;
     const q = questTime(l, day, rules);
-    if (!q || done.has(questKey(l, q))) continue;
+    if (!q || done.has(questKey(l, q), day)) continue;
     out.push({ place: l, cells: map && !inside ? cellsTo(mem, map, l, lon, lat) : null });
   }
   if (out.every((o) => o.cells !== null)) out.sort((a, b) => a.cells! - b.cells!);
@@ -291,16 +291,70 @@ export function questsUp(mem: GameMemory, rules: QuestRules, done: ReadonlySet<s
 
 const questKey = (l: { n: number }, q: QuestTime) => `${l.n}:${q.k}`;
 
+/** Is the quest "place:k" done on game day `day`? */
+export interface QuestsDone {
+  has(key: string, day: number): boolean;
+}
+
+/** Where the quests you've done are kept between visits (the browser's storage, in the UI). */
+export interface QuestStore {
+  load(): [string, number][];
+  save(entries: [string, number][]): void;
+}
+
+/** How many done quests are remembered (the latest). */
+export const MAX_QUESTS_DONE = 1000;
+
+/**
+ * The quests you've been to the end of: "place:k" → the game day you did
+ * it. A quest counts as done from that day on, so a save from before it
+ * brings it back. Kept in `store` when there is one.
+ */
+export class QuestLog implements QuestsDone {
+  private days = new Map<string, number>();
+  constructor(private store?: QuestStore) {
+    try {
+      for (const [k, d] of store?.load() ?? []) if (typeof k === "string" && Number.isFinite(d)) this.days.set(k, d);
+    } catch {
+      /* nothing kept */
+    }
+  }
+  has(key: string, day: number): boolean {
+    const d = this.days.get(key);
+    return d !== undefined && d <= day;
+  }
+  add(key: string, day: number): void {
+    const d = this.days.get(key);
+    if (d !== undefined && d <= day) return;
+    this.days.delete(key);
+    this.days.set(key, day);
+    while (this.days.size > MAX_QUESTS_DONE) this.days.delete(this.days.keys().next().value!);
+    this.store?.save([...this.days]);
+  }
+  get size(): number {
+    return this.days.size;
+  }
+  clear(): void {
+    if (!this.days.size) return;
+    this.days.clear();
+    this.store?.save([]);
+  }
+}
+
 /**
  * The maps you've drawn, per place and day, and the quests you've done
- * (not saved). `at` gives the map for where you are now (a new one when
- * you've walked out of another place or a day has passed), or null when
- * you're not on foot or don't know where you came from.
+ * (kept in `store`, else only while the page is open). `at` gives the map
+ * for where you are now (a new one when you've walked out of another place
+ * or a day has passed), or null when you're not on foot or don't know where
+ * you came from.
  */
 export class FootMaps<K extends string = string> {
   private maps = new Map<string, FootMap<K>>();
-  /** the quests you've been to the end of: "place:k" */
-  readonly done = new Set<string>();
+  /** the quests you've been to the end of */
+  readonly done: QuestLog;
+  constructor(store?: QuestStore) {
+    this.done = new QuestLog(store);
+  }
   /**
    * `kinds` are the meetings a quest can lead to now (none: no path); its
    * path is laid again when they change. `map` finds the nearest sietch
@@ -317,7 +371,7 @@ export class FootMaps<K extends string = string> {
       const q = questTime(l, day, rules);
       fm = newFootMap(l, mem.u16(l.ds + 2), s8(mem.u16(l.ds + 4)), day, q ? layPath(l.n, q.k, kinds, rules) : null, q);
       fm.kinds = k;
-      fm.met = !!q && this.done.has(questKey(l, q));
+      fm.met = !!q && this.done.has(questKey(l, q), day);
       if (!q) fm.nearest = questsUp(mem, rules, this.done, map).find((o) => o.place.n !== l.n)?.place.name ?? null;
       this.maps.set(key, fm);
       if (this.maps.size > 64) this.maps.delete(this.maps.keys().next().value!);
@@ -331,9 +385,10 @@ export class FootMaps<K extends string = string> {
         showAround(fm, { x, y });
       }
     }
-    if (fm.met && fm.quest) this.done.add(questKey(l, fm.quest));
+    if (fm.met && fm.quest) this.done.add(questKey(l, fm.quest), day);
     return fm;
   }
+  /** Forget the maps and the quests done. */
   clear(): void {
     this.maps.clear();
     this.done.clear();

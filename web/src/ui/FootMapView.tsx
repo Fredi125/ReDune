@@ -14,7 +14,7 @@
 import { useEffect, useRef } from "react";
 import type { GameMemory } from "../engine/memory";
 import type { WorldMap } from "../engine/travel";
-import { footHint, knownSquares, type FootMap, type QuestRules, questsUp, type Square, type SquareKind, wayBack } from "../engine/footMap";
+import { footHint, knownSquares, type FootMap, type QuestRules, type QuestsDone, questsUp, type Square, type SquareKind, wayBack } from "../engine/footMap";
 
 /** The squares' colours (the letters are drawn on them). */
 export const SQUARE_COLOURS: Record<SquareKind, { fill: string; text: string }> = {
@@ -43,9 +43,18 @@ export function footView(fm: FootMap, w: number, h: number): { x0: number; y0: n
 }
 
 /** The sietches on your map with a quest waiting, nearest first (the Live panel and the Play tab). */
-export function QuestsNow(props: { mem: GameMemory; rules: QuestRules; done: ReadonlySet<string>; map?: WorldMap | null; max?: number }) {
+export function QuestsNow(props: {
+  mem: GameMemory;
+  rules: QuestRules;
+  done: QuestsDone & { size?: number };
+  map?: WorldMap | null;
+  max?: number;
+  /** forget the quests done (they're kept in this browser) */
+  onForget?: () => void;
+}) {
   const up = questsUp(props.mem, props.rules, props.done, props.map ?? undefined);
   const max = props.max ?? 6;
+  const kept = props.done.size ?? 0;
   return (
     <div className="muted" style={{ marginTop: 4 }} data-testid="quests-now">
       {up.length ? (
@@ -62,6 +71,18 @@ export function QuestsNow(props: { mem: GameMemory; rules: QuestRules; done: Rea
         </>
       ) : (
         "No sietch on your map has a quest waiting now."
+      )}
+      {kept > 0 && props.onForget && (
+        <>
+          {" "}
+          <span title="The quests you've been to the end of are remembered in this browser, for the Game and Play tabs (a save from before one brings it back).">
+            ({kept} done, remembered ·{" "}
+            <button className="btn tiny" data-testid="quests-forget" onClick={props.onForget}>
+              forget
+            </button>
+            )
+          </span>
+        </>
       )}
     </div>
   );

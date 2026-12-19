@@ -1069,6 +1069,11 @@ export function GameStudio(props: { active?: boolean }) {
           resume={resumeGame}
           overlayHost={stageRef.current}
           onMeeting={setMeetingOpen}
+          hdOn={settings.hd}
+          view={() => {
+            const r = rendererRef.current;
+            return r ? { ...r.view, frameH: r.frameH || 200 } : null;
+          }}
         />
         <div className="small muted" style={{ marginTop: 6 }} data-testid="game-play-note">
           The desert mini-map and the meetings in the desert work here, read from the game's memory (Live, above). New

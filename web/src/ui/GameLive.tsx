@@ -45,6 +45,10 @@ import type { GameMemory } from "../engine/memory";
 import { WorldMap } from "../engine/travel";
 import { gameTime, location, place } from "../engine/world";
 import { createAssetSource } from "../game/assetSource";
+import { browserQuestStore } from "../game/questStore";
+import { SceneFiles } from "../engine/scene";
+import { drawEventPicture, EVENT_MAX_W, eventFiles, eventHeight, eventScene, eventTint } from "../game/hdEvents";
+import { ROOM_H } from "../game/hdOverlay";
 import { keyOf } from "../game/files";
 import { emulatorsBase } from "../game/emulator";
 import { type MemLink, whyNoLink } from "../game/memLink";
@@ -69,6 +73,19 @@ interface Meeting {
   lines: string[];
 }
 
+/** A canvas drawn from another (the picture is made once, shown here). */
+function CanvasCopy(props: { canvas: HTMLCanvasElement; style: React.CSSProperties; testid?: string }) {
+  const ref = useRef<HTMLCanvasElement>(null);
+  useEffect(() => {
+    const c = ref.current;
+    if (!c) return;
+    c.width = props.canvas.width;
+    c.height = props.canvas.height;
+    c.getContext("2d")?.drawImage(props.canvas, 0, 0);
+  }, [props.canvas]);
+  return <canvas ref={ref} style={props.style} data-testid={props.testid} />;
+}
+
 export function GameLive(props: {
   link: MemLink | null;
   /** the emulator is on (running or paused) */
@@ -79,12 +96,18 @@ export function GameLive(props: {
   overlayHost: HTMLElement | null;
   /** a meeting is open (the Game tab then hides its own "paused" button) */
   onMeeting: (open: boolean) => void;
+  /** HD pictures are on (the meetings' own pictures are shown then) */
+  hdOn?: boolean;
+  /** where the game's picture is in the overlay host (CSS pixels) and the frame's height, for the meeting's picture */
+  view?: () => { x: number; y: number; w: number; h: number; frameH: number } | null;
 }) {
   const { link, on } = props;
   const profiles = useProfiles();
   const [status, setStatus] = useState<Status>({ kind: "off" });
   const [snap, setSnap] = useState<{ mem: GameMemory; steps: number; rev: number } | null>(null);
-  const footMaps = useRef(new FootMaps<EventKind>());
+  const snapRef = useRef(snap);
+  snapRef.current = snap;
+  const footMaps = useRef(new FootMaps<EventKind>(browserQuestStore));
   const foot = useRef<FootMap<EventKind> | null>(null);
   const eventState = useRef(newEventState());
   const [meeting, setMeeting] = useState<Meeting | null>(null);
@@ -158,6 +181,46 @@ export function GameLive(props: {
   }, [source]);
   const mapRef = useRef(map);
   mapRef.current = map;
+
+  // A meeting's own picture (HD/EVENT/, game/hdEvents.ts) over the game's
+  // screen while the game is paused for it, recoloured to the game's hour.
+  const sceneFiles = useMemo(() => new SceneFiles((n) => source.find(n).then((f) => f?.bytes ?? null)), [source]);
+  const eventPics = useMemo(() => eventFiles(profiles.active?.files ?? []), [profiles.active?.files]);
+  const meetingKind = meeting?.e.kind ?? null;
+  const eventPic = meetingKind && props.hdOn !== false ? eventPics.get(meetingKind) ?? null : null;
+  const [eventCanvas, setEventCanvas] = useState<HTMLCanvasElement | null>(null);
+  useEffect(() => {
+    const mem = snapRef.current?.mem;
+    if (!eventPic || !meetingKind || !mem) {
+      setEventCanvas(null);
+      return;
+    }
+    let live = true;
+    (async () => {
+      const scene = await eventScene(mem, sceneFiles, meetingKind);
+      const bmp = await createImageBitmap(eventPic.blob);
+      if (!live) return;
+      const w = Math.min(EVENT_MAX_W, bmp.width);
+      setEventCanvas(drawEventPicture(bmp, w, eventHeight(w), scene.missing.length ? null : eventTint(scene)));
+      bmp.close?.();
+    })().catch(() => live && setEventCanvas(null));
+    return () => {
+      live = false;
+    };
+  }, [eventPic, meetingKind, sceneFiles]);
+  // Follow the game picture's place on the stage (window resizes, full screen).
+  const [, setViewRev] = useState(0);
+  useEffect(() => {
+    const host = props.overlayHost;
+    if (!eventCanvas || !host || typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(() => setViewRev((v) => v + 1));
+    ro.observe(host);
+    const t = window.setTimeout(() => setViewRev((v) => v + 1), 50);
+    return () => {
+      ro.disconnect();
+      clearTimeout(t);
+    };
+  }, [eventCanvas, props.overlayHost]);
 
   // The meetings, from the active profile (as in the Play tab).
   const eventsFile = profiles.active?.files.find((f) => keyOf(f.path) === EVENTS_PATH) ?? null;
@@ -310,10 +373,24 @@ export function GameLive(props: {
   const fm = walking ? foot.current : null;
   const meetingsOn = anyMeetingOn(events.rules);
 
+  const v = eventCanvas ? props.view?.() ?? null : null;
   const overlay =
     meeting && props.overlayHost
       ? createPortal(
-          <div className="game-meeting" data-testid="game-meeting" onPointerDown={(e) => e.stopPropagation()} onKeyDown={(e) => e.stopPropagation()}>
+          <>
+          {eventCanvas && v && (
+            <CanvasCopy
+              canvas={eventCanvas}
+              testid="game-meeting-picture"
+              style={{ position: "absolute", left: v.x, top: v.y, width: v.w, height: (v.h * ROOM_H) / (v.frameH || 200), zIndex: 4, pointerEvents: "none" }}
+            />
+          )}
+          <div
+            className={"game-meeting" + (eventCanvas && v ? " with-picture" : "")}
+            data-testid="game-meeting"
+            onPointerDown={(e) => e.stopPropagation()}
+            onKeyDown={(e) => e.stopPropagation()}
+          >
             {meeting.lines.map((l, i) => (
               <p key={i}>{l}</p>
             ))}
@@ -364,7 +441,8 @@ export function GameLive(props: {
                 </button>
               )}
             </div>
-          </div>,
+          </div>
+          </>,
           props.overlayHost,
         )
       : null;
@@ -466,7 +544,16 @@ export function GameLive(props: {
           <FootMapView fm={fm} rev={snap!.rev} meetingsOn={meetingsOn} />
         </div>
       )}
-      {mem && meetingsOn && <QuestsNow mem={mem} rules={events.rules.quests} done={footMaps.current.done} map={map} />}
+      {mem && meetingsOn && <QuestsNow
+          mem={mem}
+          rules={events.rules.quests}
+          done={footMaps.current.done}
+          map={map}
+          onForget={() => {
+            footMaps.current.clear();
+            setSnap((s) => (s ? { ...s, rev: s.rev + 1 } : s));
+          }}
+        />}
       {mem && walking && !fm && <div className="muted">You're on foot, but the place you left (DS:0x1150) isn't one of the game's locations: no map.</div>}
       {mem && walking && !map && meetingsOn && <div className="muted">MAP.HSQ or TABLAT.BIN isn't in your game files: tracks can't lead anywhere.</div>}
       {link && (

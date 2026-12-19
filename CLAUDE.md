@@ -44,7 +44,7 @@ dune1992-re/
 ├── ui/                 ← Original single-file React save explorer (snapshot)
 │   └── save_explorer.jsx   ← React save file explorer
 ├── web/                ← Web Asset Studio (Vite + React + TypeScript)
-│   ├── src/codecs/         ← TS ports: compression, sprite, sal, text, voc, map, font, dialogue, condit, conditVM, save, globdata, dat, hnm, herad, tablat, palette, lop (validated vs Python)
+│   ├── src/codecs/         ← TS ports: compression, sprite, sal, text, voc, map, font, dialogue, condit, conditVM, save, globdata, dat, hnm, herad, tablat, palette, lop, portrait (validated vs Python)
 │   ├── src/ui/             ← Game, Sprites, Rooms, Map, Font, Text, Audio, Music, Video, Story, Play, SaveEditor, ConditStudio, Archive
 │   ├── src/game/           ← Game tab: DOSBox boot (emulators pkg), WebGL filters, audio, input, file loading, live memory link
 │   ├── src/engine/         ← the game's logic rebuilt (Play tab): memory, world (walk), events (leave/arrive), talk, lines, actions, story (chapters, book), smuggler (shop, bills), travel (map, flying), places (new places from packs), desert (on foot), troops, encounters (desert meetings), random, scene, text
@@ -409,7 +409,10 @@ python3 tools/condit_decompiler.py samples/CONDIT.HSQ --chains
   done, length 6–12; seeded; B shows once you're out, path squares when
   you're next to them; meetings on by default). Finds at Q: a spice cache
   (DS:0xA0), a wreck's laser guns (+0x17 at the sietch), a Harkonnen
-  patrol (nearest Harkonnen troop −10–30). Used with the
+  patrol (nearest Harkonnen troop −10–30). Quests done are remembered in
+  the browser (`QuestLog`, "place:k" → day done, localStorage
+  `redune.quests.done`, Play + Game tabs; done only from that day on, so an
+  older save brings them back; **forget** in the quest list). Used with the
   original's steps in the Play tab and over the original game in the Game
   tab (meetings only at Q there); the cell mini-map stays for longer walks.
   **The mini-map and meetings in the original game** (Game tab, Dec 2026):
@@ -500,7 +503,16 @@ python3 tools/condit_decompiler.py samples/CONDIT.HSQ --chains
   template, prompt, add; else the borrowed location's), outside views
   recoloured by height (`bandTransfer`). **Villages: all six close views**
   VIL1–6 (by region, Arrakeen … Sihaya) + DV1–4 from afar (27 sky-lit
-  backdrops; was VIL6 only). Not yet: the talking close-ups (LETO.HSQ…).
+  backdrops; was VIL6 only). **Characters after their close-ups**: the
+  talking heads' animation block is decoded (`codecs/portrait.ts`, all 18
+  files; docs/file_formats.md), the Rooms tab exports each character's
+  close-up at rest (⤓ close-up) and a prompt per character keeping the
+  game's quirks (📋 prompt, `game/hdPrompts.ts`, docs/hd_prompts.md); the
+  close-ups themselves stay the game's own. **Desert meetings' pictures**
+  (`HD/EVENT/<KIND>.PNG`, `game/hdEvents.ts`, Rooms tab → 🏜 Desert
+  meetings: preview per hour, template, prompt in the remaster's style):
+  painted in daylight, recoloured by height, shown in place of the desert
+  view (Play tab) or over the paused game (Game tab).
   Everything else (sprites, UI, fonts, video) still needs the own-core hooks.
 
 ### Medium Priority

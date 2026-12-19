@@ -528,7 +528,16 @@ function findMeeting(kind: FindKind, rules: EventRules, rng: { rand(): number },
   const [lo, hi] = rules[kind].amount;
   let amount = lo + (rng.rand() % (hi - lo + 1));
   if (kind === "spiceCache") amount = Math.max(10, Math.round(amount / 10) * 10);
-  return { kind, stage: "met", amount, place: from ?? null, figures: [] };
+  return { kind, stage: "met", amount, place: from ?? null, figures: kind === "scouts" ? scoutFigures() : [] };
+}
+
+/** The patrol seen from the crest of a dune: Harkonnen soldiers (the captain's look) small in the hollow below. */
+export function scoutFigures(): ViewFigure[] {
+  return [
+    { look: 0x0c, x: 134, feet: 118, flags: 0x05 },
+    { look: 0x0c, x: 170, feet: 116, flags: 0x15 },
+    { look: 0x0c, x: 196, feet: 121, flags: 0x04 },
+  ];
 }
 
 /** The find's action (FIND_INFO): spice to your stock, guns to the sietch you left, an ambush on the patrol's troop. */

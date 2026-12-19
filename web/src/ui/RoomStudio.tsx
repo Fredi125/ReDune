@@ -35,6 +35,8 @@ import { HdPictureControls, hdTarget, useHdPictures, useHdShown } from "./HdPict
 import { SpotsControls, SpotsLayer, useSpotsEditor } from "./CharSpots";
 import { useProfiles } from "./ProfileContext";
 import { hdDone, hdIdsOf, PlacePicker } from "./RoomPlaces";
+import { EventPictures } from "./EventPictures";
+import { EVENT_PICTURES, eventFiles } from "../game/hdEvents";
 import { hdRoomId, hdViewId } from "../game/hdOverlay";
 import { lightTime } from "../game/hdSky";
 
@@ -293,6 +295,8 @@ export function RoomStudio(props: { active?: boolean } = {}) {
 
   // One click per place: the room file comes from the files the game will use.
   const [placeBusy, setPlaceBusy] = useState("");
+  const [meetingsOpen, setMeetingsOpen] = useState(false);
+  const meetingPics = useMemo(() => eventFiles(pf.active?.files ?? []).size, [pf.active?.files]);
   const [placeMsg, setPlaceMsg] = useState("");
   const openPlace = async (name: string) => {
     setPlaceBusy(name);
@@ -583,10 +587,24 @@ export function RoomStudio(props: { active?: boolean } = {}) {
 
   return (
     <div className="col">
-      <PlacePicker current={salName} hdIds={hdIds} busy={placeBusy} msg={placeMsg} onOpen={openPlace} />
-      <LoadBar accept=".SAL,.sal" hint="…or load any .SAL room file (a modded copy, say)." onLoad={loadSalFile} />
+      <PlacePicker
+        current={salName}
+        hdIds={hdIds}
+        busy={placeBusy}
+        msg={placeMsg}
+        onOpen={(n) => {
+          setMeetingsOpen(false);
+          void openPlace(n);
+        }}
+        meetings={{ done: meetingPics, of: EVENT_PICTURES.length, open: meetingsOpen, onToggle: () => setMeetingsOpen((v) => !v) }}
+      />
+      {meetingsOpen ? (
+        <EventPictures source={source} />
+      ) : (
+        <LoadBar accept=".SAL,.sal" hint="…or load any .SAL room file (a modded copy, say)." onLoad={loadSalFile} />
+      )}
 
-      {sal && (
+      {sal && !meetingsOpen && (
         <>
           <div className="row">
             <div className="grow small muted">

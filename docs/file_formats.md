@@ -495,6 +495,30 @@ Decoded by `decode_sprite` / `decodeSprite` (the `palette_offset >= 0xFE`
 branch); verified byte-for-byte Python↔TS. Palette-less ones (0xFF) need an
 external scene palette to render in colour.
 
+### Talking heads (the close-ups' animation block)
+
+The close-ups shown while you talk (LETO, JESS, HAWA, IDAH, GURN, STIL, KYNE,
+CHAN, HARA, BARO, FEYD, EMPR, HARK, SMUG, FRM1, FRM2, FRM3 and PAUL .HSQ)
+are ordinary sprite sheets of pieces (shoulders, head, mouths, eyes…)
+followed, right after the last sprite's stream, by a block that puts them
+together (`web/src/codecs/portrait.ts`, layout as read by swift-dune's
+SpriteAnimation.swift, checked on all 18 files):
+
+| Offset | Size | Field |
+|---|---|---|
+| +0 | u16 | the block's size from +2 to the end of the file |
+| +2, +4 | u16 ×2 | x, y of the picture in the room area |
+| +6, +8 | u16 ×2 | width, height of its box (height always 152) |
+| +10 | u16 | where the animation table starts (from +12, + 2) |
+| +12 | u16 … | group table: offsets (from +12) of the groups, the first also the table's size. A group = 3-byte pieces `[sprite + 1, x, y]` (from the box's corner), ended by 0; sprite byte 0xFF draws nothing |
+| … | u16 … | animation table: offsets (from the table) of the animations; frames are bytes = group + 2, 0 ends a frame, 0xFF ends the animation |
+
+Frame 0 of animation 0 is the character at rest. Box widths: LETO 148, JESS
+175, HAWA 179, IDAH 205, GURN 173, STIL 186, KYNE 256, CHAN 175, HARA 202,
+BARO 154, FEYD 187, EMPR 175, HARK 133, SMUG 143, FRM1 198, FRM2 188, FRM3
+149, PAUL 318. CHANKISS and PERS have no block. The Rooms tab exports the
+close-up at rest (⤓ close-up) as a reference for HD character pictures.
+
 ### File Categories
 - **Backgrounds** (320×152): DH*, DN2*, DP*, DS*, DV*, DF*, INT*, VG*, VIL*, etc.
 - **Portraits**: CHAN (42×26 thumbs + 120×94 main), EMPR, FEYD, GURN, STIL, etc.

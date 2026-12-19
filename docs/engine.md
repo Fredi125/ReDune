@@ -334,8 +334,13 @@ X----QX     -  the path; Q its end, where a meeting waits
 share, the same ones all game: seeded by the location number), and each
 of those gets a new one every few days (`every`, its own pace and phase:
 `questTime` gives the quest's number k and the day the next comes). A quest
-waits until you've been to its Q (`FootMaps.done`, "place:k", not saved),
-then nothing until the next one; one not done is replaced by the next.
+waits until you've been to its Q, then nothing until the next one; one not
+done is replaced by the next. Quests done are remembered in the browser,
+shared by the Play and Game tabs (`QuestLog`, "place:k" → the game day it
+was done, localStorage `redune.quests.done`, the latest 1000,
+`game/questStore.ts`): one counts as done only on that day or later, so
+going back to an older save brings it back. They aren't written to the
+save. The quest list's **forget** clears them.
 Its path (`layPath`, seeded by the place and k, so walking in and out
 doesn't change it) starts at B, any square up to `near` from S in any
 direction, then goes on away from S along an axis B is off it, forward or
@@ -483,6 +488,15 @@ sprite apart (`figures`: slot, look, box, mirrored or flipped).
   layout's rooms with a template, a prompt for an image generator, add /
   replace / remove. These files are for the Play tab only: the Game tab
   never sees new places, and keeps `HD/PLACE/` off the game's drive.
+* **Desert meetings** have one picture each, `HD/EVENT/<KIND>.PNG`
+  (`game/hdEvents.ts`, Rooms tab → 🏜 Desert meetings), shown in place of
+  the desert view while the meeting is on, the people in it included (the
+  figures aren't drawn on top). Painted in daylight; `eventTint` recolours
+  it by height from the meeting's desert view (DN20 stray Fremen, DN26
+  tracks, DN32 spice cache, DN29 wreck, DN35 patrol) in daylight to the
+  same view now (`bandTransfer`, nothing to do in daytime). The Game tab
+  draws it over the paused game's room area (`GameLive`, the renderer's
+  view rect), the meeting's text and choices below.
 
 ## In the original game (the Game tab's live link)
 
