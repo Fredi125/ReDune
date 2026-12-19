@@ -227,6 +227,10 @@ const voteCount = new Int32Array(256);
  * @0x09D1), from black or from the last room's colours, and cycles 0x80–0xBF.
  * Then each palette index still shows one colour everywhere, so the samples
  * are grouped by their index and must agree within each group.
+ *
+ * A room only partly lit by the sky (the garden: BOTA.HSQ's colours stay, the
+ * sky's change with the hour) matches exactly only in part, about 70 % at
+ * another hour: then the grouped match is tried too, and the better one kept.
  */
 export function matchFrame(frame: Uint8Array, stride: number, width: number, height: number, plate: Plate): FrameMatch {
   const none: FrameMatch = { score: 0, gain: 0, mode: "exact" };
@@ -240,7 +244,8 @@ export function matchFrame(frame: Uint8Array, stride: number, width: number, hei
     const p = i * 3;
     if (frame[o] >> 2 === rgb6[p] && frame[o + 1] >> 2 === rgb6[p + 1] && frame[o + 2] >> 2 === rgb6[p + 2]) exact++;
   }
-  if (exact >= n * EXACT_ENOUGH) return { score: exact / n, gain: 1, mode: "exact" };
+  const exactMatch: FrameMatch = { score: exact / n, gain: 1, mode: "exact" };
+  if (exact >= n * ENTER) return exactMatch;
 
   voteCount.fill(0);
   for (let k = 0; k < n; k++) {
@@ -265,7 +270,10 @@ export function matchFrame(frame: Uint8Array, stride: number, width: number, hei
     lumFrame += lum6(c);
     lumRoom += rgb6[i * 3] + rgb6[i * 3 + 1] + rgb6[i * 3 + 2];
   }
-  if (shown.size < plate.sampleColours * MIN_DISTINCT) return { score: Math.max(exact / n, 0), gain: 1, mode: "exact" };
+  if (shown.size < plate.sampleColours * MIN_DISTINCT) return exactMatch;
+  // Mostly exact: the grouped match must do clearly better to be taken (a
+  // character covering part of the room is no colour change).
+  if (exact >= n * EXACT_ENOUGH && agree <= exact + n * 0.05) return exactMatch;
   let gain = lumRoom ? lumFrame / lumRoom : 1;
   if (Math.abs(gain - 1) < 0.06) gain = 1;
   return { score: agree / n, gain: Math.min(gain, 1.25), mode: "mapped" };

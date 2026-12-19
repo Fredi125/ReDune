@@ -2282,6 +2282,22 @@ console.log("\nHD views from outside (lit by the sky):");
       }
     ok(`sky HD: all ${skyRooms.length} sky-lit pictures (${VIEWS.length} views, the balcony${garden ? ", the garden" : ""}) recognised in every light (${tested} frames)`, wrong === 0, `${wrong} wrong`);
     ok("sky HD: the light each frame shows is found", lightWrong === 0, `${lightWrong} wrong`);
+    if (garden) {
+      // Someone in the garden in the evening: only its sky changed colour (BOTA's
+      // stay), and the figure covers some of the rest, so ~70 % matches exactly.
+      const g = skyRooms.find((r) => r.plate.id === "room/SIET/0xDE")!;
+      const fr = frameAt(g, 27);
+      for (let y = 85; y < 140; y++)
+        for (let x = 35; x < 55; x++) {
+          const o = (y * ROOM_W + x) * 4;
+          fr[o] = 200;
+          fr[o + 1] = 20;
+          fr[o + 2] = 200;
+        }
+      const m = matchFrame(fr, 4, ROOM_W, SCREEN_H, g.plate);
+      const got = findRoom(fr, 4, ROOM_W, SCREEN_H, plates, null);
+      ok("sky HD: the garden in the evening, someone in it, is recognised (the sky's colours mapped)", got?.plate === g.plate && m.mode === "mapped" && m.score >= ENTER, `${m.mode} ${m.score.toFixed(3)}`);
+    }
 
     // A dissolve in at night: 6 of the 16 passes drawn, the rest still black.
     const NIGHT = 31;
