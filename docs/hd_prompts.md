@@ -207,7 +207,10 @@ further back, hidden behind the same furniture.
    shape, it is laid over the game's figure head to feet, so ask for the whole
    figure with nothing cropped. A plain background is taken out; keep it one
    flat colour that isn't in the figure.
-4. Tick *show them on the picture* to see it in the room, at every spot.
+4. The room preview then shows it at the first spot, with other characters
+   at the rest. Click its thumbnail to see it at every spot, to line them
+   all up (only in the preview: in the game each spot shows whoever the story
+   puts there).
 
 ```
 Repaint the attached figure as a high-resolution painting of the same

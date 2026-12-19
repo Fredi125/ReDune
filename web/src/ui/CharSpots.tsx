@@ -135,6 +135,8 @@ export interface SpotsEditor {
   /** A look number, or -1 for everyone in turn. */
   previewLook: number;
   setPreviewLook(v: number): void;
+  /** Put this character first in the mix (the picture just added). */
+  setLead(look: number): void;
   status: string;
   /** Unsaved changes in this room. */
   dirty: boolean;
@@ -176,11 +178,17 @@ export function useSpotsEditor(opts: {
   const owner = useMemo(() => (enabled && section ? renderRoomIndexed(section, sprites).owner : null), [enabled, section, sprites]);
   const covers = useMemo(() => (owner ? slotCovers(owner, slots) : null), [owner, slots]);
   const [previewLook, setPreviewLook] = useState(-1);
+  const [lead, setLead] = useState(-1);
   const pics = useCharPictures(pers, enabled);
+  // The mix: the last picture added, the other painted characters, then everyone else.
+  const mix = useMemo(() => {
+    const painted = CHAR_LOOKS.map((l) => l.look).filter((l) => pics.has(l));
+    return [...new Set([...(pics.has(lead) ? [lead] : []), ...painted, ...MIX])];
+  }, [pics, lead]);
   const figures = useMemo(() => {
     if (!pers || !palette || !owner) return [];
     return slots.map((slot, i) => {
-      const look = previewLook >= 0 ? previewLook : MIX[i % MIX.length];
+      const look = previewLook >= 0 ? previewLook : mix[i % mix.length];
       const stamp = makeStamp(look, lookSprites(pers, look), palette, slot, owner);
       const img = stamp && stampImage(stamp);
       if (!stamp || !img) return null;
@@ -190,7 +198,7 @@ export function useSpotsEditor(opts: {
       c.getContext("2d")?.putImageData(img, 0, 0);
       return { stamp, image: c, cover: coverCanvas(stamp, covers!), pic: pics.get(look) ?? null };
     });
-  }, [pers, palette, owner, covers, slots, previewLook, pics]);
+  }, [pers, palette, owner, covers, slots, previewLook, pics, mix]);
 
   // The spots saved in the active profile, and the draft on top.
   const file = useMemo(() => (path ? (pf.active?.files ?? []).find((f) => keyOf(f.path) === keyOf(path)) ?? null : null), [pf.active, path]);
@@ -323,6 +331,7 @@ export function useSpotsEditor(opts: {
     canRedo: !!draft?.redo.length,
     previewLook,
     setPreviewLook,
+    setLead,
     status,
     dirty,
     otherDrafts,
@@ -555,15 +564,29 @@ export function SpotsControls(props: { ed: SpotsEditor | null; on: boolean; onTo
         <>
           <div className="row" style={{ gap: 4, marginTop: 4, flexWrap: "wrap" }}>
             <span className="muted">standing there:</span>
-            <select value={ed.previewLook} onChange={(e) => ed.setPreviewLook(+e.target.value)} title="Only for this preview: the game puts whoever is in the room there">
-              <option value={-1}>everyone, in turn</option>
+            <select
+              value={ed.previewLook}
+              onChange={(e) => ed.setPreviewLook(+e.target.value)}
+              title="Only for this preview: the game puts whoever is in the room there"
+              data-testid="spots-preview-look"
+            >
+              <option value={-1}>a mix (painted ones first)</option>
               {PREVIEW_LOOKS.map((l) => (
                 <option key={l} value={l}>
-                  {lookName(l)}
+                  {lookName(l)} at every spot
                 </option>
               ))}
             </select>
           </div>
+          {ed.previewLook >= 0 && (
+            <div className="muted" style={{ marginTop: 4, lineHeight: 1.5 }} data-testid="spots-preview-note">
+              Only in this preview: {lookName(ed.previewLook)} stands at every spot, to line them all up. In the game each spot shows whoever
+              the story puts there.{" "}
+              <button className="btn" style={{ padding: "0 6px" }} onClick={() => ed.setPreviewLook(-1)}>
+                show a mix
+              </button>
+            </div>
+          )}
           <div className="muted" style={{ marginTop: 6, lineHeight: 1.5 }}>
             Each figure is drawn as the game draws it, cut off by the original furniture. Drag one to where it stands in your picture; the
             Game tab moves the game's figures there.
@@ -663,6 +686,11 @@ export function SpotsControls(props: { ed: SpotsEditor | null; on: boolean; onTo
         ed={ed}
         onPreview={(look) => {
           ed.setPreviewLook(look);
+          if (!on) props.onToggle(true);
+        }}
+        onAdded={(look) => {
+          ed.setLead(look);
+          ed.setPreviewLook(-1);
           if (!on) props.onToggle(true);
         }}
       />
@@ -858,7 +886,7 @@ function LookThumb(props: { pers: SpriteFile; palette: Map<number, RGB> | null; 
  * The characters' HD pictures: one per look (the pose a character is drawn
  * with), each a template to paint over, add / replace, download, remove.
  */
-export function CharPictures(props: { ed: SpotsEditor; onPreview: (look: number) => void }) {
+export function CharPictures(props: { ed: SpotsEditor; onPreview: (look: number) => void; onAdded: (look: number) => void }) {
   const { ed } = props;
   const pf = useProfiles();
   const [msg, setMsg] = useState("");
@@ -899,7 +927,7 @@ export function CharPictures(props: { ed: SpotsEditor; onPreview: (look: number)
           : "",
       ].filter(Boolean);
       setMsg(`Added ${lookName(look)} to “${saved.profile.name}” as ${path}.${notes.length ? ` Note: ${notes.join("; ")}.` : ""} The Game tab draws it in every room with an HD picture.`);
-      props.onPreview(look);
+      props.onAdded(look);
     } catch (e) {
       setMsg(`Couldn't add the picture: ${e instanceof Error ? e.message : e}`);
     } finally {
@@ -943,7 +971,7 @@ export function CharPictures(props: { ed: SpotsEditor; onPreview: (look: number)
           const pic = ed.pics.get(l.look);
           return (
             <div key={l.look} className="row" style={{ gap: 6, alignItems: "center", flexWrap: "wrap" }} data-testid={`char-look-${l.look}`}>
-              <button className="btn" style={{ padding: 2, lineHeight: 0 }} title="Show this character at every spot" onClick={() => props.onPreview(l.look)}>
+              <button className="btn" style={{ padding: 2, lineHeight: 0 }} title="Preview this character at every spot (only here)" onClick={() => props.onPreview(l.look)}>
                 <LookThumb pers={ed.pers} palette={ed.palette} look={l.look} pic={pic} height={36} />
               </button>
               <span style={{ minWidth: 0, flex: "1 1 120px" }}>
