@@ -1,0 +1,463 @@
+/**
+ * The map screen (SEE DUNE MAP) and the globe screen put together the way
+ * the game does it: what goes into which of its screen buffers, in which
+ * order, and when it reaches the screen. engine/globe.ts says what's shown
+ * and what a click does; game/globeRender.ts draws the planet (the VGA
+ * driver's entries 23, 24 and 29).
+ *
+ * The game draws into three 320×200 buffers (DS:0xDBD6 fb1, 0xDBD8 the
+ * screen, 0xDBDE fb2); only the picture's 320×152 rows are kept here, the
+ * command panel under it is game/panelRender.ts's.
+ *
+ * - Map: the frame (loc_05B69), the view (entry 29), the green cells, the
+ *   places and you (loc_0633B, loc_05DCE, loc_06314), and for a while the
+ *   box with the number of rallied troops (loc_05BB0, on the screen only).
+ * - Globe: the picture in fb1 (@0xB827: ground 0xF0, the ring FRESK 2, the
+ *   planet, the two frescoes FRESK 0 / 1), redrawn a row a tick into fb1 and
+ *   copied to the screen at the end of each pass with the cursor on where
+ *   you are (loc_0B98E), then turned a column. SEE RESULTS (loc_0B96B):
+ *   the figures written under the frescoes, which slide apart; the bars grow
+ *   on the screen (frame task @0xBE57). Leaving for the map, a rectangle
+ *   grows from the point (loc_0BC99).
+ *
+ * The scripted parts (slides, zoom, turning back) are generators yielding
+ * how many ticks of the game's 200.299 Hz timer to wait before the next
+ * picture, so the UI can run them at the game's pace.
+ */
+import { decodeSprite, type RGB, type Sprite, type SpriteFile } from "../codecs/sprite";
+import type { GameFont } from "../codecs/font";
+import { blitSprite } from "./roomRender";
+import { drawMapView, type GameTablat, GlobeDrawer, type GlobeView, MAP_VIEW, SCREEN_W } from "./globeRender";
+import {
+  GLOBE_RECT,
+  globeCursor,
+  MAP_INFO_BOX,
+  MAP_VIEW_ROWS_ABOVE,
+  type MapMarker,
+  type MapView,
+  RESULT_BAR_MAX,
+  RESULT_BARS,
+  RESULT_ICONS,
+  RESULT_LINES,
+  RESULT_TITLES,
+  type Results,
+  turnTowards,
+} from "../engine/globe";
+
+export const VIEW_W = SCREEN_W;
+export const VIEW_H = 152;
+/** The game's timer (the PIT at 1193182 / 5957 Hz), the clock of every wait here. */
+export const GAME_TICK_HZ = 200.299;
+
+const s16 = (v: number) => ((v & 0xffff) << 16) >> 16;
+
+interface Rect {
+  x0: number;
+  y0: number;
+  /** exclusive */
+  x1: number;
+  y1: number;
+}
+const WHOLE: Rect = { x0: 0, y0: 0, x1: VIEW_W, y1: VIEW_H };
+/** D834 while the map is up: the view's rectangle (DS:0x1482). */
+const MAP_CLIP: Rect = { x0: MAP_VIEW.x0, y0: MAP_VIEW.y0, x1: MAP_VIEW.x1, y1: MAP_VIEW.y1 };
+
+/** A sheet's pictures, decoded once. */
+export class SheetArt {
+  private cache = new Map<number, Sprite | null>();
+  constructor(readonly file: SpriteFile) {}
+  sprite(i: number): Sprite | null {
+    let s = this.cache.get(i);
+    if (s === undefined) {
+      try {
+        s = i < this.file.count ? decodeSprite(this.file.data, i) : null;
+      } catch {
+        s = null;
+      }
+      this.cache.set(i, s);
+    }
+    return s;
+  }
+  size(i: number): { w: number; h: number } | null {
+    const s = this.sprite(i);
+    return s ? { w: s.width, h: s.height } : null;
+  }
+}
+
+function blit(fb: Uint8Array, s: Sprite | null, x: number, y: number, clip: Rect = WHOLE): void {
+  if (!s) return;
+  blitSprite(s, x, y, 0, 0, (px, py, c) => {
+    if (px >= clip.x0 && py >= clip.y0 && px < clip.x1 && py < clip.y1) fb[py * VIEW_W + px] = c;
+  });
+}
+
+function fill(fb: Uint8Array, r: Rect, c: number): void {
+  for (let y = Math.max(0, r.y0); y < Math.min(VIEW_H, r.y1); y++) fb.fill(c, y * VIEW_W + Math.max(0, r.x0), y * VIEW_W + Math.min(VIEW_W, r.x1));
+}
+
+/** loc_0C551: a rectangle's outline, corners included. */
+function outline(fb: Uint8Array, x0: number, y0: number, x1: number, y1: number, c: number): void {
+  const set = (x: number, y: number) => {
+    if (x >= 0 && y >= 0 && x < VIEW_W && y < VIEW_H) fb[y * VIEW_W + x] = c;
+  };
+  for (let x = x0; x <= x1; x++) {
+    set(x, y0);
+    set(x, y1);
+  }
+  for (let y = y0; y <= y1; y++) {
+    set(x0, y);
+    set(x1, y);
+  }
+}
+
+function copyRect(from: Uint8Array, to: Uint8Array, r: Rect): void {
+  for (let y = Math.max(0, r.y0); y < Math.min(VIEW_H, r.y1); y++) {
+    const a = y * VIEW_W + Math.max(0, r.x0);
+    to.set(from.subarray(a, y * VIEW_W + Math.min(VIEW_W, r.x1)), a);
+  }
+}
+
+/** A COMMAND string's bytes as the game prints them: to 0xFF, codes from 0x80 shown as 0x40. */
+export function printCodes(raw: ArrayLike<number>): number[] {
+  const out: number[] = [];
+  for (let i = 0; i < raw.length; i++) {
+    const c = raw[i];
+    if (c === 0xff) break;
+    out.push(c >= 0x80 ? 0x40 : c);
+  }
+  return out;
+}
+
+/**
+ * The game's string printer: 0x0D goes back to the line's start `step`
+ * rows down (10 in the tall font, 7 in the small); the glyph's cell is
+ * filled with `bg`, or left as it is with null (colour word bh = 0, DN386
+ * entry 7 @0x1ABD).
+ */
+export function drawText(fb: Uint8Array, font: GameFont, codes: number[], x0: number, y0: number, fg: number, bg: number | null, step: number, clip: Rect = WHOLE): void {
+  let x = x0;
+  let y = y0;
+  for (const c of codes) {
+    if (c === 0x0d) {
+      x = x0;
+      y += step;
+      continue;
+    }
+    const w = font.widths[c & 0x7f] ?? 0;
+    const rows = font.rows[c & 0x7f];
+    for (let r = 0; r < font.height; r++)
+      for (let k = 0; k < w; k++) {
+        const px = x + k;
+        const py = y + r;
+        if (px < clip.x0 || py < clip.y0 || px >= clip.x1 || py >= clip.y1) continue;
+        const on = k < 8 && !!(rows[r] & (0x80 >> k));
+        if (on) fb[py * VIEW_W + px] = fg;
+        else if (bg !== null) fb[py * VIEW_W + px] = bg;
+      }
+    x += w;
+  }
+}
+export const TALL_STEP = 10;
+export const SMALL_STEP = 7;
+
+// ---------------------------------------------------------------------------
+// The map screen.
+
+/** loc_05B69: the frame round the view, four outlines (inclusive corners) from the inside out. */
+const MAP_FRAME: readonly (readonly [number, number, number, number, number])[] = [
+  [3, 3, 316, 148, 0xfc],
+  [2, 2, 317, 149, 0xfa],
+  [1, 1, 318, 150, 0xf8],
+  [0, 0, 319, 151, 0xf6],
+];
+
+export interface MapArt {
+  onmap: SheetArt;
+  icones: SheetArt;
+}
+
+/**
+ * The map screen's picture (what fb1 holds, ui_main_view_map_interface
+ * @0x5A9A): the frame, the view of `cells` (the world map with the save's
+ * bits) round `view`, and the markers (engine/globe.ts `mapMarkers`).
+ */
+export function drawMapScreen(fb: Uint8Array, art: MapArt, cells: Uint8Array, tab: GameTablat, view: MapView, markers: MapMarker[]): void {
+  fb.fill(0);
+  for (const [x0, y0, x1, y1, c] of MAP_FRAME) outline(fb, x0, y0, x1, y1, c);
+  drawMapView(fb, cells, tab, view.lon, view.lat - MAP_VIEW_ROWS_ABOVE);
+  for (const m of markers) {
+    const sheet = m.sheet === "ONMAP" ? art.onmap : art.icones;
+    const s = sheet.sprite(m.sprite);
+    if (!s) continue;
+    if (m.centred) blit(fb, s, s16(m.x) - (s.width >> 1), s16(m.y) - (s.height >> 1), MAP_CLIP);
+    // loc_06314: the sprite's foot on the point, the subtraction in the low byte only
+    else blit(fb, s, s16(m.x), (m.y & 0xff00) | ((m.y - s.height) & 0xff), MAP_CLIP);
+  }
+}
+
+/** loc_05BB0: the box over the map (drawn on the screen, so it goes when fb1 is copied back). */
+export function drawMapInfo(fb: Uint8Array, tall: GameFont, codes: number[]): void {
+  const b = MAP_INFO_BOX;
+  fill(fb, { x0: b.x0, y0: b.y0, x1: b.x1, y1: b.y1 }, b.fill);
+  outline(fb, b.x0, b.y0, b.x1 - 1, b.y1 - 1, b.edge);
+  drawText(fb, tall, codes, b.textX, b.textY, b.ink, null, TALL_STEP);
+}
+
+// ---------------------------------------------------------------------------
+// The globe screen.
+
+/** draw_globe_side_decorations: the frescoes 106 wide, the right one from 214. */
+const FRESCO_RIGHT = 214;
+/** loc_0B96B / loc_0B915: the frescoes move 16 pixels a picture. */
+const FRESCO_STEP = 16;
+/** …and stop once 96 pixels out (the compare's −106 is sign-extended). */
+const FRESCO_OPEN = -106;
+/** How long each of those pictures stays (ours: the game draws them as fast as the machine goes). */
+export const SLIDE_TICKS = 6;
+/** One step of turning back towards you (ours, the same reason). */
+export const TURN_TICKS = 12;
+/** loc_0BD00: each step of the growing rectangle waits 10 ticks (DN386 entry 30). */
+export const ZOOM_TICKS = 10;
+const ZOOM_STEPS = 8;
+const ZOOM_COLOUR = 7;
+/** The frame task @0xBE57: the bars move every 12 ticks (engine/globe.ts RESULT_BAR_TICKS). */
+const BAR_STEP = 0x37;
+const BAR_CAP = 0x39;
+const CURSOR = 0x36;
+
+export interface GlobeArt {
+  fresk: SheetArt;
+  icones: SheetArt;
+  tall: GameFont | null;
+  small: GameFont | null;
+}
+
+/** The results' strings (engine/globe.ts `resultCodes` + `titleCodes`), keyed by string number. */
+export type ResultTexts = Map<number, number[]>;
+
+export class GlobeScreen {
+  /** fb1: where the globe is drawn, a row a tick */
+  readonly fb1 = new Uint8Array(VIEW_W * VIEW_H);
+  /** what's shown */
+  readonly screen = new Uint8Array(VIEW_W * VIEW_H);
+  /** fb2: the results' picture without the frescoes, for the slide */
+  private fb2 = new Uint8Array(VIEW_W * VIEW_H);
+  readonly drawer: GlobeDrawer;
+  /** DS:0xDD02 ≠ 0: SEE RESULTS is on (the globe in its results colours) */
+  results = false;
+  /** DS:0xDD0F: how far the frescoes have slid (0 closed) */
+  fresco = 0;
+  /** the bars (DS:0xDD11… targets, DD17… now), only while the results are up */
+  bars: { now: number[]; target: number[]; trends: number[] } | null = null;
+  /** where the cursor was last drawn (null: none) */
+  cursor: { x: number; y: number } | null = null;
+
+  constructor(
+    readonly art: GlobeArt,
+    readonly globdata: Uint8Array,
+    readonly cells: Uint8Array,
+    readonly view: GlobeView,
+    /** where you are (the cursor) */
+    readonly you: () => MapView,
+  ) {
+    this.drawer = new GlobeDrawer(globdata);
+  }
+
+  private frescoes(fb: Uint8Array): void {
+    blit(fb, this.art.fresk.sprite(0), this.fresco, 0);
+    blit(fb, this.art.fresk.sprite(1), FRESCO_RIGHT - this.fresco, 0);
+  }
+
+  /** The ground, the ring and the planet (in its usual colours). */
+  private ground(fb: Uint8Array): void {
+    fb.fill(0xf0);
+    blit(fb, this.art.fresk.sprite(2), 91, 20);
+    this.drawer.drawAll(fb, this.cells, this.view, false);
+  }
+
+  /** @0xB827: the first picture (the game shows fb1 with transition 0). */
+  open(): void {
+    this.results = false;
+    this.bars = null;
+    this.ground(this.fb1);
+    this.fresco = 0;
+    this.frescoes(this.fb1);
+    this.screen.set(this.fb1);
+  }
+
+  /** loc_0B98E: the globe so far onto the screen, the cursor on where you are, then on by a column. */
+  show(): void {
+    copyRect(this.fb1, this.screen, GLOBE_RECT);
+    const you = this.you();
+    const c = globeCursor(this.globdata, this.view, you.lon, you.lat);
+    this.cursor = null;
+    if (c && c.x !== 0) {
+      const s = this.art.icones.sprite(CURSOR);
+      if (s) blit(this.screen, s, c.x, (c.y - s.height) & 0xff);
+      this.cursor = c;
+    }
+    this.view.rotate(1);
+  }
+
+  /** loc_0B98B: the whole globe again at once, shown (after a button or a turn). */
+  redraw(): void {
+    this.drawer.drawAll(this.fb1, this.cells, this.view, this.results);
+    this.show();
+  }
+
+  /** The frame task loc_0B9AE (every tick): the next row; true when a pass ended and was shown. */
+  tick(): boolean {
+    if (!this.drawer.row(this.fb1, this.cells, this.view, this.results)) return false;
+    this.show();
+    return true;
+  }
+
+  /** loc_0BA9E: turn back towards where you are, a step at a time. */
+  *turnHome(): Generator<number> {
+    const you = this.you();
+    for (;;) {
+      const more = turnTowards(this.view, you.lon, you.lat);
+      this.redraw();
+      yield TURN_TICKS;
+      if (!more) return;
+    }
+  }
+
+  /** loc_0BC99: the rectangle growing from (x, y) to the globe's edges before the map opens. */
+  *zoom(x: number, y: number): Generator<number> {
+    let x0 = x;
+    let y0 = y;
+    let x1 = x + 2;
+    let y1 = y + 1;
+    for (let i = 0; i < ZOOM_STEPS; i++) {
+      x0 = Math.max(x0 - 4, GLOBE_RECT.x0);
+      y0 = Math.max(y0 - 2, GLOBE_RECT.y0);
+      x1 = Math.min(x1 + 4, GLOBE_RECT.x1);
+      y1 = Math.min(y1 + 2, GLOBE_RECT.y1);
+      outline(this.screen, x0, y0, x1 - 1, y1 - 1, ZOOM_COLOUR);
+      yield ZOOM_TICKS;
+      copyRect(this.fb1, this.screen, { x0: x0 + 1, y0: y0 + 1, x1: x1 - 1, y1: y1 - 1 });
+    }
+  }
+
+  /**
+   * loc_0B96B, SEE RESULTS: the figures (results_draw_text_and_icones
+   * @0xBE1D) under the frescoes, which slide apart; then the globe in the
+   * results colours. The bars start once it's open (`barsTick`).
+   */
+  *openResults(r: Results, texts: ResultTexts): Generator<number> {
+    this.ground(this.fb1);
+    this.writeResults(this.fb1, texts);
+    this.fb2.set(this.fb1);
+    this.fresco = 0;
+    do {
+      this.fb1.set(this.fb2);
+      this.frescoes(this.fb1);
+      this.screen.set(this.fb1);
+      yield SLIDE_TICKS;
+      this.fresco -= FRESCO_STEP;
+    } while (this.fresco > FRESCO_OPEN);
+    this.results = true;
+    this.bars = { now: [0, 0, 0, 0, 0, 0], target: r.bars.slice(), trends: r.trends.slice() };
+    this.redraw();
+  }
+
+  /** loc_0B961 → loc_0B915, STANDARD VISION: the frescoes slide back over the figures. */
+  *closeResults(): Generator<number> {
+    this.bars = null;
+    do {
+      this.fresco += FRESCO_STEP;
+      this.frescoes(this.screen);
+      yield SLIDE_TICKS;
+    } while (this.fresco < 0);
+    this.fresco = 0;
+    this.frescoes(this.fb1);
+    this.results = false;
+    this.redraw();
+  }
+
+  /** @0xBE1D's drawing: the two banners, the day and the charisma, the figures and their titles. */
+  private writeResults(fb: Uint8Array, texts: ResultTexts): void {
+    for (const [i, x, y] of RESULT_ICONS) blit(fb, this.art.fresk.sprite(i), x, y);
+    const { tall, small } = this.art;
+    if (tall)
+      for (const [str, x, y, ink] of RESULT_TITLES) {
+        const codes = texts.get(str);
+        if (codes) drawText(fb, tall, codes, x, y, ink, 0xf0, TALL_STEP);
+      }
+    if (small)
+      for (const [str, x, y, ink] of RESULT_LINES) {
+        const codes = texts.get(str);
+        if (codes) drawText(fb, small, codes, x, y, ink, 0xf0, SMALL_STEP);
+      }
+  }
+
+  /**
+   * The frame task @0xBE57 (every 12 ticks): each bar a pixel towards its
+   * height, on the screen; once there, the arrow saying how it went.
+   * Returns true when it drew something.
+   */
+  barsTick(): boolean {
+    const b = this.bars;
+    if (!b) return false;
+    let drew = false;
+    for (let i = 0; i < 6; i++) {
+      if (b.now[i] === b.target[i]) continue;
+      drew = true;
+      b.now[i] += b.now[i] < b.target[i] ? 1 : -1;
+      const v = Math.min(b.now[i], RESULT_BAR_MAX);
+      const [x, foot] = RESULT_BARS[i];
+      blit(this.screen, this.art.icones.sprite(BAR_STEP + (i & 1)), x, foot - v);
+      blit(this.screen, this.art.icones.sprite(BAR_CAP), x, foot - v - 10);
+      if (b.now[i] === b.target[i] && this.art.small) drawText(this.screen, this.art.small, [b.trends[i] & 0x7f], x + 4, foot - v - 10, i & 1 ? 0x25 : 0x3f, null, SMALL_STEP);
+    }
+    return drew;
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Colours.
+
+/** The VGA BIOS palette's first 32 entries (6-bit): the 16 EGA colours and the grey ramp. */
+const VGA_DEFAULT: readonly (readonly [number, number, number])[] = [
+  [0, 0, 0], [0, 0, 42], [0, 42, 0], [0, 42, 42], [42, 0, 0], [42, 0, 42], [42, 21, 0], [42, 42, 42],
+  [21, 21, 21], [21, 21, 63], [21, 63, 21], [21, 63, 63], [63, 21, 21], [63, 21, 63], [63, 63, 21], [63, 63, 63],
+  [0, 0, 0], [5, 5, 5], [8, 8, 8], [11, 11, 11], [14, 14, 14], [17, 17, 17], [20, 20, 20], [24, 24, 24],
+  [28, 28, 28], [32, 32, 32], [36, 36, 36], [40, 40, 40], [45, 45, 45], [50, 50, 50], [56, 56, 56], [63, 63, 63],
+];
+const dac = (v: number) => Math.floor((v * 255) / 63);
+
+/**
+ * The colours while the map or the globe is up: the DAC keeps what the
+ * last files set, so from the bottom: the VGA defaults (0x10–0x13, the
+ * lowest ground, are set by no file), the throne room's POR.HSQ, PERS.HSQ's
+ * 0xE0–0xEF (the cursor), the scene you came from, then ONMAP.HSQ (the map's
+ * own) and, for the globe, FRESK.HSQ.
+ */
+export function globePalette(p: { por?: Pal; pers?: Pal; scene?: Pal; onmap?: Pal; fresk?: Pal }): Map<number, RGB> {
+  const out = new Map<number, RGB>();
+  VGA_DEFAULT.forEach(([r, g, b], i) => out.set(i, [dac(r), dac(g), dac(b)]));
+  const lay = (m: Pal, keep: (k: number) => boolean = () => true) => {
+    if (m) for (const [k, c] of m) if (keep(k)) out.set(k, c);
+  };
+  lay(p.por);
+  lay(p.pers, (k) => k >= 0xe0 && k < 0xf0);
+  lay(p.scene);
+  lay(p.onmap);
+  lay(p.fresk);
+  return out;
+}
+type Pal = Map<number, RGB> | null | undefined;
+
+/** A 320×152 picture of palette indices as RGBA. */
+export function viewRgba(fb: Uint8Array, palette: Map<number, RGB>): Uint8ClampedArray<ArrayBuffer> {
+  const out = new Uint8ClampedArray(new ArrayBuffer(VIEW_W * VIEW_H * 4));
+  for (let i = 0; i < VIEW_W * VIEW_H; i++) {
+    const c = palette.get(fb[i]) ?? [0, 0, 0];
+    out[4 * i] = c[0];
+    out[4 * i + 1] = c[1];
+    out[4 * i + 2] = c[2];
+    out[4 * i + 3] = 255;
+  }
+  return out;
+}

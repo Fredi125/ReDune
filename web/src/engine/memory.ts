@@ -36,7 +36,12 @@ export const EXTRA_END = 0xe4 + 28 * 256;
 
 export const hexW = (n: number) => "0x" + n.toString(16).toUpperCase().padStart(4, "0");
 
+/** The save image's first 0x317F bytes: the map cells' bits 4–5 (0x30), four cells a byte, the first in the top bits. */
+export const MAP_BITS_SIZE = IMG_CS;
+
 export class GameMemory {
+  /** Read from the running game (no map bits, no book). */
+  live = false;
   /** The pack places' records (DS:0x1264..), not saved. */
   readonly extra = new Uint8Array(EXTRA_END - EXTRA_DS);
   /** How many pack places there are, and their names. */
@@ -59,7 +64,17 @@ export class GameMemory {
     const m = new GameMemory(new Uint8Array(SAV_HEADER + IMG_DS + DS_SAVED));
     m.data.set(ds.subarray(0, DS_SAVED), SAV_HEADER + IMG_DS);
     if (dialogue) m.data.set(dialogue.subarray(0, DIALOGUE_SIZE), SAV_HEADER + IMG_DIALOGUE);
+    m.live = true;
     return m;
+  }
+
+  /**
+   * The save's map bits (create_save_in_memory @0xB427 packs each cell's
+   * bits 0x30: 0x10 green, 0x20 the Fremen's, 0x30 the Harkonnens'), or null
+   * for the running game's memory.
+   */
+  mapBits(): Uint8Array | null {
+    return this.live ? null : this.data.subarray(SAV_HEADER, SAV_HEADER + MAP_BITS_SIZE);
   }
 
   /** DS:0..0x1261 as the game holds it (a view: what the live link writes back). */
@@ -70,6 +85,7 @@ export class GameMemory {
   /** A copy to change without touching this one (the pack places too). */
   clone(): GameMemory {
     const m = new GameMemory(this.data.slice());
+    m.live = this.live;
     m.extra.set(this.extra);
     m.extraNames = [...this.extraNames];
     m.extraOnFoot = new Set(this.extraOnFoot);

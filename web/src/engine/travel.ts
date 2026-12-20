@@ -92,6 +92,19 @@ export class WorldMap {
     return Math.floor((column * 0x10000) / this.rowLength(lat)) & 0xffff;
   }
 
+  /**
+   * restore_from_save_memory @0xB473: the save's bits 0x30 over every cell
+   * (0x10 green, 0x20 held by the Fremen, 0x30 by the Harkonnens), four
+   * cells a byte, the first in the top two bits.
+   */
+  applySaved(bits: Uint8Array): void {
+    const n = Math.min(this.cells.length, bits.length * 4);
+    for (let i = 0; i < n; i++) {
+      const v = (bits[i >> 2] >> (6 - 2 * (i & 3))) & 3;
+      this.cells[i] = (this.cells[i] & 0xcf) | (v << 4);
+    }
+  }
+
   /** @0x0169: every location's cell gets bit 0x40, and its record +6 the cell. */
   mark(mem: GameMemory): void {
     for (const l of locations(mem)) {

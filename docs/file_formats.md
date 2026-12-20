@@ -411,7 +411,11 @@ calculations.
 ### Related ASM Functions
 - `sub_1B8A7`: loads GLOBDATA.HSQ (resource index 0x92)
 - `sub_1BA75`: globe rendering setup (latitude calculations)
-- `gfx_vtable_func_29`: VGA driver globe rendering (called with TABLAT + GLOBDATA + MAP)
+- the VGA driver's globe: entries 23 (@0x1B8C, the whole globe) and 24
+  (@0x1BDD, one row a tick), called through DS:0x3911 / 0x3915 with TABLAT +
+  GLOBDATA + MAP; entry 29 (@0x1E1E, DS:0x3929, from `map_draw_zoomed_globe`)
+  draws the SEE DUNE MAP view. Ported in `web/src/game/globeRender.ts`
+  (docs/vga_overlays.md)
 - `_sub_13BE9_SAL_polygon`: polygon shading using gradient tables
 
 Reference: `tools/globdata_decoder.py`

@@ -35,10 +35,17 @@ as `lib.compression.sav_decode` / `savDecode` (TS) return it.
 
 | Image offset | Decoded offset | Size | Contents |
 |---|---|---|---|
-| 0x0000 | 0x0006 | 0x317F | the map's vegetation bits |
+| 0x0000 | 0x0006 | 0x317F | the map's bits 0x30, 4 cells a byte (below) |
 | 0x317F | 0x3185 | 0x00A2 | CS:0x00AA |
 | 0x3221 | 0x3227 | 0x11F8 | **DS:0xAA76**, the live DIALOGUE table (a line's byte 0 bit 7 = already said) |
 | 0x4419 | 0x441F | 0x1261 | **DS:0x0000**, the game's variables |
+
+The map bits keep each MAP.HSQ cell's bits 0x30 (0x10 green, 0x20 held by
+the Fremen, 0x30 by the Harkonnens), two bits a cell, four cells a byte,
+the first cell in the top two bits (`create_save_in_memory` @0xB427 packs
+them, `restore_from_save_memory` @0xB473 puts them back over the map);
+0x317F × 4 covers the 0xC5F9 cells. SEE RESULTS counts them (the areas
+held), and its globe shows them.
 
 So **DS:x is at 0x441F + x** and DS:0xAA76 + x at 0x3227 + x. The CONDIT
 variables (`01 XX` = byte DS:XX, word vars DS:XX) are read straight from there.
@@ -48,7 +55,7 @@ variables (`01 XX` = byte DS:XX, word vars DS:XX) are read straight from there.
 ```
 Offset    Size    Field
 --------  ------  --------------------------------------------------
-0x0006    0x317F  Map vegetation bits
+0x0006    0x317F  Map bits 0x30 per cell (green / Fremen / Harkonnen), 4 cells a byte
 0x3227    0x11F8  DIALOGUE table (DS:0xAA76): word k = address of entry k's lines
 0x441F    0x1261  DS:0x0000 …
 0x4421    2       DS:0x02  game time: hour = t & 15, day = (t + 3) >> 4

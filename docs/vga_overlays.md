@@ -29,7 +29,14 @@ objdump -D -b binary -m i386 -M i8086,addr16,data16 \
 
 All addresses below are **file offsets into the decompressed `DN386.bin`**.
 
-## ABI — the far jump table (`E9 rel16` ×20 @ 0x0000)
+## ABI — the far jump table (46 slots of 3 bytes @ 0x0000)
+
+The game keeps a far pointer per slot at **DS:0x38B5** (4 bytes each: the
+offset `0x100 + 3n`, the segment filled in by
+`load_driver_ax_with_vtable_at_si` @0xE57B with the driver's load segment −
+0x10, so the driver runs at org 0x100; it loads 0x2E slots). Slot n is called
+as `call [0x38B5 + 4n]`. Slots 20 and 34 are three `retf` bytes (stubs); the
+others are `E9 rel16` jumps.
 
 | # | Target | Role |
 |---|--------|------|
@@ -48,6 +55,32 @@ All addresses below are **file offsets into the decompressed `DN386.bin`**.
 | 17 | 0x1A91 | stretch blit (stride 0x280 = 2× vertical) |
 | 18 | 0x1AAE | copy 0x2F80 dwords |
 | 19 | 0x186F | fill variant |
+| 20 | — | `retf` stub |
+| 21 | 0x0B14 | not traced |
+| 22 | 0x229B | not traced |
+| **23** | **0x1B8C** | **the globe, whole** (below; `GlobeDrawer.drawAll`) |
+| **24** | **0x1BDD** | **the globe, one row** (CF once it's all drawn: 110 calls a pass) |
+| 25 | 0x1B0E | not traced |
+| 26 | 0x1B45 | not traced |
+| 27 | 0x24A6 | screen transitions (below) |
+| 28 | 0x0875 | not traced |
+| **29** | **0x1E1E** | **the SEE DUNE MAP view** (below; `drawMapView`) |
+| 30 | 0x30FC | a second effect dispatcher (`AX & 0xFE`, mod 0x1A, 13 routines @cs:0x31E2), not decoded |
+| 31 | 0x1831 | not traced |
+| 32 | 0x0A00 | write the pending palette (the DAC entries marked changed) |
+| 33 | 0x0AEE | set the page base `cs:0x1A3` (see below) |
+| 34 | — | `retf` stub |
+| 35 | 0x0C5D | shrunk / mirrored sprites (`blitSprite`) |
+| 36 | 0x38F5 | polygon spans: planar gradient + LFSR dither (rooms) |
+| 37 | 0x3920 | not traced |
+| 38 | 0x0940 | not traced |
+| 39 | 0x09D1 | palette fade (followed by the HD overlay) |
+| 40–45 | 0x09A4, 0x0968, 0x230C, 0x3630, 0x0B1B, 0x0976 | not traced |
+
+Entry 7 draws text too: one glyph a call, ink in BL, the cell's paper in
+BH, **BH = 0 leaves the cell as it is** (transparent text: the map's box,
+the results). Entries 9/10 fill a rectangle with AL (the panel's frieze
+elements with flag 0x40 are cleared to 0 that way, @0x17E1).
 
 `0x0AF8` is the shared **coordinate → framebuffer-offset** helper used by almost
 every primitive: clamps Y ≤ 199, computes `DI = y*320 + x + base` (`y*320` via
@@ -79,8 +112,14 @@ correct heuristic until CS1 is recovered.
 
 ## Globe / planet sphere-fill (0x1B8C)
 
-Reached via a runtime-patched far-call pointer (the project's
-`gfx_vtable_func_29`), not the static ABI table.
+**✓ Ported** (Dec 2026, `web/src/game/globeRender.ts`): entries 23, 24 and
+29, instruction by instruction, checked pixel for pixel against the real
+DN386 run in an x86 emulator (Unicorn): 303 cases (204 map views, 90 globes
+incl. SEE RESULTS' colours, 9 tilts with the row-a-tick task), all
+identical; 21 of them are kept as hashes in the tests ("Globe and map
+screen"). Entry 23 is slot 23 of the table above (DS:0x3911, called
+@0xB985), entry 24 slot 24 (DS:0x3915, @0xB9B2); an older note here called
+it `gfx_vtable_func_29`, which is the map view (DS:0x3929, @0xB70F).
 
 - **Geometry:** disc centred at **screen column 160, rows 79–80** (cursor seeds
   `0x6360` = 79·320+160 and `0x64A0` = 80·320+160), filled **symmetrically
@@ -99,12 +138,27 @@ Reached via a runtime-patched far-call pointer (the project's
 
   The planet disc is drawn in the fixed low palette **bank 0x10–0x1F** (a few
   shades reach 0x23 via the special case) — **not** the 0x80–0xBF colour-cycle
-  band, and **not** a 256-level ramp. The actual RGB of indices 0x10–0x23 is
-  uploaded to the DAC at runtime and is not in the overlay. Implemented as
-  `planetPaletteIndex` / `planetColor` in `web/src/codecs/map.ts`.
-- **Rotation:** there is **no per-frame longitude accumulator** in this
-  primitive; rotation is produced by the CS1 caller re-projecting the source
-  workspace each frame, so the longitude *origin* lives upstream (not recovered).
+  band, and **not** a 256-level ramp. Its colours: ONMAP.HSQ's palette sets
+  0x14–0x1F, nothing sets 0x10–0x13 (they keep the VGA's default greys);
+  SEE RESULTS draws green and Fremen cells in the 0x20 band and the
+  Harkonnens' in the 0x30 band, FRESK.HSQ's colours (`globePalette` in
+  `web/src/game/globeScreen.ts`).
+- **Rotation:** the caller's: DS:0x494C (the longitude × 398, `GlobeView`)
+  turns a column after each whole pass (the frame task loc_0B9AE), the tilt
+  ramp (0x8B77) follows the latitude. Entry 24 keeps its place (row, side)
+  in the driver's own code segment between calls.
+
+## The map view (entry 29 @0x1E1E)
+
+36 map rows from the latitude 18 rows above the view's (DS:0x197E), 89
+cells of each around its longitude (DS:0x197C), 4 pixels a cell shaded
+towards the next cell, the three pixel rows between two map rows blended and
+stretched by how much longer one row is than the other, the ends of the
+rows near the poles masked with a dark rim (cs:0x8EF); 312×144 pixels at
+(4,4) in 0x10 + the shade. It writes each row's centre column into
+TABLAT's +4 word, the word the globe's rotation table uses too
+(`recalculate_globe_rotation_table` @0xB9F6). `drawMapView` in
+`web/src/game/globeRender.ts`.
 
 ## Globe caller — `sub_1BA75` lives in DNCDPRG.EXE ("CS1"), not a missing binary
 

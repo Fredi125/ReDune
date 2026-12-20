@@ -21,8 +21,13 @@ export interface MenuItem {
   /** the game's character codes */
   codes: number[];
   disabled?: boolean;
+  /** drawn lit whatever the pointer does (the globe's SEE MAP OF THIS AREA) */
+  lit?: boolean;
   run: () => void;
 }
+
+/** How often a held button repeats (the map's arrows, the globe's tilt and turn: flag 0x4000). */
+export const HOLD_MS = 80;
 
 /** A menu line from plain text (our own lines: the desert meetings). */
 export function textItem(text: string, run: () => void, disabled = false): MenuItem {
@@ -56,7 +61,7 @@ export function PlayPanel(props: PlayPanelProps) {
   const top = props.top ?? PANEL_HEAD_TOP;
   const rows = SCREEN_H - top;
   const items = props.items.slice(0, 5);
-  const view: PanelView = { ...props.view, lines: items.map((it, i) => ({ codes: it.codes, disabled: it.disabled, lit: lit === i && !it.disabled && !props.disabled })) };
+  const view: PanelView = { ...props.view, lines: items.map((it, i) => ({ codes: it.codes, disabled: it.disabled, lit: it.lit || (lit === i && !it.disabled && !props.disabled) })) };
   const key = JSON.stringify(view);
   const drawn = useMemo(() => {
     const index = new Uint8Array(SCREEN_W * SCREEN_H);
@@ -77,6 +82,15 @@ export function PlayPanel(props: PlayPanelProps) {
     return { x, y, see: y < PANEL_TOP && !drawn.drawn[y * SCREEN_W + x] };
   };
   const [cursor, setCursor] = useState("default");
+  // a held button repeats (the latest handler, so it sees what the last repeat did)
+  const onHit = useRef(props.onHit);
+  onHit.current = props.onHit;
+  const hold = useRef<{ timer: number; skipClick: boolean } | null>(null);
+  const release = () => {
+    if (hold.current?.timer) window.clearInterval(hold.current.timer);
+    if (hold.current) hold.current.timer = 0;
+  };
+  useEffect(() => release, []);
   return (
     <canvas
       ref={ref}
@@ -102,11 +116,29 @@ export function PlayPanel(props: PlayPanelProps) {
         setCursor(usable ? "pointer" : "default");
       }}
       onMouseLeave={() => {
+        release();
+        hold.current = null;
         setLit(null);
         props.onOver?.(false);
         props.room?.leave();
       }}
+      onMouseDown={(e) => {
+        if (e.button !== 0 || props.disabled) return;
+        const p = pos(e);
+        if (p.see) return;
+        const h = panelHit(view, p.x, p.y);
+        if (h?.kind !== "control" || !h.hold) return;
+        release();
+        onHit.current(h);
+        hold.current = { timer: window.setInterval(() => onHit.current(h), HOLD_MS), skipClick: true };
+      }}
+      onMouseUp={release}
       onClick={(e) => {
+        if (hold.current?.skipClick) {
+          release();
+          hold.current = null;
+          return;
+        }
         const p = pos(e);
         if (p.see) {
           props.room?.click(p.x, p.y);

@@ -243,9 +243,10 @@ loc_04002 walks you in: DS:0x114E = DS:0x1150 = the record, DS:0x9A = DS:0x98
 DS:6 = number << 8 | 0x80, DS:8/9 = kind and number), a fortress or village
 is marked visited, and the characters following you come along.
 
-The Play tab shows the map flat (every row stretched to the same width; the
-original shows a globe): the places found, you, and the route as you fly.
-Flights from each sample save's location to every place on its map arrive
+Flying uses our flat map (every row stretched to the same width; TAKE AN
+ORNITHOPTER or the 🗺 flat map button opens it): the places found, you, and
+the route as you fly. SEE DUNE MAP opens the game's own map screen (see
+"The map screen and the globe"). Flights from each sample save's location to every place on its map arrive
 (49 of 49, tested), with the time, the ornithopters and the followers as
 above.
 
@@ -554,9 +555,9 @@ string 0x78 + id), on foot (SEE DUNE MAP, CALL A WORM dim before GameStage
 PLACE, CHANGE DESTINATION), the talk menu (DS:0x1F7E: TALK TO ME, then COME
 WITH ME / STAY HERE / GIVE ORDERS TO TROOP / WORK FOR ME (loc_090BD), WHAT ?,
 STOP TALKING) and the Mixer Panel (DS:0x201A: music off, game relative,
-CD-style). More than five lines go four at a time with "Others...". The map
-is a toggle in the game too (loc_0186B flips DS:0xFB), so SEE DUNE MAP
-closes it again. The desert meetings (ours) put their choices in the menu.
+CD-style). More than five lines go four at a time with "Others...". SEE
+DUNE MAP (loc_0186B) opens the map screen, its EXIT MAPS closes it. The
+desert meetings (ours) put their choices in the menu.
 
 **Close-ups**: while someone talks, their close-up (the talking heads,
 `codecs/portrait.ts`) covers the room's left side and their figure leaves the
@@ -567,9 +568,87 @@ while the line shows (55 ms a character, 1.8–7 s), then it rests.
 **Ours, not the game's yet**: the speech bubble (`draw_speech_bubble`
 @0x8F28 builds it from runtime rects at DS:0x4784… and ICONES 0x1C; here a
 plain box in the panel's colours, with the game's tall font, 9 rows), the
-talking heads' timing, the book (BOOK.HSQ's cover only: the page layout
-isn't decoded) and the map screen (the game's is the zoomed globe,
-`map_draw_zoomed_globe`).
+talking heads' timing and the book (BOOK.HSQ's cover only: the page
+layout isn't decoded).
+
+### The map screen and the globe
+
+`engine/globe.ts` (what's shown, what a click does), `game/globeRender.ts`
+(the VGA driver's entries 23, 24 and 29, ported instruction by instruction:
+docs/vga_overlays.md), `game/globeScreen.ts` (the screens put together the
+way the game fills its buffers), `ui/PlayGlobe.tsx`.
+
+**The map screen** (SEE DUNE MAP, loc_05A1A; drawn by
+`ui_main_view_map_interface` @0x5A9A): four outlines (0xF6, 0xF8, 0xFA, 0xFC,
+loc_05B69), the view centred on DS:0x197C / 0x197E (where you are to start,
+loc_05B5D; |latitude| ≤ 75, `map_draw_zoomed_globe` @0xB6C3), the green
+cells (ONMAP 0x78, 0x79 when the next one is green too, loc_0633B), the
+places you've found (loc_05DCE: ONMAP 0x7A + the kind of place, +5 for a
+sietch out of Paul's reach, loc_07C8F) and you (ICONES 0x4C, loc_06314).
+For 1000 ticks (5 s), or until you scroll, a box says "DUNE MAP / Map to
+command rallied troops / Number of rallied troops = n" (string 0xE2, n =
+DS:0x28; loc_05BB0). The panel: the map's frieze set (DS:0x1C66, the globe
+button on the left), the compass DS:0x1CCA in place of the walking one: its
+arrows scroll 4098 longitude units or 12 rows and repeat while held, its
+centre comes back to you. The menu (DS:0x20F2, loc_0878C): EXIT MAPS, GIVE
+ORDERS TO TROOP (dim unless the place you're in has a troop that isn't the
+Harkonnens') or, with Paul's powers (DS:0x1176 ≥ 2), CONTACT FREMEN TROOPS,
+SEE SPICE DENSITY (dim before GameStage 5), TAKE AN ORNITHOPTER (dim when
+none is free) and from GameStage 5 FIND PROSPECTORS. Hovering a place shows
+its name (ours).
+
+**The globe** (the globe button, loc_0B8C6; drawn by @0xB827): in fb1 the
+ground 0xF0, the ring (FRESK 2 at (91,20)), the planet (entry 23) and the
+two frescoes (FRESK 0 / 1). The frame task loc_0B9AE redraws a row a tick
+(entry 24: 55 rows up from row 79, 54 down from row 80, then CF: 110 ticks,
+0.55 s), then the picture goes to the screen with the cursor (ICONES 0x36,
+loc_0BAF2) on where you are, and the planet turns a column of 398. The
+buttons round the globe button (DS:0x1DC6, the globe's frieze set
+DS:0x1C46) tilt by 8 rows and turn by 32 columns while held; its middle
+turns back to you (loc_0BA9E: at most 32 columns and 24 rows a step).
+Over the planet the menu becomes one lit line, SEE MAP OF THIS AREA
+(DS:0x2062); a click reads the position under the pointer (loc_0BD25: the
+left half one column further out than drawn, the centre row the southern
+way, like the game), a rectangle grows from there in 8 steps of 10 ticks
+(loc_0BC99) and the map opens there. EXIT GLOBE turns back to you first.
+The menu (DS:0x204A): EXIT GLOBE, SEE RESULTS (STANDARD VISION while they
+show), LOAD GAME and SAVE GAME (the Play tab's file picker and download),
+EXIT GAME (not rebuilt). Music: WATER on the globe, SEKENCE on the map
+(situations 1 and 2 below).
+
+**SEE RESULTS** (loc_0B96B; the figures loc_0BED7 / loc_0C02E): the
+globe in the results' colours (green and Fremen cells in the 0x20 band,
+the Harkonnens' in the 0x30 band); the day and Paul's charisma (DS:0x29 / 2)
+in the tall font (DS:0x2482), the figures in the small font (DS:0x2494)
+and the two banners (DS:0x2506) written where the frescoes were, which then
+slide apart 16 pixels a picture (7 pictures, the last at −112). The six
+figures, kept at DS:0xA2…0xAC: the areas held (per cent of 0xC5F9 − 0x187
+cells; cells with bits 0x30 = 0x30 the Harkonnens', 0x10 / 0x20 yours, + 1),
+the spice (yours, DS:0xA6: DS:0xA0 + DS:0x1172 − DS:0x1170, never below
+0, and only ever raised; the Harkonnens', DS:0xA8, as it is) and the men (the troops' populations, +0x1A: the Harkonnens'
+by +0x10 bit 7, yours with +3 bit 7 clear, none with +3 bit 5). Each gets an
+arrow (DS:0x116A: up, down, or kept when unchanged; DS:0x115C is set first),
+and six bars (DS:0x24EE) grow a pixel every 12 ticks (frame task @0xBE57)
+to (per cent / 2 + 1), (spice / 16 + 1), (men / 256 + 1), at most 30.
+These are written to memory like the game, so a save made after shows them.
+
+**The map's bits** come from the save (bits 0x30 of every cell, the save's
+first 0x317F bytes: docs/save_format.md) and are applied over MAP.HSQ when
+the save opens (`WorldMap.applySaved`). A snapshot of the running game
+(Game tab → 🚶 Continue in Play tab) doesn't carry them: there the results
+show no green or held areas.
+
+**Checked**: entries 23, 24 and 29 against the real DN386 run in an x86
+emulator (303 cases pixel for pixel, 21 kept in the tests); on the sample
+saves, the places and you on the map, the menus, the results (SampleSave:
+21 % / 2 %, 4200 / 490 spice, 74410 / 9830 men, "5th day on DUNE",
+CHARISMA = 3), the cursor turned back to you in the middle and a click there
+reading your position; in the browser, the whole round (map, scrolling,
+globe, turning, results, a click on the planet, back).
+
+**Ours**: the timing of the frescoes' slide (6 ticks a picture) and of
+turning back (12 ticks a step): the game draws them as fast as the machine
+goes.
 
 ### Music and sounds
 
@@ -738,7 +817,10 @@ and meetings there not checked yet.
   makes before talking at DS:0xC2 = 4 (loc_09F40 → loc_01243).
 * The vision after the Water of Life (3 hours, then an arrival event with
   DS:0x23 = 0x11) and the game over.
-* Autosaves; worms (CALL A WORM, from stage 0x4F), the globe, the palace
+* On the map screen: the troops (loc_06715) and clicking places and troops
+  (loc_05C76: orders), GIVE ORDERS TO TROOP, CONTACT FREMEN TROOPS, SEE
+  SPICE DENSITY, FIND PROSPECTORS; on the globe, EXIT GAME.
+* Autosaves; worms (CALL A WORM, from stage 0x4F), the palace
   plan; the music on collapsing (WORMSUIT); the hourly update while time passes (loc_01B23: troops, spice, the
   Harkonnen), dangers on the way (loc_04182: cells with bits 0x30), what
   happens on arriving (loc_02170 characters moving, loc_0503C battles).

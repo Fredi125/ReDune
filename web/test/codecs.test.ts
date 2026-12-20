@@ -129,7 +129,7 @@ import {
   QuestLog,
 } from "../src/engine/footMap";
 import { addPopulation, allTroops, troopsAt } from "../src/engine/troops";
-import { canTakeOrnithopter, destinations, enterPlace, fly, headingTo, headingVector, mapXY, moveTo, takeOff, WorldMap } from "../src/engine/travel";
+import { canTakeOrnithopter, destinations, enterPlace, fly, headingTo, headingVector, mapPosition, mapXY, moveTo, takeOff, WorldMap } from "../src/engine/travel";
 import { artFolder, installPlaces, parsePlaces, PLACES_PATH } from "../src/engine/places";
 import { bookPages, entryPtr, makeCtx, phraseIndex, Talk } from "../src/engine/talk";
 import { sayLine } from "../src/engine/lines";
@@ -187,6 +187,29 @@ import { compass as panelCompass, dayLabel, followerFaces, menuPage, MIXER_MENU,
 import { drawPanel, PanelArt, panelHit, panelPalette, PANEL_TOP, type PanelView } from "../src/game/panelRender";
 import { closeUpImage, speakingMs, talkingFrames, wrapText } from "../src/ui/PlayScreen";
 import { dncharFonts, gameCodes, textWidth } from "../src/codecs/font";
+import { drawMapView, GameTablat, GLOBE_PASS_CALLS, GlobeDrawer, GlobeView } from "../src/game/globeRender";
+import {
+  controlledAreas,
+  digitsEnd,
+  GLOBE_CONTROLS,
+  globeCursor,
+  globeMenu,
+  globePick,
+  MAP_CONTROLS,
+  MAP_INFO_STRING,
+  mapInfoCodes,
+  mapMarkers,
+  mapMenu,
+  mapViewAt,
+  resultCodes,
+  scrollMapView,
+  seeResults,
+  titleCodes,
+  turnTowards,
+  writeNumber3,
+  writeNumber5,
+} from "../src/engine/globe";
+import { drawMapInfo, drawMapScreen, GlobeScreen, globePalette, printCodes, SheetArt } from "../src/game/globeScreen";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const ROOT = resolve(here, "..", "..");
@@ -4942,6 +4965,283 @@ console.log("\nPlay tab screen, music and sounds:");
     );
     ok("speech: shown 55 ms a character, 1.8–7 s", speakingMs("a") === 1800 && speakingMs("x".repeat(60)) === 3300 && speakingMs("x".repeat(1000)) === 7000);
   } else skip("close-ups", "needs gamedata");
+}
+
+// ---------------------------------------------------------------------------
+console.log("\nGlobe and map screen (DN386 entries 23, 24, 29; SEE RESULTS):");
+{
+  const fnv = (b: Uint8Array) => {
+    let h = 0x811c9dc5;
+    for (const v of b) h = Math.imul(h ^ v, 0x01000193) >>> 0;
+    return h;
+  };
+  const files = ["MAP.HSQ", "TABLAT.BIN", "GLOBDATA.HSQ"].map((f) => join(GD, f));
+  if (files.every((f) => existsSync(f))) {
+    const mapBytes = hsqDecompress(read(files[0]));
+    const tablat = read(files[1]);
+    const gd = hsqDecompress(read(files[2]));
+    // what DN386 itself drew (the driver run in an x86 emulator; 303 cases, every one identical to ours): FNV-1a of
+    // the 320×200 buffer, and of the centre columns entry 29 writes back to TABLAT (+4)
+    const MAP_REF: [number, number, number, number][] = [
+      [0x1915, 0, 0x47b5e10e, 0x37cb3b38],
+      [0x8000, -75, 0xfafa146e, 0x46a14776],
+      [0xffff, 75, 0xaf5f6ff7, 0x96d37df6],
+      [0x4000, -18, 0x44af4225, 0x1dda739f],
+      [0x0001, 17, 0x3b7e9208, 0xf9c70e23],
+      [0xc000, -4, 0x345aa23d, 0xc866da10],
+      [56342, -36, 0xee5618c5, 0],
+      [62776, 57, 0x741cb9aa, 0],
+      [63640, -1, 0x62acc883, 0],
+      [6904, -50, 0x83583326, 0],
+    ];
+    const mapBad = MAP_REF.filter(([lon, lat, h, cols]) => {
+      const tab = new GameTablat(tablat);
+      const fb = new Uint8Array(64000);
+      drawMapView(fb, mapBytes, tab, lon, lat - 18);
+      const c = new Uint16Array(99);
+      for (let k = 0; k < 99; k++) c[k] = tab.w[4 * k + 2];
+      return fnv(fb) !== h || (cols !== 0 && fnv(new Uint8Array(c.buffer)) !== cols);
+    });
+    ok("map view (entry 29 @0x1E1E): 10 views pixel for pixel as DN386 draws them, each row's centre column written back", mapBad.length === 0, JSON.stringify(mapBad.map((b) => b.slice(0, 2))));
+    const GLOBE_REF: [number, number, boolean, number][] = [
+      [0x1915, 32, false, 0x2fcde5bf],
+      [0x8000, -98, false, 0x86209b46],
+      [0, 1, false, 0xdcbad9be],
+      [0xffff, 60, false, 0xe8161867],
+      [0x3333, -33, false, 0xf29389be],
+      [27988, 90, true, 0xa88be893],
+      [47740, 0, true, 0x84e28077],
+      [42235, 6, true, 0x8eef35d4],
+    ];
+    const globeBad = GLOBE_REF.filter(([lon, lat, results, h]) => {
+      const v = new GlobeView(new GameTablat(tablat));
+      v.face(lon, lat);
+      const fb = new Uint8Array(64000);
+      new GlobeDrawer(gd).drawAll(fb, mapBytes, v, results);
+      return fnv(fb) !== h;
+    });
+    ok("globe (entry 23 @0x1B8C): 8 globes, 3 in SEE RESULTS' colours, as DN386 draws them", globeBad.length === 0, JSON.stringify(globeBad.map((b) => b.slice(0, 3))));
+    const TASK_REF: [number, number][] = [
+      [-98, 0x1e170948],
+      [0, 0xd6ebe24b],
+      [97, 0x71476fb3],
+    ];
+    const taskBad = TASK_REF.filter(([t, h]) => {
+      const v = new GlobeView(new GameTablat(tablat));
+      v.face(0x2222, 40);
+      v.tiltBy(t - v.tilt);
+      const d = new GlobeDrawer(gd);
+      const fb = new Uint8Array(64000);
+      d.drawAll(fb, mapBytes, v, false);
+      v.rotate(t < 0 ? -0x20 : 1);
+      let calls = 1;
+      while (!d.row(fb, mapBytes, v, false)) calls++;
+      return fnv(fb) !== h || calls !== GLOBE_PASS_CALLS;
+    });
+    ok("globe frame task (entry 24 @0x1BDD): after a turn, redrawn a row a call, 110 calls a pass, as DN386", taskBad.length === 0, JSON.stringify(taskBad));
+
+    // the game's side, on the sample saves
+    const SAVES: [string, number[], number[], number[], number[], string, string][] = [
+      ["SampleSave.SAV", [39645, 0, 692, 10344], [21, 2, 420, 49, 7441, 983], [3, 3, 3, 1, 1, 3], [11, 2, 27, 4, 30, 4], "Carthag (Atreides)@77,20|Carthag-Timin@153,20*|Carthag-Tuek@160,76|Tuono-Tabr@238,68*", "exitMaps orders density orni prospectors"],
+      ["Stilgar.SAV", [37996, 0, 2354, 10331], [21, 6, 407, 287, 7561, 2136], [3, 1, 2, 1, 1, 1], [11, 4, 26, 18, 30, 9], "Habbanya-Tuek@159,24|Habbanya-Tabr@160,76", "exitMaps contact density orni prospectors"],
+    ];
+    const map = decodeMap(read(files[0]));
+    for (const [name, bits, values, trends, bars, places, menu] of SAVES) {
+      const path = join(ROOT, name);
+      if (!existsSync(path)) {
+        skip(`globe and map on ${name}`, `needs ${name}`);
+        continue;
+      }
+      const mem = new GameMemory(new DuneSave(read(path)).data);
+      const wm = new WorldMap(map, tablat);
+      wm.mark(mem);
+      wm.applySaved(mem.mapBits()!);
+      const count = [0, 0, 0, 0];
+      for (let i = 0; i < 0xc5f9; i++) count[(wm.cells[i] >> 4) & 3]++;
+      ok(`${name}: the map's bits 0x30 come from the save (restore_from_save_memory @0xB473: 4 cells a byte)`, count.join() === bits.join(), count.join());
+      const view = mapViewAt(mem);
+      const marks = mapMarkers(mem, wm, view);
+      const got = marks
+        .filter((m) => m.place)
+        .map((m) => `${m.place!.name}@${m.x},${m.y}${m.outOfReach ? "*" : ""}`)
+        .sort()
+        .join("|");
+      const you = marks.find((m) => m.sheet === "ICONES");
+      ok(`${name}: the places on the map (loc_05DCE; * = a sietch out of Paul's reach) and you (loc_06314) where you are`, got === places.split("|").sort().join("|") && you?.x === 147 && you.y === 76, got + " " + JSON.stringify(you));
+      const m = mapMenu(mem)
+        .map((e) => e.cmd + (e.disabled ? "-" : ""))
+        .join(" ");
+      ok(`${name}: the map's menu (loc_0878C)`, m === menu, m);
+      const after = mem.clone();
+      const r = seeResults(after, wm.cells);
+      ok(
+        `${name}: SEE RESULTS (loc_0BED7): areas held, spice, men, how they went, the bars' heights; written to DS:0xA2…0xAC like the game`,
+        r.values.join() === values.join() && r.trends.join() === trends.join() && r.bars.join() === bars.join() && after.u16(0xa4) === values[0] && after.u16(0xaa) === values[5],
+        JSON.stringify(r),
+      );
+      // the cursor on the globe and a click on it
+      const gv = new GlobeView(new GameTablat(tablat));
+      const pos = mapPosition(mem);
+      gv.face(pos.lon, pos.lat);
+      let steps = 0;
+      while (turnTowards(gv, pos.lon, pos.lat) && steps < 50) steps++;
+      const cur = globeCursor(gd, gv, pos.lon, pos.lat);
+      const back = cur ? globePick(gd, gv, cur.x, cur.y) : null;
+      let n = 0;
+      let exact = 0;
+      let none = 0;
+      for (let y = 25; y < 134; y += 3)
+        for (let x = 96; x < 224; x += 3) {
+          const p = globePick(gd, gv, x, y);
+          if (!p) continue;
+          n++;
+          const q = globeCursor(gd, gv, p.lon, p.lat);
+          if (!q) none++;
+          else if (q.x === x && q.y === y) exact++;
+        }
+      ok(
+        `${name}: turned back to you, the cursor (loc_0BAF2) is in the middle and a click there (loc_0BD25) reads your position; elsewhere click and cursor agree`,
+        !!cur && Math.abs(cur.x - 160) <= 1 && cur.y === 79 && !!back && back.lon === pos.lon && back.lat === pos.lat && exact / n > 0.6 && none / n < 0.2,
+        `${JSON.stringify(cur)} ${JSON.stringify(back)} ${exact}/${n} none ${none}`,
+      );
+    }
+
+    // the strings the screens write numbers into
+    const w3 = (v: number) => {
+      const c = [0x20, 0x20, 0x30];
+      writeNumber3(c, 3, v);
+      return String.fromCharCode(...c);
+    };
+    const w5 = (v: number) => {
+      const c = [0x20, 0x20, 0x20, 0x20, 0x30];
+      writeNumber5(c, 5, v);
+      return String.fromCharCode(...c);
+    };
+    ok(
+      "numbers (@0xE2E3, @0xE31C): 3 digits up to 999, 5 digits, leading zeros blank",
+      [w3(0), w3(5), w3(42), w3(100), w3(1234)].join("|") === "  0|  5| 42|100|999" && [w5(0), w5(105), w5(1005), w5(12345), w5(65535)].join("|") === "    0|  105| 1005|12345|65535" && digitsEnd(gameCodes("ab 12x3")) === 5,
+      [w3(0), w3(5), w3(42), w3(100), w3(1234), w5(0), w5(105), w5(1005), w5(12345), w5(65535)].join("|"),
+    );
+    const sample = join(ROOT, "SampleSave.SAV");
+    if (existsSync(join(GD, "COMMAND1.HSQ")) && existsSync(sample)) {
+      const table = loadTextTable(read(join(GD, "COMMAND1.HSQ")));
+      const raw = (s: number) => printCodes(table.entries[s - 1].raw);
+      const str = (c: number[] | undefined) => String.fromCharCode(...(c ?? []));
+      const mem = new GameMemory(new DuneSave(read(sample)).data);
+      const day = (d: number, lang = 1) => {
+        const m = mem.clone();
+        m.set16(2, ((d - 1) << 4) - 3);
+        return str(titleCodes(m, raw, lang).get(0xc2));
+      };
+      ok(
+        "the day on the results (string_update_ordinal_suffix @0xBFA7): 1st 2nd 3rd 4th 11th 21st 22nd, French 1er but 21e",
+        [1, 2, 3, 4, 11, 21, 22].map((d) => day(d).trim().split(" ")[0]).join(" ") === "1st 2nd 3rd 4th 11th 21st 22nd" && day(1, 2).startsWith("  1er") && day(21, 2).startsWith(" 21} "),
+        [1, 2, 3, 4, 11, 21, 22].map((d) => day(d)).join("|"),
+      );
+      const wm = new WorldMap(map, tablat);
+      wm.applySaved(mem.mapBits()!);
+      const r = seeResults(mem.clone(), wm.cells);
+      const t = resultCodes(r, raw);
+      const tt = titleCodes(mem, raw, 1);
+      ok(
+        "the results' strings: per cent in 3 digits, spice and men in 5 and a 0 (shown ×10), the day and Paul's charisma (DS:0x29 / 2)",
+        str(t.get(0xc4)) === " 21%" && str(t.get(0xc5)) === "  2%" && str(t.get(0xc7)) === "  4200 " && str(t.get(0xca)) === " 74410 " && str(tt.get(0xc2)) === "  5th day on DUNE" && str(tt.get(0xc3)) === "CHARISMA =   3",
+        [...t.values(), ...tt.values()].map(str).join("|"),
+      );
+      ok("the map's box (string 0xE2): the number of rallied troops (DS:0x28) in it", str(mapInfoCodes(mem, raw(MAP_INFO_STRING))).endsWith(`=   ${mem.u8(0x28)}`) && str(raw(MAP_INFO_STRING)).includes("\r"), str(mapInfoCodes(mem, raw(MAP_INFO_STRING))));
+
+      // the screens put together
+      const sheet = (n: string) => new SheetArt(loadSpriteFile(read(join(GD, n))));
+      if (["ONMAP.HSQ", "FRESK.HSQ", "ICONES.HSQ", "DNCHAR.BIN"].every((f) => existsSync(join(GD, f)))) {
+        const onmap = sheet("ONMAP.HSQ");
+        const fresk = sheet("FRESK.HSQ");
+        const icones = sheet("ICONES.HSQ");
+        const fonts = dncharFonts(read(join(GD, "DNCHAR.BIN")));
+        const wm2 = new WorldMap(map, tablat);
+        wm2.mark(mem);
+        wm2.applySaved(mem.mapBits()!);
+        const view = mapViewAt(mem);
+        const fb = new Uint8Array(320 * 152);
+        drawMapScreen(fb, { onmap, icones }, wm2.cells, new GameTablat(tablat), view, mapMarkers(mem, wm2, view));
+        const used = new Set(fb);
+        ok(
+          "map screen: the frame's four outlines (loc_05B69), the view in the 0x10 band, the sietches (ONMAP 0x7A, 0x90…) and you (ICONES 0x4C, 3…0x0C) over it",
+          fb[0] === 0xf6 && fb[3 * 320 + 3] === 0xfc && fb[151 * 320 + 319] === 0xf6 && fb[2 * 320 + 100] === 0xfa && [...used].some((c) => c >= 0x10 && c < 0x20) && used.has(0x9a) && [...used].some((c) => c >= 4 && c <= 0x0c),
+          [...used].sort((a, b) => a - b).map((c) => c.toString(16)).join(" "),
+        );
+        const boxed = fb.slice();
+        drawMapInfo(boxed, fonts.tall, mapInfoCodes(mem, raw(MAP_INFO_STRING)));
+        let ink = 0;
+        for (let y = 18; y < 60; y++) for (let x = 20; x < 180; x++) ink += boxed[y * 320 + x] === 0xf0 ? 1 : 0;
+        ok("map screen: the box (loc_05BB0: filled 0xFB, edged 0xF5, three lines of the tall font in 0xF0)", boxed[10 * 320 + 10] === 0xf5 && boxed[63 * 320 + 189] === 0xf5 && boxed[12 * 320 + 12] === 0xfb && ink > 300, `${ink}`);
+        const moved = scrollMapView(scrollMapView(view, 1), 0);
+        ok("map screen: the compass scrolls by 4098 longitude units and 12 rows, the latitude kept within ±75", moved.lon === ((view.lon + 4098) & 0xffff) && moved.lat === view.lat - 12 && scrollMapView({ lon: 0, lat: 70 }, 2).lat === 75);
+
+        // the globe screen and its timing
+        const gv = new GlobeView(new GameTablat(tablat));
+        gv.face(view.lon, view.lat);
+        const gs = new GlobeScreen({ fresk, icones, tall: fonts.tall, small: fonts.small }, gd, wm2.cells, gv, () => mapPosition(mem));
+        gs.open();
+        const rot = gv.rotation;
+        let ends: number[] = [];
+        for (let t = 1; t <= 3 * GLOBE_PASS_CALLS; t++) if (gs.tick()) ends.push(t);
+        ok(
+          "globe screen (@0xB827, frame task loc_0B9AE): the frescoes either side, the planet redrawn a row a tick, shown and turned a column every 110 ticks, the cursor on you",
+          gs.screen[0] !== 0xf0 && gs.screen[75 * 320 + 160] >= 0x10 && gs.screen[75 * 320 + 160] < 0x30 && ends.join() === "110,220,330" && gv.rotation === (rot + 3) % 398 && !!gs.cursor,
+          `${ends} ${rot}→${gv.rotation} ${JSON.stringify(gs.cursor)}`,
+        );
+        const texts = resultCodes(r, raw);
+        for (const [k, v] of tt) texts.set(k, v);
+        for (const s of [0xc6, 0xc9, 0xcc, 0xaf, 0xb0]) texts.set(s, raw(s));
+        const before = gs.screen.slice();
+        const slide = [...gs.openResults(r, texts)];
+        let barSteps = 0;
+        while (gs.barsTick()) barSteps++;
+        let changed = 0;
+        for (let y = 0; y < 152; y++) for (let x = 0; x < 106; x++) changed += gs.screen[y * 320 + x] !== before[y * 320 + x] ? 1 : 0;
+        const back = [...gs.closeResults()];
+        const zoom = [...gs.zoom(160, 79)];
+        ok(
+          "SEE RESULTS (loc_0B96B): the frescoes slide 16 pixels a picture, 7 pictures out and 7 back; the bars grow a pixel a step to the tallest (30); leaving, the rectangle grows in 8 steps",
+          slide.length === 7 && back.length === 7 && gs.fresco === 0 && !gs.results && barSteps === 30 && zoom.length === 8 && changed > 2000,
+          `${slide.length} ${back.length} ${barSteps} ${zoom.length} fresco ${gs.fresco} results ${gs.results} changed ${changed}`,
+        );
+        const pal = globePalette({ onmap: onmap.file.palette, fresk: fresk.file.palette });
+        ok("globe colours: the VGA defaults under the files' (0x10–0x13, the lowest ground, set by none), ONMAP's map band, FRESK's frescoes", pal.get(0x11)?.join() === "20,20,20" && pal.has(0x1f) && pal.has(0xf5) && pal.has(0x30), `${pal.get(0x11)}`);
+      } else skip("map and globe screens", "needs ONMAP, FRESK, ICONES, DNCHAR");
+    } else skip("results strings", "needs COMMAND1.HSQ and SampleSave.SAV");
+
+    // the panel on these screens
+    const pview = (frieze: "map" | "globe"): PanelView => ({
+      lines: [],
+      compass: { sprite: 0x21, arrows: [false, false, false, false], centre: false },
+      sun: null,
+      moon: null,
+      day: { text: "", x: 0, y: 0 },
+      faces: [null, null],
+      head: 10,
+      frieze,
+      controls: frieze === "map" ? MAP_CONTROLS : GLOBE_CONTROLS,
+    });
+    const hits = [
+      panelHit(pview("map"), 275, 166),
+      panelHit(pview("map"), 290, 177),
+      panelHit(pview("map"), 275, 177),
+      panelHit(pview("map"), 44, 178),
+      panelHit(pview("globe"), 275, 177),
+      panelHit(pview("globe"), 44, 165),
+      panelHit(pview("globe"), 46, 177),
+      panelHit(pview("globe"), 28, 176),
+      panelHit(pview("globe"), 100, 140),
+    ].map((h) => (h ? (h.kind === "control" ? `${h.id}${h.hold ? "+" : ""}` : h.kind) : "-"));
+    ok(
+      "panel on the map (DS:0x1CCA) and the globe (DS:0x1DC6): arrows repeat while held, the centre comes back to you, the globe button opens the globe; on the globe, tilt / turn round its button, its middle turns back, EXIT GLOBE on the right",
+      hits.join(" ") === "up+ right+ centre globe exit tiltUp+ home turnLeft+ -",
+      hits.join(" "),
+    );
+    ok("the globe's menu (DS:0x204A): SEE RESULTS ⇄ STANDARD VISION", globeMenu(false)[1].str === 0xb1 && globeMenu(true)[1].str === 0xb2 && globeMenu(false).length === 5);
+    ok("areas held (@0xBFE3): per cent of the 0xC472 cells, the Atreides' + 1", JSON.stringify(controlledAreas(new Uint8Array(0xc5f9))) === '{"harkonnen":0,"atreides":1}');
+  } else skip("globe and map screen", "needs MAP.HSQ, TABLAT.BIN, GLOBDATA.HSQ");
 }
 
 // ---------------------------------------------------------------------------

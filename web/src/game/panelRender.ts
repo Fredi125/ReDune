@@ -14,6 +14,7 @@ import { decodeSprite, type RGB, type Sprite, type SpriteFile } from "../codecs/
 import { drawGameText, gameCodes, type GameFont } from "../codecs/font";
 import { blitSprite } from "./roomRender";
 import { type Compass, DIAL_CLIP, HEAD_UP } from "../engine/panel";
+import type { PanelControl } from "../engine/globe";
 
 export const PANEL_TOP = 152;
 /** Paul's head rises above the panel to row 137. */
@@ -51,8 +52,11 @@ const FACES = [
   [58, 182],
 ] as const;
 
-export type Frieze = "closed" | "open" | "map";
-const FRIEZE_LEFT: Record<Frieze, number> = { closed: 0, open: 9, map: 6 };
+/** The frieze sets DS:0x1C36 (closed book), 0x1C56 (open), 0x1C66 (map), 0x1C46 (globe). */
+export type Frieze = "closed" | "open" | "map" | "globe";
+const FRIEZE_LEFT: Record<Frieze, number> = { closed: 0, open: 9, map: 6, globe: 6 };
+/** Element 0 (DS:0x1AE6, x 22–67, y 161–195): the globe button, cleared to 0 first (flag 0x40) on the map and the globe. */
+const GLOBE_BUTTON = { x0: 22, y0: 161, x1: 68, y1: 196 } as const;
 
 export interface PanelLine {
   /** the game's character codes (a COMMAND string's bytes) */
@@ -73,6 +77,8 @@ export interface PanelView {
   /** 0 (down) … 10 (up) */
   head: number;
   frieze?: Frieze;
+  /** the map's or the globe's buttons (DS:0x1CCA, 0x1DC6) in place of the walking compass */
+  controls?: readonly PanelControl[];
 }
 
 /** Where a click lands on the panel. */
@@ -83,7 +89,8 @@ export type PanelHit =
   | { kind: "book" }
   | { kind: "globe" }
   | { kind: "face"; n: number }
-  | { kind: "head" };
+  | { kind: "head" }
+  | { kind: "control"; id: string; hold: boolean };
 
 export class PanelArt {
   private cache = new Map<number, Sprite | null>();
@@ -122,10 +129,16 @@ export function drawPanel(art: PanelArt, v: PanelView, index: Uint8Array, drawn:
     if (!s) return;
     blitSprite(s, x, y, 0, 0, clip ? (px, py, c) => px >= clip.x0 && py >= clip.y0 && px < clip.x1 && py < clip.y1 && put(px, py, c) : put);
   };
-  // the friezes (sets DS:0x1C36…0x1C66), the menu's top border and the
-  // little lights on the edges; on the map the globe button shows its frame
-  blit(FRIEZE_LEFT[v.frieze ?? "closed"], 0, 152);
-  if (v.frieze === "map") blit(0x0d, 22, 161);
+  // the friezes (ui_set_and_draw_frieze_sides: elements 0, 1, 2 in turn),
+  // the menu's top border and the little lights on the edges; on the map
+  // and the globe element 0 is the globe button, its rectangle cleared to
+  // colour 0 before it's drawn, under the left frieze
+  const frieze = v.frieze ?? "closed";
+  if (frieze === "map" || frieze === "globe") {
+    for (let y = GLOBE_BUTTON.y0; y < GLOBE_BUTTON.y1; y++) for (let x = GLOBE_BUTTON.x0; x < GLOBE_BUTTON.x1; x++) put(x, y, 0);
+    blit(0x0d, GLOBE_BUTTON.x0, GLOBE_BUTTON.y0);
+  }
+  blit(FRIEZE_LEFT[frieze], 0, 152);
   blit(3, 228, 152);
   blit(0x0e, 92, 152);
   blit(0x0c, 2, 154);
@@ -145,12 +158,15 @@ export function drawPanel(art: PanelArt, v: PanelView, index: Uint8Array, drawn:
   // with 0xF0 while the right frieze is sprite 3–5, which it always is here)
   for (let y = COMPASS_GROUND.y0; y < COMPASS_GROUND.y1; y++)
     for (let x = COMPASS_GROUND.x0; x < COMPASS_GROUND.x1; x++) put(x, y, 0xf0);
-  blit(v.compass.sprite, COMPASS.back[0], COMPASS.back[1]);
-  COMPASS.arrows.forEach(([x, y, s], i) => v.compass.arrows[i] && blit(s, x, y));
-  if (v.compass.centre) blit(COMPASS.centre[2], COMPASS.centre[0], COMPASS.centre[1]);
+  if (v.controls) for (const c of v.controls) blit(c.sprite, c.x0, c.y0);
+  else {
+    blit(v.compass.sprite, COMPASS.back[0], COMPASS.back[1]);
+    COMPASS.arrows.forEach(([x, y, s], i) => v.compass.arrows[i] && blit(s, x, y));
+    if (v.compass.centre) blit(COMPASS.centre[2], COMPASS.centre[0], COMPASS.centre[1]);
+  }
   // with the closed book only (ui_set_and_draw_frieze_sides_closed_book
   // @0xD75A): the dial, sun and moon inside its window, the day under it…
-  if ((v.frieze ?? "closed") === "closed") {
+  if (frieze === "closed") {
     const clip = { x0: DIAL_CLIP.x0, y0: DIAL_CLIP.y0, x1: DIAL_CLIP.x1, y1: DIAL_CLIP.y1 };
     if (v.sun) blit(0x4a, v.sun[0], v.sun[1], clip);
     if (v.moon) blit(0x4b, v.moon[0], v.moon[1], clip);
@@ -173,17 +189,33 @@ export function panelHit(v: PanelView, x: number, y: number): PanelHit | null {
     return n < v.lines.length ? { kind: "line", n } : null;
   }
   const inBox = (x0: number, y0: number, w: number, h: number) => x >= x0 && y >= y0 && x < x0 + w && y < y0 + h;
-  for (let i = 0; i < 4; i++) {
+  if (v.controls) {
+    // the click loop @0xE00A: of the buttons under the pointer, the one
+    // whose middle is nearest (ours: the game weighs them its own way)
+    let best: PanelControl | null = null;
+    let bestD = Infinity;
+    for (const c of v.controls) {
+      if (!c.id || x < c.x0 || y < c.y0 || x >= c.x1 || y >= c.y1) continue;
+      const d = Math.abs(2 * x - c.x0 - c.x1) + Math.abs(2 * y - c.y0 - c.y1);
+      if (d < bestD) {
+        bestD = d;
+        best = c;
+      }
+    }
+    if (best) return { kind: "control", id: best.id!, hold: !!best.hold };
+  }
+  for (let i = 0; i < 4 && !v.controls; i++) {
     const [ax, ay] = COMPASS.arrows[i];
     if (v.compass.arrows[i] && inBox(ax, ay, 11, 11)) return { kind: "arrow", dir: i as 0 | 1 | 2 | 3 };
   }
-  if (v.compass.centre && inBox(COMPASS.centre[0], COMPASS.centre[1], 9, 7)) return { kind: "centre" };
+  if (!v.controls && v.compass.centre && inBox(COMPASS.centre[0], COMPASS.centre[1], 9, 7)) return { kind: "centre" };
   // the elements DS:0x1AE6… take a click only with flag 0x80 (the loop
   // @0xE00A): the faces always, the book (element 3) with the closed-book
   // set, the globe button (element 0) with the map's (flags 0xC0)
   const frieze = v.frieze ?? "closed";
   for (let i = 0; i < 2; i++) if (frieze === "closed" && v.faces[i] !== null && inBox(FACES[i][0], FACES[i][1], 20, 15)) return { kind: "face", n: i };
-  if (frieze === "map") return inBox(22, 161, 47, 36) ? { kind: "globe" } : inBox(150, 137, 20, 15) ? { kind: "head" } : null;
+  if (frieze === "map") return inBox(22, 161, 46, 35) ? { kind: "globe" } : inBox(150, 137, 20, 15) ? { kind: "head" } : null;
+  if (frieze === "globe") return inBox(150, 137, 20, 15) ? { kind: "head" } : null;
   // (the open book closes on a click there too: ours, the game's book has its own clicks)
   if (inBox(24, 155, 46, 22)) return { kind: "book" };
   if (inBox(150, 137, 20, 15)) return { kind: "head" };

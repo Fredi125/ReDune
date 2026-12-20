@@ -89,6 +89,7 @@ import type { RGB } from "../codecs/sprite";
 import { decodeSprite } from "../codecs/sprite";
 import { portraitOf } from "../game/hdPrompts";
 import { CloseUps, closeUpImage, drawCloseUp, drawSpeech, PlayPanel, speakingMs, talkingFrames, textItem, type CloseUpImage, type MenuItem } from "./PlayScreen";
+import { type GameScreen, PlayGlobe, useGlobeAssets } from "./PlayGlobe";
 import { downloadBytes, fetchGame, hex, Panel, Tag } from "./shared";
 import { useIncoming, useOpenIn } from "./routing";
 
@@ -210,6 +211,8 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
   const [world, setWorld] = useState<{ map: Uint8Array; tablat: Uint8Array } | null | "missing">(null);
   const [placesText, setPlacesText] = useState<string | null>(null);
   const [showMap, setShowMap] = useState(false);
+  /** the game's map screen (SEE DUNE MAP) or its globe over the room, and whether the map's box shows (opened from the menu) */
+  const [screen, setScreen] = useState<GameScreen>("room");
   const [desertText, setDesertText] = useState<string | null>(null);
   /** DS:0x4735, which the game doesn't save: steps since you left a place */
   const walkRef = useRef(newDesertWalk());
@@ -270,6 +273,12 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
     };
   }, [files, source]);
   const closeUps = useMemo(() => new CloseUps((n) => files.sheet(n).then((s) => s?.file ?? null)), [files]);
+  // The map screen's and the globe's files (ONMAP, FRESK, GLOBDATA, PERS's colours).
+  const sheetFile = useMemo(() => (n: string) => files.sheet(n).then((s) => s?.file ?? null), [files]);
+  const fileBytes = useMemo(() => (n: string) => source.find(n).then((f) => f?.bytes ?? null), [source]);
+  const globePanel = useMemo(() => (panelArt ? { icones: panelArt.art.icones, tall: panelArt.tall, small: panelArt.art.small } : null), [panelArt]);
+  const globeAssets = useGlobeAssets(sheetFile, fileBytes, globePanel);
+  const globeReady = !!globeAssets && !("missing" in globeAssets) ? globeAssets : null;
   /** the close-up of whoever you're talking to (their talking head), over the picture */
   const [closeUp, setCloseUp] = useState<{ id: number; name: string; file: import("../codecs/sprite").SpriteFile; portrait: import("../codecs/portrait").Portrait } | null>(null);
 
@@ -373,6 +382,7 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
       setLog([]);
       setScript(null);
       setShowMap(false);
+      setScreen("room");
       walkRef.current = newDesertWalk();
       eventRef.current = newEventState();
       footMaps.current = new FootMaps<EventKind>(browserQuestStore);
@@ -400,6 +410,10 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
     if (!mem || !world || world === "missing") return null;
     const map = new WorldMap(world.map, world.tablat);
     map.mark(mem);
+    // who holds each area and where it's green (bits 0x30), as the save has them
+    // (restore_from_save_memory @0xB473); a live snapshot doesn't carry them
+    const bits = mem.mapBits();
+    if (bits) map.applySaved(bits);
     const parsed = placesText ? parsePlaces(placesText) : { places: [], problems: [] };
     const problems = [...parsed.problems, ...installPlaces(mem, map, parsed.places)];
     return { map, problems };
@@ -768,6 +782,7 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (!active || !mem || (e.target as HTMLElement)?.closest?.("input,select,textarea")) return;
+      if (globeShown) return; // the map screen and the globe have their own keys
       const d = KEY_DIR[e.key];
       if (d) {
         e.preventDefault();
@@ -849,6 +864,8 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
   };
   const foot = !!mem && !!p && !p.inside && onFoot(mem);
   const mapOpen = !!p && (showMap || (!p.inside && !foot));
+  /** the game's map screen or globe is up (PlayGlobe draws the screen and its panel) */
+  const globeShown = screen !== "room" && !!globeReady && !!travel && !!world && world !== "missing" && !!panelArt;
   // with the original's steps: your map (a save made out there starts it where you stand)
   const footNow = foot && mem && isOriginalDesert(rules) ? footMapOf(mem) : null;
   if (footNow && mem && !footNow.walked.size) footStepTo(footNow, mem.u16(4), mem.u16(6));
@@ -1012,7 +1029,7 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
   }, [bookOpen, bookPic, closeUpImg, spoken?.text, panelArt, screenPal, mapOpen]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Music (loc_0AA96: the situation picks the song) and the room's own sounds.
-  const music = mem && p ? musicFor(mem, { map: showMap, book: bookOpen }) : null;
+  const music = mem && p ? musicFor(mem, { map: showMap || screen === "map", globe: screen === "globe", book: bookOpen }) : null;
   useEffect(() => {
     if (music) audio.situation(music.song, music.soft);
   }, [audio, music?.situation, music?.song, music?.soft]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -1058,7 +1075,12 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
   const runEntry = (e: MenuEntry) => {
     switch (e.cmd) {
       case "map":
-        setShowMap((m) => !m);
+        // SEE DUNE MAP: the game's map screen (the flat map when its files aren't there)
+        if (globeReady && travel && world && world !== "missing") {
+          setShowMap(false);
+          setBookOpen(false);
+          setScreen("map");
+        } else setShowMap((m) => !m);
         return;
       case "orni":
         setShowMap(true);
@@ -1112,6 +1134,18 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
         note(`${strText(e).toLowerCase()}: not rebuilt yet (▶ play the save in the original game for it)`);
     }
   };
+  /** What the map screen and the globe leave to us. */
+  const onGlobeCommand = (e: MenuEntry) => {
+    if (e.cmd === "orni") {
+      setScreen("room");
+      setShowMap(true);
+    } else if (e.cmd === "save" && save) {
+      downloadBytes(save.name, save.sav.serialize());
+      note(`save game: ${save.name} downloaded (the original game loads it)`);
+    } else if (e.cmd === "load") picker.current?.click();
+    else runEntry(e);
+  };
+  const commandRaw = (str: number) => texts?.command?.entries[str - 1]?.raw ?? null;
   const meetingItems = (m: Encounter): MenuItem[] => {
     const walk = textItem("WALK ON", () => meetingChoice("walk"));
     if (isFind(m)) return [textItem(FIND_INFO[m.kind].action, () => meetingChoice("take")), walk];
@@ -1241,6 +1275,16 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
               {time && <span className="muted">day {time.day}, hour {time.hour}</span>}
               <span className="muted" title={`GameStage ${hex(stage)}`}>{stageName}</span>
               <span className="grow" />
+              {p.inside && travel && (
+                <button
+                  className={"btn small" + (showMap ? " primary" : "")}
+                  data-testid="play-flat-map"
+                  onClick={(e) => (e.currentTarget.blur(), setScreen("room"), setShowMap((m) => !m))}
+                  title="Our flat map of Dune: take-off and flying, and the profile's new places (📍). SEE DUNE MAP in the menu opens the game's own map screen."
+                >
+                  🗺 {showMap ? "close the flat map" : "flat map"}
+                </button>
+              )}
               {(hd || eventPics.size > 0) && (
                 <button
                   className={"btn small" + (hdOn ? " primary" : "")}
@@ -1278,7 +1322,28 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
                 />
               </label>
             </div>
-            {mapOpen ? (
+            {globeShown ? (
+              <PlayGlobe
+                screen={screen as "map" | "globe"}
+                setScreen={setScreen}
+                mem={mem}
+                rev={rev}
+                map={travel!.map}
+                tablat={(world as { tablat: Uint8Array }).tablat}
+                assets={globeReady!}
+                panelArt={panelArt!.art}
+                scenePal={showing?.palette ?? scene?.palette ?? null}
+                porPal={panelArt!.por}
+                strItem={strItem}
+                raw={commandRaw}
+                lang={lang}
+                onCommand={onGlobeCommand}
+                onChange={bump}
+                infoBox={screen === "map"}
+                active={active}
+                disabled={sun > 0 || !!cut}
+              />
+            ) : mapOpen ? (
               <div style={{ width: 960, maxWidth: "100%" }}>
                 {travel && texts?.cf ? (
                   <TravelMap
@@ -1354,7 +1419,7 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
               )}
             </div>
             )}
-            {panelArt && panelView ? (
+            {globeShown ? null : panelArt && panelView ? (
               <div style={{ width: 960, maxWidth: "100%" }}>
                 <PlayPanel
                   art={panelArt.art}

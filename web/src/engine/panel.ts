@@ -52,7 +52,20 @@ export type Command =
   | "musicOff" // MUSIC OFF 0x10E
   | "musicGame" // MUSIC ON (GAME RELATIVE) 0x10B
   | "musicCd" // MUSIC ON (CD-STYLE) 0x10A
-  | "done"; // Done 0xA1
+  | "done" // Done 0xA1
+  // the map screen (DS:0x20F2, loc_0878C)
+  | "exitMaps" // EXIT MAPS 0x63 → 0x186B
+  | "contact" // CONTACT FREMEN TROOPS 0x62 → 0x86CC
+  | "density" // SEE SPICE DENSITY 0x64 → 0x53F1
+  | "prospectors" // FIND PROSPECTORS 0x67 → 0x5B1E
+  // the globe (DS:0x204A, loc_0B941; DS:0x2062 over the globe)
+  | "exitGlobe" // EXIT GLOBE 0xB7 → 0xBC81
+  | "results" // SEE RESULTS 0xB1 → 0xB96B
+  | "standard" // STANDARD VISION 0xB2 → 0xB961
+  | "load" // LOAD GAME 0xB4 → 0xB29E
+  | "save" // SAVE GAME 0xB3 → 0xB28C
+  | "quit" // EXIT GAME 0xBB → 0x0E3E
+  | "seeArea"; // SEE MAP OF THIS AREA 0xB6 (lit while the pointer is on the globe)
 
 export interface MenuEntry {
   /** the game's string number (COMMAND entry str − 1) */

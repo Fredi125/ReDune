@@ -47,7 +47,7 @@ dune1992-re/
 │   ├── src/codecs/         ← TS ports: compression, sprite, sal, text, voc, map, font, dialogue, condit, conditVM, save, globdata, dat, hnm, herad, tablat, palette, lop, portrait (validated vs Python)
 │   ├── src/ui/             ← Game, Sprites, Rooms, Map, Font, Text, Audio, Music, Video, Story, Play, SaveEditor, ConditStudio, Archive
 │   ├── src/game/           ← Game tab: DOSBox boot (emulators pkg), WebGL filters, audio, input, file loading, live memory link
-│   ├── src/engine/         ← the game's logic rebuilt (Play tab): memory, world (walk), events (leave/arrive), talk, lines, actions, story (chapters, book), smuggler (shop, bills), travel (map, flying), places (new places from packs), desert (on foot), troops, encounters (desert meetings), panel (menus, compass, dial), music (songs, sounds), random, scene, text
+│   ├── src/engine/         ← the game's logic rebuilt (Play tab): memory, world (walk), events (leave/arrive), talk, lines, actions, story (chapters, book), smuggler (shop, bills), travel (map, flying), places (new places from packs), desert (on foot), troops, encounters (desert meetings), panel (menus, compass, dial), globe (map screen, globe, results), music (songs, sounds), random, scene, text
 │   └── test/codecs.test.ts ← Byte-for-byte cross-check against lib/ using gamedata (83 checks)
 ├── docs/               ← Technical documentation
 │   ├── save_format.md      ← Complete save file map
@@ -454,10 +454,26 @@ python3 tools/condit_decompiler.py samples/CONDIT.HSQ --chains
   book shows BOOK.HSQ's cover only); music by situation (loc_0AA96, songs
   DS:0x375C, soft = 1.5 s fade, hard = finish first, CD-style playlist
   DS:0x37FA) on the rebuilt AdLib driver; sounds: book page, sietch room 4
-  drip, harvester, take-off, landing; ♪ / 🔊 sliders. Not yet (shown as
-  "not rebuilt"): scripted scenes, the shipment leaving the comms room,
-  daily restocking, the final attack, pictures, worms, the globe, the
-  hourly update.
+  drip, harvester, take-off, landing; ♪ / 🔊 sliders.
+  **The map screen and the globe** (Dec 2026, `engine/globe.ts`,
+  `game/globeRender.ts`, `game/globeScreen.ts`, `ui/PlayGlobe.tsx`;
+  docs/engine.md "The map screen and the globe"): DN386's entries 23/24
+  (the globe, whole / a row a tick) and 29 (the SEE DUNE MAP view) ported
+  and checked pixel for pixel against the real driver run in an x86
+  emulator (303 cases; the driver's table has 46 slots, the game's far
+  pointers at DS:0x38B5: docs/vga_overlays.md). SEE DUNE MAP: the frame,
+  the view, green cells, the places you know (dimmed out of reach), you,
+  the rallied-troops box (string 0xE2, 5 s), the compass scrolling (held
+  arrows repeat), the map menu DS:0x20F2; the globe button → the globe
+  (turns a column a pass, cursor on you, tilt / turn / back buttons
+  DS:0x1DC6, a click zooms to the map there); SEE RESULTS (areas held from
+  the save's map bits, now applied: 4 cells a byte, top bits first; spice,
+  men, arrows, bars growing, frescoes sliding; written to DS:0xA2…0xAC);
+  SEKENCE / WATER. TAKE AN ORNITHOPTER and the 🗺 button open our flat
+  flying map. Not yet (shown as "not rebuilt"): scripted scenes, the
+  shipment leaving the comms room, daily restocking, the final attack,
+  pictures, worms, the troops on the map and orders, spice density,
+  prospectors, the hourly update.
 - [ ] Stage 2: own emulator core with replacement gfx/music/sound drivers + a
   harness that diffs against the original. Stage 3: HD presentation. Stage 4:
   gradual logic port.
@@ -707,7 +723,7 @@ python3 tools/condit_decompiler.py samples/CONDIT.HSQ --chains
 ### Low Priority
 - [ ] Cycle-exact YM3812 (OPL2) emulator for bit-perfect HERAD timbre (the OPL2 software synth is now a faithful, sample-accurate model — see Medium Priority — but not register-cycle-exact)
 - [x] **"CS1" mystery resolved**: it is `DNCDPRG.EXE` itself (complete disasm `DNCDPRG_RECENT.ASM`, base 0x10000) — not a separate undiscovered binary. Globe + SAL + sprite + CONDIT are all one EXE; recorded the globe functions/vars in `lib/constants.py` (`CS1_FUNCTIONS` + `GLOBE_*`). `calc_SAL_index@0x5E4F` verified byte-for-byte (reads in-memory `[si+8]`; reconciles with save +0x09).
-- [x] **Globe palette + geometry + orientation ground-truthed**: fill primitive (@0x1B8C) uses palette **bank 0x10–0x1F** (`planetPaletteIndex`, verified @0x1D1E); caller `sub_1BA75` gives longitude `0x197C`/latitude `0x197E`, ×398 scale, ±98 tilt, fly-to-target stepping (±32/±24), sphere tables @0x23DFA. Applied in `web/src/codecs/map.ts`. Only remaining gap: the runtime **RGB** of bank 0x10–0x23 (gfx-vtable pal2→pal1, not a code constant).
+- [x] **Globe palette + geometry + orientation ground-truthed**: fill primitive (@0x1B8C) uses palette **bank 0x10–0x1F** (`planetPaletteIndex`, verified @0x1D1E); caller `sub_1BA75` gives longitude `0x197C`/latitude `0x197E`, ×398 scale, ±98 tilt, fly-to-target stepping (±32/±24), sphere tables @0x23DFA. Applied in `web/src/codecs/map.ts`. Its colours (Dec 2026): ONMAP.HSQ sets 0x14–0x1F, nothing sets 0x10–0x13 (VGA default greys), SEE RESULTS' 0x20 / 0x30 bands are FRESK.HSQ's; the whole globe and map view are now ported from the driver (`web/src/game/globeRender.ts`).
 - [x] **Sprite blit ABI validated** (@0x0E2D/0x1315) — our sprite codec matches the engine blitter line-by-line.
 - [x] **Sprite animation model ground-truthed** (DNCDPRG_RECENT.ASM): there is **no cel-sequence table** — the engine computes `celIndex = base + f(counter & mask)` and advances it on a tick budget (`anim_wait_ticks`/`sub_1E353` polling `time_passed`@0x2C32A, ~18.2 Hz / ~9 ticks ≈ **2 fps**); the COMM talking-head **ping-pongs** over ~8 cels (`sub_127B6`), no audio lip-sync. ⚠ runs of same-size cels are often **spatial** (halves `sub_1C2FD` / tiles `sub_1617A`), not animation. Applied to `detectAnimations` doc + Sprites-tab preview (≈2 fps + ping-pong toggle); constants in `lib/constants.py` (`ANIM_*`, COMM funcs). Genuine timelines: intro script @0x10337, Irulan HNM-subtitle table @0x22A58 (not cel sequences).
 
