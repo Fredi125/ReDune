@@ -46,6 +46,12 @@ would have saved, and loads in it.
 | Your map on foot: one square a step; quests at some sietches, a path from B to a meeting at Q | `engine/footMap.ts` `stepSquare`, `questTime`, `layPath`, `footStepTo`, `FootMaps`, `questsUp`; `ui/FootMapView.tsx` | — (not in the original; a step = loc_0B5CF's) |
 | The map and meetings on top of the original game (Game tab) | `game/memLink.ts`, `game/memLinkWorker.js`, `ui/GameLive.tsx` | — (the running program's memory, below) |
 | HD pictures of rooms, views and characters; new places' own pictures | `game/playHd.ts` `PlayHd`, `ui/PlacePictures.tsx` | — (the profile's `HD/` files, below) |
+| The command panel under the picture, pixel for pixel, and where it takes clicks | `game/panelRender.ts` `drawPanel`, `panelHit`; `ui/PlayScreen.tsx` `PlayPanel` | `ui_set_and_draw_frieze_sides` @0xD795 (sets DS:0x1C36…0x1C66), loc_0D741, loc_0D763, `ui_draw_date_and_time_indicator` @0x1A34, `ui_draw_head_and_shoulders` @0x1797, the element list DS:0x1AE6 (clicks @0xE00A) |
+| The menus: walking, outside, on foot, flying, talking, the Mixer Panel, Others... | `engine/panel.ts` `walkMenu`, `talkMenu`, `MIXER_MENU`, `menuPage` | loc_02EFB, loc_03090, loc_02FAA, loc_02FD7, DS:0x1F7E + loc_090BD, DS:0x201A |
+| The compass, the dial, the day, the followers' faces, Paul's head | `compass`, `sunMoon`, `dayLabel`, `followerFaces`, `headFrame` | loc_03020, DS:0x1E7E, DS:0x1152 / 0x1153, DS:0xE8, `ui_head_animate_up` @0x17E6 |
+| Close-ups while someone talks | `ui/PlayScreen.tsx` `CloseUps`, `talkingFrames`, `drawSpeech` | the talking heads' animation block (`codecs/portrait.ts`); the bubble is ours (below) |
+| Music by situation, soft and hard changes, CD-style order | `engine/music.ts` `musicSituation`, `musicFor`; `audio/gameAudio.ts` `GameAudio` | loc_0AA96, DS:0x375C, loc_0AD5E, loc_0ADBE, the playlist DS:0x37FA (loc_0ACE6) |
+| Sound effects | `SFX`, `dripsHere`, `GameAudio.sound` | `audio_start_voc` @0xAB15; played @0xB031, room_frame_task @0xC0B6, @0x4D45, @0x47F6, @0x4904 (below) |
 
 ### Numbering
 
@@ -500,6 +506,111 @@ choice or WALK ON; the save (or the running game) keeps what they change:
   "text": { "meet": "...", "done": "... {n} ... {place}: {before} → {after}.", "nothing": "...", "left": "..." } } }
 ```
 
+### The screen: panel, menus, close-ups
+
+The Play tab draws the game's 320×200 screen: the room in rows 0–151 and
+the command panel under it in rows 152–199, with Paul's head rising into the
+room from row 137 (`game/panelRender.ts`, from ICONES.HSQ and the small
+DNCHAR font). Checked against a 320×200 frame of the original (throne
+room, hour 3): rows 152–199 match pixel for pixel (15,360 of 15,360).
+
+* **Friezes**: four sets (DS:0x1C36 closed book, 0x1C46 globe, 0x1C56 open
+  book, 0x1C66 map) each give the flags and sprite of elements 0–3 of the
+  panel's element list DS:0x1AE6 (14 bytes each: x0, y0, x1, y1, flags,
+  sprite, handler; 24 elements, DS:0x1AE4). Flag 0x80 = takes clicks (the
+  loop @0xE00A), 0x40 = clear the rect to colour 0 first (DN386 entry 9
+  @0x17E1), 0x20 = don't draw the sprite. So the book (element 3, handler
+  0xAED6) is clicked with the closed set only, the globe button (element 0,
+  0xB8C6) with the map's only (flags 0xC0; its sprite 0x0D is see-through,
+  so frieze 6's hole stays black), the faces (elements 21–22, 0x9215)
+  always; the menu lines get 0x80 when enabled (@0xD4CC).
+* **The compass** on a 0xF0 ground (loc_0D741: the rect DS:0x2458 while
+  the right frieze is sprite 3–5, which it always is): background 0x21
+  indoors, 0x22 a place's outside view, 0x23 the desert, an arrow per exit
+  (loc_03020), the red centre for the palace plan.
+* **With the closed book only** (`ui_set_and_draw_frieze_sides_closed_book`
+  @0xD75A): the dial (DS:0x1E7E: sun x, y, moon x, y for each hour, clipped
+  to (6,181)–(30,190)), the day under it ((day mod 365) + 1) and the
+  followers' faces (loc_0D763: frame 0x40, then 0x41 + id; 0xFF draws the
+  frame again).
+* **Paul's head**: 0x0F at (126,148), then 0x10 + DS:0xE8 at (150,137)
+  (`ui_draw_head_and_shoulders` @0x1797). It sinks while someone talks and
+  rises again a frame every 8 ticks (`ui_head_animate_up` @0x17E6; not
+  while flying).
+* **Menu lines**: ICONES 0x1B at (92, 159 + 8n), text in ink 0xFA on 0xF3,
+  disabled lines 0xF5; the line under the pointer swaps ink and paper (the
+  game moves that highlight with the keyboard).
+* **Colours**: the scene's palette, with POR.HSQ's band 0xDF–0xFF where the
+  scene has none, so the panel takes the colours of where you are (brown
+  in the palace, blue-violet in the desert at dusk) as in the game.
+
+**Menus** (`engine/panel.ts`): walking (loc_02EFB + loc_03090: SEE DUNE MAP;
+outside TAKE AN ORNITHOPTER, dim when none is free, or during the attack
+MASSIVE ATTACK / FIGHT FOR A WHOLE DAY / CALL A WORM; the comm room's
+messages; the mirror in room 9; Mixer Panel; then the people here by name,
+string 0x78 + id), on foot (SEE DUNE MAP, CALL A WORM dim before GameStage
+0x4F, WAIT FOR EVENING up to hour 10, then WAIT FOR MORNING), flying
+(loc_02FD7: SKIP TO DESTINATION or BACK TO STARTING POINT / TOWARDS NEAREST
+PLACE, CHANGE DESTINATION), the talk menu (DS:0x1F7E: TALK TO ME, then COME
+WITH ME / STAY HERE / GIVE ORDERS TO TROOP / WORK FOR ME (loc_090BD), WHAT ?,
+STOP TALKING) and the Mixer Panel (DS:0x201A: music off, game relative,
+CD-style). More than five lines go four at a time with "Others...". The map
+is a toggle in the game too (loc_0186B flips DS:0xFB), so SEE DUNE MAP
+closes it again. The desert meetings (ours) put their choices in the menu.
+
+**Close-ups**: while someone talks, their close-up (the talking heads,
+`codecs/portrait.ts`) covers the room's left side and their figure leaves the
+room; the face's animations (Leto: 20, 14, 22, 10 frames, each a whole face:
+group 0 plus eyes and mouth) play one after another, 10 frames a second,
+while the line shows (55 ms a character, 1.8–7 s), then it rests.
+
+**Ours, not the game's yet**: the speech bubble (`draw_speech_bubble`
+@0x8F28 builds it from runtime rects at DS:0x4784… and ICONES 0x1C; here a
+plain box in the panel's colours, with the game's tall font, 9 rows), the
+talking heads' timing, the book (BOOK.HSQ's cover only: the page layout
+isn't decoded) and the map screen (the game's is the zoomed globe,
+`map_draw_zoomed_globe`).
+
+### Music and sounds
+
+`engine/music.ts` picks the song the way loc_0AA96 does, from where you are
+and what's on screen; `audio/gameAudio.ts` plays it with the rebuilt
+AdLib driver (`audio/heradDriver.ts`, `audio/opl2.ts`), looping, as the
+game does in this mode:
+
+| Situation | Song (DS:0x375C) |
+|---|---|
+| 0 a scripted scene (10 at GameStage 0x48) | WATER, soft |
+| 1 the globe | WATER, soft |
+| 2 the map | SEKENCE |
+| 3 the book | WATER, soft |
+| 4 someone came to talk to you (DS:0xEA) | WORMINTR, soft |
+| 5 outside on foot, or a place's outside view | WORMINTR |
+| 6 flying, 7 riding a worm (DS:0x11C9 & 3) | WARSONG, soft |
+| 8 a sietch, layouts 0–6 | SIETCHM, soft |
+| 9 a sietch, layouts 7 and up | BAGDAD, soft |
+| 10 a sietch from GameStage 0x48 (unless DS:6 bit 0); the palace's room 3 | MORNING, soft |
+| 11 the palace | ARRAKIS, soft |
+| 12 a village or fortress | WORMSUIT, soft |
+| 13 game over | WORMSUIT, soft |
+
+Soft (bit 7, loc_0AD5E): a different song fades out over 300 ticks of the
+200.3 Hz driver timer (1.5 s, loc_0ADBE) and the new one starts. Otherwise
+the song playing finishes first. The Mixer Panel's CD-style mode plays the
+playlist DS:0x37FA (9 songs) once each, whatever happens; music off is off.
+The ♪ / 🔊 sliders above the screen set the volumes (kept in the browser,
+`redune.play.audio`); browsers start sound only after a click or a key.
+
+Sounds (sound n = resource n + 0xAE, `audio_start_voc` @0xAB15, one at a
+time): a page of the book (2, @0xB031), water dripping in sietch room 4
+(4: room_frame_task @0xC0B6 runs the colour cycle every 12 ticks and drips
+when it comes round; here every 3.8 s, the period isn't checked), a
+harvester at work in a view (5, @0x4D45), taking off (6, @0x47F6), landing
+(7, @0x4904; our "there at once" cuts the take-off short). Not played yet,
+the scenes they belong to aren't rebuilt: 1 (a scripted scene, @0x2638),
+3 (the night attack, @0x0B1E), 8 (the worm ride, @0x4924), 9 / 10 (the
+comm room's screen off / on, @0x277B / @0x28BD).
+
 ### HD pictures
 
 The Play tab shows the active profile's HD pictures (`game/playHd.ts`,
@@ -627,11 +738,12 @@ and meetings there not checked yet.
   makes before talking at DS:0xC2 = 4 (loc_09F40 → loc_01243).
 * The vision after the Water of Life (3 hours, then an arrival event with
   DS:0x23 = 0x11) and the game over.
-* Autosaves; worms (CALL A WORM, from stage 0x4F), the globe, the music
-  (WORMSUIT on collapsing); the hourly update while time passes (loc_01B23: troops, spice, the
+* Autosaves; worms (CALL A WORM, from stage 0x4F), the globe, the palace
+  plan; the music on collapsing (WORMSUIT); the hourly update while time passes (loc_01B23: troops, spice, the
   Harkonnen), dangers on the way (loc_04182: cells with bits 0x30), what
   happens on arriving (loc_02170 characters moving, loc_0503C battles).
-* Phrase voices (WHAT? replays one) and the talking heads.
+* Phrase voices (WHAT? replays one); the speech bubble's own shape and the
+  talking heads' timing; the book's pages (its cover only).
 * Lines with byte 0 bit 4 (0x10) note a value in DS:0x47E0 while the text is
   made (@0x89D3, loc_08ACC → loc_08AC3; a random one if nothing is inserted).
   What reads it isn't traced yet.

@@ -182,6 +182,11 @@ import { cluePlace, hdTrailPath, parseTrailPath, TRAIL_PICTURES, trailFiles, tra
 import { FLAT_H, FLAT_W, insideView, MAP_W, markAt, miniView } from "../src/ui/desertMapView";
 import { roomSky, sectionSky, skyPalette, skyPaletteId, skyTiles, SKY_H } from "../src/codecs/sky";
 import { deflateRawSync, crc32 } from "node:zlib";
+import { dripsHere, FADE_SECONDS, musicFor, PLAYLIST, SFX, SONGS, SOUNDS, songFile } from "../src/engine/music";
+import { compass as panelCompass, dayLabel, followerFaces, menuPage, MIXER_MENU, sunMoon, talkMenu, walkMenu, type MenuEntry } from "../src/engine/panel";
+import { drawPanel, PanelArt, panelHit, panelPalette, PANEL_TOP, type PanelView } from "../src/game/panelRender";
+import { closeUpImage, speakingMs, talkingFrames, wrapText } from "../src/ui/PlayScreen";
+import { dncharFonts, gameCodes, textWidth } from "../src/codecs/font";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const ROOT = resolve(here, "..", "..");
@@ -4731,6 +4736,212 @@ console.log("\nVehicles (ornithopter, harvester):");
       ok("harvester in a frame: drawn with its dust plume, found by its body (the plume is never replaced)", hh.length === 1 && hh[0].score > 0.95 && hv.figures.some((f) => f.vehicle === "HARVESTER") && hv.figures.some((f) => f.look === 0x102 && !f.vehicle));
     } else skip("vehicles in a save", "needs SampleSave.SAV");
   } else skip("vehicle sheets", "needs gamedata");
+}
+
+console.log("\nPlay tab screen, music and sounds:");
+{
+  // the situations of loc_0AA96 and their songs (DS:0x375C), on a save moved about
+  const stil = join(ROOT, "Stilgar.SAV");
+  if (existsSync(stil)) {
+    const at = (dx: number, bx: number, f?: (m: GameMemory) => void) => {
+      const m = new GameMemory(new DuneSave(read(stil)).data);
+      m.set16(4, dx);
+      m.set16(6, bx);
+      f?.(m);
+      return m;
+    };
+    const song = (m: GameMemory, ui = {}) => {
+      const c = musicFor(m, ui);
+      return `${c.situation}:${SONGS[c.song]}${c.soft ? "~" : ""}`;
+    };
+    const base = new GameMemory(new DuneSave(read(stil)).data);
+    const cases: [string, string][] = [
+      [song(base), "8:SIETCHM~"], // Habbanya-Tabr, sietch layout 5
+      [song(at(0x0804, 0x1680)), "9:BAGDAD~"], // sietch layout 8
+      [song(at(0x0804, 0x1680, (m) => m.set8(0x2a, 0x50))), "10:MORNING~"], // late in the story
+      [song(at(0x200a, 0x0180)), "11:ARRAKIS~"], // the palace
+      [song(at(0x2003, 0x0180)), "10:MORNING~"], // the palace, room 3
+      [song(at(0x2802, 0x2580)), "12:WORMSUIT~"], // a fortress
+      [song(at(0x0501, 0x1680)), "5:WORMINTR"], // outside: hard, the song playing finishes first
+      [song(at(0x0501, 0x1600, (m) => m.set8(0x11c9, 1))), "6:WARSONG~"],
+      [song(base, { map: true }), "2:SEKENCE"],
+      [song(base, { book: true }), "3:WATER~"],
+      [song(base, { visitor: true }), "4:WORMINTR~"],
+      [song(base, { scene: true }), "0:WATER~"],
+    ];
+    const bad = cases.filter(([a, b]) => a !== b);
+    ok("music (loc_0AA96 + DS:0x375C): each situation's song, soft (fade out over 300 ticks) or hard (finish first)", bad.length === 0, JSON.stringify(bad));
+    ok(
+      "music: songs are resources 0xA5…0xAE, the CD playlist plays 9 of them, a soft change fades over 1.5 s",
+      songFile(9) === "ARRAKIS.HSQ" && songFile(1, "M32") === "SEKENCE.M32" && songFile(0) === "" && PLAYLIST.length === 9 && Math.abs(FADE_SECONDS - 1.498) < 0.01,
+      `${FADE_SECONDS}`,
+    );
+    ok(
+      "sounds: water drips only in sietch room 4 (room_frame_task @0xC0B6), files SN1…SNA",
+      dripsHere(at(0x0804, 0x1680)) && !dripsHere(base) && !dripsHere(at(0x2004, 0x0180)) && !dripsHere(at(0x0804, 0x1600)) && SOUNDS[SFX.drip] === "SN4.HSQ" && SOUNDS[SFX.landing] === "SN7.VOC",
+    );
+
+    // the menu (loc_02EFB + loc_03090), the talk menu, the Mixer Panel, paging
+    const strs = (l: MenuEntry[]) => l.map((e) => e.str.toString(16) + (e.disabled ? "-" : "")).join(" ");
+    const room = walkMenu(base, { freeOrnithopters: 0 });
+    const people = inRoom(base).list.map((c) => (0x78 + c.id).toString(16)).join(" ");
+    ok("menu: in a sietch room, SEE DUNE MAP, Mixer Panel, then the people here (Stilgar, Harah, the troop leader)", strs(room) === "98 9e " + people && people.split(" ").sort().join() === "7d,80,87", strs(room));
+    const outside = walkMenu(at(0x0501, 0x1680), { freeOrnithopters: 1 });
+    const noOrni = walkMenu(at(0x0501, 0x1680), { freeOrnithopters: 0 });
+    ok("menu: outside, TAKE AN ORNITHOPTER (dim when none is free)", strs(outside).startsWith("98 a7 9e") && strs(noOrni).startsWith("98 a7- 9e"), `${strs(outside)} | ${strs(noOrni)}`);
+    const foot = (h: number, stage: number) =>
+      strs(walkMenu(at(0x0501, 0x1600, (m) => { m.set16(2, (m.u16(2) & ~15) | h); m.set8(0x2a, stage); }), { freeOrnithopters: 0 }));
+    ok(
+      "menu: on foot, CALL A WORM (dim before GameStage 0x4F), WAIT FOR EVENING until hour 11, then FOR MORNING",
+      foot(3, 0x2c).startsWith("98 a8- a5 9e") && foot(11, 0x2c).startsWith("98 a8- a6 9e") && foot(3, 0x50).startsWith("98 a8 a5 9e"),
+      `${foot(3, 0x2c)} | ${foot(11, 0x2c)} | ${foot(3, 0x50)}`,
+    );
+    const fly = strs(walkMenu(at(0x0501, 0x1600, (m) => m.set8(0x11c9, 1)), { freeOrnithopters: 0 }));
+    ok("menu: flying, SKIP TO DESTINATION and CHANGE DESTINATION (loc_02FD7)", fly.startsWith("a9 58"), fly);
+    ok(
+      "talk menu: TALK TO ME, then STAY HERE for someone following you, GIVE ORDERS for a troop leader, WHAT ?, STOP TALKING",
+      strs(talkMenu(base, 5)) === "90 92 95 94" && strs(talkMenu(base, 0x0f)) === "90 93 95 94" && strs([...MIXER_MENU]) === "10e 10b 10a a1",
+      `${strs(talkMenu(base, 5))} | ${strs(talkMenu(base, 0x0f))}`,
+    );
+    const seven = Array.from({ length: 7 }, (_, i): MenuEntry => ({ str: 0x78 + i, cmd: "person", who: i }));
+    const p0 = menuPage(seven, 0);
+    const p1 = menuPage(seven, 1);
+    const p2 = menuPage(seven, 2);
+    ok(
+      "menu: more than five lines go four at a time with Others... (wrapping round)",
+      p0.pages === 2 && strs(p0.lines) === "78 79 7a 7b a0" && strs(p1.lines) === "7c 7d 7e a0" && strs(p2.lines) === strs(p0.lines) && menuPage(seven.slice(0, 5), 0).lines.length === 5,
+      `${strs(p0.lines)} | ${strs(p1.lines)}`,
+    );
+
+    // the compass, dial, day and faces
+    const c2 = panelCompass(base);
+    const c1 = panelCompass(at(0x0501, 0x1680));
+    const cd = panelCompass(at(0x0501, 0x1600));
+    ok(
+      "compass (loc_03020): the room's exits (layout 5 room 2: up, down), all four outside and in the desert, its background by place",
+      c2.sprite === 0x21 && c2.arrows.join() === "true,false,true,false" && c1.sprite === 0x22 && c1.arrows.every(Boolean) && cd.sprite === 0x23 && cd.arrows.every(Boolean),
+      JSON.stringify([c2, c1, cd]),
+    );
+    const hour = (h: number) => at(0x0502, 0x1680, (m) => m.set16(2, (m.u16(2) & ~15) | h));
+    const s3 = sunMoon(hour(3));
+    const s13 = sunMoon(hour(13));
+    const s0 = sunMoon(hour(0));
+    ok(
+      "dial (DS:0x1E7E): the sun at hour 3, the moon alone at 13, both at 0",
+      s3.sun?.join() === "7,183" && !s3.moon && !s13.sun && s13.moon?.join() === "12,183" && !!s0.sun && !!s0.moon,
+      JSON.stringify([s3, s13, s0]),
+    );
+    const day = dayLabel(base);
+    const n = (((base.u16(2) + 3) >> 4) % 365) + 1;
+    ok("day under the dial: (day mod 365) + 1, right-aligned in 3 places", day.text === String(n).padStart(3, " ") + " " && day.x === 11 - (n < 100 ? 2 : 0) - (n < 10 ? 2 : 0), JSON.stringify(day));
+    const faces = followerFaces(at(0x0502, 0x1680, (m) => { m.set8(0x1152, 4); m.set8(0x1153, 0xff); }));
+    ok("faces (DS:0x1152/0x1153): a follower's face, 0xFF = an empty box", faces[0] === 4 && faces[1] === null, JSON.stringify(faces));
+
+    // the panel drawn from ICONES + DNCHAR
+    if (existsSync(join(GD, "ICONES.HSQ")) && existsSync(join(GD, "DNCHAR.BIN"))) {
+      const icones = loadSpriteFile(read(join(GD, "ICONES.HSQ")));
+      const fonts = dncharFonts(read(join(GD, "DNCHAR.BIN")));
+      const art = new PanelArt(icones, fonts.small);
+      const view = (o: Partial<PanelView> = {}): PanelView => ({
+        lines: [{ codes: gameCodes("SEE DUNE MAP") }, { codes: gameCodes("Mixer Panel"), disabled: true }],
+        compass: c2,
+        sun: s3.sun,
+        moon: null,
+        day,
+        faces: [4, null],
+        head: 10,
+        ...o,
+      });
+      const draw = (v: PanelView) => {
+        const index = new Uint8Array(320 * 200);
+        const drawn = new Uint8Array(320 * 200);
+        drawPanel(art, v, index, drawn);
+        return { index, drawn };
+      };
+      const a = draw(view());
+      let ground = 0;
+      for (let y = 162; y < 193; y++) for (let x = 254; x < 296; x++) ground += a.drawn[y * 320 + x];
+      let rows = 0;
+      let top = 0;
+      for (let i = (PANEL_TOP + 1) * 320; i < 200 * 320; i++) rows += a.drawn[i];
+      for (let x = 0; x < 320; x++) top += a.drawn[PANEL_TOP * 320 + x];
+      ok(
+        "panel: rows 153–199 all drawn (row 152: the friezes' edge, black between), the compass on its 0xF0 ground (loc_0D741)",
+        rows === 47 * 320 && top === 90 && ground === 42 * 31 && a.index[192 * 320 + 254] === 0xf0,
+        `${rows} ${top} ${ground}`,
+      );
+      const box = (d: { index: Uint8Array }, x0: number, y0: number, w: number, h: number) => {
+        const out: number[] = [];
+        for (let y = y0; y < y0 + h; y++) for (let x = x0; x < x0 + w; x++) out.push(d.index[y * 320 + x]);
+        return out.join(",");
+      };
+      const night = draw(view({ sun: null, moon: s13.moon }));
+      const openDay = draw(view({ frieze: "open" }));
+      const openNight = draw(view({ frieze: "open", sun: null, moon: s13.moon }));
+      ok(
+        "panel: the dial shows the sun or moon with the closed book only (ui_set_and_draw_frieze_sides_closed_book @0xD75A)",
+        box(a, 6, 181, 24, 9) !== box(night, 6, 181, 24, 9) && box(openDay, 6, 181, 24, 9) === box(openNight, 6, 181, 24, 9),
+      );
+      const empty = draw(view({ faces: [null, null] }));
+      ok(
+        "panel: a face box keeps its frame when empty (0x40, then 0x41 + id)",
+        box(empty, 58, 182, 20, 15) === box(a, 58, 182, 20, 15) && box(empty, 35, 182, 20, 15) !== box(a, 35, 182, 20, 15) && box(empty, 35, 182, 20, 15) === box(empty, 58, 182, 20, 15),
+      );
+      const down = draw(view({ head: 0 }));
+      let headDown = 0;
+      for (let i = 137 * 320; i < 152 * 320; i++) headDown += down.drawn[i];
+      ok("panel: Paul's head is always drawn (0x0F + 0x10 + DS:0xE8), lowered while someone talks", headDown > 0 && box(down, 150, 137, 20, 15) !== box(a, 150, 137, 20, 15), `${headDown}`);
+      const lit = draw(view({ lines: [{ codes: gameCodes("SEE DUNE MAP"), lit: true }] }));
+      ok("panel: the line under the pointer swaps ink and paper", box(lit, 93, 160, 60, 7) !== box(a, 93, 160, 60, 7) && lit.index[160 * 320 + 93] === 0xfa && a.index[160 * 320 + 93] === 0xf3);
+      const v = view();
+      const onMap = view({ frieze: "map" });
+      const hits = [
+        panelHit(v, 274, 166),
+        panelHit(v, 274, 186),
+        panelHit(v, 289, 177),
+        panelHit(v, 120, 160),
+        panelHit(v, 120, 168),
+        panelHit(v, 120, 176),
+        panelHit(v, 40, 186),
+        panelHit(v, 60, 186),
+        panelHit(view({ frieze: "open" }), 40, 186),
+        panelHit(v, 30, 160),
+        panelHit(onMap, 40, 186),
+        panelHit(onMap, 30, 160),
+      ];
+      ok(
+        "panel clicks (flag 0x80, @0xE00A): arrows where there's an exit, menu lines, faces with someone in the box, the book closed, the globe button on the map only",
+        JSON.stringify(hits) ===
+          JSON.stringify([{ kind: "arrow", dir: 0 }, { kind: "arrow", dir: 2 }, null, { kind: "line", n: 0 }, { kind: "line", n: 1 }, null, { kind: "face", n: 0 }, null, null, { kind: "book" }, { kind: "globe" }, null]),
+        JSON.stringify(hits),
+      );
+      const pal = panelPalette(new Map([[0x10, [1, 2, 3]]]), new Map([[0xf0, [4, 5, 6]], [0x10, [7, 8, 9]]]));
+      ok("panel colours: the scene's, the throne room's panel band where the scene has none", pal.get(0x10)?.join() === "1,2,3" && pal.get(0xf0)?.join() === "4,5,6");
+    } else skip("panel drawing", "needs gamedata");
+  } else skip("music and menus", "needs Stilgar.SAV");
+
+  // close-ups and the speech box
+  if (existsSync(join(GD, "LETO.HSQ")) && existsSync(join(GD, "DNCHAR.BIN"))) {
+    const f = loadSpriteFile(read(join(GD, "LETO.HSQ")));
+    const p = parsePortrait(f)!;
+    const frames = talkingFrames(p);
+    const img = closeUpImage({ file: f, portrait: p }, frames[5]);
+    ok(
+      "close-up: Leto's four animations (20, 14, 22, 10 frames) played one after another, each frame whole (the face, group 0, plus eyes and mouth)",
+      frames.length === 66 && frames.every((g) => g[0] === 0 && g.length >= 2) && frames[0].join() === "0,1,2" && img.width === 148 && img.height === 152 && img.data.length === 148 * 152 * 4,
+      `${frames.length} ${img.width}x${img.height}`,
+    );
+    const fonts = dncharFonts(read(join(GD, "DNCHAR.BIN")));
+    const text = gameCodes("We've spotted three troops of Fremen around the palace and I've sent Gurney Halleck to meet them.");
+    const lines = wrapText(fonts.tall, text, 150);
+    const words = (c: number[]) => String.fromCharCode(...c).split(" ").filter(Boolean).join(" ");
+    ok(
+      "speech: the line wrapped by words to the box, nothing lost, in the tall font",
+      lines.length === 4 && lines.every((l) => textWidth(fonts.tall, l) <= 150) && words(lines.flatMap((l) => [...l, 0x20])) === words(text) && fonts.tall.height === 9 && fonts.small.height === 7,
+      lines.map((l) => textWidth(fonts.tall, l)).join(","),
+    );
+    ok("speech: shown 55 ms a character, 1.8–7 s", speakingMs("a") === 1800 && speakingMs("x".repeat(60)) === 3300 && speakingMs("x".repeat(1000)) === 7000);
+  } else skip("close-ups", "needs gamedata");
 }
 
 // ---------------------------------------------------------------------------

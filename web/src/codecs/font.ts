@@ -58,3 +58,70 @@ export function encodeDnchar(glyphs: Glyph[], original?: Uint8Array): Uint8Array
   }
   return out;
 }
+
+/**
+ * DNCHAR.BIN as the game reads it: two fonts of 128 characters each,
+ * indexed by the game's own character codes (text bytes below 0x80):
+ *
+ *   0..127      widths of the tall font (9 rows, dialogue and titles)
+ *   128..255    widths of the small font (7 rows, the menu and the day)
+ *   256..1407   the tall glyphs, 9 bytes each (MSB = leftmost)
+ *   1408..2303  the small glyphs, 7 bytes each
+ *
+ * (The Font tab's `decodeDnchar` reads the file as one 256-glyph font; the
+ * small font was checked pixel for pixel against an in-game frame: "SEE
+ * DUNE MAP", "Mixer Panel", "DUKE LETO ATREIDES" in the throne room.)
+ */
+export interface GameFont {
+  height: number;
+  widths: number[];
+  /** `height` bytes per character */
+  rows: Uint8Array[];
+}
+
+export function dncharFonts(data: Uint8Array): { tall: GameFont; small: GameFont } {
+  const font = (wAt: number, gAt: number, h: number): GameFont => ({
+    height: h,
+    widths: Array.from({ length: 128 }, (_, i) => data[wAt + i] ?? 0),
+    rows: Array.from({ length: 128 }, (_, i) => {
+      const o = gAt + i * h;
+      return o + h <= data.length ? data.slice(o, o + h) : new Uint8Array(h);
+    }),
+  });
+  return { tall: font(0, 256, 9), small: font(128, 256 + 128 * 9, 7) };
+}
+
+/** The game's character codes of a string (bytes below 0x80; 0xFF and other control bytes end it). */
+export function gameCodes(s: string | Uint8Array): number[] {
+  const out: number[] = [];
+  for (let i = 0; i < s.length; i++) {
+    const c = typeof s === "string" ? s.charCodeAt(i) : s[i];
+    if (c >= 0x80) {
+      if (typeof s === "string" && c < 0x100) continue;
+      break;
+    }
+    out.push(c);
+  }
+  return out;
+}
+
+export function textWidth(f: GameFont, codes: number[]): number {
+  let w = 0;
+  for (const c of codes) w += f.widths[c & 0x7f] ?? 0;
+  return w;
+}
+
+/**
+ * Draw text at (x, y): `put(x, y, on)` for every pixel of each character's
+ * cell (its width × the font's height; `on` = ink). Returns the x after it.
+ */
+export function drawGameText(f: GameFont, codes: number[], x: number, y: number, put: (x: number, y: number, on: boolean) => void): number {
+  for (const c of codes) {
+    const w = f.widths[c & 0x7f] ?? 0;
+    const rows = f.rows[c & 0x7f];
+    for (let r = 0; r < f.height; r++)
+      for (let k = 0; k < w; k++) put(x + k, y + r, k < 8 && !!(rows[r] & (0x80 >> k)));
+    x += w;
+  }
+  return x;
+}

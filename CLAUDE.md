@@ -47,7 +47,7 @@ dune1992-re/
 │   ├── src/codecs/         ← TS ports: compression, sprite, sal, text, voc, map, font, dialogue, condit, conditVM, save, globdata, dat, hnm, herad, tablat, palette, lop, portrait (validated vs Python)
 │   ├── src/ui/             ← Game, Sprites, Rooms, Map, Font, Text, Audio, Music, Video, Story, Play, SaveEditor, ConditStudio, Archive
 │   ├── src/game/           ← Game tab: DOSBox boot (emulators pkg), WebGL filters, audio, input, file loading, live memory link
-│   ├── src/engine/         ← the game's logic rebuilt (Play tab): memory, world (walk), events (leave/arrive), talk, lines, actions, story (chapters, book), smuggler (shop, bills), travel (map, flying), places (new places from packs), desert (on foot), troops, encounters (desert meetings), random, scene, text
+│   ├── src/engine/         ← the game's logic rebuilt (Play tab): memory, world (walk), events (leave/arrive), talk, lines, actions, story (chapters, book), smuggler (shop, bills), travel (map, flying), places (new places from packs), desert (on foot), troops, encounters (desert meetings), panel (menus, compass, dial), music (songs, sounds), random, scene, text
 │   └── test/codecs.test.ts ← Byte-for-byte cross-check against lib/ using gamedata (83 checks)
 ├── docs/               ← Technical documentation
 │   ├── save_format.md      ← Complete save file map
@@ -437,9 +437,27 @@ python3 tools/condit_decompiler.py samples/CONDIT.HSQ --chains
   the troop's population back. Checked with a stand-in DNCDPRG.EXE; with
   the real game the link finds it and stays linked (the desert map and
   meetings there not checked yet); new places stay Play-tab only. `WORLD/` files keep
-  their folder in shared profiles and packs, never go on the game's drive. Not yet (shown as
+  their folder in shared profiles and packs, never go on the game's drive.
+  **The game's screen and sound in the Play tab** (Dec 2026,
+  `game/panelRender.ts`, `engine/panel.ts`, `engine/music.ts`,
+  `audio/gameAudio.ts`, `ui/PlayScreen.tsx`; docs/engine.md "The screen" +
+  "Music and sounds"): the command panel drawn and clicked like the game's
+  (rows 152–199 match a real frame pixel for pixel: frieze sets
+  DS:0x1C36…0x1C66 into the element list DS:0x1AE6, flag 0x80 = takes
+  clicks @0xE00A, 0x40 = cleared to colour 0 first; the compass on its 0xF0
+  ground loc_0D741; dial DS:0x1E7E, day and faces loc_0D763 with the closed
+  book only; Paul's head 0x0F + 0x10 + DS:0xE8 @0x1797, lowered while
+  someone talks); the game's menus (walking, outside, on foot, flying, talk
+  menu DS:0x1F7E, Mixer Panel DS:0x201A, Others...; desert meetings' choices
+  there too); close-ups while someone talks (their animations played in
+  turn, the line in a box of ours: the bubble @0x8F28 isn't decoded; the
+  book shows BOOK.HSQ's cover only); music by situation (loc_0AA96, songs
+  DS:0x375C, soft = 1.5 s fade, hard = finish first, CD-style playlist
+  DS:0x37FA) on the rebuilt AdLib driver; sounds: book page, sietch room 4
+  drip, harvester, take-off, landing; ♪ / 🔊 sliders. Not yet (shown as
   "not rebuilt"): scripted scenes, the shipment leaving the comms room,
-  daily restocking, the final attack, pictures, worms, the hourly update.
+  daily restocking, the final attack, pictures, worms, the globe, the
+  hourly update.
 - [ ] Stage 2: own emulator core with replacement gfx/music/sound drivers + a
   harness that diffs against the original. Stage 3: HD presentation. Stage 4:
   gradual logic port.

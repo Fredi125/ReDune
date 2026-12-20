@@ -1,0 +1,222 @@
+/**
+ * Draws the game's command panel (rows 152–199, Paul's head reaching up to
+ * row 137) the way the game does, from ICONES.HSQ and the small font in
+ * DNCHAR.BIN, into a 320×200 palette-index buffer. engine/panel.ts says
+ * what is on it; this says where (the UI element tables DS:0x1AE4…,
+ * loc_0D48A for the menu text, @0x1A34 for the dial).
+ *
+ * ICONES has no palette of its own: its pictures use the screen's colours
+ * 0xE0–0xFF, set by the room's furniture sheet (POR, SIET1…) or the sky
+ * (SKY.HSQ in the sietch garden), so the panel's colours follow the scene
+ * like the game's do (`panelPalette`).
+ */
+import { decodeSprite, type RGB, type Sprite, type SpriteFile } from "../codecs/sprite";
+import { drawGameText, gameCodes, type GameFont } from "../codecs/font";
+import { blitSprite } from "./roomRender";
+import { type Compass, DIAL_CLIP, HEAD_UP } from "../engine/panel";
+
+export const PANEL_TOP = 152;
+/** Paul's head rises above the panel to row 137. */
+export const PANEL_HEAD_TOP = 137;
+export const SCREEN_W = 320;
+export const SCREEN_H = 200;
+
+/** The menu's five lines (DS:0x1B48: x 92–227, y 159 + 8·i, 9 rows each, sprite 0x1B). */
+export const MENU_X0 = 92;
+export const MENU_X1 = 228;
+export const MENU_Y0 = 159;
+export const MENU_STEP = 8;
+/** loc_0D48A: the text starts at x = 93, one row down, after a 4-pixel space; the cell is filled to x = 227. */
+const TEXT_X = 93;
+const TEXT_END = 227;
+const INK = 0xfa;
+const PAPER = 0xf3;
+const DIM_INK = 0xf5;
+
+/** The compass (DS:0x1C76 copied to 0x1B8E): background, up, right, down, left, centre. */
+const COMPASS = {
+  back: [255, 162] as const,
+  arrows: [
+    [269, 162, 0x1d],
+    [284, 172, 0x1e],
+    [269, 181, 0x1f],
+    [255, 172, 0x20],
+  ] as const,
+  centre: [269, 173, 0x24] as const,
+};
+const COMPASS_GROUND = { x0: 254, y0: 162, x1: 296, y1: 193 } as const;
+/** The followers' boxes (DS:0x1C0C): frame 0x40, then face 0x41 + id (0xFF: the frame again). */
+const FACES = [
+  [35, 182],
+  [58, 182],
+] as const;
+
+export type Frieze = "closed" | "open" | "map";
+const FRIEZE_LEFT: Record<Frieze, number> = { closed: 0, open: 9, map: 6 };
+
+export interface PanelLine {
+  /** the game's character codes (a COMMAND string's bytes) */
+  codes: number[];
+  disabled?: boolean;
+  /** the pointer is on it (fg and bg swap) */
+  lit?: boolean;
+}
+
+export interface PanelView {
+  lines: PanelLine[];
+  compass: Compass;
+  /** litArrow: an arrow under the pointer (drawn as is: the game only changes the cursor) */
+  sun: [number, number] | null;
+  moon: [number, number] | null;
+  day: { text: string; x: number; y: number };
+  faces: (number | null)[];
+  /** 0 (down) … 10 (up) */
+  head: number;
+  frieze?: Frieze;
+}
+
+/** Where a click lands on the panel. */
+export type PanelHit =
+  | { kind: "line"; n: number }
+  | { kind: "arrow"; dir: 0 | 1 | 2 | 3 }
+  | { kind: "centre" }
+  | { kind: "book" }
+  | { kind: "globe" }
+  | { kind: "face"; n: number }
+  | { kind: "head" };
+
+export class PanelArt {
+  private cache = new Map<number, Sprite | null>();
+  constructor(
+    readonly icones: SpriteFile,
+    readonly small: GameFont | null,
+  ) {}
+
+  sprite(i: number): Sprite | null {
+    let s = this.cache.get(i);
+    if (s === undefined) {
+      try {
+        s = i < this.icones.count ? decodeSprite(this.icones.data, i) : null;
+      } catch {
+        s = null;
+      }
+      this.cache.set(i, s);
+    }
+    return s;
+  }
+}
+
+/**
+ * Draw the panel into `index` (320×200; rows 137–151 only where the head
+ * is). `drawn` marks the pixels it set (for the room rows: the head).
+ */
+export function drawPanel(art: PanelArt, v: PanelView, index: Uint8Array, drawn: Uint8Array): void {
+  const put = (x: number, y: number, c: number) => {
+    if (x < 0 || y < 0 || x >= SCREEN_W || y >= SCREEN_H) return;
+    const o = y * SCREEN_W + x;
+    index[o] = c;
+    drawn[o] = 1;
+  };
+  const blit = (i: number, x: number, y: number, clip?: { x0: number; y0: number; x1: number; y1: number }) => {
+    const s = art.sprite(i);
+    if (!s) return;
+    blitSprite(s, x, y, 0, 0, clip ? (px, py, c) => px >= clip.x0 && py >= clip.y0 && px < clip.x1 && py < clip.y1 && put(px, py, c) : put);
+  };
+  // the friezes (sets DS:0x1C36…0x1C66), the menu's top border and the
+  // little lights on the edges; on the map the globe button shows its frame
+  blit(FRIEZE_LEFT[v.frieze ?? "closed"], 0, 152);
+  if (v.frieze === "map") blit(0x0d, 22, 161);
+  blit(3, 228, 152);
+  blit(0x0e, 92, 152);
+  blit(0x0c, 2, 154);
+  blit(0x0c, 317, 154);
+  // the menu lines (their backgrounds first, then the text)
+  for (let i = 0; i < 5; i++) blit(0x1b, MENU_X0, MENU_Y0 + MENU_STEP * i);
+  if (art.small)
+    v.lines.slice(0, 5).forEach((l, i) => {
+      const y = MENU_Y0 + MENU_STEP * i + 1;
+      const ink = l.disabled ? DIM_INK : INK;
+      const fg = l.lit ? PAPER : ink;
+      const bg = l.lit ? ink : PAPER;
+      const end = drawGameText(art.small!, [0x20, ...l.codes], TEXT_X, y, (x, yy, on) => x < TEXT_END && put(x, yy, on ? fg : bg));
+      for (let x = end; x < TEXT_END; x++) for (let r = 0; r < art.small!.height; r++) put(x, y + r, bg);
+    });
+  // the compass, on its dark ground (loc_0D741: the rect DS:0x2458 filled
+  // with 0xF0 while the right frieze is sprite 3–5, which it always is here)
+  for (let y = COMPASS_GROUND.y0; y < COMPASS_GROUND.y1; y++)
+    for (let x = COMPASS_GROUND.x0; x < COMPASS_GROUND.x1; x++) put(x, y, 0xf0);
+  blit(v.compass.sprite, COMPASS.back[0], COMPASS.back[1]);
+  COMPASS.arrows.forEach(([x, y, s], i) => v.compass.arrows[i] && blit(s, x, y));
+  if (v.compass.centre) blit(COMPASS.centre[2], COMPASS.centre[0], COMPASS.centre[1]);
+  // with the closed book only (ui_set_and_draw_frieze_sides_closed_book
+  // @0xD75A): the dial, sun and moon inside its window, the day under it…
+  if ((v.frieze ?? "closed") === "closed") {
+    const clip = { x0: DIAL_CLIP.x0, y0: DIAL_CLIP.y0, x1: DIAL_CLIP.x1, y1: DIAL_CLIP.y1 };
+    if (v.sun) blit(0x4a, v.sun[0], v.sun[1], clip);
+    if (v.moon) blit(0x4b, v.moon[0], v.moon[1], clip);
+    if (art.small) drawGameText(art.small, gameCodes(v.day.text), v.day.x, v.day.y, (x, y, on) => put(x, y, on ? 0xfa : 0xf1));
+    // …and the followers' faces (loc_0D763)
+    v.faces.forEach((id, i) => {
+      blit(0x40, FACES[i][0], FACES[i][1]);
+      blit(0x41 + (id ?? -1), FACES[i][0], FACES[i][1]);
+    });
+  }
+  // Paul's head and shoulders over the menu (ui_draw_head_and_shoulders @0x1797: 0x0F, then 0x10 + DS:0xE8)
+  blit(0x0f, 126, 148);
+  blit(0x10 + Math.max(0, Math.min(HEAD_UP, v.head)), 150, 137);
+}
+
+/** What's at (x, y) of the screen (panel rows). */
+export function panelHit(v: PanelView, x: number, y: number): PanelHit | null {
+  if (y >= MENU_Y0 && y < MENU_Y0 + 5 * MENU_STEP && x >= MENU_X0 && x < MENU_X1) {
+    const n = Math.floor((y - MENU_Y0) / MENU_STEP);
+    return n < v.lines.length ? { kind: "line", n } : null;
+  }
+  const inBox = (x0: number, y0: number, w: number, h: number) => x >= x0 && y >= y0 && x < x0 + w && y < y0 + h;
+  for (let i = 0; i < 4; i++) {
+    const [ax, ay] = COMPASS.arrows[i];
+    if (v.compass.arrows[i] && inBox(ax, ay, 11, 11)) return { kind: "arrow", dir: i as 0 | 1 | 2 | 3 };
+  }
+  if (v.compass.centre && inBox(COMPASS.centre[0], COMPASS.centre[1], 9, 7)) return { kind: "centre" };
+  // the elements DS:0x1AE6… take a click only with flag 0x80 (the loop
+  // @0xE00A): the faces always, the book (element 3) with the closed-book
+  // set, the globe button (element 0) with the map's (flags 0xC0)
+  const frieze = v.frieze ?? "closed";
+  for (let i = 0; i < 2; i++) if (frieze === "closed" && v.faces[i] !== null && inBox(FACES[i][0], FACES[i][1], 20, 15)) return { kind: "face", n: i };
+  if (frieze === "map") return inBox(22, 161, 47, 36) ? { kind: "globe" } : inBox(150, 137, 20, 15) ? { kind: "head" } : null;
+  // (the open book closes on a click there too: ours, the game's book has its own clicks)
+  if (inBox(24, 155, 46, 22)) return { kind: "book" };
+  if (inBox(150, 137, 20, 15)) return { kind: "head" };
+  return null;
+}
+
+/**
+ * The colours the panel is drawn in: the scene's, and where the scene has
+ * none, the throne room's (POR.HSQ, the panel's own band 0xE0–0xFF).
+ */
+export function panelPalette(scene: Map<number, RGB>, fallback: Map<number, RGB> | null): Map<number, RGB> {
+  const out = new Map(scene);
+  if (fallback) for (const [k, c] of fallback) if (k >= 0xdf && !out.has(k)) out.set(k, c);
+  return out;
+}
+
+/** RGBA of rows y0…199 of the screen: the panel, transparent above row 152 where it drew nothing. */
+export function panelRgba(index: Uint8Array, drawn: Uint8Array, palette: Map<number, RGB>, y0 = PANEL_HEAD_TOP): Uint8ClampedArray<ArrayBuffer> {
+  const rows = SCREEN_H - y0;
+  const out = new Uint8ClampedArray(new ArrayBuffer(SCREEN_W * rows * 4));
+  for (let y = y0; y < SCREEN_H; y++)
+    for (let x = 0; x < SCREEN_W; x++) {
+      const i = y * SCREEN_W + x;
+      const o = ((y - y0) * SCREEN_W + x) * 4;
+      if (!drawn[i]) {
+        if (y >= PANEL_TOP) out[o + 3] = 255; // black where nothing is drawn
+        continue;
+      }
+      const c = palette.get(index[i]) ?? [0, 0, 0];
+      out[o] = c[0];
+      out[o + 1] = c[1];
+      out[o + 2] = c[2];
+      out[o + 3] = 255;
+    }
+  return out;
+}

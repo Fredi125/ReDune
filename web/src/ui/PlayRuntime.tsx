@@ -22,17 +22,16 @@ import { makeCtx } from "../engine/talk";
 import { keyOf } from "../game/files";
 import { useProfiles } from "./ProfileContext";
 import { TravelMap } from "./PlayMap";
-import { characters, gameTime, inRoom, location, place, roomInfo, type Way } from "../engine/world";
+import { characters, gameTime, inRoom, location, place, roomInfo } from "../engine/world";
 import { ACTION_NAMES, bookPages, conditionHolds, DIALOGUE_ENTRIES, entryPtr, ITEMS, kg, phraseIndex, SMUGGLER, smugglers, Talk, type Effect, type Line } from "../engine/talk";
 import { tryWalk, type RoomEvent } from "../engine/events";
-import { renderScene, renderView, sceneRgba, SceneFiles, type Scene } from "../engine/scene";
+import { characterLook, renderScene, renderView, sceneRgba, SceneFiles, type Scene } from "../engine/scene";
 import { harvesterShown } from "../engine/vehicles";
 import { hdTargetOf, indexPlayHd, placePicturePath, PlayHd, type HdFrame } from "../game/playHd";
 import { drawEventPicture, EVENT_MAX_W, eventFiles, eventHeight, eventTint } from "../game/hdEvents";
 import { browserQuestStore } from "../game/questStore";
 import { hdRoomPath, hdViewPath } from "../game/hdOverlay";
 import {
-  canCallWorm,
   COLLAPSE_VIDEO,
   DESERT_PATH,
   DIR_NUMBER,
@@ -81,6 +80,15 @@ import {
 import { FootMaps, footStepTo, trailClue, type TrailClue } from "../engine/footMap";
 import { drawTrailClue, hdTrailPath, trailFiles, trailInfo, trailKey } from "../game/trailClues";
 import { formatString } from "../engine/text";
+import { GameAudio, type MusicMode } from "../audio/gameAudio";
+import { dripsHere, musicFor, SFX, SITUATION_NAMES, SOUND_NAMES } from "../engine/music";
+import { compass as compassOf, dayLabel, followerFaces, HEAD_UP, MIXER_MENU, menuPage, sunMoon, talkMenu, walkMenu, type MenuEntry } from "../engine/panel";
+import { PANEL_HEAD_TOP, PANEL_TOP, PanelArt, panelPalette, type Frieze, type PanelHit } from "../game/panelRender";
+import { dncharFonts, gameCodes, type GameFont } from "../codecs/font";
+import type { RGB } from "../codecs/sprite";
+import { decodeSprite } from "../codecs/sprite";
+import { portraitOf } from "../game/hdPrompts";
+import { CloseUps, closeUpImage, drawCloseUp, drawSpeech, PlayPanel, speakingMs, talkingFrames, textItem, type CloseUpImage, type MenuItem } from "./PlayScreen";
 import { downloadBytes, fetchGame, hex, Panel, Tag } from "./shared";
 import { useIncoming, useOpenIn } from "./routing";
 
@@ -93,7 +101,6 @@ const LANGUAGES: [number, string][] = [
   [6, "Español"],
   [7, "Français (2)"],
 ];
-const ARROW: Record<Dir, string> = { up: "↑", right: "→", down: "↓", left: "←" };
 const KEY_DIR: Record<string, Dir> = { ArrowUp: "up", ArrowRight: "right", ArrowDown: "down", ArrowLeft: "left" };
 const ROOM_ROWS = 152;
 
@@ -117,12 +124,68 @@ interface Texts {
   missing: string[];
 }
 
-function wayTitle(w: Way): string {
-  if (w.kind === "room") return `to room ${w.room}`;
-  if (w.kind === "locked") return `room ${w.room}: a door the story opens later`;
-  if (w.kind === "outside") return "out into the desert on foot";
-  return "";
+/** What the menu under the picture is showing. */
+type MenuMode = { kind: "walk" } | { kind: "talk"; id: number } | { kind: "mixer" };
+
+/** Music and sound settings, kept in this browser. */
+interface AudioPrefs {
+  mode: MusicMode;
+  music: number;
+  sfx: number;
 }
+const AUDIO_KEY = "redune.play.audio";
+function readAudioPrefs(): AudioPrefs {
+  try {
+    const v = JSON.parse(localStorage.getItem(AUDIO_KEY) ?? "null");
+    if (v && (v.mode === "off" || v.mode === "game" || v.mode === "cd")) return { mode: v.mode, music: +v.music || 0, sfx: +v.sfx || 0 };
+  } catch {
+    /* private window */
+  }
+  return { mode: "game", music: 0.7, sfx: 0.8 };
+}
+function saveAudioPrefs(a: AudioPrefs) {
+  try {
+    localStorage.setItem(AUDIO_KEY, JSON.stringify(a));
+  } catch {
+    /* private window */
+  }
+}
+/** A few menu words for when COMMAND isn't loaded. */
+const STR_FALLBACK: Record<number, string> = {
+  0x58: "CHANGE DESTINATION",
+  0x90: "TALK TO ME",
+  0x91: "COME WITH ME",
+  0x92: "STAY HERE",
+  0x93: "GIVE ORDERS",
+  0x94: "STOP TALKING",
+  0x95: "WHAT ?",
+  0x96: "WORK FOR ME",
+  0x97: "RALLY ME",
+  0x98: "SEE DUNE MAP",
+  0x99: "LOOK AT MIRROR",
+  0x9a: "MASSIVE ATTACK",
+  0x9b: "FIGHT FOR A WHOLE DAY",
+  0x9e: "Mixer Panel",
+  0xa0: "Others...",
+  0xa1: "Done",
+  0xa5: "WAIT FOR EVENING",
+  0xa6: "WAIT FOR MORNING",
+  0xa7: "TAKE AN ORNITHOPTER",
+  0xa8: "CALL A WORM",
+  0xa9: "SKIP TO DESTINATION",
+  0xaa: "TOWARDS NEAREST PLACE",
+  0xac: "BACK TO STARTING POINT",
+  0xd7: "VIEW NEW MESSAGES",
+  0xd8: "Messages already seen",
+  0xef: "ACCEPT",
+  0xf0: "REFUSE",
+  0xf1: "ARGUE",
+  0x10a: "MUSIC ON (CD-STYLE)",
+  0x10b: "MUSIC ON (GAME RELATIVE)",
+  0x10e: "MUSIC OFF",
+};
+/** The water dripping in sietch room 4 comes round with its colour cycle (12 ticks a step, 64 steps of the 200 Hz timer). */
+const DRIP_MS = Math.round(((12 * 64) / (1193182 / 0x1745)) * 1000);
 
 export function PlayRuntime({ active = true }: { active?: boolean }) {
   const sendTo = useOpenIn();
@@ -163,6 +226,52 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
   const [meeting, setMeeting] = useState<Encounter | null>(null);
   /** your map on foot, one square a step (with the original's steps) */
   const footMaps = useRef(new FootMaps<EventKind>(browserQuestStore));
+  /** the menu under the picture, its page ("Others..."), the book open over the picture */
+  const [menu, setMenu] = useState<MenuMode>({ kind: "walk" });
+  const [menuPageNo, setMenuPageNo] = useState(0);
+  const [bookOpen, setBookOpen] = useState(false);
+
+  // Music and sound effects (audio/gameAudio.ts): the game's songs on our OPL2, its VOC sounds.
+  const audio = useMemo(() => new GameAudio((n) => source.find(n).then((f) => f?.bytes ?? null)), [source]);
+  const [, setAudioRev] = useState(0);
+  const [audioPrefs, setAudioPrefs] = useState(readAudioPrefs);
+  useEffect(() => {
+    audio.onChange = () => setAudioRev((r) => r + 1);
+    return () => {
+      audio.onChange = null;
+      audio.close();
+    };
+  }, [audio]);
+  useEffect(() => {
+    audio.setVolumes(audioPrefs.music, audioPrefs.sfx);
+    audio.setMode(audioPrefs.mode);
+    saveAudioPrefs(audioPrefs);
+  }, [audio, audioPrefs]);
+  useEffect(() => audio.setActive(active), [audio, active]);
+
+  // The panel's pictures (ICONES.HSQ), the game's two fonts (DNCHAR.BIN) and the throne room's colours for the panel (POR.HSQ).
+  const [panelArt, setPanelArt] = useState<{ art: PanelArt; tall: GameFont; por: Map<number, RGB> | null } | null>(null);
+  useEffect(() => {
+    let live = true;
+    (async () => {
+      const ic = await files.sheet("ICONES.HSQ");
+      const dn = (await source.find("DNCHAR.BIN"))?.bytes;
+      const por = await files.sheet("POR.HSQ");
+      if (!live || !ic || !dn) return;
+      try {
+        const fonts = dncharFonts(dn);
+        setPanelArt({ art: new PanelArt(ic.file, fonts.small), tall: fonts.tall, por: por?.file.palette ?? null });
+      } catch {
+        /* no panel: the page's own controls still work */
+      }
+    })();
+    return () => {
+      live = false;
+    };
+  }, [files, source]);
+  const closeUps = useMemo(() => new CloseUps((n) => files.sheet(n).then((s) => s?.file ?? null)), [files]);
+  /** the close-up of whoever you're talking to (their talking head), over the picture */
+  const [closeUp, setCloseUp] = useState<{ id: number; name: string; file: import("../codecs/sprite").SpriteFile; portrait: import("../codecs/portrait").Portrait } | null>(null);
 
   // The map: MAP.HSQ and TABLAT.BIN.
   useEffect(() => {
@@ -268,6 +377,9 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
       eventRef.current = newEventState();
       footMaps.current = new FootMaps<EventKind>(browserQuestStore);
       setMeeting(null);
+      setMenu({ kind: "walk" });
+      setMenuPageNo(0);
+      setBookOpen(false);
       clearTimers();
       setSun(0);
       setCut(null);
@@ -307,6 +419,7 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
     const job = dv ? renderView(mem, files, dv.file, meeting?.figures ?? [], { harvester }) : renderScene(mem, files);
     job.then((s) => {
       if (!live) return;
+      if (harvester) audio.sound(SFX.harvester);
       setScene(s);
       setClue(c ? { clue: c, open: !dv!.place } : null);
     });
@@ -335,10 +448,16 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
     const s = sunny ? sunScene : scene;
     if (!s) return;
     const rgba = sceneRgba(s, ROOM_ROWS);
+    // while someone's close-up is up, their figure leaves the room behind it
+    const hide = closeUp && mem && !sunny ? characters(mem).findIndex((c) => c.id === closeUp.id) : -1;
+    if (hide >= 0) {
+      const empty = sceneRgba(s, ROOM_ROWS, true);
+      for (let i = 0; i < 320 * ROOM_ROWS; i++) if (s.owner[i] === hide) rgba.set(empty.subarray(i * 4, i * 4 + 4), i * 4);
+    }
     ctx.putImageData(new ImageData(rgba, 320, ROOM_ROWS), 0, 0);
     // the trail's clue, sharp on the game's pixels
     if (clue && !sunny) drawTrailClue(ctx, 320, ROOM_ROWS, clue.clue, { data: rgba, width: 320, height: ROOM_ROWS });
-  }, [scene, sunScene, sun, cut, cutAt, showMap, clue]);
+  }, [scene, sunScene, sun, cut, cutAt, showMap, clue, closeUp]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // HD pictures from the profile (game/playHd.ts): the room as the scene
   // says, figures at their spots. The last picture stays up until the next
@@ -506,6 +625,8 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
   const startTalk = (id: number) => {
     if (!mem || !texts?.cf) return;
     const t = new Talk(texts.cf, mem, id, { format: phraseText });
+    setMenu({ kind: "talk", id });
+    setBookOpen(false);
     setTalk(t);
     setScript(id);
     setLog(t.met ? [{ who: nameOf(id), text: "", note: "you meet him: his village's setup runs first, as on walking in (loc_02318)" }] : []);
@@ -569,6 +690,8 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
       setTalk(e.talk);
       setScript(e.id);
     } else setTalk(null);
+    setMenu(e ? { kind: "talk", id: e.id } : { kind: "walk" });
+    setMenuPageNo(0);
     // the profile's meetings (rebuilt game only), when nobody is talking: at a path's end
     // with the original's steps (your map), else now and then (rollEncounter)
     let m: Encounter | null = null;
@@ -601,10 +724,16 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
     const r = waitFor(mem, w.to);
     setLog([{ who: "Paul", text: "", you: true, note: `${cmd(w.cmd, w.to === "evening" ? "WAIT FOR EVENING" : "WAIT FOR MORNING").toLowerCase()}: ${r.hours} hour${r.hours === 1 ? "" : "s"}`, effects: r.notes }]);
     setTalk(null);
+    setMenu({ kind: "walk" });
     bump();
   };
   const go = (d: Dir) => {
     if (!mem || !texts?.cf || busy) return;
+    if (bookOpen) {
+      setBookOpen(false);
+      audio.sound(SFX.page);
+      return;
+    }
     const ctx = () => makeCtx(texts.cf!, mem, phraseText);
     if (!place(mem).inside) {
       if (onFoot(mem) && travel) desertStep(walkDesert(ctx(), travel.map, DIR_NUMBER[d], walkRef.current, rules), false);
@@ -630,6 +759,8 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
     }
     const speaker = r.moved ? r.arrive : r.leave;
     if (speaker) setScript(speaker.id);
+    setMenu(speaker ? { kind: "talk", id: speaker.id } : { kind: "walk" });
+    setMenuPageNo(0);
     setLog(out);
     bump();
   };
@@ -640,10 +771,22 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
       const d = KEY_DIR[e.key];
       if (d) {
         e.preventDefault();
+        audio.unlock();
         go(d);
-      } else if ((e.key === " " || e.key === "Enter") && talk) {
+      } else if ((e.key === " " || e.key === "Enter") && (talk || menu.kind === "talk") && !talk?.asking) {
         e.preventDefault();
-        say(talk);
+        audio.unlock();
+        if (talk) say(talk);
+        else if (menu.kind === "talk") startTalk(menu.id);
+      } else if (e.key === "Escape" && (bookOpen || menu.kind !== "walk")) {
+        e.preventDefault();
+        if (bookOpen) {
+          setBookOpen(false);
+          audio.sound(SFX.page);
+        } else {
+          setTalk(null);
+          setMenu({ kind: "walk" });
+        }
       } else if (e.key === "`" && hd) {
         e.preventDefault();
         toggleHd();
@@ -653,12 +796,16 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
     return () => window.removeEventListener("keydown", onKey);
   });
 
+  const atXY = (x: number, y: number) => {
+    if (bookOpen) return null;
+    const o = (hdShown && hdFrame && !eventFrame ? hdFrame.frame.owner : scene?.owner)?.[y * 320 + x] ?? -1;
+    return o >= 0 && mem ? characters(mem)[o] : null;
+  };
   const at = (e: React.MouseEvent<HTMLCanvasElement>) => {
     const r = e.currentTarget.getBoundingClientRect();
     const x = Math.floor(((e.clientX - r.left) / r.width) * 320);
     const y = Math.floor(((e.clientY - r.top) / r.height) * ROOM_ROWS);
-    const o = (hdShown && hdFrame && !eventFrame ? hdFrame.frame.owner : scene?.owner)?.[y * 320 + x] ?? -1;
-    return o >= 0 && mem ? characters(mem)[o] : null;
+    return atXY(x, y);
   };
 
   const p = mem ? place(mem) : null;
@@ -680,6 +827,9 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
   const onLanded = (flight: Flight) => {
     if (!mem) return;
     setShowMap(false);
+    audio.sound(SFX.landing, true);
+    setMenu({ kind: "walk" });
+    setMenuPageNo(0);
     const l = location(mem, place(mem).location);
     const hours = Math.floor(flight.steps / 16);
     const out: Said[] = [
@@ -691,6 +841,7 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
         out.push(said(e.line, "arrive"));
         setTalk(e.talk);
         setScript(e.id);
+        setMenu({ kind: "talk", id: e.id });
       }
     }
     setLog(out);
@@ -749,10 +900,272 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
     else setMeeting({ ...meeting });
     bump();
   };
-  const waitCmd = mem ? waitCommand(mem) : null;
+  // --- The screen: the menu under the picture, the close-up while someone talks, the book.
+  const talkId = menu.kind === "talk" ? menu.id : null;
+  const talker = talkId !== null && mem && !mapOpen && !bookOpen && !cut && !sun ? talkId : null;
+  useEffect(() => {
+    if (talker === null || !mem) {
+      setCloseUp(null);
+      return;
+    }
+    const name = portraitOf(characterLook(mem, talker).look);
+    if (!name) {
+      setCloseUp(null);
+      return;
+    }
+    let live = true;
+    closeUps.get(name).then((c) => live && setCloseUp((old) => (c ? (old && old.id === talker && old.name === name ? old : { id: talker, name, ...c }) : null)));
+    return () => {
+      live = false;
+    };
+  }, [talker, mem, closeUps, rev]);
+  /** the last line the one you're talking to said */
+  const spoken = (() => {
+    if (talker === null) return null;
+    for (let i = log.length - 1; i >= 0; i--) {
+      const l = log[i].line;
+      if (l && l.id === talker && log[i].text) return { i, text: log[i].text };
+    }
+    return null;
+  })();
+  // their head moves while the line is up (its animations in turn), then rests
+  const [mouth, setMouth] = useState(-1);
+  useEffect(() => {
+    if (!closeUp || !spoken) {
+      setMouth(-1);
+      return;
+    }
+    const n = talkingFrames(closeUp.portrait).length;
+    const until = performance.now() + speakingMs(spoken.text);
+    let f = 0;
+    setMouth(0);
+    const t = window.setInterval(() => {
+      if (performance.now() > until) {
+        setMouth(-1);
+        window.clearInterval(t);
+        return;
+      }
+      f = (f + 1) % n;
+      setMouth(f);
+    }, 100);
+    return () => window.clearInterval(t);
+  }, [closeUp, spoken?.i, spoken?.text]); // eslint-disable-line react-hooks/exhaustive-deps
+  const closeUpImg = useMemo<CloseUpImage | null>(() => {
+    if (!closeUp) return null;
+    const frames = talkingFrames(closeUp.portrait);
+    return closeUpImage(closeUp, mouth >= 0 ? frames[mouth % frames.length] : null);
+  }, [closeUp, mouth]);
+  // Paul's head sinks behind the menu while someone talks and rises after
+  // (DS:0xE8, 10 = up; ui_head_animate_up @0x17E6 steps it every 8 ticks)
+  const [head, setHead] = useState(HEAD_UP);
+  const headTarget = closeUp ? 0 : HEAD_UP;
+  useEffect(() => {
+    if (head === headTarget) return;
+    const t = window.setTimeout(() => setHead((h) => h + Math.sign(headTarget - h)), 40);
+    return () => window.clearTimeout(t);
+  }, [head, headTarget]);
+  // the book's cover (BOOK.HSQ) while it's open; its pages are listed beside the screen
+  const [bookPic, setBookPic] = useState<Uint8ClampedArray | null>(null);
+  useEffect(() => {
+    if (!bookOpen || bookPic) return;
+    let live = true;
+    files.sheet("BOOK.HSQ").then((b) => {
+      if (!live || !b) return;
+      try {
+        const sp = decodeSprite(b.file.data, 0);
+        const out = new Uint8ClampedArray(320 * ROOM_ROWS * 4);
+        for (let y = 0; y < ROOM_ROWS; y++)
+          for (let x = 0; x < 320; x++) {
+            const o = (y * 320 + x) * 4;
+            const c = y < sp.height && x < sp.width ? b.file.palette.get(sp.pixels[y * sp.width + x]) ?? [0, 0, 0] : [0, 0, 0];
+            out[o] = c[0];
+            out[o + 1] = c[1];
+            out[o + 2] = c[2];
+            out[o + 3] = 255;
+          }
+        setBookPic(out);
+      } catch {
+        /* no cover: the pages are still listed */
+      }
+    });
+    return () => {
+      live = false;
+    };
+  }, [bookOpen, bookPic, files]);
+  const screenPal = useMemo(() => panelPalette(showing?.palette ?? scene?.palette ?? new Map(), panelArt?.por ?? null), [showing, scene, panelArt]);
+  const overlay = useRef<HTMLCanvasElement>(null);
+  useEffect(() => {
+    const c = overlay.current;
+    if (!c) return;
+    const rgba = new Uint8ClampedArray(320 * ROOM_ROWS * 4);
+    if (bookOpen && bookPic) rgba.set(bookPic);
+    else if (closeUpImg) {
+      drawCloseUp(rgba, ROOM_ROWS, closeUpImg);
+      if (spoken && panelArt)
+        drawSpeech(rgba, ROOM_ROWS, panelArt.tall, gameCodes(spoken.text), closeUpImg.x + closeUpImg.width + 4, {
+          ground: screenPal.get(0xf1) ?? [52, 16, 4],
+          ink: screenPal.get(0xfa) ?? [210, 121, 68],
+          edge: screenPal.get(0xf5) ?? [140, 60, 20],
+        });
+    }
+    c.getContext("2d")!.putImageData(new ImageData(rgba, 320, ROOM_ROWS), 0, 0);
+  }, [bookOpen, bookPic, closeUpImg, spoken?.text, panelArt, screenPal, mapOpen]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Music (loc_0AA96: the situation picks the song) and the room's own sounds.
+  const music = mem && p ? musicFor(mem, { map: showMap, book: bookOpen }) : null;
+  useEffect(() => {
+    if (music) audio.situation(music.song, music.soft);
+  }, [audio, music?.situation, music?.song, music?.soft]); // eslint-disable-line react-hooks/exhaustive-deps
+  const drips = !!mem && !!p?.inside && dripsHere(mem) && !mapOpen;
+  useEffect(() => {
+    if (!drips || !active) return;
+    const t = window.setInterval(() => audio.sound(SFX.drip), DRIP_MS);
+    return () => window.clearInterval(t);
+  }, [drips, active, audio]);
+  const audioNow = audio.status();
+
+  // The menu's lines and what they do.
+  const strText = (e: MenuEntry) => cmd(e.str - 1, STR_FALLBACK[e.str] ?? `string ${hex(e.str)}`);
+  const strItem = (e: MenuEntry, run: () => void): MenuItem => {
+    const ent = texts?.command?.entries[e.str - 1];
+    const text = strText(e);
+    return { text, codes: ent ? gameCodes(ent.raw) : gameCodes(text), disabled: e.disabled, run };
+  };
+  const note = (text: string) => setLog((g) => [...g, { who: "Paul", text: "", you: true, note: text }]);
+  const openPerson = (id: number) => {
+    setMenu({ kind: "talk", id });
+    setBookOpen(false);
+    setScript(id);
+  };
+  const talkTo = (id: number) => {
+    if (talk && talk.id === id && !talk.done) say(talk);
+    else startTalk(id);
+  };
+  const again = (id: number) => {
+    const last = [...log].reverse().find((x) => x.line && x.line.id === id && x.text);
+    if (last) setLog((g) => [...g, { ...last, note: "again" }]);
+    else note("nothing said yet");
+  };
+  const stopTalking = () => {
+    setTalk(null);
+    setMenu({ kind: "walk" });
+    setMenuPageNo(0);
+  };
+  const setMusicMode = (m: MusicMode) => {
+    audio.unlock();
+    setAudioPrefs((a) => ({ ...a, mode: m }));
+  };
+  const runEntry = (e: MenuEntry) => {
+    switch (e.cmd) {
+      case "map":
+        setShowMap((m) => !m);
+        return;
+      case "orni":
+        setShowMap(true);
+        return;
+      case "waitEvening":
+      case "waitMorning":
+        wait();
+        return;
+      case "mixer":
+        setMenu({ kind: "mixer" });
+        return;
+      case "others":
+        setMenuPageNo((n) => n + 1);
+        return;
+      case "person":
+        if (e.who !== undefined) openPerson(e.who);
+        return;
+      case "talk":
+        if (talkId !== null) talkTo(talkId);
+        return;
+      case "follow":
+      case "stay":
+        if (talkId !== null) ask(talkId, e.cmd === "follow");
+        return;
+      case "what":
+        if (talkId !== null) again(talkId);
+        return;
+      case "stopTalking":
+        stopTalking();
+        return;
+      case "musicOff":
+        setMusicMode("off");
+        return;
+      case "musicGame":
+        setMusicMode("game");
+        return;
+      case "musicCd":
+        setMusicMode("cd");
+        return;
+      case "done":
+        setMenu({ kind: "walk" });
+        return;
+      case "skip":
+      case "back":
+      case "nearest":
+      case "destination":
+        setShowMap(true);
+        note(`${strText(e).toLowerCase()}: on the map`);
+        return;
+      default:
+        note(`${strText(e).toLowerCase()}: not rebuilt yet (▶ play the save in the original game for it)`);
+    }
+  };
+  const meetingItems = (m: Encounter): MenuItem[] => {
+    const walk = textItem("WALK ON", () => meetingChoice("walk"));
+    if (isFind(m)) return [textItem(FIND_INFO[m.kind].action, () => meetingChoice("take")), walk];
+    if (m.kind === "tracks") return [textItem("FOLLOW THE TRACKS", () => meetingChoice("follow")), walk];
+    if (m.stage === "met") return [textItem("GIVE THEM WATER", () => meetingChoice("water")), walk];
+    return [strItem({ str: 0xef, cmd: "talk" }, () => meetingChoice("accept")), strItem({ str: 0xf0, cmd: "talk" }, () => meetingChoice("refuse"))];
+  };
+  const menuItems: MenuItem[] = !mem
+    ? []
+    : meeting && meeting.stage !== "done"
+      ? meetingItems(meeting)
+      : talk?.asking
+        ? ([1, 2, 3] as const).map((n) => strItem({ str: 0xee + n, cmd: "talk" }, () => answer(talk, n)))
+        : menu.kind === "talk"
+          ? talkMenu(mem, menu.id).map((e) => strItem(e, () => runEntry(e)))
+          : menu.kind === "mixer"
+            ? MIXER_MENU.map((e) => strItem(e, () => runEntry(e)))
+            : menuPage(walkMenu(mem, { freeOrnithopters: can?.ok ? 1 : 0 }), menuPageNo).lines.map((e) => strItem(e, () => runEntry(e)));
+  const panelView =
+    mem && p
+      ? {
+          compass: compassOf(mem),
+          ...sunMoon(mem),
+          day: dayLabel(mem),
+          faces: followerFaces(mem),
+          head,
+          frieze: (bookOpen ? "open" : showMap ? "map" : "closed") as Frieze,
+        }
+      : null;
+  const onPanelHit = (h: PanelHit) => {
+    if (!mem) return;
+    if (h.kind === "arrow") {
+      if (!mapOpen) go(DIRS[h.dir]);
+    } else if (h.kind === "face") {
+      const id = followerFaces(mem)[h.n];
+      if (id !== null) openPerson(id);
+    } else if (h.kind === "book") {
+      setBookOpen((b) => !b);
+      audio.sound(SFX.page);
+    } else if (h.kind === "globe") {
+      note("the globe isn't rebuilt yet (SEE DUNE MAP again closes the map)");
+    } else if (h.kind === "centre") note("the palace plan isn't rebuilt yet");
+  };
+  const roomUnder = {
+    move: (x: number, y: number) => setHover(atXY(x, y)?.name ?? null),
+    leave: () => setHover(null),
+    click: (x: number, y: number) => {
+      const c = atXY(x, y);
+      if (c) startTalk(c.id);
+    },
+  };
 
   return (
-    <div className="col walk-talk">
+    <div className="col walk-talk" onPointerDown={() => audio.unlock()}>
       <input
         ref={picker}
         type="file"
@@ -805,7 +1218,7 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
         <div className="small muted" style={{ marginTop: 6 }}>
           {!save
             ? "Open a save made inside the palace, a sietch or a fortress. Your game files come from the Game tab (or the repo's gamedata/ under npm run dev)."
-            : "Arrow keys walk, click someone to talk, Space or Enter for the next line. Everything happens to the save: download it or play it in the original game."}
+            : "The arrow keys or the compass walk; the menu under the picture does what the game's does (a name, then TALK TO ME); Space or Enter: the next line, Esc: stop talking. Everything happens to the save: download it or play it in the original game."}
         </div>
         {texts && texts.missing.length > 0 && (
           <div className="small" style={{ color: "var(--red)", marginTop: 4 }}>Not found in your game files: {texts.missing.join(", ")}.</div>
@@ -838,37 +1251,32 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
                   🖼 {hdOn ? "HD on" : "HD off"}
                 </button>
               )}
-              {p.inside && (
-                <>
-                  <button
-                    className={"btn small" + (can?.ok ? " primary" : "")}
-                    data-testid="take-orni"
-                    disabled={!can?.ok || !travel || !texts?.cf}
-                    title={can && !can.ok ? can.why : "the map, to choose where to fly"}
-                    onClick={() => setShowMap(true)}
-                  >
-                    🚁 {cmd(166, "TAKE AN ORNITHOPTER")}
-                  </button>
-                  <button className="btn small" data-testid="show-map" onClick={() => setShowMap((m) => !m)} disabled={!travel}>
-                    🗺 {mapOpen ? "back to the room" : cmd(151, "SEE DUNE MAP")}
-                  </button>
-                </>
-              )}
-              {foot && (
-                <>
-                  <button className="btn small" data-testid="show-map" onClick={() => setShowMap((m) => !m)} disabled={!travel || busy}>
-                    🗺 {mapOpen ? "back to the desert" : cmd(151, "SEE DUNE MAP")}
-                  </button>
-                  <button className="btn small" disabled title={canCallWorm(mem) ? "riding a worm isn't rebuilt yet" : "offered from GameStage 0x4F"}>
-                    🪱 {cmd(167, "CALL A WORM")}
-                  </button>
-                  {waitCmd && (
-                    <button className="btn small" data-testid="desert-wait" disabled={busy} onClick={wait} title={waitCmd.to === "evening" ? "to hour 12 (@0x0F48)" : "to hour 0 of the next day (@0x0F67)"}>
-                      ⏳ {cmd(waitCmd.cmd, waitCmd.to === "evening" ? "WAIT FOR EVENING" : "WAIT FOR MORNING")}
-                    </button>
-                  )}
-                </>
-              )}
+              <label className="row small" style={{ gap: 4 }} title="Music volume (the Mixer Panel in the menu switches it off, game-relative or CD-style)">
+                ♪
+                <input
+                  type="range"
+                  min={0}
+                  max={1}
+                  step={0.05}
+                  value={audioPrefs.music}
+                  style={{ width: 70 }}
+                  data-testid="play-music-volume"
+                  onChange={(e) => setAudioPrefs((a) => ({ ...a, music: +e.target.value }))}
+                />
+              </label>
+              <label className="row small" style={{ gap: 4 }} title="Sound effects volume">
+                🔊
+                <input
+                  type="range"
+                  min={0}
+                  max={1}
+                  step={0.05}
+                  value={audioPrefs.sfx}
+                  style={{ width: 70 }}
+                  data-testid="play-sfx-volume"
+                  onChange={(e) => setAudioPrefs((a) => ({ ...a, sfx: +e.target.value }))}
+                />
+              </label>
             </div>
             {mapOpen ? (
               <div style={{ width: 960, maxWidth: "100%" }}>
@@ -882,6 +1290,7 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
                     problems={travel.problems}
                     onChange={bump}
                     onLanded={onLanded}
+                    onTakeOff={() => audio.sound(SFX.takeOff)}
                     onClose={p.inside ? () => setShowMap(false) : undefined}
                     places={packPlaces}
                     savePlaces={savePlaces}
@@ -924,36 +1333,15 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
                   talk to {hover}
                 </div>
               )}
-              {info && DIRS.map((d) => {
-                const w = info.ways[d];
-                const pos: React.CSSProperties =
-                  d === "up" ? { top: 4, left: "50%", transform: "translateX(-50%)" } : d === "down" ? { bottom: 4, left: "50%", transform: "translateX(-50%)" } : d === "left" ? { left: 4, top: "50%", transform: "translateY(-50%)" } : { right: 4, top: "50%", transform: "translateY(-50%)" };
-                const open = w.kind === "room" || w.kind === "outside";
-                return w.kind === "none" ? null : (
-                  <button
-                    key={d}
-                    className={"btn" + (open ? " primary" : "")}
-                    disabled={!open || busy}
-                    title={wayTitle(w)}
-                    data-testid={w.kind === "outside" ? "walk-out" : undefined}
-                    style={{ position: "absolute", ...pos, opacity: open ? 0.85 : 0.45 }}
-                    onClick={() => go(d)}
-                  >
-                    {ARROW[d]}
-                    {w.kind === "locked" ? " 🔒" : w.kind === "outside" ? " ☀" : ""}
-                  </button>
-                );
-              })}
-              {foot &&
-                DIRS.map((d) => {
-                  const pos: React.CSSProperties =
-                    d === "up" ? { top: 4, left: "50%", transform: "translateX(-50%)" } : d === "down" ? { bottom: 4, left: "50%", transform: "translateX(-50%)" } : d === "left" ? { left: 4, top: "50%", transform: "translateY(-50%)" } : { right: 4, top: "50%", transform: "translateY(-50%)" };
-                  return (
-                    <button key={d} className="btn primary" data-testid={`desert-${d}`} disabled={busy} title={["north", "east", "south", "west"][DIR_NUMBER[d] - 1]} style={{ position: "absolute", ...pos, opacity: 0.85 }} onClick={() => go(d)}>
-                      {ARROW[d]}
-                    </button>
-                  );
-                })}
+              <canvas
+                ref={overlay}
+                width={320}
+                height={ROOM_ROWS}
+                data-testid="walk-overlay"
+                data-closeup={closeUp ? closeUp.name : ""}
+                data-book={bookOpen ? "open" : ""}
+                style={{ position: "absolute", inset: 0, width: "100%", height: "100%", imageRendering: "pixelated", pointerEvents: "none", display: (closeUpImg || (bookOpen && bookPic)) && !cut ? "block" : "none" }}
+              />
               {sun > 0 && sunScene?.missing.includes(SUN_PICTURE) && (
                 <div style={{ position: "absolute", inset: 0, background: "rgba(255, 244, 214, 0.75)", display: "grid", placeItems: "center", fontSize: 48 }} title="QSUN.HSQ isn't in your game files">
                   ☀
@@ -966,6 +1354,43 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
               )}
             </div>
             )}
+            {panelArt && panelView ? (
+              <div style={{ width: 960, maxWidth: "100%" }}>
+                <PlayPanel
+                  art={panelArt.art}
+                  palette={screenPal}
+                  view={panelView}
+                  items={menuItems}
+                  onHit={onPanelHit}
+                  room={mapOpen ? undefined : roomUnder}
+                  disabled={sun > 0 || !!cut}
+                  top={mapOpen ? PANEL_TOP : PANEL_HEAD_TOP}
+                />
+              </div>
+            ) : (
+              // without ICONES.HSQ / DNCHAR.BIN: the same menu as buttons
+              <div className="row small" style={{ gap: 6, flexWrap: "wrap", width: 960, maxWidth: "100%" }} data-testid="play-menu-plain">
+                {menuItems.map((it, i) => (
+                  <button key={i} className="btn" disabled={it.disabled || sun > 0 || !!cut} onClick={it.run}>
+                    {it.text}
+                  </button>
+                ))}
+                {DIRS.map((d) => (
+                  <button key={d} className="btn" disabled={busy || mapOpen} onClick={() => go(d)}>
+                    {{ up: "↑", right: "→", down: "↓", left: "←" }[d]}
+                  </button>
+                ))}
+              </div>
+            )}
+            <div className="small muted" style={{ width: 960, maxWidth: "100%" }} data-testid="play-audio-status">
+              {audioPrefs.mode === "off"
+                ? "♪ music off (Mixer Panel in the menu)"
+                : audioNow.locked
+                  ? "♪ click the screen to start the music and sounds"
+                  : `♪ ${audioNow.name || (audioNow.pending ? "…" : "—")}${audioNow.fading ? " (fading out)" : ""}${music ? ` · ${SITUATION_NAMES[music.situation]}` : ""}${audioPrefs.mode === "cd" ? " · CD-style order" : ""}`}
+              {audioNow.sound > 0 && <span data-testid="play-sound-now"> · 🔊 {SOUND_NAMES[audioNow.sound]}</span>}
+              {audioNow.missing.length > 0 && <span style={{ color: "var(--red)" }}> · missing {audioNow.missing.join(", ")}</span>}
+            </div>
             <div className="panel" style={{ minHeight: 92, width: 960, maxWidth: "100%", boxSizing: "border-box" }} data-testid="walk-dialogue">
               {log.length === 0 ? (
                 <div className="small muted">{here && here.drawn ? "Click someone to talk." : "Nobody to talk to here."}</div>
@@ -987,66 +1412,7 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
                   </div>
                 ))
               )}
-              {meeting && meeting.stage !== "done" && (
-                <div className="row small" style={{ gap: 6, flexWrap: "wrap" }} data-testid="meeting">
-                  {isFind(meeting) ? (
-                    <>
-                      <button className="btn primary" onClick={() => meetingChoice("take")} data-testid="meeting-take">
-                        {FIND_INFO[meeting.kind].action}
-                      </button>
-                      <button className="btn" onClick={() => meetingChoice("walk")} data-testid="meeting-walk">
-                        WALK ON
-                      </button>
-                    </>
-                  ) : meeting.kind === "tracks" ? (
-                    <>
-                      <button
-                        className="btn primary"
-                        onClick={() => meetingChoice("follow")}
-                        data-testid="meeting-follow"
-                        title={`about ${meeting.hours === 1 ? "an hour" : `${meeting.hours} hours`} (${meeting.cells} map cells)`}
-                      >
-                        👣 FOLLOW THE TRACKS
-                      </button>
-                      <button className="btn" onClick={() => meetingChoice("walk")} data-testid="meeting-walk">
-                        WALK ON
-                      </button>
-                    </>
-                  ) : meeting.stage === "met" ? (
-                    <>
-                      <button className="btn primary" onClick={() => meetingChoice("water")} data-testid="meeting-water">
-                        💧 GIVE THEM WATER
-                      </button>
-                      <button className="btn" onClick={() => meetingChoice("walk")} data-testid="meeting-walk">
-                        WALK ON
-                      </button>
-                    </>
-                  ) : (
-                    <>
-                      <button className="btn primary" onClick={() => meetingChoice("accept")} data-testid="meeting-accept">
-                        {cmd(0xee, "ACCEPT")}
-                      </button>
-                      <button className="btn" onClick={() => meetingChoice("refuse")} data-testid="meeting-refuse">
-                        {cmd(0xef, "REFUSE")}
-                      </button>
-                    </>
-                  )}
-                </div>
-              )}
-              {talk && (
-                <div className="row small" style={{ gap: 6, flexWrap: "wrap" }}>
-                  {talk.asking ? (
-                    <>
-                      <button className="btn primary" onClick={() => answer(talk, 1)}>{cmd(0xee, "ACCEPT")}</button>
-                      <button className="btn" onClick={() => answer(talk, 2)}>{cmd(0xef, "REFUSE")}</button>
-                      <button className="btn" onClick={() => answer(talk, 3)}>{cmd(0xf0, "ARGUE")}</button>
-                    </>
-                  ) : (
-                    <button className="btn primary" onClick={() => say(talk)}>▶ next</button>
-                  )}
-                  <button className="btn" onClick={() => setTalk(null)}>✕ stop</button>
-                </div>
-              )}
+              {meeting && meeting.stage !== "done" && <div className="small muted" data-testid="meeting">The choices are in the menu under the picture.</div>}
             </div>
           </div>
 

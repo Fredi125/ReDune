@@ -58,6 +58,8 @@ export interface TravelProps {
   onChange: () => void;
   /** landed: the Play tab shows the new place and who greets you */
   onLanded: (flight: Flight) => void;
+  /** the ornithopter takes off (the Play tab plays its sound) */
+  onTakeOff?: () => void;
   onClose?: () => void;
   /** the profile's places (WORLD/PLACES.JSON) and how to change them */
   places: PackPlace[];
@@ -203,6 +205,7 @@ export function TravelMap(props: TravelProps) {
   const start = (to: LocationRec) => {
     ctxRef.current = props.ctx();
     setFlight(takeOff(ctxRef.current, map, to));
+    props.onTakeOff?.();
     props.onChange();
   };
   const goOn = () => {
