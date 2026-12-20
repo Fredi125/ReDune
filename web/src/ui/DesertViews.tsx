@@ -14,6 +14,7 @@ import type { SalSection } from "../codecs/sal";
 import type { AssetSource } from "../game/assetSource";
 import { hdViewId, ROOM_H, ROOM_W } from "../game/hdOverlay";
 import { lightTime, skyName } from "../game/hdSky";
+import { desertViewPrompt } from "../game/hdPrompts";
 import { renderRoomIndexed, type RoomRender } from "../game/roomRender";
 import { HdPictureControls, hdTarget, useHdPictures, useHdShown } from "./HdPicture";
 import { useProfiles } from "./ProfileContext";
@@ -75,6 +76,13 @@ export function DesertViews(props: { source: AssetSource }) {
   const [hour, setHour] = useState(6);
   const [day, setDay] = useState(0);
   const [hdPreview, setHdPreview] = useState({ on: true, opacity: 1 });
+  const [promptMsg, setPromptMsg] = useState<{ view: string; text: string; copied: boolean } | null>(null);
+  const copyPrompt = () => {
+    const text = desertViewPrompt(sel);
+    const done = (copied: boolean) => setPromptMsg({ view: sel, text, copied });
+    if (navigator.clipboard) navigator.clipboard.writeText(text).then(() => done(true), () => done(false));
+    else done(false);
+  };
 
   // The sky's colours, what stays in the DAC (colour 0, the characters'), and the 29 views (small files).
   useEffect(() => {
@@ -226,6 +234,24 @@ export function DesertViews(props: { source: AssetSource }) {
             </select>
             <span className="muted">{skyName(light)}</span>
           </div>
+          <div className="row" style={{ gap: 6, alignItems: "baseline", flexWrap: "wrap" }}>
+            <button
+              className="btn small"
+              data-testid="desert-view-prompt"
+              onClick={copyPrompt}
+              title="Copy a prompt for an image generator: attach the ⤓ template with it (and, for the style, a view you've already painted)."
+            >
+              📋 prompt
+            </button>
+            {promptMsg?.view === sel && promptMsg.copied && (
+              <span className="muted" data-testid="desert-view-prompt-note">
+                Copied ({selInfo.green ? "green desert" : "open dunes"}): attach the ⤓ template with it, and a view you've already painted for the style.
+              </span>
+            )}
+          </div>
+          {promptMsg?.view === sel && !promptMsg.copied && (
+            <textarea readOnly value={promptMsg.text} rows={10} style={{ width: "100%", fontSize: 11 }} data-testid="desert-view-prompt-text" onFocus={(e) => e.currentTarget.select()} />
+          )}
           {render && sky && sky !== "missing" && (
             <HdPictureControls
               target={target}

@@ -46,7 +46,7 @@ import { loadTextTable, encodeTextTable, exportTextHsq, bytesToEditable, editabl
 import { loadDialogue, encodeDialogue, conditEntry, phrasePart, phraseRef, phraseSibling } from "../src/codecs/dialogue";
 import { DS_SAVED, GameMemory } from "../src/engine/memory";
 import { parsePortrait, portraitImage } from "../src/codecs/portrait";
-import { CHAR_INFO, charPrompt, portraitOf } from "../src/game/hdPrompts";
+import { CHAR_INFO, charPrompt, desertViewPrompt, portraitOf } from "../src/game/hdPrompts";
 import { EVENT_PICTURES, eventFiles, eventPrompt, eventScene, eventTint, hdEventPath, memoryAt, parseEventPath } from "../src/game/hdEvents";
 import { MemLink } from "../src/game/memLink";
 import { inRoom, location, locations, markPresent, place, roomRecord, walk } from "../src/engine/world";
@@ -5242,6 +5242,17 @@ console.log("\nGlobe and map screen (DN386 entries 23, 24, 29; SEE RESULTS):");
     ok("the globe's menu (DS:0x204A): SEE RESULTS ⇄ STANDARD VISION", globeMenu(false)[1].str === 0xb1 && globeMenu(true)[1].str === 0xb2 && globeMenu(false).length === 5);
     ok("areas held (@0xBFE3): per cent of the 0xC472 cells, the Atreides' + 1", JSON.stringify(controlledAreas(new Uint8Array(0xc5f9))) === '{"harkonnen":0,"atreides":1}');
   } else skip("globe and map screen", "needs MAP.HSQ, TABLAT.BIN, GLOBDATA.HSQ");
+}
+
+// ---------------------------------------------------------------------------
+console.log("\nDesert view prompts (Rooms tab → 🌄 Desert views → 📋):");
+{
+  const dn = desertViewPrompt("DN20");
+  const vg = desertViewPrompt("VG03");
+  ok(
+    "dunes and green views each get their own scene; both keep the layout (recoloured from the original at the same spot), a clear sky, empty sand, the 1.75:1 shape",
+    dn.includes("open deep desert") && !dn.includes("twisted trunks") && vg.includes("twisted trunks") && [dn, vg].every((t) => t.includes("nothing may move") && t.includes("no clouds") && t.includes("no footprints") && t.includes("1920×1094, about 1.75:1") && t.includes("second picture")),
+  );
 }
 
 // ---------------------------------------------------------------------------

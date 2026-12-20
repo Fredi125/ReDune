@@ -451,6 +451,41 @@ once the Fremen have turned the desert there green, one of the 10 green
 ones (desert.ts `desertView`). Rooms tab → place cards → **🌄 Desert
 views**: pick a view, an hour, ⤓ template and 🖼 add an HD picture, the
 same as the views from outside (`HD/VIEW/DN24@09.PNG`): one picture painted
-for one light is recoloured for the others. The prompt for the views from
-outside (above) works for them too: describe the dunes, or the plants of
-the green desert, instead of a place.
+for one light is recoloured for the others. **📋 prompt** copies the one
+below for the view picked (`desertViewPrompt`, `game/hdPrompts.ts`; the
+green views get the plants instead of the open dunes).
+
+Like the views from outside, and unlike the meetings, these are recoloured
+from the original's colours at the same spot, so **the layout must not
+move** at all: a dune crest a few pixels off shows as a fringe at night.
+And the same view comes back on many squares, with people, trail clues and
+meetings drawn over it: keep the sand empty, no landmarks of your own.
+
+The prompt, for an open-dune view:
+
+```
+Repaint the attached picture as a high-resolution painting of the same view, for a remastered version of the 1992 Dune video game by Cryo: the open deep desert of Arrakis seen from the sand, with rose and ochre dunes, sharp wind-cut crests, rippled slopes and deep shadowed slip faces, under a clear sky that deepens from pale blue at the horizon to dark blue at the top, with distant violet mountains along the horizon where the reference shows them.
+
+Keep the composition exactly as it is: same camera, same horizon line, every dune crest, field of ripples, shadow and distant ridge in the same place, at the same size and with the same outline. This painting will be laid precisely over the original picture inside the game, and the game recolours it for every hour of the day from the original's colours at the same spot, so nothing may move, grow, shrink or be added at the edges.
+
+Keep the light and colours of the attachment: the same time of day, the same sky and sand colours and the same direction of the shadows. Keep the sky clear: no clouds, no sun, no moons, no birds.
+
+Style: the same as the remastered rooms and views of the game: detailed painted concept art in the spirit of the original, wind-rippled sand with fine texture, crisp crests, soft haze toward the horizon. If a second picture is attached, it is another of these views already painted for this remaster: match its sky, its sand colours, its light and its brushwork, but not its layout.
+
+Leave the sand empty: no people, no animals, no footprints or tracks, no rocks, plants, bones, wrecks or buildings that aren't in the reference. The same view is shown on many squares of the desert, and the game draws its people, trail clues and meetings on top. No text, frame, border, logo or interface. The bottom edge must stay sand, because the game's menu bar sits directly below it.
+
+Output the same wide landscape format as the attachment (1920×1094, about 1.75:1), with nothing cropped.
+```
+
+For the green views (VG01–VG10) the scene is "the green desert of Arrakis,
+where the Fremen's planting has taken hold among the dunes, with huge
+twisted trunks, smooth and ribbed like wind-carved sandstone and the colour
+of the sand, broad serrated leaves of deep and olive green with pale spots,
+round green pods where the reference shows them, clumps of low palm-like
+plants on the dunes beyond…", and every trunk, leaf and plant is kept in
+place.
+
+**Paint one first, then attach it second** with each of the others (the
+prompt asks to match its sky, sand, light and brushwork but not its
+layout): you walk from one view to the next, so the 29 must look like one
+desert. Daylight (hour 2–10) is the best light to paint them in.

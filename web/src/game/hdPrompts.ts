@@ -180,3 +180,37 @@ Background: transparent. If that isn't possible, one flat plain colour (pure gre
 
 ${lying ? "Landscape format, the figure filling the width of the picture." : "Portrait format, the figure filling the height of the picture."}`;
 }
+
+// ---------------------------------------------------------------------------
+// The views on foot (Rooms tab → 🌄 Desert views).
+
+/** The dune views DN20–DN38 and the green views VG01–VG10 (desert.ts `desertView`). */
+export const isGreenView = (name: string): boolean => /^VG/i.test(name);
+
+/**
+ * The prompt for a view on foot (HD/VIEW/<name>@<light>.PNG). These are
+ * recoloured like the views from outside, from the original's colours at the
+ * same spot (hdSky.ts), so unlike the meetings the layout must not move. The
+ * same view comes back on many squares and the game draws people, trail
+ * clues and meetings over it: the sand stays empty. A second attachment is
+ * one already painted, for the style.
+ */
+export function desertViewPrompt(name: string, size = { width: 1920, height: 1094 }): string {
+  const green = isGreenView(name);
+  const what = green
+    ? "the green desert of Arrakis, where the Fremen's planting has taken hold among the dunes, with huge twisted trunks, smooth and ribbed like wind-carved sandstone and the colour of the sand, broad serrated leaves of deep and olive green with pale spots, round green pods where the reference shows them, clumps of low palm-like plants on the dunes beyond, and rose and ochre sand rippled by the wind between them"
+    : "the open deep desert of Arrakis seen from the sand, with rose and ochre dunes, sharp wind-cut crests, rippled slopes and deep shadowed slip faces";
+  const keep = green ? "every trunk, leaf, plant, dune crest and shadow" : "every dune crest, field of ripples, shadow and distant ridge";
+  const empty = green
+    ? "Leave the sand between the plants empty: no people, no animals, no footprints or tracks, no rocks, bones, wrecks, buildings or plants that aren't in the reference."
+    : "Leave the sand empty: no people, no animals, no footprints or tracks, no rocks, plants, bones, wrecks or buildings that aren't in the reference.";
+  const ratio = (Math.floor((100 * size.width) / size.height) / 100).toFixed(2);
+  return [
+    `Repaint the attached picture as a high-resolution painting of the same view, for a remastered version of the 1992 Dune video game by Cryo: ${what}, under a clear sky that deepens from pale blue at the horizon to dark blue at the top, with distant violet mountains along the horizon where the reference shows them.`,
+    `Keep the composition exactly as it is: same camera, same horizon line, ${keep} in the same place, at the same size and with the same outline. This painting will be laid precisely over the original picture inside the game, and the game recolours it for every hour of the day from the original's colours at the same spot, so nothing may move, grow, shrink or be added at the edges.`,
+    `Keep the light and colours of the attachment: the same time of day, the same sky and sand colours${green ? ", the same greens" : ""} and the same direction of the shadows. Keep the sky clear: no clouds, no sun, no moons, no birds.`,
+    `Style: the same as the remastered rooms and views of the game: detailed painted concept art in the spirit of the original, wind-rippled sand with fine texture, crisp crests, soft haze toward the horizon${green ? ", lush leaves with visible veins and the trunks' ribbed bark" : ""}. If a second picture is attached, it is another of these views already painted for this remaster: match its sky, its sand colours, its light and its brushwork, but not its layout.`,
+    `${empty} The same view is shown on many squares of the desert, and the game draws its people, trail clues and meetings on top. No text, frame, border, logo or interface. The bottom edge must stay ${green ? "ground" : "sand"}, because the game's menu bar sits directly below it.`,
+    `Output the same wide landscape format as the attachment (${size.width}×${size.height}, about ${ratio}:1), with nothing cropped.`,
+  ].join("\n\n");
+}
