@@ -617,10 +617,10 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
   };
   const busy = sun > 0 || !!cut || (!!meeting && meeting.stage !== "done");
 
-  const phraseText = (line: Line) => {
+  const phraseText = (line: Line, numbers?: ReadonlyMap<number, number>) => {
     const t = texts?.phrase[line.part] ?? null;
     const e = t?.entries[phraseIndex(line)];
-    return e ? formatString(e.raw, mem, { command: texts?.command, phrase: t }) : `(phrase ${line.phrase} of PHRASE${lang}${line.part}.HSQ)`;
+    return e ? formatString(e.raw, mem, { command: texts?.command, phrase: t, numbers }) : `(phrase ${line.phrase} of PHRASE${lang}${line.part}.HSQ)`;
   };
   const nameOf = (id: number) => characters(mem!).find((c) => c.id === id)?.name ?? `character ${id}`;
   /** A COMMAND string (menu words, the book's headings) in the chosen language. */
@@ -917,6 +917,19 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
     else setMeeting({ ...meeting });
     bump();
   };
+  // The troop leader's close-up (character 15) for the box on the map screen.
+  const [leaderFace, setLeaderFace] = useState<CloseUpImage | null>(null);
+  useEffect(() => {
+    if (screen !== "map" || !mem) return;
+    const name = portraitOf(characterLook(mem, 0x0f).look);
+    if (!name) return;
+    let live = true;
+    closeUps.get(name).then((c) => live && setLeaderFace(c ? closeUpImage(c, null) : null));
+    return () => {
+      live = false;
+    };
+  }, [screen, mem, closeUps]);
+
   // --- The screen: the menu under the picture, the close-up while someone talks, the book.
   const talkId = menu.kind === "talk" ? menu.id : null;
   const talker = talkId !== null && mem && !mapOpen && !bookOpen && !cut && !sun ? talkId : null;
@@ -1339,6 +1352,8 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
                 lang={lang}
                 onCommand={onGlobeCommand}
                 onChange={bump}
+                talk={(numbers) => (texts?.cf ? makeCtx(texts.cf, mem, (l) => phraseText(l, numbers)) : null)}
+                leaderFace={leaderFace}
                 infoBox={screen === "map"}
                 active={active}
                 disabled={sun > 0 || !!cut}

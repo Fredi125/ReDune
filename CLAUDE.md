@@ -47,7 +47,7 @@ dune1992-re/
 │   ├── src/codecs/         ← TS ports: compression, sprite, sal, text, voc, map, font, dialogue, condit, conditVM, save, globdata, dat, hnm, herad, tablat, palette, lop, portrait (validated vs Python)
 │   ├── src/ui/             ← Game, Sprites, Rooms, Map, Font, Text, Audio, Music, Video, Story, Play, SaveEditor, ConditStudio, Archive
 │   ├── src/game/           ← Game tab: DOSBox boot (emulators pkg), WebGL filters, audio, input, file loading, live memory link
-│   ├── src/engine/         ← the game's logic rebuilt (Play tab): memory, world (walk), events (leave/arrive), talk, lines, actions, story (chapters, book), smuggler (shop, bills), travel (map, flying), places (new places from packs), desert (on foot), troops, encounters (desert meetings), panel (menus, compass, dial), globe (map screen, globe, results), density (SEE SPICE DENSITY), mapTroops (troops on the map), music (songs, sounds), random, scene, text
+│   ├── src/engine/         ← the game's logic rebuilt (Play tab): memory, world (walk), events (leave/arrive), talk, lines, actions, story (chapters, book), smuggler (shop, bills), travel (map, flying), places (new places from packs), desert (on foot), troops, encounters (desert meetings), panel (menus, compass, dial), globe (map screen, globe, results), density (SEE SPICE DENSITY), mapTroops (troops on the map), troopTalk (FIND PROSPECTORS, troop contacts), music (songs, sounds), random, scene, text
 │   └── test/codecs.test.ts ← Byte-for-byte cross-check against lib/ using gamedata (83 checks)
 ├── docs/               ← Technical documentation
 │   ├── save_format.md      ← Complete save file map
@@ -484,9 +484,18 @@ python3 tools/condit_decompiler.py samples/CONDIT.HSQ --chains
   boxed), the dotted box of the map's view, drag / close / mode / click a
   place, the compass scrolling it, regions won back on opening (loc_05584,
   DS:0x115A); our 📊 Spice production table under the map (the backlog
-  item). Not yet (shown as "not rebuilt"): scripted scenes, the
-  shipment leaving the comms room, daily restocking, the final attack,
-  pictures, worms, orders to troops, prospectors, the hourly update.
+  item). **FIND PROSPECTORS and troop contacts** (Dec 2026,
+  `engine/troopTalk.ts`; docs/engine.md): the map on troop 3 (loc_05B1E),
+  then, in Paul's reach, the contact CONTACT FREMEN TROOPS / GIVE ORDERS
+  TO TROOP make (loc_086CC, NEXT TROOP loc_086FA): a marker blinking on
+  its figure, its leader's line (DIALOGUE 122, the talk variables of
+  loc_031F6 / loc_0331E, "for 12 days" rewritten like the game) in his box
+  over the map with his face and, for a report, the troop's equipment;
+  the troop menus DS:0x210A / 0x2122 / 0x214A (what can't be done dimmed),
+  ASK FOR MORE INFORMATION, CUT CONTACT. Not yet (shown as "not
+  rebuilt"): scripted scenes, the shipment leaving the comms room, daily
+  restocking, the final attack, pictures, worms, the orders themselves
+  (occupation, equipment, moving), the hourly update.
 - [ ] Stage 2: own emulator core with replacement gfx/music/sound drivers + a
   harness that diffs against the original. Stage 3: HD presentation. Stage 4:
   gradual logic port.

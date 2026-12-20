@@ -58,6 +58,16 @@ export type Command =
   | "contact" // CONTACT FREMEN TROOPS 0x62 → 0x86CC
   | "density" // SEE SPICE DENSITY 0x64 → 0x53F1
   | "prospectors" // FIND PROSPECTORS 0x67 → 0x5B1E
+  // a troop picked on the map (DS:0x210A / 0x2122 / 0x214A, loc_0780A)
+  | "askInfo" // ASK FOR MORE INFORMATION 0x4D → 0x7BED
+  | "occupation" // CHANGE TROOP OCCUPATION 0x4F → 0x69B3
+  | "selectOccupation" // SELECT TROOP OCCUPATION 0x56 (in the same slot)
+  | "equipment" // MODIFY EQUIPMENT 0x4E → 0x7CBB
+  | "moveTroop" // MOVE TROOP 0x50 → 0x8064
+  | "changeDestination" // CHANGE DESTINATION 0x58 → 0x8064 (a troop on the move)
+  | "nextTroop" // NEXT TROOP 0x51 → 0x86FA
+  | "noMoreOrders" // CUT CONTACT 0x53 / NO MORE ORDERS 0x52 → 0x8763 / 0x8770
+  | "cancelTroop" // "  Cancel" 0xA3 → 0xD2E2
   // the globe (DS:0x204A, loc_0B941; DS:0x2062 over the globe)
   | "exitGlobe" // EXIT GLOBE 0xB7 → 0xBC81
   | "results" // SEE RESULTS 0xB1 → 0xB96B

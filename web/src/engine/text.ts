@@ -23,6 +23,13 @@ export interface Strings {
   command?: { entries: { raw: Uint8Array }[] } | null;
   /** the PHRASE file in use */
   phrase?: { entries: { raw: Uint8Array }[] } | null;
+  /**
+   * Strings whose number the game rewrote in place
+   * (string_replace_number_ending_at_es_si @0xE2E3: the 3 places ending with
+   * the string's first number), by string number: COMMAND 0x73 "for 12 days"
+   * gets a troop's days at its job (loc_032C7).
+   */
+  numbers?: ReadonlyMap<number, number>;
 }
 
 export const SUBSTITUTIONS = 0x11eb;
@@ -31,7 +38,29 @@ function stringBytes(id: number, s: Strings): Uint8Array | null {
   const n = id - 1;
   if (n < 0) return null;
   const table = n & 0x800 ? s.phrase : s.command;
-  return table?.entries[n & 0x7ff]?.raw ?? null;
+  const raw = table?.entries[n & 0x7ff]?.raw ?? null;
+  const v = s.numbers?.get(id);
+  return raw && v !== undefined ? withNumber(raw, v) : raw;
+}
+
+/** A copy of `raw` with the 3 places ending with its first number set to `v` (999 at most, leading zeros as spaces). */
+export function withNumber(raw: Uint8Array, v: number): Uint8Array {
+  const out = raw.slice();
+  const digit = (b: number) => b >= 0x30 && b <= 0x39;
+  let i = 0;
+  while (i < out.length && !digit(out[i])) i++;
+  while (i < out.length && digit(out[i])) i++;
+  v = Math.max(0, Math.min(999, Math.floor(v)));
+  const h = Math.floor(v / 100);
+  const t = Math.floor(v / 10) % 10;
+  const blankH = h === 0;
+  const put = (k: number, c: number) => {
+    if (k >= 0 && k < out.length) out[k] = c;
+  };
+  put(i - 3, blankH ? 0x20 : 0x30 + h);
+  put(i - 2, blankH && t === 0 ? 0x20 : 0x30 + t);
+  put(i - 1, 0x30 + (v % 10));
+  return out;
 }
 
 /** The text of a game string with its codes filled in from the game's memory. */

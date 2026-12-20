@@ -772,7 +772,89 @@ the record, x, y | DS:0x46EB << 8) and then every troop on the move
   its troops), the strip, scrolling the view, TROOP OCCUPATION, dragging,
   clicking a place, the close box, the table, the figures animating.
 * **Not done**: the grey display mode's palette (entry 42's write at
-  cs:0x1BD); the troop picked for orders; FIND PROSPECTORS (loc_05B1E).
+  cs:0x1BD).
+
+### FIND PROSPECTORS and talking to a troop on the map
+
+`engine/troopTalk.ts`, drawn by `game/globeScreen.ts` (`MapFigures.setMarker`,
+`drawTroopTalk`), wired in `ui/PlayGlobe.tsx`.
+
+* **FIND PROSPECTORS** (DS:0x20F2's last line from GameStage 5 → loc_05B1E):
+  DS:0x1955 = 3 and the map centred on troop 3 (DS:0x8E0, its +6 / +8);
+  loc_05B10 redraws it. Then, unless SEE SPICE DENSITY's window is open
+  (DS:0x46EB & 0x40), it goes on as CONTACT FREMEN TROOPS, but only if Paul
+  reaches the troop: DS:0x1176 ≥ 2, or the troop isn't on the move (+3 &
+  0x40) and is at your place (+4 = DS:0x114E).
+* **CONTACT FREMEN TROOPS / GIVE ORDERS TO TROOP** (one menu slot, 0x86CC):
+  nothing when DS:0x28 = 0. Without the powers (DS:0x1176 < 2,
+  loc_086B9): the map back on you and the first troop of your place (its
+  +9). With them: the last troop (DS:0x1955) if it's yours (+3 < 0x80)
+  and has a figure on the map (loc_06917), else NEXT TROOP.
+* **NEXT TROOP** (0x86FA): among the figures (DS:0x3CBE count, records of
+  0x11 from 0x3CC0, +0x0A the troop) of troops that are yours, the one
+  whose id comes next after the picked one (smallest non-zero id − picked,
+  mod 256; the picked one itself never); without the powers only one at
+  your place. None: nothing happens.
+* **Picking** (loc_08685): the talk before ends (loc_07B58: in reach, the
+  troop's report flags cleared, +0x10 &= 0x3F0, +0x12 &= 0xE5FF, +0x14 =
+  today; a troop with +0x12 & 0x800 during stages 0x60–0x63 moves the story
+  to 0x64, loc_01EBE), the box over the map and the density window go,
+  DS:0x1954 / 0x1955 = the troop. A marker (loc_0697C, ONMAP 0x85…0x8C,
+  anim 0x18FD; 0x1916, slower, when it's out of reach) is put where the
+  troop's figure is (loc_0686E, the same spot as `troopMarkers`) and steps
+  on every run of the map task (the figures only every fourth).
+* **The menu** (loc_0780A): out of reach (loc_07C63: as loc_07C8F with the
+  troop's +6 / +8) or captured (+3 & 0x20, not 0x22): NEXT TROOP / NO MORE
+  ORDERS (DS:0x2122). On the move: CHANGE DESTINATION / NEXT TROOP /
+  Cancel (DS:0x214A). Else DS:0x210A: ASK FOR MORE INFORMATION, CHANGE
+  TROOP OCCUPATION, MODIFY EQUIPMENT, MOVE TROOP, CUT CONTACT (NO MORE
+  ORDERS when it came from a talk's GIVE ORDERS TO TROOP, [46F3h]);
+  loc_07847 dims what can't be done yet: nothing with +0x12 & 0x400;
+  occupation unless the job is 1; job 2 shows SELECT TROOP OCCUPATION; MOVE
+  TROOP from stage 5; MODIFY EQUIPMENT from stage 4 when +0x10 has no 0x200,
+  the place is a sietch (kind < 0x28) or has +0x0A & 8, and there is
+  equipment there or with the troop.
+* **The leader talks** (loc_07C02 → loc_09719): character 15 from DIALOGUE
+  entry 122 (DS:0xAB6A), mask 0x20, the next line after the last one said
+  ([47BAh]; from the start after a line with action 6, or when none is
+  left). In reach, the leader's news about this place goes (loc_02A51);
+  out of reach DS:0x4C = 0xFF (TOO FAR TO BE CONTACTED). The talk's
+  variables come from the troop (loc_031F6: DS:0x2C…0x4A, the strings
+  DS:0x11F1…0x11FF; how long it's had the job, COMMAND 0x70–0x74 with 0x73
+  "for 12 days" rewritten in place, string_replace_number @0xE2E3 =
+  `withNumber` in `engine/text.ts`; its average and current production,
+  loc_0329D / loc_0708A, which also writes +0x0C and the up/down bits of
+  +0x10; motivation loc_06EFD; skills as 0xD1 + skill / 16) and from its
+  place (loc_0331E: name, kind, stocks; the forces of each side loc_033BE
+  / loc_0342D and their balance DS:0x9C; the troops at and going there by
+  side, job and skill loc_034A5; free equipment DS:0x53; Gurney, Stilgar
+  and Chani there DS:0xF7; the nearest place of each kind and its heading
+  loc_05274, DS:0x11FD = 0xDA + the heading of the nearest sietch not
+  found). A line with action 7 is a report: the troop's equipment is
+  drawn by it (loc_07EFB / loc_07E1E: ONMAP 0x63, 0x68, 0x71–0x74, 0x77
+  from (x0 + 0x80, y0 + 0x2D), stacked, one pixel past each width; "none"
+  0x69 when it has none).
+* **The box** (loc_079EE): DS:0x18E9, x 5…0xE8, 0x43 high, at y 5 when the
+  figure is low (its y ≥ 0x4C), else at 0x50; filled 0xFB, edged 0xF5; the
+  face's square 61 × 61 (0xE4 in a 0xF5 edge) at +4, +3; the words in the
+  tall font from +0x49, +3, 0x99 wide (DS:0x2244), 6 lines.
+* **ASK FOR MORE INFORMATION** (0x7BED): the next line. **CUT CONTACT /
+  NO MORE ORDERS / Cancel / Esc**: the troop let go (loc_08751), the map's
+  menu again.
+* **Ours**: the face is the top of the leader's close-up (FRM*, by his look)
+  scaled into the square: how the game makes it isn't decoded. Lines are cut
+  to the width by our word wrap (the game's own paging isn't), the spaces
+  a line starts with kept.
+* **Checked**: on the three saves (tests): SampleSave's troop 1 ("My troop
+  is settled in Carthag-Tuek. We've been doing Spice Mining, for  3
+  days.", its report, what it mines), Stilgar's prospectors on the move,
+  ModMe's out of reach and, with more power, in reach (the report with
+  the ornithopter and the knife); in the browser, all of it on the map.
+* **Not done**: the orders themselves (CHANGE TROOP OCCUPATION, MODIFY
+  EQUIPMENT, MOVE TROOP, CHANGE DESTINATION; the menus DS:0x215A /
+  0x216E), ASK FOR MORE INFORMATION's equipment details after a report
+  (loc_07E97), the troop box while hovering a figure (loc_078BC: ours is
+  a line of text), clicking a figure, the voice.
 
 ### Music and sounds
 
@@ -941,9 +1023,8 @@ and meetings there not checked yet.
   makes before talking at DS:0xC2 = 4 (loc_09F40 → loc_01243).
 * The vision after the Water of Life (3 hours, then an arrival event with
   DS:0x23 = 0x11) and the game over.
-* On the map screen: clicking places and troops (loc_05C76: orders), GIVE
-  ORDERS TO TROOP, CONTACT FREMEN TROOPS, FIND PROSPECTORS; on the globe,
-  EXIT GAME.
+* On the map screen: clicking places and troops (loc_05C76), the orders
+  to a troop (occupation, equipment, moving it); on the globe, EXIT GAME.
 * Autosaves; worms (CALL A WORM, from stage 0x4F), the palace
   plan; the music on collapsing (WORMSUIT); the hourly update while time passes (loc_01B23: troops, spice, the
   Harkonnen), dangers on the way (loc_04182: cells with bits 0x30), what

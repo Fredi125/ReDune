@@ -16,8 +16,13 @@
  * its window over the map (engine/density.ts): the compass scrolls its
  * view, a click on its caption shows TROOP OCCUPATION instead, a click on
  * a place in it closes it and centres the map there, its title bar drags
- * it, the box in its corner closes it. What isn't rebuilt (orders, the
- * prospectors) goes to the Play tab, which says so.
+ * it, the box in its corner closes it. FIND PROSPECTORS centres the map on
+ * troop 3 and, when Paul reaches it, picks it as CONTACT FREMEN TROOPS /
+ * GIVE ORDERS TO TROOP do (engine/troopTalk.ts): a marker blinks on its
+ * figure, its leader talks in a box over the map (ASK FOR MORE INFORMATION
+ * goes on, NEXT TROOP picks the next one, CUT CONTACT / Cancel let go).
+ * What isn't rebuilt (the orders themselves) goes to the Play tab, which
+ * says so.
  */
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { RGB, SpriteFile } from "../codecs/sprite";
@@ -76,6 +81,7 @@ import {
   GAME_TICK_HZ,
   GlobeScreen,
   globePalette,
+  drawTroopTalk,
   MapFigures,
   printCodes,
   SheetArt,
@@ -87,7 +93,24 @@ import {
 } from "../game/globeScreen";
 import { PANEL_HEAD_TOP, type PanelArt, type PanelHit } from "../game/panelRender";
 import type { GameFont } from "../codecs/font";
-import { PlayPanel, type MenuItem } from "./PlayScreen";
+import { PlayPanel, wrapText, type CloseUpImage, type MenuItem } from "./PlayScreen";
+import { gameCodes } from "../codecs/font";
+import type { Ctx } from "../engine/lines";
+import {
+  askMore,
+  contactPick,
+  contactTroop,
+  endContact,
+  equipmentLayout,
+  findProspectors,
+  MARKER_FAR,
+  MARKER_NEAR,
+  NO_EQUIPMENT,
+  nextTroop,
+  talkBox,
+  type TroopContact,
+  troopMenu,
+} from "../engine/troopTalk";
 import { SpiceStats } from "./SpiceStats";
 
 export type GameScreen = "room" | "map" | "globe";
@@ -171,6 +194,14 @@ export interface PlayGlobeProps {
   onChange: () => void;
   /** show the box over the map (opened from the menu, not coming back from the globe) */
   infoBox: boolean;
+  /**
+   * A talk context for the troop leader's lines (null without CONDIT /
+   * PHRASE): their text made with `numbers`, the COMMAND strings whose
+   * number the game rewrote for the line.
+   */
+  talk?: (numbers: ReadonlyMap<number, number>) => Ctx | null;
+  /** the troop leader's close-up at rest (his face goes in the box's square) */
+  leaderFace?: CloseUpImage | null;
   active: boolean;
   disabled?: boolean;
 }
@@ -201,6 +232,12 @@ export function PlayGlobe(props: PlayGlobeProps) {
   /** the map's cells changed (a region given back) */
   const [cellsRev, setCellsRev] = useState(0);
   const [overGlobe, setOverGlobe] = useState(false);
+  /** DS:0x1954: the troop picked on the map and what its leader said */
+  const [contact, setContact] = useState<TroopContact | null>(null);
+  /** the strings the game rewrote for the leader's line (loc_032C7) */
+  const numbers = useRef(new Map<number, number>());
+  /** DS:0x18E9: the box stays where it was when the figure isn't on the map */
+  const boxAt = useRef({ y0: 5 });
   const [busy, setBusy] = useState(false);
   const [, setFrame] = useState(0);
   const repaint = () => setFrame((f) => f + 1);
@@ -225,6 +262,18 @@ export function PlayGlobe(props: PlayGlobeProps) {
     const spots = markers.filter((m) => m.place).map((m) => ({ place: m.place!, x: m.x, y: m.y }));
     return new MapFigures(assets.onmap, troopMarkers(mem, map, view, spots));
   }, [assets, mem, map, view, markers]);
+  /** The troops' figures for a view (to pick a troop right after the map moved). */
+  const figuresFor = (v: MapView) => {
+    const spots = mapMarkers(mem, map, v)
+      .filter((m) => m.place)
+      .map((m) => ({ place: m.place!, x: m.x, y: m.y }));
+    return troopMarkers(mem, map, v, spots);
+  };
+  // loc_0697C: the marker over the picked troop (0x1916, slower, out of reach)
+  useEffect(() => {
+    figures.setMarker(contact ? contact.troop : null, contact ? (contact.far ? MARKER_FAR : MARKER_NEAR) : null);
+    st.current.dirty = true;
+  }, [figures, contact]);
   /** the places drawn in the window (loc_05E6D looks among them), from the last picture */
   const windowPlaces = useRef<ReturnType<typeof drawDensityWindow>>([]);
   const raw = (code: number) => {
@@ -336,6 +385,17 @@ export function PlayGlobe(props: PlayGlobeProps) {
     return () => cancelAnimationFrame(raf);
   }, [props.active]);
 
+  // the leader's box: placed by his troop's figure, his line cut to the text's width
+  const talkView = (() => {
+    if (screen !== "map" || !contact?.line?.text || density) return null;
+    const f = figures.figureOf(contact.troop);
+    const box = talkBox(f ? f.y : null, boxAt.current);
+    boxAt.current = { y0: box.y0 };
+    const lines = talkLines(assets.tall, gameCodes(contact.line.text), box.text.width).slice(0, Math.floor(box.text.height / 10));
+    const e = box.equipment;
+    const equipment = contact.equipment ? (equipmentLayout(contact.equipment, (sp) => assets.onmap.size(sp), e.x, e.y, e.bottom) ?? []) : null;
+    return { box, lines, equipment, none: raw(NO_EQUIPMENT) };
+  })();
   const screenRef = useRef(screen);
   screenRef.current = screen;
   const figuresRef = useRef(figures);
@@ -359,11 +419,14 @@ export function PlayGlobe(props: PlayGlobeProps) {
         windowPlaces.current = drawDensityWindow(fb, { ...mapArt, small: assets.small, map2: assets.map2 }, tab, mem, map, density, view, caption());
         if (dHover.shade !== null && density.mode === "spice" && !dHover.place) xorLegendBox(fb, density, dHover.shade);
         if (drag) xorOutline(fb, drag.x, drag.y, DENSITY_SIZE.w, DENSITY_SIZE.h);
-      } else if (st.current.info > 0 && infoCodes) drawMapInfo(fb, assets.tall, infoCodes);
+      } else if (talkView) drawTroopTalk(fb, assets.onmap, assets.tall, talkView);
+      else if (st.current.info > 0 && infoCodes) drawMapInfo(fb, assets.tall, infoCodes);
       pal = mapPal;
     }
     shown.current = fb;
-    c.getContext("2d")!.putImageData(new ImageData(viewRgba(fb, pal), VIEW_W, VIEW_H), 0, 0);
+    const rgba = viewRgba(fb, pal);
+    if (screen === "map" && talkView && props.leaderFace) drawFace(rgba, props.leaderFace, talkView.box.face);
+    c.getContext("2d")!.putImageData(new ImageData(rgba, VIEW_W, VIEW_H), 0, 0);
   };
   useEffect(() => {
     paintRef.current();
@@ -451,11 +514,80 @@ export function PlayGlobe(props: PlayGlobeProps) {
       }
     } else if (h.kind === "control") globeCommand(h.id);
   };
+  /** loc_08685: pick troop `id` and let its leader speak (the box over the map and the density window go). */
+  const pick = (id: number) => {
+    const ctx = props.talk?.(numbers.current);
+    if (!ctx) return props.onCommand({ str: 0x62, cmd: "contact" });
+    st.current.info = 0;
+    closeDensity();
+    const c = contactTroop(ctx, map, id, contact, numbers.current);
+    if (!c && contact) endContact(ctx, contact);
+    setContact(c);
+    props.onChange();
+  };
+  /** loc_08751: let go of the troop (its talk ends, loc_07B58); the map's menu comes back. */
+  const letGo = () => {
+    if (!contact) return;
+    const ctx = props.talk?.(numbers.current);
+    if (ctx) endContact(ctx, contact);
+    setContact(null);
+    props.onChange();
+  };
+  /** loc_086CC (CONTACT FREMEN TROOPS / GIVE ORDERS TO TROOP) with the map at `v`. */
+  const contactFrom = (v: MapView) => {
+    let figs = figuresFor(v);
+    const p = contactPick(mem, figs);
+    if (p.centreOnYou) {
+      // loc_086B9: the map on you, your place's first troop
+      const y = mapViewAt(mem);
+      setView(y);
+      figs = figuresFor(y);
+    }
+    if (p.id) pick(p.id);
+  };
   const runEntry = (e: MenuEntry) => {
     if (st.current.script) return;
     switch (e.cmd) {
       case "exitMaps":
+        letGo();
         props.setScreen("room");
+        return;
+      case "prospectors": {
+        // loc_05B1E: the map on troop 3, then a contact if Paul reaches it
+        const r = findProspectors(mem, !!density);
+        const v = clampMapView(r.centre);
+        st.current.info = 0;
+        setView(v);
+        if (r.contact) contactFrom(v);
+        return;
+      }
+      case "contact":
+      case "orders":
+        contactFrom(view);
+        return;
+      case "askInfo": {
+        // 0x7BED: the leader's next line (the equipment details, loc_07E97, aren't rebuilt)
+        const ctx = props.talk?.(numbers.current);
+        if (!contact || !ctx) return;
+        setContact(askMore(ctx, map, contact, numbers.current));
+        props.onChange();
+        return;
+      }
+      case "nextTroop": {
+        // loc_086FA: the next figure's troop by id; the same one again talks again
+        if (!contact) return;
+        const id = nextTroop(mem, figures.list, contact.id);
+        if (!id) return;
+        const ctx = props.talk?.(numbers.current);
+        if (id === contact.id && ctx) {
+          setContact(askMore(ctx, map, contact, numbers.current));
+          props.onChange();
+        } else pick(id);
+        return;
+      }
+      case "noMoreOrders":
+      case "cancelTroop":
+        letGo();
         return;
       case "exitGlobe":
         globeCommand("exit");
@@ -480,7 +612,7 @@ export function PlayGlobe(props: PlayGlobeProps) {
   const gs = globeRef.current;
   const items: MenuItem[] =
     screen === "map"
-      ? mapMenu(mem).map((e) => props.strItem(e, () => runEntry(e)))
+      ? (contact ? troopMenu(mem, map, contact.troop) : mapMenu(mem)).map((e) => props.strItem(e, () => runEntry(e)))
       : overGlobe
         ? GLOBE_HOVER_MENU.map((e) => ({ ...props.strItem(e, () => {}), lit: true }))
         : globeMenu(!!gs?.results).map((e) => props.strItem(e, () => runEntry(e)));
@@ -499,6 +631,7 @@ export function PlayGlobe(props: PlayGlobeProps) {
       } else if (e.key === "Escape") {
         e.preventDefault();
         if (screen === "map" && density) closeDensity();
+        else if (screen === "map" && contact) letGo();
         else if (screen === "map") props.setScreen("room");
         else globeCommand("exit");
       }
@@ -602,6 +735,8 @@ export function PlayGlobe(props: PlayGlobeProps) {
           data-view={`${view.lon},${view.lat}`}
           data-density={density ? `${density.mode},${density.x},${density.y},${density.view.lon},${density.view.lat}` : ""}
           data-figures={screen === "map" ? figures.list.length : ""}
+          data-contact={contact ? `${contact.id},${contact.far ? "far" : "near"}` : ""}
+          data-line={contact?.line?.text ?? ""}
           data-results={gs?.results ? "1" : ""}
           data-rotation={gs ? gs.view.rotation : ""}
           style={{ width: "100%", display: "block", imageRendering: "pixelated", background: "#000", cursor: drag ? "grabbing" : (screen === "globe" && overGlobe) || hoverName || dHover.strip ? "pointer" : "default" }}
@@ -662,4 +797,65 @@ export function PlayGlobe(props: PlayGlobeProps) {
       )}
     </>
   );
+}
+
+/** The line's own lines (0x0D), each cut to `width`, the spaces it starts with kept (the game prints them). */
+function talkLines(font: GameFont, codes: number[], width: number): number[][] {
+  const out: number[][] = [];
+  let seg: number[] = [];
+  const flush = () => {
+    let lead = 0;
+    while (lead < seg.length && seg[lead] === 0x20) lead++;
+    const pad = seg.slice(0, lead);
+    const padW = pad.reduce((w, c) => w + (font.widths[c & 0x7f] ?? 0), 0);
+    const wrapped = wrapText(font, seg.slice(lead), Math.max(1, width - padW));
+    if (!wrapped.length) out.push(pad);
+    else wrapped.forEach((l, i) => out.push(i ? l : [...pad, ...l]));
+    seg = [];
+  };
+  for (const c of codes) {
+    if (c === 0x0d || c === 0x0a) flush();
+    else seg.push(c);
+  }
+  if (seg.length) flush();
+  return out;
+}
+
+/**
+ * The leader's face in the box's square (ours: how the game makes the face
+ * from his close-up isn't decoded): the top of the close-up, a square
+ * round his head, scaled to the square inside the edge.
+ */
+function drawFace(rgba: Uint8ClampedArray, img: CloseUpImage, r: { x0: number; y0: number; x1: number; y1: number }): void {
+  let top = img.height;
+  let sum = 0;
+  let n = 0;
+  const side = Math.min(img.width, Math.round(img.height * 0.6));
+  for (let y = 0; y < img.height; y++)
+    for (let x = 0; x < img.width; x++)
+      if (img.data[(y * img.width + x) * 4 + 3]) {
+        if (y < top) top = y;
+        if (y < side) {
+          sum += x;
+          n++;
+        }
+      }
+  if (!n) return;
+  const cx = Math.round(sum / n);
+  const sx0 = Math.max(0, Math.min(img.width - side, cx - (side >> 1)));
+  const sy0 = Math.max(0, Math.min(img.height - side, top));
+  const w = r.x1 - r.x0 - 2;
+  const h = r.y1 - r.y0 - 2;
+  for (let y = 0; y < h; y++)
+    for (let x = 0; x < w; x++) {
+      const sx = sx0 + Math.floor((x * side) / w);
+      const sy = sy0 + Math.floor((y * side) / h);
+      const i = (sy * img.width + sx) * 4;
+      if (!img.data[i + 3]) continue;
+      const o = ((r.y0 + 1 + y) * VIEW_W + r.x0 + 1 + x) * 4;
+      rgba[o] = img.data[i];
+      rgba[o + 1] = img.data[i + 1];
+      rgba[o + 2] = img.data[i + 2];
+      rgba[o + 3] = 255;
+    }
 }

@@ -230,6 +230,25 @@ import {
 } from "../src/engine/density";
 import { ANIMS, troopAnim, troopMarkers } from "../src/engine/mapTroops";
 import { viewPos } from "../src/engine/globe";
+import {
+  askMore,
+  contactPick,
+  contactTroop,
+  endContact,
+  equipmentLayout,
+  equipmentRow,
+  findProspectors,
+  lastTroop,
+  motivation,
+  nextTroop,
+  pickedTroop,
+  talkBox,
+  troopDistance,
+  troopDs,
+  troopForce,
+  troopMenu,
+} from "../src/engine/troopTalk";
+import { withNumber } from "../src/engine/text";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const ROOT = resolve(here, "..", "..");
@@ -5446,6 +5465,116 @@ function allTroopsOk(mem: GameMemory): boolean {
     if (a !== null && !ANIMS[a]) return false;
   }
   return true;
+}
+
+// FIND PROSPECTORS and talking to a troop on the map (engine/troopTalk.ts).
+console.log("\nFind prospectors, troops on the map:");
+{
+  // string_replace_number_ending_at_es_si: the 3 places ending with the first number
+  const days = Uint8Array.from([...Array.from("for 12 days", (c) => c.charCodeAt(0)), 0xff]);
+  const txt = (b: Uint8Array) => String.fromCharCode(...Array.from(b).filter((c) => c < 0x80));
+  ok("text: a string's number rewritten like the game's (leading zeros as spaces)", txt(withNumber(days, 3)) === "for  3 days" && txt(withNumber(days, 125)) === "for125 days" && txt(withNumber(days, 1500)) === "for999 days", txt(withNumber(days, 3)));
+  ok("troops: the equipment byte as a row, bit 7 first (loc_07EFB)", equipmentRow(0x60).join("") === "0110000");
+  const lay = equipmentLayout([0, 1, 1, 0, 0, 0, 0], (sp) => ({ w: sp === 0x68 ? 20 : 6, h: 12 }), 133, 50, 72);
+  ok("troops: the equipment pictures side by side, one past each width (loc_07E1E)", JSON.stringify(lay) === JSON.stringify([{ sprite: 0x68, x: 133, y: 50 }, { sprite: 0x71, x: 154, y: 50 }]), JSON.stringify(lay));
+  ok("troops: no equipment draws \"none\"", equipmentLayout([0, 0, 0, 0, 0, 0, 0], () => ({ w: 1, h: 1 }), 0, 0, 10) === null);
+  const b1 = talkBox(0x60);
+  const b2 = talkBox(0x20);
+  ok("troops: the leader's box goes above a low figure, below a high one (loc_079EE)", b1.y0 === 5 && b2.y0 === 0x50 && b2.y1 === 0x93 && b2.face.x0 === 9 && b2.text.x === 0x4e && b2.text.width === 0x99);
+  const savs = ["SampleSave.SAV", "Stilgar.SAV", "ModMe.SAV"].map((f) => join(ROOT, f));
+  const need = ["MAP.HSQ", "TABLAT.BIN", "CONDIT.HSQ", "PHRASE11.HSQ", "PHRASE12.HSQ", "COMMAND1.HSQ"].map((f) => join(GD, f));
+  if ([...savs, ...need].every((f) => existsSync(f))) {
+    const mapBytes = decodeMap(read(join(GD, "MAP.HSQ")));
+    const tab = read(join(GD, "TABLAT.BIN"));
+    const cf = loadCondit(read(join(GD, "CONDIT.HSQ")));
+    const command = loadTextTable(read(join(GD, "COMMAND1.HSQ")));
+    const phrase = [null, loadTextTable(read(join(GD, "PHRASE11.HSQ"))), loadTextTable(read(join(GD, "PHRASE12.HSQ")))];
+    const fresh = (f: string) => {
+      const sav = new DuneSave(read(join(ROOT, f)));
+      const mem = new GameMemory(sav.data);
+      const map = new WorldMap(mapBytes, tab);
+      map.mark(mem);
+      const numbers = new Map<number, number>();
+      const ctx = makeCtx(cf, mem, (l) => formatString(phrase[l.part]!.entries[phraseIndex(l)].raw, mem, { command, phrase: phrase[l.part], numbers }));
+      return { sav, mem, map, ctx, numbers };
+    };
+    const cmds = (m: { cmd: string; disabled?: boolean; str: number }[]) => m.map((e) => e.cmd + (e.disabled ? "-" : "")).join(" ");
+    {
+      // SampleSave: Paul's powers 1, the prospectors elsewhere
+      const { mem, map, ctx, numbers } = fresh("SampleSave.SAV");
+      const r = findProspectors(mem, false);
+      ok("find prospectors: the map on troop 3 (+6 / +8), no contact out of Paul's reach (loc_05B1E)", r.centre.lon === 18038 && r.centre.lat === 8 && !r.contact && lastTroop(mem) === 3, JSON.stringify(r));
+      ok("find prospectors: no contact while SEE SPICE DENSITY's window is open", !findProspectors(fresh("ModMe.SAV").mem, true).contact);
+      const p = contactPick(mem, []);
+      ok("contact: without the powers, your place's first troop and the map on you (loc_086B9)", p.centreOnYou && p.id === mem.u8(mem.u16(0x114e) + 9) && p.id === 1, JSON.stringify(p));
+      const c = contactTroop(ctx, map, p.id, null, numbers)!;
+      ok("contact: troop 1's leader, in reach, says where it is and since when (\"for 12 days\" rewritten)", !!c && !c.far && c.line?.text === "My troop is settled in Carthag-Tuek. We've been doing Spice Mining, for  3 days." && pickedTroop(mem) === 1, c?.line?.text);
+      const t = troopDs(1);
+      ok("contact: the talk's variables from the troop (loc_031F6)", mem.u8(0x2f) === (mem.u8(t + 3) & 0x0f) && mem.u16(0x11f3) === 0x18 + (mem.u8(t + 3) & 0x0f) && mem.u16(0x2c) === mem.u16(t + 4) && mem.u8(0x3c) === mem.u8(t + 0x1a) && mem.u16(0x11f5) === 0x73);
+      ok("contact: its motivation and strength (loc_06EFD, loc_0342D)", motivation(mem, t) === mem.u8(0x36) && troopForce(mem, t) >= 1);
+      ok("contact: the orders a mining troop can be given (loc_07847)", cmds(troopMenu(mem, map, t)) === "askInfo occupation equipment moveTroop noMoreOrders", cmds(troopMenu(mem, map, t)));
+      const c2 = askMore(ctx, map, c, numbers);
+      ok("ask for more information: the report, with the equipment row (action 7)", /^1900 men\. Motivation 29%\./.test(c2.line?.text ?? "") && !!c2.equipment && c2.equipment.join("") === equipmentRow(mem.u8(t + 0x19)).join(""), c2.line?.text);
+      const c3 = askMore(ctx, map, c2, numbers);
+      ok("ask for more information: then what it mines", /extracted 171 kgs of spice/.test(c3.line?.text ?? "") && c3.equipment === null, c3.line?.text);
+      const day = (mem.u16(2) >> 4) & 0xff;
+      mem.set8(t + 0x14, 0);
+      endContact(ctx, c3);
+      ok("cut contact: the troop notes today, the pick is let go (loc_07B58)", mem.u8(t + 0x14) === day && pickedTroop(mem) === 0 && mem.u8(0x4c) === 0);
+    }
+    {
+      // Stilgar: the prospectors on the move, in reach
+      const { mem, map, ctx, numbers } = fresh("Stilgar.SAV");
+      const t = troopDs(3);
+      const r = findProspectors(mem, false);
+      ok("find prospectors: with the powers, a contact (Stilgar.SAV)", r.contact && troopDistance(mem, map, t) <= mem.u16(0x1176));
+      const c = contactTroop(ctx, map, 3, null, numbers)!;
+      ok("contact: a troop on the move says where it's going; its menu (DS:0x214A)", c.line?.text === "My troop of prospecters is currently going to Tuono-Timin." && cmds(troopMenu(mem, map, t)) === "changeDestination nextTroop cancelTroop", `${c.line?.text} · ${cmds(troopMenu(mem, map, t))}`);
+      const figs = [3, 4, 6, 9].map((id) => ({ troop: troopDs(id) }));
+      ok("next troop: the next figure's troop by id, then round again; none when it's the only one (loc_086FA)", nextTroop(mem, figs, 3) === 4 && nextTroop(mem, figs, 9) === 3 && nextTroop(mem, [{ troop: troopDs(3) }], 3) === 0);
+    }
+    {
+      // ModMe: the prospectors out of reach, then in reach
+      const { mem, map, ctx, numbers } = fresh("ModMe.SAV");
+      const t = troopDs(3);
+      const c = contactTroop(ctx, map, 3, null, numbers)!;
+      ok("contact: out of reach, TOO FAR TO BE CONTACTED and only NEXT TROOP / NO MORE ORDERS", c.far && /^TOO FAR TO BE CONTACTED/.test(c.line?.text ?? "") && mem.u8(0x4c) === 0xff && cmds(troopMenu(mem, map, t)) === "nextTroop noMoreOrders", c.line?.text);
+      endContact(ctx, c);
+      mem.set16(0x1176, 200);
+      const n = contactTroop(ctx, map, 3, null, numbers)!;
+      ok("contact: the prospectors in reach tell how long they've been there", !n.far && /^We are the spice prospecters\. We've already been here in .+, for a few hours\.$/.test(n.line?.text ?? ""), n.line?.text);
+      ok("contact: a prospecting troop can't change its work (loc_07847)", cmds(troopMenu(mem, map, t)) === "askInfo occupation- equipment moveTroop noMoreOrders", cmds(troopMenu(mem, map, t)));
+      const m = askMore(ctx, map, n, numbers);
+      ok("ask for more information: 400 men, the ornithopter and the knife", /^400 men\./.test(m.line?.text ?? "") && m.equipment?.join("") === "0110000", `${m.line?.text} ${m.equipment?.join("")}`);
+      let k = m;
+      const said: string[] = [];
+      for (let i = 0; i < 4; i++) {
+        k = askMore(ctx, map, k, numbers);
+        said.push(k.line?.text ?? "");
+      }
+      ok("ask for more information: the lines go on, then start again", said[2].startsWith("Would you like me to repeat") && said[3] === n.line?.text, said.join(" | "));
+    }
+    {
+      // the figures: the marker over the picked troop steps on every run
+      const { mem, map } = fresh("Stilgar.SAV");
+      const view = mapViewAt(mem);
+      const spots = mapMarkers(mem, map, view)
+        .filter((m) => m.place)
+        .map((m) => ({ place: m.place!, x: m.x, y: m.y }));
+      const marks = troopMarkers(mem, map, view, spots);
+      const onmapPath = join(GD, "ONMAP.HSQ");
+      if (marks.length && existsSync(onmapPath)) {
+        const figs = new MapFigures(new SheetArt(loadSpriteFile(read(onmapPath))), marks);
+        const id = marks[0].troop;
+        const placed = figs.setMarker(id, [[0x85, 0, 0], [0x86, 0, 0]]);
+        const before = figs.order().find((f) => f.marker)?.sprite;
+        figs.tick();
+        const after = figs.order().find((f) => f.marker)?.sprite;
+        ok("map: the picked troop's marker, a figure of its own, stepped on every run (loc_0697C)", placed && before === 0x85 && after === 0x86 && figs.list.length === marks.length && !figs.at(-100, -100));
+        ok("map: a troop without a figure gets no marker", !figs.setMarker(0x9999, [[0x85, 0, 0]]));
+      } else skip("map: marker", "no troop figures or ONMAP.HSQ");
+    }
+  } else skip("find prospectors", "saves or game files missing");
 }
 
 // ---------------------------------------------------------------------------

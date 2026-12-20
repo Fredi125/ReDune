@@ -45,6 +45,7 @@ import {
   type TroopCounts,
 } from "../engine/density";
 import type { Frame, TroopMarker } from "../engine/mapTroops";
+import type { TalkBox } from "../engine/troopTalk";
 import {
   GLOBE_RECT,
   globeCursor,
@@ -232,6 +233,8 @@ interface Figure {
   /** the first sprite's far corner, moved with it (the drawing order) */
   x2: number;
   y2: number;
+  /** loc_0697C: the marker over a picked troop, stepped on every run of the task */
+  marker?: boolean;
 }
 
 /**
@@ -245,25 +248,49 @@ interface Figure {
 export class MapFigures {
   readonly list: Figure[] = [];
   private runs = 0;
+  private picked: Figure | null = null;
   constructor(
     private readonly onmap: SheetArt,
-    markers: TroopMarker[],
+    private readonly markers: TroopMarker[],
   ) {
-    for (const m of markers) {
-      const s0 = m.frames[0][0];
-      const size = onmap.size(s0) ?? { w: 0, h: 0 };
-      const x = m.x - (size.w >> 1);
-      const y = m.y - (size.h >> 1);
-      this.list.push({ troop: m.troop, frames: m.frames, animated: m.frames.length > 1, next: m.start, sprite: s0, x, y, x2: x + size.w, y2: y + size.h });
-    }
+    for (const m of markers) this.list.push(this.figure(m.troop, m.frames, m.start, m.x, m.y));
+  }
+  private figure(troop: number, frames: readonly Frame[], start: number, cx: number, cy: number): Figure {
+    const s0 = frames[0][0];
+    const size = this.onmap.size(s0) ?? { w: 0, h: 0 };
+    const x = cx - (size.w >> 1);
+    const y = cy - (size.h >> 1);
+    return { troop, frames, animated: frames.length > 1, next: start, sprite: s0, x, y, x2: x + size.w, y2: y + size.h };
+  }
+  /**
+   * loc_0697C / loc_069A3: the marker on the picked troop's figure, where
+   * the troop stands (its slot round its place, or where it walks: the same
+   * spot as its figure, loc_0686E), or none. The same troop and frames again
+   * keep it as it is. False when the troop has no figure on the map.
+   */
+  setMarker(troop: number | null, frames: readonly Frame[] | null): boolean {
+    if (this.picked && (troop === null || this.picked.troop !== troop || this.picked.frames !== frames)) this.picked = null;
+    if (troop === null || !frames) return false;
+    if (this.picked) return true;
+    const m = this.markers.find((k) => k.troop === troop);
+    if (!m) return false;
+    // spawned showing its first picture, the next step shows the second
+    this.picked = { ...this.figure(troop, frames, frames.length > 1 ? 1 : 0, m.x, m.y), marker: true };
+    return true;
+  }
+  /** The figure of a troop, the marker left out. */
+  figureOf(troop: number): Figure | null {
+    return this.list.find((f) => f.troop === troop) ?? null;
+  }
+  private all(): Figure[] {
+    return this.picked ? [...this.list, this.picked] : this.list;
   }
   /** loc_06B34 (DS:0x46F6 counts the runs); true when a figure changed. */
   tick(): boolean {
     this.runs = (this.runs + 1) & 0xff;
-    if (this.runs & 3) return false;
     let changed = false;
-    for (const f of this.list) {
-      if (!f.animated) continue;
+    const step = (f: Figure) => {
+      if (!f.animated) return;
       if (f.next >= f.frames.length) f.next = 0;
       const [sprite, dx, dy] = f.frames[f.next++];
       f.sprite = sprite;
@@ -272,12 +299,15 @@ export class MapFigures {
       f.x2 += dx;
       f.y2 += dy;
       changed = true;
-    }
+    };
+    if (this.picked) step(this.picked);
+    if (this.runs & 3) return changed;
+    for (const f of this.list) step(f);
     return changed;
   }
   /** The drawing order (the list is drawn smallest x2 + y2 first). */
   order(): Figure[] {
-    const left = this.list.map((f, i) => ({ f, i }));
+    const left = this.all().map((f, i) => ({ f, i }));
     const out: Figure[] = [];
     while (left.length) {
       let best = 0;
@@ -299,6 +329,7 @@ export class MapFigures {
     const o = this.order();
     for (let i = o.length - 1; i >= 0; i--) {
       const f = o[i];
+      if (f.marker) continue;
       const s = this.onmap.size(f.sprite);
       if (s && x >= f.x && y >= f.y && x < f.x + s.w && y < f.y + s.h) return f;
     }
@@ -440,6 +471,39 @@ export function drawMapInfo(fb: Uint8Array, tall: GameFont, codes: number[]): vo
   fill(fb, { x0: b.x0, y0: b.y0, x1: b.x1, y1: b.y1 }, b.fill);
   outline(fb, b.x0, b.y0, b.x1 - 1, b.y1 - 1, b.edge);
   drawText(fb, tall, codes, b.textX, b.textY, b.ink, null, TALL_STEP);
+}
+
+/** What a troop leader's box shows (engine/troopTalk.ts `talkBox`). */
+export interface TroopTalkView {
+  box: TalkBox;
+  /** the line, already cut to the text's width (codes) */
+  lines: number[][];
+  /** the equipment pictures (equipmentLayout), [] for "none", null when the line isn't a report */
+  equipment: { sprite: number; x: number; y: number }[] | null;
+  /** COMMAND 0x69 "none" */
+  none: number[];
+}
+
+/**
+ * loc_079EE / loc_07C02: a troop leader's box over the map: filled 0xFB,
+ * edged 0xF5, the face's square (0xE4 in a 0xF5 edge; the face itself goes
+ * on the RGBA picture), the line in the tall font from DS:0x2244, and for a
+ * report the troop's equipment (loc_07E1E: ONMAP pictures, or "none").
+ */
+export function drawTroopTalk(fb: Uint8Array, onmap: SheetArt, tall: GameFont, v: TroopTalkView): void {
+  const b = v.box;
+  fill(fb, { x0: b.x0, y0: b.y0, x1: b.x1, y1: b.y1 }, b.fill);
+  outline(fb, b.x0, b.y0, b.x1 - 1, b.y1 - 1, b.edge);
+  const f = b.face;
+  fill(fb, { x0: f.x0, y0: f.y0, x1: f.x1, y1: f.y1 }, f.fill);
+  outline(fb, f.x0, f.y0, f.x1 - 1, f.y1 - 1, f.edge);
+  const t = b.text;
+  const clip = { x0: t.x, y0: t.y, x1: t.x + t.width, y1: t.y + t.height };
+  v.lines.forEach((line, i) => drawText(fb, tall, line, t.x, t.y + i * TALL_STEP, t.ink, null, TALL_STEP, clip));
+  if (!v.equipment) return;
+  const e = b.equipment;
+  if (!v.equipment.length) drawText(fb, tall, v.none, e.x + 0x0c, e.y + 5, t.ink, null, TALL_STEP);
+  for (const p of v.equipment) blit(fb, onmap.sprite(p.sprite), p.x, p.y);
 }
 
 // ---------------------------------------------------------------------------
