@@ -5,6 +5,7 @@
  * put them, talk to them with the game's own dialogue table, conditions and
  * phrases, and save back in the game's own format.
  */
+import { bindWorld, reportText } from "../engine/hourly";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { loadCondit, conditionExpr, type ConditFile } from "../codecs/condit";
 import { loadTextTable, type TextTable } from "../codecs/text";
@@ -187,6 +188,14 @@ const STR_FALLBACK: Record<number, string> = {
 };
 /** The water dripping in sietch room 4 comes round with its colour cycle (12 ticks a step, 64 steps of the 200 Hz timer). */
 const DRIP_MS = Math.round(((12 * 64) / (1193182 / 0x1745)) * 1000);
+
+
+/** A flight's hours as one line ("3 hours pass: 120 kg of spice mined; …"), null when none passed. */
+function flightReport(f: Flight): string | null {
+  const hours = f.hours ?? 0;
+  if (!hours) return null;
+  return reportText({ hours, days: f.days ?? 0, spice: f.spice ?? 0, events: f.events ?? [], notRebuilt: [], clockOnly: false });
+}
 
 export function PlayRuntime({ active = true }: { active?: boolean }) {
   const sendTo = useOpenIn();
@@ -416,6 +425,8 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
     if (bits) map.applySaved(bits);
     const parsed = placesText ? parsePlaces(placesText) : { places: [], problems: [] };
     const problems = [...parsed.problems, ...installPlaces(mem, map, parsed.places)];
+    // the hours (waiting, flying, troops on the move) paint on this map
+    bindWorld(mem, map);
     return { map, problems };
   }, [mem, world, placesText]);
 
@@ -733,9 +744,9 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
     bump();
   };
   const wait = () => {
-    if (!mem) return;
+    if (!mem || !texts?.cf) return;
     const w = waitCommand(mem);
-    const r = waitFor(mem, w.to);
+    const r = waitFor(makeCtx(texts.cf, mem, phraseText), w.to);
     setLog([{ who: "Paul", text: "", you: true, note: `${cmd(w.cmd, w.to === "evening" ? "WAIT FOR EVENING" : "WAIT FOR MORNING").toLowerCase()}: ${r.hours} hour${r.hours === 1 ? "" : "s"}`, effects: r.notes }]);
     setTalk(null);
     setMenu({ kind: "walk" });
@@ -847,8 +858,16 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
     setMenuPageNo(0);
     const l = location(mem, place(mem).location);
     const hours = Math.floor(flight.steps / 16);
+    // what the hours of the flight did (the hourly update), then the flight's own notes
+    const meanwhile = flightReport(flight);
     const out: Said[] = [
-      { who: "Paul", text: "", you: true, note: `you land at ${l?.name ?? "?"} (${flight.steps} steps, ${hours} hour${hours === 1 ? "" : "s"})`, effects: flight.notes },
+      {
+        who: "Paul",
+        text: "",
+        you: true,
+        note: `you land at ${l?.name ?? "?"} (${flight.steps} steps, ${hours} hour${hours === 1 ? "" : "s"})`,
+        effects: meanwhile ? [{ text: meanwhile, rebuilt: true }, ...flight.notes] : flight.notes,
+      },
     ];
     if (texts?.cf) {
       const e = roomEvent(texts.cf, mem, phraseText);

@@ -502,10 +502,23 @@ python3 tools/condit_decompiler.py samples/CONDIT.HSQ --chains
   window under the leader's box, the troop marked with its dotted route,
   DN386 entry 19's slanting lines ported and checked against the driver:
   160 cases; the prospectors take three sietches) and sending it
-  (loc_084A6: 7 steps at once, loc_08604). Not yet (shown as "not
-  rebuilt"): scripted scenes, the shipment leaving the comms room, daily
-  restocking, the final attack, pictures, worms, troops arriving and the
-  hourly update that moves them on.
+  (loc_084A6: 7 steps at once, loc_08604). **The hourly update** (Dec
+  2026, `engine/hourly.ts`, `engine/troopWork.ts`; docs/engine.md "The
+  hourly update"): waiting, collapsing, following tracks and flying pass
+  the hours through loc_00FD9 / loc_01B23 — tiredness, a new day's
+  bookkeeping (DS:0xFE/0xFF, the day's spice DS:0xA6…0xB2, who holds
+  Dune, the smugglers' stock), wind-traps filling and green drifting back
+  (map_func_qq, loc_065B6), hour 8's news, hour 15's Harkonnen growth, and
+  the troops' hour (loc_06C6F): small troops merging, troops on the move
+  (4 / 8 steps) arriving and settling (loc_08357), mining into DS:0xA0
+  with worms, prospecting along the route, army training, espionage,
+  attacks and places taken (a fortress a sietch two days later) or taken
+  back, ecology spreading green (the disc loc_064B2, cells written to the
+  save's bits), wind-traps built, bulbs; the log says what happened. The
+  Game tab's live memory is left to the original. Not yet (shown as "not
+  rebuilt"): scripted scenes, the Emperor's shipments (hour 3) and the
+  Harkonnens' raids (hour 4), battles where you are, the final scenes,
+  pictures, worms.
 - [ ] Stage 2: own emulator core with replacement gfx/music/sound drivers + a
   harness that diffs against the original. Stage 3: HD presentation. Stage 4:
   gradual logic port.

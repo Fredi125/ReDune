@@ -595,13 +595,11 @@ export interface Results {
 }
 
 /**
- * loc_0BED7: count who holds Dune (loc_0C02E), keep the figures and how
- * they went since last time (DS:0x115E, 0x116A). It writes them to memory
- * like the game, so a save made after shows them too.
+ * loc_0C02E (each new day too): who holds Dune (DS:0xA2 / 0xA4, @0xBFE3),
+ * the day's spice at its best (DS:0xA6), the men on each side (DS:0xAA
+ * yours, 0xAC the Harkonnens').
  */
-export function seeResults(mem: GameMemory, cells: Uint8Array): Results {
-  mem.set16(0x115c, mem.u16(2) & 0xfff0);
-  // loc_0C02E
+export function countHolders(mem: GameMemory, cells: Uint8Array): void {
   const areas = controlledAreas(cells);
   mem.set16(0xa2, areas.atreides);
   mem.set16(0xa4, areas.harkonnen);
@@ -624,6 +622,16 @@ export function seeResults(mem: GameMemory, cells: Uint8Array): Results {
   } while (mem.has(si, TROOP_SIZE) && mem.u8(si) !== 0);
   mem.set16(0xaa, ours & 0xffff);
   mem.set16(0xac, theirs & 0xffff);
+}
+
+/**
+ * loc_0BED7: count who holds Dune (loc_0C02E), keep the figures and how
+ * they went since last time (DS:0x115E, 0x116A). It writes them to memory
+ * like the game, so a save made after shows them too.
+ */
+export function seeResults(mem: GameMemory, cells: Uint8Array): Results {
+  mem.set16(0x115c, mem.u16(2) & 0xfff0);
+  countHolders(mem, cells);
   // loc_0BF26 / loc_0BF7D: the trends
   const values = RESULT_VARS.map((a) => mem.u16(a));
   const trends = values.map((v, i) => {

@@ -28,6 +28,7 @@ import { EXTRA_FIRST, type GameMemory } from "./memory";
 import type { Ctx } from "./lines";
 import { discover } from "./story";
 import { random } from "./random";
+import type { WorkEvent } from "./troopWork";
 
 const EQUATOR = 0x62fc;
 export const MAX_LAT = 98;
@@ -275,6 +276,16 @@ export interface TravelNote {
 }
 
 /** The flight's state the game keeps outside the save (DS:0x472B, the step counter). */
+/**
+ * The hourly update (engine/hourly.ts) registers itself here when it loads,
+ * so flying runs it without travel importing it (hourly needs travel).
+ */
+export type HourRunner = (ctx: Ctx, n: number, map: WorldMap) => { events: WorkEvent[]; notRebuilt: string[]; spice: number; days: number };
+let hourRunner: HourRunner | null = null;
+export function setHourRunner(f: HourRunner): void {
+  hourRunner = f;
+}
+
 export interface Flight {
   steps: number;
   /** positions passed, for drawing the route */
@@ -285,6 +296,12 @@ export interface Flight {
   from: number;
   /** places your companions spotted on the way (the last one is where you're going) */
   spotted: LocationRec[];
+  /** hours flown (one every 16 steps) and what the hourly update did meanwhile */
+  hours?: number;
+  events?: WorkEvent[];
+  /** spice mined meanwhile (DS:0xA0, tens of kilograms), new days begun */
+  spice?: number;
+  days?: number;
 }
 
 /** loc_07F27: a location's equipment (harvesters, ornithopters, knives, guns, weirding modules, atomics, bulbs) not used by its troops. */
@@ -386,9 +403,20 @@ export function travelStep(ctx: Ctx, map: WorldMap, flight: Flight): void {
   const { mem } = ctx;
   flight.steps++;
   if ((flight.steps & 15) === 0) {
-    mem.set16(2, mem.u16(2) + 1);
-    if (!flight.notes.some((n) => n.text.startsWith("an hour passes")))
-      flight.notes.push({ text: "an hour passes every 16 steps; the hourly update (troops, spice, the Harkonnen) isn't rebuilt", rebuilt: false });
+    // loc_00FD9: an hour every 16 steps, with the hourly update
+    flight.hours = (flight.hours ?? 0) + 1;
+    if (hourRunner) {
+      const r = hourRunner(ctx, 1, map);
+      flight.events = [...(flight.events ?? []), ...r.events];
+      flight.spice = (flight.spice ?? 0) + r.spice;
+      flight.days = (flight.days ?? 0) + r.days;
+      for (const t of r.notRebuilt)
+        if (!flight.notes.some((n) => n.text === t)) flight.notes.push({ text: t, rebuilt: false });
+    } else {
+      mem.set16(2, (mem.u16(2) + 1) & 0xffff);
+      if (!flight.notes.some((n) => n.text.startsWith("an hour passes")))
+        flight.notes.push({ text: "an hour passes every 16 steps; the hourly update (engine/hourly.ts) isn't loaded", rebuilt: false });
+    }
   }
   const p = mapPosition(mem);
   const n = step(mem, map, p.lon, p.lat);

@@ -293,7 +293,7 @@ export function PlayGlobe(props: PlayGlobeProps) {
   /** the leader's answer drawn over the density window (it stays open after a move order) */
   const [boxOver, setBoxOver] = useState(false);
   /** what the rebuild leaves out of the last order (shown under the map) */
-  const [orderNote, setOrderNote] = useState<string | null>(null);
+  const [orderNote, setOrderNote] = useState<{ done: string[]; missing: string[] } | null>(null);
   const [busy, setBusy] = useState(false);
   const [, setFrame] = useState(0);
   const repaint = () => setFrame((f) => f + 1);
@@ -662,7 +662,11 @@ export function PlayGlobe(props: PlayGlobeProps) {
     if (density) setBoxOver(true);
   };
   /** The troop set off: what the rebuild leaves out of its trip. */
-  const moved = (m: MoveResult | null) => setOrderNote(m && m.notes.length ? m.notes.join("; ") : null);
+  // what the troop did at once (arriving within its first 7 steps) and what isn't rebuilt
+  const moved = (m: MoveResult | null) => {
+    const done = m ? m.events.filter((e) => e.kind !== "settled").map((e) => e.text) : [];
+    setOrderNote(m && (done.length || m.notes.length) ? { done, missing: m.notes } : null);
+  };
   /** loc_08770: the troop sent off; the map's menu, its marker and its leader's box stay. */
   const release = () => {
     setOrder(null);
@@ -1049,7 +1053,8 @@ export function PlayGlobe(props: PlayGlobeProps) {
         />
         {orderNote && screen === "map" && (
           <div className="small" style={{ position: "absolute", left: 8, top: 4, right: 8, background: "#000a", padding: "2px 6px", borderRadius: 4, pointerEvents: "none" }} data-testid="play-order-note">
-            Not rebuilt yet: {orderNote}
+            {orderNote.done.length > 0 && <div>✓ {orderNote.done.join("; ")}</div>}
+            {orderNote.missing.length > 0 && <div className="muted">Not rebuilt yet: {orderNote.missing.join("; ")}</div>}
           </div>
         )}
         {hoverName && screen === "map" && (

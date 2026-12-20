@@ -785,7 +785,7 @@ export function followTracks(ctx: Ctx, e: TracksEncounter, rules: EventRules, wa
   if (e.stage !== "met") return null;
   e.stage = "done";
   const notes: TravelNote[] = [];
-  passHours(ctx.mem, e.hours, notes);
+  passHours(ctx, e.hours, notes);
   enterPlace(ctx, e.place, notes);
   walk.steps = 0;
   return { text: fill(rules.tracks.text.followed, { hours: hoursText(e.hours), place: e.place.name }), notes };

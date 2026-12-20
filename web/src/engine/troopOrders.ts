@@ -22,17 +22,20 @@
  * (loc_07BB9 → loc_096F1(0x0F)), chosen by DS:0x23 = the event; a line
  * with action 2 answers no ([47A5h] = 0).
  *
- * Not rebuilt: what happens when a troop gets there (loc_08357: settling,
- * battles, a fortress found or taken) and the hourly update that moves it
- * on (4 steps an hour, 8 with an ornithopter, loc_06C6F → loc_08308). A
- * troop that gets within 7 cells during its first 7 steps stops there, still
- * on the move; the original game finishes the trip at its next hour.
+ * Sending a troop (loc_084A6), the steps (loc_08604), arriving (loc_08357)
+ * and the jobs live in troopWork.ts, which the hourly update (hourly.ts)
+ * runs each hour.
  */
 import type { GameMemory } from "./memory";
 import { entryPtr, sayLine, scanLines, type Ctx, type Line } from "./lines";
 import { freeEquipment, type WorldMap } from "./travel";
 import type { MenuEntry } from "./panel";
-import { EQUIPMENT_SPRITES, placeNameCodes, placeVars, troopVars, equipmentRow, TROOP_LEADER, troopDs, PROSPECTORS, type StringNumber } from "./troopTalk";
+import { EQUIPMENT_SPRITES, placeNameCodes, placeVars, troopVars, equipmentRow, TROOP_LEADER, type StringNumber } from "./troopTalk";
+import { applyJob, backToLine, ITEM_BIT, lineOfWork, PROSPECTOR_ROUTE, PROSPECTORS_DS, sendTroop, workCheck, type MoveResult } from "./troopWork";
+
+// The job and move primitives live in troopWork (the hourly update uses them too).
+export { applyJob, backToLine, FIRST_STEPS, forceJob, ITEM_BIT, lineOfWork, PROSPECTOR_ROUTE, restartJob, sendTroop, troopStep, workCheck } from "./troopWork";
+export type { MoveResult } from "./troopWork";
 
 /** loc_096F1(0x0F): the leader's answers, DIALOGUE entry 0x0F·8 + 4. */
 export const ORDER_ENTRY = 124;
@@ -50,17 +53,7 @@ export const ORDER_EVENT = {
   stay: 0x10,
 } as const;
 
-/** The prospectors' record (si = 0x8E0). */
-const PROSPECTORS_DS = troopDs(PROSPECTORS);
-/** DS:0x11D3: the prospectors' next three places. */
-export const PROSPECTOR_ROUTE = 0x11d3;
-/** loc_084A6: the steps a troop makes the moment it's sent. */
-export const FIRST_STEPS = 7;
-
 const s16 = (v: number) => ((v & 0xffff) ^ 0x8000) - 0x8000;
-
-/** loc_0693B: the troop's line of work (0 spice, 1 army, 2 ecology). */
-export const lineOfWork = (mem: GameMemory, t: number) => (mem.u8(t + 3) & 0x0f) >> 2;
 
 // ---------------------------------------------------------------------------
 // The leader's answer.
@@ -93,64 +86,7 @@ export function leaderAnswer(ctx: Ctx, t: number, event: number, vars = true, nu
 }
 
 // ---------------------------------------------------------------------------
-// The job (loc_06A89, loc_06ACB, loc_06C15).
-
-/** loc_06B25: the job starts now (its time, production and search reset). */
-function restartJob(mem: GameMemory, t: number): void {
-  mem.set16(t + 0x0a, mem.u16(2));
-  mem.set16(t + 0x0c, 0);
-  mem.set16(t + 0x0e, 0);
-}
-
-/**
- * loc_06C15: whether the job can't be done (the carry): mining needs the
- * place prospected, not green, with spice; prospecting a place not
- * prospected nor green; job 8 a wind-trap, water and a bulb. Others can.
- * Then loc_06BB6: +3 bit 0x10 = can't, the job restarting when it can again.
- */
-export function workCheck(mem: GameMemory, t: number): boolean {
-  const di = mem.u16(t + 4);
-  const job = mem.u8(t + 3) & 0x0f;
-  const status = mem.u8(di + 0x0a);
-  let carry: boolean;
-  if (job === 0) carry = !!(mem.u16(t + 0x10) & 0x200) || !!(mem.u16(t + 0x12) & 0x30) || mem.u8(di + 0x12) < 1 || ((status ^ 0x40) & 0x41) !== 0;
-  else if (job === 1) carry = (status & 0x41) !== 0;
-  else if (job === 8) carry = !!(mem.u16(t + 0x12) & 0x30) || mem.u8(di + 0x1b) < 1 || !(status & 0x20) || !(mem.u8(t + 0x19) & 2);
-  else return false;
-  const was = mem.u8(t + 3) & 0x10;
-  if ((carry ? 0x10 : 0) !== was) {
-    mem.set8(t + 3, mem.u8(t + 3) ^ 0x10);
-    if (was) restartJob(mem, t);
-  }
-  return carry;
-}
-
-/**
- * loc_06ACB: the troop takes job `cl` (a whole +3 byte when putting one
- * back): ecology at DS:0x7C8 without bulbs is bulb growing (0x0A); its
- * flags reset, +0x10 bit 0x100 = it can work, the job's time restarts and
- * +0x12 notes the line of work (0x2000 << line) unless it's waiting.
- */
-export function applyJob(mem: GameMemory, t: number, cl: number): void {
-  if ((mem.u8(t + 3) & 0x0f) === cl) return;
-  forceJob(mem, t, cl);
-}
-
-/** loc_06AD4: applyJob without the compare (a job taken again). */
-export function forceJob(mem: GameMemory, t: number, cl: number): void {
-  const di = mem.u16(t + 4);
-  let job = cl & 0xff;
-  if (job === 8 && di === 0x7c8 && mem.u8(di + 0x1a) === 0) job = 0x0a;
-  mem.set8(t + 3, job);
-  mem.set8(t + 0x12, mem.u8(t + 0x12) & 0xcf);
-  mem.set16(t + 0x10, mem.u16(t + 0x10) & 0xfeff);
-  if (!workCheck(mem, t)) mem.set16(t + 0x10, mem.u16(t + 0x10) | 0x100);
-  restartJob(mem, t);
-  if (mem.u8(t + 3) !== 2) mem.set16(t + 0x12, mem.u16(t + 0x12) | ((0x2000 << lineOfWork(mem, t)) & 0xffff));
-}
-
-/** loc_06AC5: back to its line's first job (0 / 4 / 8). */
-export const backToLine = (mem: GameMemory, t: number) => applyJob(mem, t, mem.u8(t + 3) & 0xfc);
+// The job (loc_06A89).
 
 /**
  * loc_06A89: give job `cl`; the leader answers (event 0x0A) and a no puts
@@ -232,9 +168,6 @@ export function jobFor(mem: GameMemory, t: number, cmd: JobOrder): number | null
 // ---------------------------------------------------------------------------
 // Going for equipment (loc_07734 / 0775C / 0776D).
 
-/** The equipment bits, harvester first (+0x19 bit 7 … bulb bit 1). */
-export const ITEM_BIT = (i: number) => 0x80 >> i;
-
 /** Which item the search is for: army the first of krys, laser, weirding, atomics; ecology a bulb; spice a harvester, else an ornithopter; null = it has them all. */
 export function searchItem(mem: GameMemory, t: number): number | null {
   const e = mem.u8(t + 0x19);
@@ -307,7 +240,7 @@ export function searchForEquipment(ctx: Ctx, map: WorldMap, t: number, numbers?:
   if (!a.accepted) return { kind: "refused", answer: a };
   mem.set16(t + 0x0e, item | (ITEM_BIT(item) << 8));
   mem.set16(t + 0x0c, mem.u16(t + 4));
-  const moved = sendTroop(mem, map, t, near.place);
+  const moved = sendTroop(ctx, map, t, near.place);
   return { kind: "sent", answer: a, to: near.place, moved };
 }
 
@@ -324,7 +257,7 @@ export function spy(ctx: Ctx, map: WorldMap, t: number, numbers?: Map<number, nu
     backToLine(mem, t);
     return { job, move, moved: null };
   }
-  return { job, move, moved: sendTroop(mem, map, t, to) };
+  return { job, move, moved: sendTroop(ctx, map, t, to) };
 }
 
 // ---------------------------------------------------------------------------
@@ -516,171 +449,5 @@ export function orderMove(ctx: Ctx, map: WorldMap, p: DestinationPick, numbers?:
   }
   if (!di) return null;
   const answer = moveAnswer(ctx, t, di, numbers);
-  return { answer, to: di, moved: answer.accepted ? sendTroop(mem, map, t, di) : null };
-}
-
-// ---------------------------------------------------------------------------
-// Setting off (loc_084A6) and the steps (loc_08604).
-
-export interface MoveResult {
-  /** where it's going (+4) */
-  to: number;
-  /** steps made at once */
-  steps: number;
-  /** its next step would have arrived (loc_08357, not rebuilt) */
-  there: boolean;
-  /** what the rebuild left out */
-  notes: string[];
-}
-
-/** loc_08347: the prospectors' route moves up a place. */
-function nextOnRoute(mem: GameMemory): void {
-  mem.set16(PROSPECTOR_ROUTE, mem.u16(PROSPECTOR_ROUTE + 2));
-  mem.set16(PROSPECTOR_ROUTE + 2, mem.u16(PROSPECTOR_ROUTE + 4));
-  mem.set16(PROSPECTOR_ROUTE + 4, mem.u16(PROSPECTOR_ROUTE + 6));
-}
-
-/** loc_0858C: the troop leaves its place's list (+9 the first, +1 the next). */
-function leavePlace(mem: GameMemory, t: number): void {
-  const id = mem.u8(t);
-  const di = mem.u16(t + 4);
-  if (!(mem.u8(t + 3) & 0x40)) {
-    if (mem.u8(di + 9) === id) {
-      mem.set8(di + 9, mem.u8(t + 1));
-      mem.set8(t + 1, 0);
-      return;
-    }
-    let cur = mem.u8(di + 9);
-    for (let guard = 0; cur && guard < 68; guard++) {
-      const si = troopDs(cur);
-      const next = mem.u8(si + 1);
-      if (next === id) {
-        mem.set8(si + 1, mem.u8(t + 1));
-        break;
-      }
-      cur = next;
-    }
-  }
-  mem.set8(t + 1, 0);
-}
-
-/** loc_07F75: its equipment no longer counted at the place it leaves. */
-function takeEquipment(mem: GameMemory, t: number, di: number): void {
-  const e = mem.u8(t + 0x19);
-  for (let i = 0; i < 7; i++) if (e & ITEM_BIT(i)) mem.set8(di + 0x14 + i, Math.max(0, mem.u8(di + 0x14 + i) - 1));
-}
-
-/** rol word [DS:0], 1: the bit that decides a diagonal step. */
-function coin(mem: GameMemory): boolean {
-  const v = mem.u16(0);
-  const c = (v >> 15) & 1;
-  mem.set16(0, ((v << 1) | c) & 0xffff);
-  return !!c;
-}
-
-/**
- * loc_08604: a step towards +4 (lon, lat units of a cell: the row's
- * width DS:0x4880 and 1), null once within 7 cells both ways (there). The
- * longer way always moves a step, the other on a coin (rol DS:0), and a
- * longitude left under one step is closed at once.
- */
-export function troopStep(mem: GameMemory, map: WorldMap, t: number): { dLon: number; dLat: number } | null {
-  const di = mem.u16(t + 4);
-  const lat = s16(mem.u16(t + 8));
-  let bp = map.stepTable[Math.min(map.stepTable.length - 1, Math.abs(2 * lat) >> 1)] || 1;
-  let bx = s16(mem.u16(di + 4) - mem.u16(t + 8));
-  let sy = 1;
-  if (bx < 0) {
-    sy = -1;
-    bx = -bx;
-  }
-  const dx = s16(mem.u16(di + 2) - mem.u16(t + 6));
-  const lonSteps = Math.floor(Math.abs(dx) / bp);
-  const latSteps = bx;
-  if (lonSteps < latSteps) {
-    if (latSteps < 7) return null;
-    if (lonSteps === 0) return { dLon: dx, dLat: sy };
-    if (dx < 0) bp = -bp;
-    return coin(mem) ? { dLon: bp, dLat: sy } : { dLon: 0, dLat: sy };
-  }
-  if (lonSteps < 7) return null;
-  let dLat = latSteps === 0 ? 0 : sy;
-  if (dx < 0) bp = -bp;
-  if (!coin(mem)) dLat = 0;
-  return { dLon: bp, dLat };
-}
-
-/** loc_0686E…: where the troop's figure is while it goes (+6 lon, +8 lat). */
-function stepTroop(mem: GameMemory, t: number, s: { dLon: number; dLat: number }): void {
-  mem.set16(t + 6, (mem.u16(t + 6) + s.dLon) & 0xffff);
-  mem.set16(t + 8, (mem.u16(t + 8) + s.dLat) & 0xffff);
-}
-
-/**
- * loc_084A6: send the troop to `di`. The prospectors skip places of their
- * route they're at. On the move already: just the new +4 (a search turns
- * back to its line's job). Else: the troops at its place that were
- * waiting on it start again (loc_06EBF), it leaves the place's list and
- * its equipment there, an attacking troop going to a sietch loses 3
- * motivation, +3 bit 0x40, +2 = 0, and 7 steps at once (unless +0x10 bit
- * 0x10).
- */
-export function sendTroop(mem: GameMemory, map: WorldMap, t: number, to: number): MoveResult | null {
-  let di = to;
-  const notes: string[] = [];
-  if (t === PROSPECTORS_DS) {
-    for (let guard = 0; guard < 4; guard++) {
-      const d = mem.u16(PROSPECTOR_ROUTE);
-      if (d && mem.u16(t + 4) === d && !(mem.u8(t + 3) & 0x40)) nextOnRoute(mem);
-      else break;
-    }
-    di = mem.u16(PROSPECTOR_ROUTE);
-    if (!di) return null;
-  }
-  if (mem.u8(t + 3) & 0x40) {
-    mem.set16(t + 4, di);
-    if ((mem.u8(t + 3) & 3) === 3) mem.set8(t + 3, mem.u8(t + 3) & 0xfc);
-    return { to: di, steps: 0, there: false, notes };
-  }
-  const here = mem.u16(t + 4);
-  // loc_06EBF: troops here whose work waited on this one (+0x12 bit 0x10) take their job again
-  for (let id = mem.u8(here + 9), guard = 0; id && guard < 68; guard++) {
-    const si = troopDs(id);
-    if (mem.u8(si + 3) < 0x80 && mem.u8(si + 0x12) & 0x10) forceJob(mem, si, mem.u8(si + 3) & 0x0f);
-    id = mem.u8(si + 1);
-  }
-  leavePlace(mem, t);
-  if (mem.u8(t + 3) === 6) {
-    if (mem.u8(here + 0x0a) & 2) notes.push("the battle where it was isn't rebuilt (loc_05098 / loc_074B6)");
-    if (mem.u8(di + 8) < 0x28) {
-      if (mem.u8(di + 0x0a) & 2) return { to: here, steps: 0, there: false, notes };
-      // decrease_troop_motivation(3)
-      const m = Math.max(0, mem.u8(t + 0x15) - 3);
-      mem.set8(t + 0x15, m);
-      if (m < 5) {
-        mem.set8(t + 0x15, 4);
-        mem.set16(t + 0x12, mem.u16(t + 0x12) | 0x20);
-        notes.push("it loses heart (loc_07085 isn't rebuilt)");
-      }
-    }
-  }
-  mem.set16(t + 4, di);
-  mem.set8(t + 3, mem.u8(t + 3) | 0x40);
-  mem.set8(t + 2, 0);
-  takeEquipment(mem, t, here);
-  let steps = 0;
-  let there = false;
-  if (!(mem.u8(t + 0x10) & 0x10)) {
-    for (; steps < FIRST_STEPS; steps++) {
-      const s = troopStep(mem, map, t);
-      if (!s) {
-        there = true;
-        break;
-      }
-      stepTroop(mem, t, s);
-    }
-  }
-  if (there) notes.push("it's there at its next step: arriving (loc_08357) and the hourly update aren't rebuilt, the original game finishes the trip");
-  else notes.push("on its way: the hourly update that moves troops on (4 steps an hour, 8 with an ornithopter) isn't rebuilt");
-  return { to: di, steps, there, notes };
+  return { answer, to: di, moved: answer.accepted ? sendTroop(ctx, map, t, di) : null };
 }

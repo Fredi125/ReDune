@@ -952,13 +952,154 @@ the record, x, y | DS:0x46EB << 8) and then every troop on the move
   put, a troop sent off 7 cells, its marker and route; in the browser,
   all of it on the map screen. The diagonal dotted lines were checked
   against the driver in an x86 emulator (160 random lines).
-* **Not done**: what happens on arriving (loc_08357: settling loc_083BC, a
-  fortress found loc_05D44 or taken loc_07429, meetings on the way
-  loc_083FD) and the hourly update that moves troops on (4 steps, 8 with
-  an ornithopter, loc_06C6F → loc_08308): a troop stops when its next step
-  would arrive and the original game finishes the trip; the battle where
-  an attacking troop was (loc_05098 / loc_074B6) and losing heart
-  (loc_07085).
+* **Since the hourly update** (next section) a troop that gets there
+  within its first 7 steps arrives at once (loc_08357), an attacker leaving
+  a place under attack may leave it to the Harkonnens (loc_05098 /
+  loc_074B6), and losing heart stops the troop (+3 bit 0x10). The map
+  screen's note says what it did and what isn't rebuilt.
+
+### The hourly update
+
+`engine/hourly.ts` (the hour, the day) and `engine/troopWork.ts` (the
+troops' hour). Every place time passes in the Play tab goes through it:
+WAIT FOR EVENING / MORNING, collapsing in the desert (5 hours), following
+tracks, flying (an hour every 16 steps). The log says what happened
+("8 hours pass: 1230 kg of spice mined; troop 3 finishes prospecting
+Habbanya-Clam; troop 3 leaves for Ergsun-Timin; …"). Live memory (the Game
+tab) only moves the clock: the original runs its own update there.
+
+**The hour** (loc_00FD9: DS:2 + 1, then loc_01B23):
+
+* DS:0xF4 (tiredness from walking) − 1; under 0x10 it's 0 and DS:0xF5
+  (Jessica's remark) too. So the collapse's five hours rest it away.
+* A new day when DS:0x1174's day ≠ DS:2's ([46DEh]): loc_01C46 — the
+  chapter's day count (DS:0xFE = GameStage, DS:0xFF + 1, 1 on a new
+  chapter); loc_01D66: a character at a place in a room its layout doesn't
+  have (the table CS:0x1D35, last room per kind) goes to room 1; DS:0xD5;
+  the day's spice (DS:0xA6 = held + sent out today (DS:0x1172) − held
+  yesterday (DS:0x1170), DS:0xAE yesterday's, DS:0xB0 / 0xB2 the rise / the
+  fall); loc_01CDA (the fortresses left, DS:0xA8 their spice); loc_0C02E
+  (who holds Dune, the men on each side: `globe.ts` `countHolders`); the
+  smugglers' stock (an item sold out whose price has bit 7 comes back as
+  0–3, two bits of a random word each).
+* Until the end (DS:0xC2 < 7): the troops' hour (below); on a new day
+  the wind-traps (map_func_qq @0x63F0: + (green cells among the 6 from the
+  place's cell − 1) / 2 + 1, at most 250 — the three sample saves show the
+  +1 a day of bare sand) and the green drift (loc_065B6: a shift register,
+  tap 0x402, kept in CS:0x65B4, picks 0x46 columns of cells 0x7FF apart;
+  green ones go back to the Fremen's sand); then the hour's task (CS:0x1DB3):
+  hour 8 the news that troops wait for orders (string 0x30B: DS:0xBF bit
+  0x10, Paul not riding, not in a fortress, DS:0xC2 = 0), hour 15 the
+  Harkonnen troops (up to DS:0xFA0, so not troop 67) of 1–199 men + 1 on a
+  coin (rol DS:0). Then the talk variables of the place you were at
+  (loc_0331E with DS:0x11CE) and DS:0x11F7 put back.
+
+**The troops' hour** (loc_06C6F, troops 1–67): before it, in the chapters
+0x2D–0x2F with an army troop where Gurney (character DS:0x1018) is, the
+next chapter (0x30). Then each troop:
+
+* resting (+0x12 & 0x430): only moves; after an hour when an ecology troop
+  worked (DS:0xFA) its +0x12 bits 0x30 clear;
+* under 20 men: joins the smallest of yours there it fits into
+  (loc_06D19: people, equipment, +0x12 bit 0x200; it's gone, loc_066B1);
+* not yours or lost (+3 & 0xA0): nothing;
+* on the move (+3 bit 0x40): 4 steps, 8 with an ornithopter (loc_08308),
+  not the one you're talking to (DS:0x1954), arriving within 7 cells;
+* else its job (the table @0x6C26), then every 64 hours the skills of the
+  lines it worked before wear by 1 (loc_06D7B).
+
+The jobs:
+
+* **Mining** (loc_06FE5): what loc_0708A gives, +0x0E counting (spice
+  skill + 1 each 128), a tenth to DS:0xA0 (the rest kept, [46E1h]), the
+  place's spice (+0x12) − (production + +0x13) / +0x11 (the rest in
+  +0x13). Once a day at its hour (id & 15) with a harvester, after the
+  stillsuits: from GameStage 0x35 a raid (loc_071BC), then the region's worm
+  risk (DS:0x1141) against a random byte: a worm comes (+0x10 bit 0x4000)
+  and, without an ornithopter, kills 2, stops the work till its next hour
+  (0x200) or eats the harvester (0x1000, message 6).
+* **Prospecting** (loc_070CC): (+0x11 · 16) / (motivation + spice skill)
+  hours, the percentage in +0x0E; then the place is prospected (+0x0A bit
+  0x40, spice skill + 2) and the prospectors go on along DS:0x11D3 (others
+  say so, message 0x0E).
+* **Army** (loc_071EF): army skill + 1 every 200 / 250 / 300 / 400 hours
+  (weirding or atomics / laser / krys / nothing) over 2 · (target − skill)
+  + motivation (at least 30); the target 0xA0 where Gurney is, else the
+  army troops' mean there. Where agents were found (+0x0A bit 4) it roots
+  them out first (0x40 − skill hours).
+* **Espionage** (loc_072B0): after (0x50 − army skill) / 4 hours the
+  hidden troops there show (+0x10 bit 0x10 cleared), after twice that the
+  Harkonnens' strength per troop (+0x0E); among others it may be caught
+  (random 6 bits ≥ its skill, from skill / 2 hours on: loc_0668F, charisma
+  − 4, which lowers every troop's motivation, loc_06FB0).
+* **Attack** (@0x739E): the strengths (loc_033BE); none left, the place is
+  taken; a random byte under the balance (DS:0x9C) and it strikes (its
+  strength over their troops, each hit by loc_0758D: dx · (0xFF − 2 · army
+  skill) / 256; a troop with no one left is lost, its krys left behind 3
+  times in 4); else they strike back (DS:0x94 / DS:0x60), and a troop with
+  no one left is taken prisoner (30–157 men back, lost) and, with no
+  attacker left, the place is theirs again (loc_074B6). At the Harkonnens'
+  palace (DS:0x11C) the war is won: DS:0xC2 + 1, every cell of theirs
+  yours, message 0x0A (the end itself isn't rebuilt).
+* **Ecology** (loc_07693): the first hour the place starts green (+0x0A
+  bit 0, its spice gone, centre +0x0C / +0x0E, radius +0x0B = 4); then +
+  ecology skill / 4 an hour in +0x0F, and when it runs over: ecology
+  skill + 1, 12 water used (none left: it stops), radius + 1 up to 12,
+  the centre 2 rows on, the green spreads (loc_06515: the disc loc_064B2,
+  every cell not green the Fremen's, one in four of the lower kinds
+  green, a place it reaches loses its spice and a fortress there is
+  taken). DS:0xFA notes the work.
+* **Wind-trap** (loc_07711): motivation + 1, water + loc_0348A ((motivation
+  · 2 + spice skill) · men / 4096, at least 1); running over 255 the
+  wind-trap stands (+0x0A bit 0x20, +8 bit 8, 5 water), back to ecology.
+* **Bulbs** at DS:0x7C8 (loc_0767D): none there, DS:0xEC counts 256 hours
+  to 16 bulbs, then ecology.
+
+On a new day each working troop also has the day's part (loc_06E20): a
+fortress taken two days ago is a sietch (+8 & 7, DS:0x27 + 1, the people
+and you there see its layout, its Harkonnens gone, +0x0B = 5); a sietch's
+area grows (+0x0B up to 12, the disc painted the Fremen's); a troop not
+visited for 8 days loses 1 motivation; troops both content and restless
+at a sietch quarrel (those under 40 stop, message 0x302).
+
+**Arriving** (loc_08357): +6/+8 = the place's. A sietch or a fortress you
+hold (loc_05D36), not under attack: spies and attackers back to their
+line, a search takes its item there (loc_0841F: one left free, then home,
+still moving) or, home again, settles; the others settle (loc_083BC: in
+the place's list with a slot, loc_0851F; a ninth Fremen troop pushes a
+lost one out, loc_085CC; its equipment counted there; its job again).
+Else it settles and a spy finds the fortress, another takes it when no
+one's there (loc_07429) or your troops there go to battle (loc_083FD).
+
+**A place taken** (loc_07429; a fortress loc_07443): message 7 unless
+you're there; a fortress: the area round it (radius 5) yours, +0x0B =
+the day + 2, charisma + 4, every troop + 1 motivation, +0x0A bit 8,
+DS:0x115A its region's bit, the first Harkonnen troop there joins its
+people (+3 0xA0, new men and skills), the rest gone (one may hide, 0xAC);
+your troops there train as an army. With one fortress left: DS:0xC2 = 1.
+**Taken back** (loc_074B6): a sietch becomes a fortress (DS:0x27 − 1, the
+people there moved), your troops there are lost, the area theirs.
+
+Cells changed (green, the Fremen's 0x20, the Harkonnens' 0x30) go to the
+Play tab's map and to the save's packed bits (4 cells a byte), so SEE
+RESULTS, SEE SPICE DENSITY and a save made after show them.
+
+* **Checked** (tests on the three saves): the disc's shape (radius 1–2
+  overrun as the routine does), mining against DS:0xA0, a new day's
+  bookkeeping, the wind-traps' +1 a day against the saves, the green drift
+  and its save bits, Harkonnen growth, a troop of 10 merging, a troop sent
+  off and settling (2 hours), the prospectors finishing and going on,
+  ecology starting the green, Tsympo-Siet taken (16 hours) and a sietch
+  two days later, a week on each save with every troop list whole; in the
+  browser, WAIT FOR EVENING on ModMe ("8 hours pass: 1230 kg of spice
+  mined; …").
+* **Not rebuilt**: the Emperor's shipments (hour 3, loc_020A4), the
+  Harkonnens' raids on sietches (hour 4, loc_01F64: so the place's +0x0A
+  bit 2 is only ever set by a save), the battle where you are (DS:0x2B,
+  loc_0503C, [46D9h]), the chapter-0x5C / 0x5D scenes (loc_01E43,
+  loc_01D9F), the end once the palace falls, the box shown on hovering a
+  troop ([46EFh], loc_078BC), and the map's redraw each hour (loc_01C18).
+  The report lists those that would have run.
 
 ### Music and sounds
 
@@ -1122,18 +1263,18 @@ and meetings there not checked yet.
 
 * Scripted scenes (action 3, some chapters), pictures and the map (actions
   10 and 13), the chapter of stage 0x64.
-* Daily restocking of the smugglers (loc_01CAE), the Emperor's shipment
-  leaving from the comms room (loc_02566) and his answer, the final attack, the chief's troop joining you, the troop count Thufir
+* The Emperor's shipment leaving from the comms room (loc_02566) and his
+  answer, the shipments each day at hour 3 (loc_020A4), the Harkonnens'
+  raids at hour 4 (loc_01F64), the final attack, the chief's troop joining you, the troop count Thufir
   makes before talking at DS:0xC2 = 4 (loc_09F40 → loc_01243).
 * The vision after the Water of Life (3 hours, then an arrival event with
   DS:0x23 = 0x11) and the game over.
-* On the map screen: clicking places and troops (loc_05C76), troops
-  arriving and moving on hour by hour (loc_08357, loc_06C6F); on the
-  globe, EXIT GAME.
+* On the map screen: clicking places and troops (loc_05C76), the box on
+  hovering a troop (loc_078BC); on the globe, EXIT GAME.
 * Autosaves; worms (CALL A WORM, from stage 0x4F), the palace
-  plan; the music on collapsing (WORMSUIT); the hourly update while time passes (loc_01B23: troops, spice, the
-  Harkonnen), dangers on the way (loc_04182: cells with bits 0x30), what
-  happens on arriving (loc_02170 characters moving, loc_0503C battles).
+  plan; the music on collapsing (WORMSUIT); dangers on the way (loc_04182:
+  cells with bits 0x30), what happens on arriving (loc_02170 characters
+  moving, loc_0503C battles where you are).
 * Phrase voices (WHAT? replays one); the speech bubble's own shape and the
   talking heads' timing; the book's pages (its cover only).
 * Lines with byte 0 bit 4 (0x10) note a value in DS:0x47E0 while the text is

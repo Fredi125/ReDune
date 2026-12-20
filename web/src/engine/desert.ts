@@ -40,6 +40,7 @@
  * step go whole map cells and change when you collapse; then you can walk
  * to another place. With the original's numbers nothing changes.
  */
+import { passHours as hourly, reportText, worldOf, type HourReport } from "./hourly";
 import type { Dir } from "../codecs/roomGraph";
 import type { Ctx } from "./lines";
 import type { GameMemory } from "./memory";
@@ -262,7 +263,7 @@ function move(ctx: Ctx, map: WorldMap, dx0: number, bx0: number, dir: number, wa
 function collapse(ctx: Ctx, map: WorldMap, walk: DesertWalk, notes: TravelNote[]): NonNullable<DesertStep["rescued"]> | null {
   const { mem } = ctx;
   notes.push({ text: "you collapse: DEAD3.HNM to the WORMSUIT music (the music isn't played)", rebuilt: true });
-  passHours(mem, 5, notes);
+  passHours(ctx, 5, notes, map);
   let at = recordAt(mem, mem.u16(0x1150));
   if (!at) {
     at = nearestPlaces(mem, map, 1)[0]?.place ?? location(mem, 1);
@@ -282,11 +283,19 @@ function collapse(ctx: Ctx, map: WorldMap, walk: DesertWalk, notes: TravelNote[]
   return { at, room, hours: 5 };
 }
 
-/** loc_00FD9: `n` hours pass (DS:2 + 1 each). */
-export function passHours(mem: GameMemory, n: number, notes: TravelNote[]): void {
-  if (n <= 0) return;
-  mem.set16(2, mem.u16(2) + n);
-  notes.push({ text: `${n === 1 ? "an hour passes" : `${n} hours pass`}; the hourly update (troops, spice, the Harkonnen) isn't rebuilt`, rebuilt: false });
+/** loc_00FD9: `n` hours pass, each with the hourly update (engine/hourly.ts); what happened goes to the notes. */
+export function passHours(ctx: Ctx, n: number, notes: TravelNote[], map?: WorldMap | null): HourReport | null {
+  if (n <= 0) return null;
+  const r = hourly(ctx, n, map ?? worldOf(ctx.mem));
+  notes.push(...hourNotes(r));
+  return r;
+}
+
+/** An hour report as travel notes: what happened, then what isn't rebuilt. */
+export function hourNotes(r: HourReport): TravelNote[] {
+  const out: TravelNote[] = [{ text: reportText(r), rebuilt: true }];
+  for (const t of r.notRebuilt) out.push({ text: t, rebuilt: false });
+  return out;
 }
 
 /** The location whose record is at DS:`di`. */
@@ -301,16 +310,17 @@ export function waitCommand(mem: GameMemory): { cmd: 164 | 165; to: "evening" | 
 }
 
 /** @0x0F48 / @0x0F67: wait until hour 12, or hour 0 of the next day. */
-export function waitFor(mem: GameMemory, to: "evening" | "morning"): { hours: number; notes: TravelNote[] } {
+export function waitFor(ctx: Ctx, to: "evening" | "morning"): { hours: number; notes: TravelNote[]; report: HourReport | null } {
+  const { mem } = ctx;
   const notes: TravelNote[] = [];
   const t = mem.u16(2);
   const hour = t & 15;
-  if (to === "evening" ? hour >= 12 : hour < 11) return { hours: 0, notes };
+  if (to === "evening" ? hour >= 12 : hour < 11) return { hours: 0, notes, report: null };
   const target = to === "evening" ? (t & 0xfff0) | 0x0c : (t & 0xfff0) + 0x10;
   if (mem.u8(0x2a) === 0x14) notes.push({ text: "in this chapter waiting also moves a timer on (DS:0xDC5A − 1000), not rebuilt", rebuilt: false });
   const hours = (target - t) & 0xffff;
-  passHours(mem, hours, notes);
-  return { hours, notes };
+  const report = passHours(ctx, hours, notes);
+  return { hours, notes, report };
 }
 
 /** CALL A WORM: offered from GameStage 0x4F (@0x2FBA). Riding a worm isn't rebuilt. */

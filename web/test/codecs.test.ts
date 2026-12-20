@@ -271,6 +271,9 @@ import {
   takeFrom,
   troopStep,
 } from "../src/engine/troopOrders";
+import { applyJob, disc, GONE, greenDrift, joinPlace, leavePlace, sendTroop } from "../src/engine/troopWork";
+import { bindWorld, harkonnensGrow, passHours, reportText, roomsStillThere } from "../src/engine/hourly";
+const s16v = (v: number) => ((v & 0xffff) ^ 0x8000) - 0x8000;
 
 const here = dirname(fileURLToPath(import.meta.url));
 const ROOT = resolve(here, "..", "..");
@@ -3101,9 +3104,12 @@ console.log("\nMap and travel:");
         if (p.location === to.n && p.room === 1) right++;
         continue;
       }
+      // troops the hourly update brought in meanwhile bring their ornithopters (loc_07F5F)
+      const brought = (ds: number) =>
+        (fl.events ?? []).filter((e) => e.kind === "settled" && e.place === ds && mem.u8(troopDs(e.troop) + 0x19) & 0x40).length;
       if (
         p.inside && p.room === 1 && p.location === d.n && p.kind === mem.u8(d.ds + 8) && mem.u8(8) === p.kind && mem.u8(9) === d.n &&
-        mem.u8(from.ds + 0x15) === oFrom - 1 && mem.u8(d.ds + 0x15) === oTo + 1 && mem.u16(2) - t0 === Math.floor(fl.steps / 16) &&
+        mem.u8(from.ds + 0x15) === oFrom - 1 + brought(from.ds) && mem.u8(d.ds + 0x15) === oTo + 1 + brought(d.ds) && mem.u16(2) - t0 === Math.floor(fl.steps / 16) &&
         mem.u16(0xfd8) === mem.u16(4) && mem.u16(0xfda) === mem.u16(6) && mem.u8(0x11c9) === 0 && mem.u16(0x114e) === d.ds
       )
         right++;
@@ -3259,9 +3265,11 @@ console.log("\nThe desert on foot:");
       stepOut(ctx, map, 0xfe, w);
       const suns: string[] = [];
       let r = null;
+      let tired = 0;
       for (let i = 0; i < 80 && !r?.rescued; i++) {
         r = walkDesert(ctx, map, 2, w)!;
         if (r.sun) suns.push(`${r.steps}:${r.sun}`);
+        if (!r.rescued) tired = Math.max(tired, mem.u8(0xf4));
       }
       const p = place(mem);
       ok("loc_03723: the sun at steps 20, 36, 52 and 68, a little longer each time", suns.join() === "20:1,36:2,52:3,68:4", suns.join());
@@ -3270,7 +3278,7 @@ console.log("\nThe desert on foot:");
         !!r?.rescued && r.rescued.at.n === here.n && r.rescued.room === 2 && p.inside && p.location === here.n && p.room === 2 && mem.u16(2) === t0 + 5 && mem.u8(0xe7) === 1 && w.steps === 0,
         `${p.location} room ${p.room}`,
       );
-      ok("@0x3F59: every step outside counts in DS:0xF4, up to 0x14", mem.u8(0xf4) === 0x14);
+      ok("@0x3F59: every step outside counts in DS:0xF4, up to 0x14; the collapse's five hours rest it away (loc_01B23: − 1 an hour, 0 under 0x10)", tired === 0x14 && mem.u8(0xf4) === 0, `${tired} → ${mem.u8(0xf4)}`);
       const palace = location(mem, 1)!;
       standAt(mem, palace);
       mem.set16(4, 0x1234);
@@ -3300,14 +3308,14 @@ console.log("\nThe desert on foot:");
 
     // Waiting (@0x0F48, @0x0F67).
     {
-      const { mem } = fresh(savs[0]);
+      const { mem, ctx } = fresh(savs[0]);
       mem.set16(2, 0x45);
       const cmdA = waitCommand(mem).cmd;
-      const ev = waitFor(mem, "evening");
+      const ev = waitFor(ctx, "evening");
       const evening = mem.u16(2);
       mem.set16(2, 0x4d);
       const cmdB = waitCommand(mem).cmd;
-      const mo = waitFor(mem, "morning");
+      const mo = waitFor(ctx, "morning");
       ok(
         "WAIT FOR EVENING before hour 11 (to hour 12), WAIT FOR MORNING from then (to hour 0 of the next day)",
         cmdA === 164 && ev.hours === 7 && evening === 0x4c && cmdB === 165 && mo.hours === 3 && mem.u16(2) === 0x50,
@@ -5713,6 +5721,277 @@ console.log("\nTroop orders:");
 }
 
 // ---------------------------------------------------------------------------
+
+// The hourly update (engine/hourly.ts, engine/troopWork.ts: loc_00FD9, loc_01B23, loc_06C6F).
+console.log("\nThe hourly update:");
+{
+  // loc_064B2: the disc, a span per row and its mirror, centred and growing to the middle
+  const shape = (r: number) => {
+    const rows = new Map<number, { x: number; n: number }[]>();
+    disc(r, (row, x, n) => rows.set(row, [...(rows.get(row) ?? []), { x, n }]));
+    return rows;
+  };
+  let discOk = 0;
+  for (let r = 3; r <= 12; r++) {
+    const rows = shape(r);
+    const keys = [...rows.keys()].sort((a, b) => a - b);
+    const half = keys.map((k) => (rows.get(k)![0].n - 1) >> 1);
+    const centred = [...rows.values()].every((v) => v.length === 1 && v[0].x === -((v[0].n - 1) >> 1) && v[0].n % 2 === 1);
+    const full = keys.length === 2 * r && keys[0] === -r && keys[keys.length - 1] === r - 1;
+    const mirror = keys.every((k) => rows.get(k)![0].n === rows.get(-1 - k)?.[0].n);
+    const rounded = half.every((h, i) => i >= r || i === 0 || h >= half[i - 1]) && Math.max(...half) === r + 1;
+    if (centred && full && mirror && rounded) discOk++;
+  }
+  ok("loc_064B2: radius 3–12 is 2r rows (−r…r−1), one span each centred on the place, mirrored, widest (r + 1 each way) in the middle", discOk === 10, `${discOk}/10`);
+  const one = [...shape(1).entries()].map(([k, v]) => `${k}:${v.map((x) => `${x.x}+${x.n}`).join(",")}`).sort().join(" ");
+  ok("loc_064B2: radius 1 runs its counters over (loop with CX = 0), as the routine does", one === "-1:-2+5,-2+5 -2:-2+5 0:-2+5,-2+5 1:-2+5", one);
+  const savs = ["SampleSave.SAV", "Stilgar.SAV", "ModMe.SAV"].map((f) => join(ROOT, f));
+  const need = ["MAP.HSQ", "TABLAT.BIN", "CONDIT.HSQ"].map((f) => join(GD, f));
+  if ([...savs, ...need].every((f) => existsSync(f))) {
+    const mapBytes = decodeMap(read(join(GD, "MAP.HSQ")));
+    const tab = read(join(GD, "TABLAT.BIN"));
+    const cf = loadCondit(read(join(GD, "CONDIT.HSQ")));
+    const fresh = (f: string) => {
+      const mem = new GameMemory(new DuneSave(read(join(ROOT, f))).data);
+      const map = new WorldMap(mapBytes, tab);
+      map.mark(mem);
+      const bits = mem.mapBits();
+      if (bits) map.applySaved(bits);
+      bindWorld(mem, map);
+      return { mem, map, ctx: makeCtx(cf, mem) };
+    };
+    const bitOf = (mem: GameMemory, c: number) => (mem.mapBits()![c >> 2] >> (6 - 2 * (c & 3))) & 3;
+    {
+      const { mem, ctx } = fresh("ModMe.SAV");
+      const before = Uint8Array.from(mem.data);
+      mem.live = true;
+      const r = passHours(ctx, 5);
+      const changed = [...mem.data.keys()].filter((i) => mem.data[i] !== before[i]).length;
+      ok("live memory (the Game tab): only the clock moves, the original runs its own update", r.clockOnly && r.hours === 5 && changed <= 2 && mem.u16(2) === ((before[0x441f + 2] | (before[0x441f + 3] << 8)) + 5));
+    }
+    // a day of mining: DS:0xA0 grows by exactly what the troops mined (a tenth, the rest kept), the places' spice falls
+    {
+      const { mem, ctx } = fresh("SampleSave.SAV");
+      const a0 = mem.u16(0xa0);
+      const mining = locations(mem).filter((l) => [...Array(68).keys()].some((k) => mem.u8(troopDs(k + 1) + 3) === 0 && mem.u16(troopDs(k + 1) + 4) === l.ds));
+      const dens = mining.map((l) => mem.u8(l.ds + 0x12));
+      const r = passHours(ctx, 24);
+      ok("loc_06FE5: a day of mining adds what the report says to DS:0xA0", r.spice > 0 && mem.u16(0xa0) === a0 + r.spice, `${a0} + ${r.spice} = ${mem.u16(0xa0)}`);
+      ok("loc_06FE5: the places mined lose spice (+0x12 by production / +0x11)", mining.length > 0 && mining.every((l, i) => mem.u8(l.ds + 0x12) <= dens[i]) && mining.some((l, i) => mem.u8(l.ds + 0x12) < dens[i]));
+      ok("the report: hours, the days, the spice", reportText(r).startsWith("24 hours pass: 2 new days; ") && r.days === 2 && reportText(r).includes(`${r.spice * 10} kg of spice mined`), reportText(r));
+    }
+    // a new day: the chapter's day count, yesterday's spice, DS:0x1174
+    {
+      const { mem, ctx } = fresh("Stilgar.SAV");
+      const t = mem.u16(2);
+      mem.set16(2, (t & 0xfff0) | 0x0f);
+      mem.set16(0x1174, mem.u16(2));
+      mem.set8(0xfe, mem.u8(0x2a));
+      const ff = mem.u8(0xff);
+      const r = passHours(ctx, 1);
+      ok(
+        "loc_01C46: a new day counts in DS:0xFF, keeps the spice held before the hour's mining (DS:0x1170), DS:0x1174 = the time",
+        r.days === 1 && mem.u8(0xff) === ff + 1 && mem.u16(0x1170) === mem.u16(0xa0) - r.spice && mem.u16(0x1174) === mem.u16(2) && mem.u16(0x1172) === 0,
+      );
+      mem.set8(0xfe, 0);
+      mem.set16(2, (mem.u16(2) & 0xfff0) | 0x0f);
+      passHours(ctx, 1);
+      ok("loc_01C46: a new chapter starts the count again (DS:0xFE / 0xFF)", mem.u8(0xff) === 1 && mem.u8(0xfe) === mem.u8(0x2a));
+    }
+    // wind-traps: + (green round them / 2 + 1) a day; the three saves show the +1 of bare sand
+    {
+      const { mem, ctx, map } = fresh("SampleSave.SAV");
+      const traps = locations(mem).filter((l) => mem.u8(l.ds + 0x0a) & 0x20);
+      const w0 = traps.map((l) => mem.u8(l.ds + 0x1b));
+      const green = traps.map((l) => [-1, 0, 1, 2, 3, 4].filter((k) => (map.cells[mem.u16(l.ds + 6) + k] & 0x30) === 0x10).length);
+      mem.set16(2, (mem.u16(2) & 0xfff0) | 0x0f);
+      passHours(ctx, 1);
+      const want = traps.map((_, i) => Math.min(0xfa, w0[i] + (green[i] >> 1) + 1));
+      ok("map_func_qq: each wind-trap's water + (green cells / 2 + 1) a day, at most 250", traps.length > 5 && traps.every((l, i) => mem.u8(l.ds + 0x1b) === want[i]), traps.map((l, i) => `${mem.u8(l.ds + 0x1b)}/${want[i]}`).join(" "));
+      const s1 = new GameMemory(new DuneSave(read(savs[0])).data);
+      const s2 = new GameMemory(new DuneSave(read(savs[1])).data);
+      const days = (s2.u16(2) >> 4) - (s1.u16(2) >> 4);
+      const trap2 = traps.filter((l) => !(s1.u8(l.ds + 0x0a) & 1));
+      ok("…as the saves show: SampleSave to Stilgar, every wind-trap's water + 1 a day", trap2.length > 5 && trap2.every((l) => s2.u8(l.ds + 0x1b) - s1.u8(l.ds + 0x1b) === days), `${days} days`);
+    }
+    // the green drift: green cells 0x7FF apart, picked by the shift register, back to the Fremen's sand
+    {
+      const { mem, map } = fresh("ModMe.SAV");
+      const greenAll = (c: number) => (map.cells[c] = (map.cells[c] & 0xcf) | 0x10);
+      for (let c = 0; c < 0xc5f9; c++) greenAll(c);
+      const n = greenDrift(mem, map);
+      const sand = [...Array(0xc5f9).keys()].filter((c) => (map.cells[c] & 0x30) === 0x20);
+      ok("loc_065B6: 0x46 columns of cells 0x7FF apart go from green to the Fremen's, in the save's bits too", n === sand.length && n > 0x46 * 20 && sand.every((c) => bitOf(mem, c) === 2), `${n}`);
+      const n2 = greenDrift(mem, map);
+      ok("loc_065B6: the next day the register goes on (CS:0x65B4), other columns", n2 > 0 && n2 <= n + 0x46);
+    }
+    // hour 15: the Harkonnen troops grow on a coin
+    {
+      const { mem } = fresh("ModMe.SAV");
+      // up to troop 66 (si < 0xFA0): the palace's troop 67 doesn't grow
+      const hk = [...Array(66).keys()].map((k) => troopDs(k + 1)).filter((t) => mem.u8(t + 0x10) & 0x80);
+      const t67 = mem.u8(troopDs(67) + 0x1a);
+      mem.set8(hk[0] + 0x1a, 199);
+      mem.set8(hk[1] + 0x1a, 200);
+      mem.set8(hk[2] + 0x1a, 0);
+      const p0 = hk.map((t) => mem.u8(t + 0x1a));
+      mem.set16(0, 0x4000);
+      const no = harkonnensGrow(mem);
+      const same = hk.every((t, i) => mem.u8(t + 0x1a) === p0[i]);
+      mem.set16(0, 0x8000);
+      const yes = harkonnensGrow(mem);
+      ok(
+        "loc_01D10: on a coin (rol DS:0) every Harkonnen troop of 1–199 men grows by one",
+        !no && same && yes && hk.every((t, i) => mem.u8(t + 0x1a) === (p0[i] >= 1 && p0[i] <= 199 ? p0[i] + 1 : p0[i])) && mem.u8(hk[0] + 0x1a) === 200 && mem.u8(troopDs(67) + 0x1a) === t67,
+      );
+    }
+    // loc_01D66: someone in a room their place's layout doesn't have goes to room 1
+    {
+      const { mem } = fresh("ModMe.SAV");
+      const si = 0xfd8 + 0x10 * 3;
+      const at = locations(mem).find((l) => mem.u8(l.ds + 8) < 0x10)!;
+      mem.set16(si + 2, (at.n << 8) | 0x80);
+      mem.set16(si, (mem.u8(at.ds + 8) << 8) | 9);
+      roomsStillThere(mem);
+      ok("loc_01D66: a character in a room its sietch doesn't have goes to its first room", mem.u16(si) === ((mem.u8(at.ds + 8) << 8) | 1));
+    }
+    // a troop under 20 men joins another of yours there (loc_06D19)
+    {
+      const { mem, ctx } = fresh("ModMe.SAV");
+      const t5 = troopDs(5);
+      const t9 = troopDs(9);
+      const p5 = mem.u8(t5 + 0x1a);
+      const e5 = mem.u8(t5 + 0x19);
+      leavePlace(mem, t9);
+      mem.set16(t9 + 4, mem.u16(t5 + 4));
+      joinPlace(mem, t9);
+      mem.set8(t9 + 0x1a, 10);
+      const e9 = mem.u8(t9 + 0x19);
+      const r = passHours(ctx, 1);
+      ok(
+        "loc_06D19: a troop of 10 joins your other troop there (people, equipment, +0x12 bit 0x200) and is gone",
+        mem.u8(t5 + 0x1a) === p5 + 10 && mem.u8(t5 + 0x19) === (e5 | e9) && !!(mem.u16(t5 + 0x12) & 0x200) && mem.u16(t9 + 4) === GONE && mem.u8(t9 + 3) === 0xa0 && r.events.some((e) => e.kind === "merged" && e.troop === 9),
+      );
+    }
+    // sent off: on its way 4 steps an hour, then it settles (slot, list, equipment counted, its job again)
+    {
+      const { mem, ctx, map } = fresh("ModMe.SAV");
+      const t = troopDs(1);
+      const from = mem.u16(t + 4);
+      const to = troopDs(5) && mem.u16(troopDs(5) + 4);
+      const eqTo = mem.u8(to + 0x14);
+      const sent = sendTroop(ctx, map, t, to)!;
+      let hours = 0;
+      while (mem.u8(t + 3) & 0x40 && hours < 200) {
+        passHours(ctx, 1);
+        hours++;
+      }
+      const chain: number[] = [];
+      for (let id = mem.u8(to + 9), g = 0; id && g < 40; g++, id = mem.u8(troopDs(id) + 1)) chain.push(id);
+      ok(
+        "loc_08308 / loc_08357: a troop sent off moves on each hour and settles there: in its list with a slot, at the place, its job again",
+        !sent.there && hours > 0 && hours < 200 && mem.u16(t + 4) === to && chain.includes(1) && mem.u8(t + 2) >= 1 && mem.u8(t + 2) <= 8 &&
+          mem.u16(t + 6) === mem.u16(to + 2) && mem.u16(t + 8) === mem.u16(to + 4) && (mem.u8(t + 3) & 0x4f) === 0 && from !== to,
+        `${hours} h, slot ${mem.u8(t + 2)}, occ ${mem.u8(t + 3).toString(16)}`,
+      );
+      ok("loc_07F5F: what it carries is counted at the place it settles", mem.u8(to + 0x14) === eqTo + (mem.u8(t + 0x19) & 0x80 ? 1 : 0));
+    }
+    // the prospectors finish a place and go on along their route (Stilgar.SAV)
+    {
+      const { mem, ctx } = fresh("Stilgar.SAV");
+      const pr = troopDs(3);
+      const first = mem.u16(0x11d3);
+      const r = passHours(ctx, 12);
+      const done = r.events.find((e) => e.kind === "prospected" && e.troop === 3);
+      ok(
+        "loc_070CC: the prospectors finish (+0x0A bit 0x40, spice skill + 2) and set off for the next place of their route (DS:0x11D3)",
+        !!done && !!(mem.u8(done.place + 0x0a) & 0x40) && done.place === first && mem.u16(0x11d3) !== first && !!(mem.u8(pr + 3) & 0x40 || mem.u16(pr + 4) === mem.u16(0x11d3)),
+        r.events.map((e) => e.text).join("; "),
+      );
+    }
+    // ecology: the first hour starts the green round the place (loc_07693, loc_06515)
+    {
+      const { mem, ctx, map } = fresh("ModMe.SAV");
+      const t = troopDs(5);
+      const di = mem.u16(t + 4);
+      mem.set8(t + 0x19, mem.u8(t + 0x19) | 2);
+      applyJob(mem, t, 8);
+      const cell = mem.u16(di + 6);
+      passHours(ctx, 1);
+      const len = map.rowLength(s16v(mem.u16(di + 4)));
+      const round = [-2, -1, 0, 1, 2].flatMap((dy) => [-2, -1, 0, 1, 2].map((dx) => map.locate(mem.u16(di + 2), s16v(mem.u16(di + 4)) + dy).cell + dx));
+      ok(
+        "loc_07693: ecology starts the green: +0x0A bit 0, its spice gone, centre and radius 4, DS:0xFA = 0xFF",
+        !!(mem.u8(di + 0x0a) & 1) && mem.u8(di + 0x12) === 0 && mem.u8(di + 0x0b) === 4 && mem.u16(di + 0x0c) === mem.u16(di + 2) && mem.u8(0xfa) === 0xff && len > 0,
+      );
+      ok(
+        "loc_06515: the cells round it the Fremen's, one in four of the lower ones green, in the save's bits too",
+        round.every((c) => [0x10, 0x20].includes(map.cells[c] & 0x30) && bitOf(mem, c) === (map.cells[c] & 0x30) >> 4) && round.some((c) => (map.cells[c] & 0x30) === 0x10) && (map.cells[cell] & 0x40) !== 0,
+      );
+    }
+    // a fortress with no one left to fight is taken, and two days later it's a sietch
+    {
+      const { mem, ctx, map } = fresh("ModMe.SAV");
+      const fort = locations(mem).find((l) => l.name === "Tsympo-Siet")!.ds;
+      for (let id = mem.u8(fort + 9), g = 0; id && g < 40; g++, id = mem.u8(troopDs(id) + 1)) mem.set8(troopDs(id) + 3, mem.u8(troopDs(id) + 3) | 0x20);
+      const t = troopDs(1);
+      applyJob(mem, t, 6);
+      sendTroop(ctx, map, t, fort);
+      const cha = mem.u8(0x29);
+      const sietches = mem.u8(0x27);
+      let hours = 0;
+      while (!(mem.u8(fort + 0x0a) & 8) && hours < 300) {
+        passHours(ctx, 1);
+        hours++;
+      }
+      const day = mem.u16(2) >> 4;
+      const round = [-1, 0, 1].flatMap((dy) => [-1, 0, 1].map((dx) => map.locate(mem.u16(fort + 2), s16v(mem.u16(fort + 4)) + dy).cell + dx));
+      ok(
+        "loc_07443: the fortress is taken: +0x0A bit 8, +0x0B = the day + 2, charisma + 4, the area round it yours",
+        !!(mem.u8(fort + 0x0a) & 8) && mem.u8(fort + 0x0b) === ((day + 2) & 0xff) && mem.u8(0x29) > cha && round.every((c) => [0x10, 0x20].includes(map.cells[c] & 0x30)),
+        `${hours} h`,
+      );
+      ok("loc_075AF: your troop there trains as an army (job 4)", (mem.u8(t + 3) & 0x0f) === 4 && mem.u16(t + 4) === fort);
+      const kind = mem.u8(fort + 8);
+      passHours(ctx, 16 * 3);
+      ok(
+        "loc_06E20: two days on the fortress is a sietch (+8 & 7, DS:0x27 + 1, +0x0B = 5 and growing)",
+        mem.u8(fort + 8) === (kind & 7) && mem.u8(0x27) === sietches + 1 && !(mem.u8(fort + 0x0a) & 8) && mem.u8(fort + 0x0b) >= 5 && mem.u8(fort + 0x0b) <= 12,
+        `${mem.u8(fort + 8).toString(16)} ${mem.u8(fort + 0x0b)}`,
+      );
+    }
+    // waiting and flying run the hours
+    {
+      const { mem, ctx } = fresh("SampleSave.SAV");
+      mem.set16(2, (mem.u16(2) & 0xfff0) | 2);
+      const a0 = mem.u16(0xa0);
+      const w = waitFor(ctx, "evening");
+      ok("WAIT FOR EVENING runs the hours: the spice is mined meanwhile, the notes say what happened", w.hours === 10 && mem.u16(0xa0) > a0 && w.notes[0].text.startsWith("10 hours pass") && w.notes[0].rebuilt, w.notes[0]?.text);
+    }
+    // the three saves, a week each: nothing breaks, the troop lists stay whole
+    {
+      let whole = 0;
+      for (const f of ["SampleSave.SAV", "Stilgar.SAV", "ModMe.SAV"]) {
+        const { mem, ctx } = fresh(f);
+        passHours(ctx, 16 * 7);
+        let bad = 0;
+        for (const l of locations(mem)) {
+          const seen = new Set<number>();
+          for (let id = mem.u8(l.ds + 9), g = 0; id; g++, id = mem.u8(troopDs(id) + 1)) {
+            if (g > 70 || seen.has(id) || mem.u16(troopDs(id) + 4) !== l.ds || mem.u8(troopDs(id) + 3) & 0x40) {
+              bad++;
+              break;
+            }
+            seen.add(id);
+          }
+        }
+        if (!bad) whole++;
+      }
+      ok("a week on each save: every place's troop list stays whole (each once, pointing back, not on the move)", whole === 3, `${whole}/3`);
+    }
+  } else skip("the hourly update on the saves", "needs MAP.HSQ, TABLAT.BIN, CONDIT.HSQ and the saves");
+}
+
 console.log(`\n${passed} passed, ${failed} failed, ${skipped} skipped`);
 assert.equal(failed, 0, `${failed} codec test(s) failed`);
 console.log("All codec tests passed.\n");

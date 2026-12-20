@@ -140,7 +140,7 @@ function* troopsAtOrComing(mem: GameMemory, di: number): Generator<number> {
 }
 
 /** loc_033BE: the Fremen's and the Harkonnens' strength at a place (DS:0x96 / 0x94), their flags (0x5C / 0x5E), the balance (0x9C). */
-function forces(mem: GameMemory, di: number): void {
+export function forces(mem: GameMemory, di: number): void {
   let fremen = 0;
   let hark = 0;
   let f10 = 0;
