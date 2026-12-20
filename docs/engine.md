@@ -850,11 +850,115 @@ the record, x, y | DS:0x46EB << 8) and then every troop on the move
   days.", its report, what it mines), Stilgar's prospectors on the move,
   ModMe's out of reach and, with more power, in reach (the report with
   the ornithopter and the knife); in the browser, all of it on the map.
-* **Not done**: the orders themselves (CHANGE TROOP OCCUPATION, MODIFY
-  EQUIPMENT, MOVE TROOP, CHANGE DESTINATION; the menus DS:0x215A /
-  0x216E), ASK FOR MORE INFORMATION's equipment details after a report
-  (loc_07E97), the troop box while hovering a figure (loc_078BC: ours is
-  a line of text), clicking a figure, the voice.
+* **Not done**: the troop box while hovering a figure (loc_078BC: ours is
+  a line of text), clicking a figure, the voice. The orders are below.
+
+### Troop orders
+
+`engine/troopOrders.ts` (the orders), `engine/density.ts` (`troopPickMarker`,
+`routeLines`), drawn by `game/globeScreen.ts` (`drawDensityWindow`'s troop,
+`drawEquipmentPanels`), wired in `ui/PlayGlobe.tsx`.
+
+* **The leader's answers** (loc_07BB9, loc_07BBE without the talk's
+  variables): DS:0x23 = the event (0x0A occupation, 0x0B going somewhere,
+  0x0C equipment, 0x0E nothing of the kind near, 0x0F it has all it
+  needs, 0x10 its own place), then character 15's first line in DIALOGUE
+  entry 124 (0x0F · 8 + 4) that holds, mask 0x20; a line with action 2
+  answers no ([47A5h] = 0). The talk starts again from the top after it
+  ([47BAh] = 0).
+* **CHANGE / SELECT TROOP OCCUPATION** (0x69B3): by the line of work
+  ((+3 & 0x0F) >> 2): waiting (job 2) SPICE / ARMY / ECOLOGY (DS:0x215A);
+  spice GO & SEARCH FOR EQUIPMENT / ARMY / ECOLOGY (0x216E); army SEARCH /
+  ESPIONAGE / SPICE / ECOLOGY (0x2182; ESPIONAGE only when the nearest
+  fortress not found is under 30 away, DS:0xE2), ATTACK alone while spying
+  (job 5, 0x219A); ecology SEARCH / WIND-TRAP / SPICE / ARMY (0x21A6).
+  The first line is dimmed before GameStage 0x10 (not for job 2), ECOLOGY
+  until DS:0x0A bit 0x20; Cancel 0xA3 closes it.
+* **Setting the job** (loc_06A89): the job it has already closes the menu.
+  Else loc_06ACB: +3 = the job (ECOLOGY at the place DS:0x7C8 with its
+  +0x1A = 0 is job 0x0A), +0x12 &= 0xCF, +0x10 bit 0x100 when it can work
+  (loc_06C15 by job: mining needs no +0x10 0x200 / +0x12 0x30, a density
+  and a prospected place not green; prospecting a place neither; ecology
+  a wind-trap, water (+0x1B) and a bulb), +3 bit 0x10 when it can't
+  (loc_06BB6), the job's time restarts (+0x0A = the hour, +0x0C
+  = +0x0E = 0), and outside job 2 +0x12 |= 0x2000 << line. Then the answer;
+  a no puts +0x12 and the old job back, a yes outside spice drops the
+  harvester (+0x19 &= 0x7F). SPICE for the prospectors is job 1.
+* **GO & SEARCH FOR EQUIPMENT** (0x7734 / 0x775C / 0x776D): the item its
+  line needs first (army: krys, laser gun, weirding module, atomics; ecology
+  a bulb; spice a harvester, then an ornithopter; all there: event 0x0F),
+  its name at DS:0x1203 (0xE8 + item). One free at its place (two for an
+  ornithopter where you are, loc_077D7) is taken at once (the equipment
+  answer). Else the nearest found place (loc_07F90: not a fortress, under
+  50 the longer way, villages a quarter as far) with one free, not
+  counting searchers already heading there for it (loc_08018) nor the
+  ornithopter you came in before stage 0x50; none: event 0x0E. It becomes
+  the line's search (+3 = line | 3), and on a yes +0x0E = item | bit << 8,
+  +0x0C = its place, and it's sent (loc_084A6).
+* **ESPIONAGE** (0x6A45): job line | 1, +0x10 &= 0xBF, the place's
+  variables, then the answer to going to the nearest fortress not found
+  (DS:0xE4, loc_082DA); a no puts it back on its line's first job.
+* **MODIFY EQUIPMENT** (0x7CBB): the leader talks from the top, up to three
+  times, until his report is up ([46F4h]); DS:0x3D = +0x19; the panels
+  (loc_07DD9) round his box: the troop's (DS:0x1936, x0 + 0x7D, y0 + 0x2B
+  to the box's corner, 0xFB / 0xF5) with its row where the report's is
+  (loc_07E1E, 0xF0), the place's (DS:0x1940, x0 + 0x30 to the box's right,
+  0x28 high under the box, or 0x6D higher when that reaches y 0x70; 0x1E /
+  0x19) with its unused equipment (loc_07F27) from x + 0x50 and "  Sietch:"
+  / "(unused eqp.)" (0x6F) at x + 8 (5 lower when the place has nothing:
+  loc_07E3D moves bx for "none" before the label is drawn). A click in the
+  troop's panel gives an item back, in the place's takes one when the troop
+  has none of the kind (loc_07E97 / loc_07EB8, the x ranges loc_07E3D
+  keeps at DS:0x4C60). Done (0x7D68): the row back into +0x19 (each
+  count's bit 0, loc_07F11), DS:0x3D = got, 0x3E = gave back, 0x3F = 0x40
+  for an ornithopter taken where you are; ecology checks its work; event
+  0x0C; no line said, the leader talks again.
+* **MOVE TROOP / CHANGE DESTINATION** (0x8064): "Show me where you want me
+  to go..." (0x54; the prospectors "Show me 3 sietchs…" 0x55, their route
+  so far from DS:0x11D3) in the box's words (cleared; 0x26 lower when the
+  box is low, 0x19 high, loc_080DF), then the density window over it,
+  SPICE DENSITY (loc_0541F). The window marks the troop instead of you
+  (loc_062F2: ICONES 0x36 at its place, or where it is on its way) and
+  draws its route dotted (loc_0813E: 0x0C, pattern 0x5555, clipped to the
+  view; from +6 / +8 to +4, the prospectors' through the places picked; a
+  segment whose x runs against its longitude by 0x50 or more went round:
+  its start moved 400). The menu: Cancel (DS:0x212E), the prospectors' ADD
+  A DESTINATION (lit with 1–2 picked, a `ret`) / GIVE NEW DESTINATIONS /
+  Done / Cancel (DS:0x2136). A click outside the window or on its box
+  gives up; its caption and title work as ever; a place in its view
+  (loc_05E6D, within 9) is picked (loc_08256): others go at once; the
+  prospectors take sietches (or places taken, +0x0A bit 8), three in turn,
+  a fourth starting over, and go after the third (50 ticks later) or Done.
+* **Going** (loc_08214 → loc_082DA): the prospectors' picks go to
+  DS:0x11D3 and they head for the first; the answer: its own place is
+  event 0x10 (a no: it stays), else 0x0B with the variables and the name
+  of where it'd go (+4 = there for a moment). A yes sends it (loc_084A6)
+  and the troop is let go with its marker and box (loc_08770: the map's
+  menu); the window stays, the answer over it. A no: back to the troop's
+  menu.
+* **Sending** (loc_084A6): the prospectors skip route places they're at;
+  on the move already only +4 changes (a search turns back to its line's
+  job). Else the troops at its place that waited on it take their job
+  again (loc_06EBF), it leaves the place's list (loc_0858C: +9, +1), an
+  attacking troop going to a sietch loses 3 motivation (below 5: 4 and
+  +0x12 |= 0x20), +4 = there, +3 |= 0x40, +2 = 0, its equipment leaves the
+  place's counts (loc_07F75), and it makes 7 steps at once (loc_08604: a
+  cell each, the longer way always, the other on a coin, rol word DS:0;
+  there within 7 cells both ways).
+* **Checked**: on the saves (tests): the menus, ARMY yes on ModMe and no
+  on SampleSave (stage 0x10, the job kept), ECOLOGY without a wind-trap,
+  the search for a krys (sent to Tuono-Clam) and for bulbs (none near),
+  the equipment swap and its answer, the prospectors' three picks, staying
+  put, a troop sent off 7 cells, its marker and route; in the browser,
+  all of it on the map screen. The diagonal dotted lines were checked
+  against the driver in an x86 emulator (160 random lines).
+* **Not done**: what happens on arriving (loc_08357: settling loc_083BC, a
+  fortress found loc_05D44 or taken loc_07429, meetings on the way
+  loc_083FD) and the hourly update that moves troops on (4 steps, 8 with
+  an ornithopter, loc_06C6F → loc_08308): a troop stops when its next step
+  would arrive and the original game finishes the trip; the battle where
+  an attacking troop was (loc_05098 / loc_074B6) and losing heart
+  (loc_07085).
 
 ### Music and sounds
 
@@ -1023,8 +1127,9 @@ and meetings there not checked yet.
   makes before talking at DS:0xC2 = 4 (loc_09F40 → loc_01243).
 * The vision after the Water of Life (3 hours, then an arrival event with
   DS:0x23 = 0x11) and the game over.
-* On the map screen: clicking places and troops (loc_05C76), the orders
-  to a troop (occupation, equipment, moving it); on the globe, EXIT GAME.
+* On the map screen: clicking places and troops (loc_05C76), troops
+  arriving and moving on hour by hour (loc_08357, loc_06C6F); on the
+  globe, EXIT GAME.
 * Autosaves; worms (CALL A WORM, from stage 0x4F), the palace
   plan; the music on collapsing (WORMSUIT); the hourly update while time passes (loc_01B23: troops, spice, the
   Harkonnen), dangers on the way (loc_04182: cells with bits 0x30), what

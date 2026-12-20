@@ -703,10 +703,12 @@ export function drawDensity(fb: Uint8Array, buf: Uint8Array, table: Uint8Array, 
 }
 
 /**
- * DN386 entry 19 (@0x186F) for the lines loc_0C551 / draw_rect_outline
- * draw, level or upright only: from the lower end, a pixel for every bit
- * of `pattern` turned out at the top (it starts again for every line),
- * inside `clip` (right and bottom excluded).
+ * DN386 entry 19 (@0x186F): a line, a pixel for every bit of `pattern`
+ * turned out at the top (it starts again for every line), inside `clip`
+ * (right and bottom excluded). Level and upright lines (@0x18A2 / 0x18EE)
+ * run from their left / top end, both ends drawn; others (@0x1944) step
+ * from (x1, y1) along the longer way, the error starting at half of it,
+ * the first point left out and the last drawn.
  */
 export function patternLine(fb: Uint8Array, width: number, x1: number, y1: number, x2: number, y2: number, colour: number, pattern: number, clip: { x0: number; y0: number; x1: number; y1: number }): void {
   let p = pattern & 0xffff;
@@ -730,5 +732,29 @@ export function patternLine(fb: Uint8Array, width: number, x1: number, y1: numbe
     }
     if (x1 < clip.x0 || x1 >= clip.x1) return;
     for (let i = 0, y = y0; i <= n; i++, y++) if (bit() && y >= clip.y0 && y < clip.y1) fb[y * width + x1] = colour;
+  } else {
+    const sy = y2 > y1 ? 1 : -1;
+    const sx = x2 > x1 ? 1 : -1;
+    const dy = Math.abs(y2 - y1);
+    const dx = Math.abs(x2 - x1);
+    // the straight step along the longer way, the diagonal one when the error runs over
+    const major = dx > dy ? dx : dy;
+    const minor = dx > dy ? dy : dx;
+    const straight = dx > dy ? [sx, 0] : [0, sy];
+    let err = major >> 1;
+    let x = x1;
+    let y = y1;
+    for (let i = 0; i < major; i++) {
+      err += minor;
+      if (err >= major) {
+        err -= major;
+        x += sx;
+        y += sy;
+      } else {
+        x += straight[0];
+        y += straight[1];
+      }
+      if (bit() && x >= clip.x0 && y >= clip.y0 && x < clip.x1 && y < clip.y1) fb[y * width + x] = colour;
+    }
   }
 }

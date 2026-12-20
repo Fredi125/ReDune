@@ -42,10 +42,13 @@ import {
   type DensityWindow,
   MAIN_VIEW_BOX,
   mainViewBox,
+  ROUTE_LINE,
+  routeLines,
   type TroopCounts,
 } from "../engine/density";
 import type { Frame, TroopMarker } from "../engine/mapTroops";
 import type { TalkBox } from "../engine/troopTalk";
+import type { EquipmentPanels } from "../engine/troopOrders";
 import {
   GLOBE_RECT,
   globeCursor,
@@ -358,6 +361,9 @@ const densityBuf = new Uint8Array(ROWS_STRIDE * (DENSITY_VIEW.h + 1));
  * The window over the map: the frame (ONMAP 0x8D), the view (the MAP2
  * rows, entry 42 through loc_057E5's table), the places and you inside it,
  * the caption strip, and the dotted box of what the map screen shows.
+ * With a troop picked (its leader's box up, loc_0553E) the window marks
+ * the troop instead of you and draws its route (loc_062F2, loc_0813E;
+ * `route`: the prospectors' places picked, else to its +4).
  * Returns the place markers it drew (loc_05E6D looks among them).
  */
 export function drawDensityWindow(
@@ -369,6 +375,7 @@ export function drawDensityWindow(
   w: DensityWindow,
   main: MapView,
   caption: DensityCaption,
+  troop?: { t: number; route: readonly number[] | null },
 ): MapMarker[] {
   blit(fb, art.onmap.sprite(DENSITY_FRAME), w.x, w.y);
   const vx = w.x + DENSITY_VIEW.dx;
@@ -376,8 +383,10 @@ export function drawDensityWindow(
   const rows = densityRows(densityBuf, art.map2, tab, w.view.lon, w.view.lat, DENSITY_VIEW.w, DENSITY_VIEW.h);
   drawDensity(fb, densityBuf, densityTable(mem, w.mode), w.mode === "troops", vx, vy, DENSITY_VIEW.w, DENSITY_VIEW.h, rows.top);
   const clip: Rect = { x0: vx, y0: vy, x1: vx + DENSITY_VIEW.w, y1: vy + DENSITY_VIEW.h };
-  const markers = densityMarkers(mem, map, w);
+  const markers = densityMarkers(mem, map, w, troop?.t);
   drawMarkers(fb, art, markers, clip);
+  if (troop)
+    for (const l of routeLines(mem, map, w, troop.t, troop.route)) patternLine(fb, VIEW_W, l.x1, l.y1, l.x2, l.y2, ROUTE_LINE.colour, ROUTE_LINE.pattern, clip);
   drawDensityCaption(fb, art, w, caption);
   const box = mainViewBox(map, w, main);
   if (box) {
@@ -482,6 +491,8 @@ export interface TroopTalkView {
   equipment: { sprite: number; x: number; y: number }[] | null;
   /** COMMAND 0x69 "none" */
   none: number[];
+  /** loc_080DF: the words elsewhere in their place (the prompt while a destination is picked) */
+  at?: { y: number; height: number };
 }
 
 /**
@@ -498,12 +509,48 @@ export function drawTroopTalk(fb: Uint8Array, onmap: SheetArt, tall: GameFont, v
   fill(fb, { x0: f.x0, y0: f.y0, x1: f.x1, y1: f.y1 }, f.fill);
   outline(fb, f.x0, f.y0, f.x1 - 1, f.y1 - 1, f.edge);
   const t = b.text;
-  const clip = { x0: t.x, y0: t.y, x1: t.x + t.width, y1: t.y + t.height };
-  v.lines.forEach((line, i) => drawText(fb, tall, line, t.x, t.y + i * TALL_STEP, t.ink, null, TALL_STEP, clip));
+  const ty = v.at?.y ?? t.y;
+  const clip = { x0: t.x, y0: ty, x1: t.x + t.width, y1: ty + (v.at?.height ?? t.height) };
+  v.lines.forEach((line, i) => drawText(fb, tall, line, t.x, ty + i * TALL_STEP, t.ink, null, TALL_STEP, clip));
   if (!v.equipment) return;
   const e = b.equipment;
   if (!v.equipment.length) drawText(fb, tall, v.none, e.x + 0x0c, e.y + 5, t.ink, null, TALL_STEP);
   for (const p of v.equipment) blit(fb, onmap.sprite(p.sprite), p.x, p.y);
+}
+
+/** MODIFY EQUIPMENT's panels (engine/troopOrders.ts `equipmentPanels`) and what goes in them. */
+export interface EquipmentView {
+  panels: EquipmentPanels;
+  /** the troop's row at the leader's box's equipment spot (null: "none") */
+  troop: { sprite: number; x: number; y: number }[] | null;
+  /** where the troop's row starts (its "none" goes 0x0C / 5 from it) */
+  troopAt: { x: number; y: number };
+  /** the place's unused row (null: "none") */
+  place: { sprite: number; x: number; y: number }[] | null;
+  /** COMMAND 0x6F "  Sietch:" / "(unused eqp.)" */
+  label: number[];
+  /** COMMAND 0x69 "none" */
+  none: number[];
+}
+
+/**
+ * loc_07D0C: the two panels (loc_07B1B: filled, edged) drawn on the
+ * screen; the troop's row in 0xF0 (loc_07E1E), the place's from 0x50 in
+ * with the label at 8 in (colour word 0x1E19), its y 5 lower when the
+ * place has nothing (loc_07E3D moves bx for "none" and the label is drawn
+ * after it).
+ */
+export function drawEquipmentPanels(fb: Uint8Array, onmap: SheetArt, tall: GameFont, v: EquipmentView): void {
+  const { troop: tp, place: pp, row, label } = v.panels;
+  fill(fb, tp, tp.fill);
+  outline(fb, tp.x0, tp.y0, tp.x1 - 1, tp.y1 - 1, tp.edge);
+  fill(fb, pp, pp.fill);
+  outline(fb, pp.x0, pp.y0, pp.x1 - 1, pp.y1 - 1, pp.edge);
+  if (v.troop) for (const p of v.troop) blit(fb, onmap.sprite(p.sprite), p.x, p.y);
+  else drawText(fb, tall, v.none, v.troopAt.x + 0x0c, v.troopAt.y + 5, 0xf0, null, TALL_STEP);
+  if (v.place) for (const p of v.place) blit(fb, onmap.sprite(p.sprite), p.x, p.y);
+  else drawText(fb, tall, v.none, row.x + 0x0c, row.y + 5, pp.ink, pp.fill, TALL_STEP);
+  drawText(fb, tall, v.label, label.x, v.place ? label.y : label.y + 5, pp.ink, pp.fill, TALL_STEP);
 }
 
 // ---------------------------------------------------------------------------

@@ -47,7 +47,7 @@ dune1992-re/
 │   ├── src/codecs/         ← TS ports: compression, sprite, sal, text, voc, map, font, dialogue, condit, conditVM, save, globdata, dat, hnm, herad, tablat, palette, lop, portrait (validated vs Python)
 │   ├── src/ui/             ← Game, Sprites, Rooms, Map, Font, Text, Audio, Music, Video, Story, Play, SaveEditor, ConditStudio, Archive
 │   ├── src/game/           ← Game tab: DOSBox boot (emulators pkg), WebGL filters, audio, input, file loading, live memory link
-│   ├── src/engine/         ← the game's logic rebuilt (Play tab): memory, world (walk), events (leave/arrive), talk, lines, actions, story (chapters, book), smuggler (shop, bills), travel (map, flying), places (new places from packs), desert (on foot), troops, encounters (desert meetings), panel (menus, compass, dial), globe (map screen, globe, results), density (SEE SPICE DENSITY), mapTroops (troops on the map), troopTalk (FIND PROSPECTORS, troop contacts), music (songs, sounds), random, scene, text
+│   ├── src/engine/         ← the game's logic rebuilt (Play tab): memory, world (walk), events (leave/arrive), talk, lines, actions, story (chapters, book), smuggler (shop, bills), travel (map, flying), places (new places from packs), desert (on foot), troops, encounters (desert meetings), panel (menus, compass, dial), globe (map screen, globe, results), density (SEE SPICE DENSITY), mapTroops (troops on the map), troopTalk (FIND PROSPECTORS, troop contacts), troopOrders (occupation, equipment, moving troops), music (songs, sounds), random, scene, text
 │   └── test/codecs.test.ts ← Byte-for-byte cross-check against lib/ using gamedata (83 checks)
 ├── docs/               ← Technical documentation
 │   ├── save_format.md      ← Complete save file map
@@ -492,10 +492,20 @@ python3 tools/condit_decompiler.py samples/CONDIT.HSQ --chains
   loc_031F6 / loc_0331E, "for 12 days" rewritten like the game) in his box
   over the map with his face and, for a report, the troop's equipment;
   the troop menus DS:0x210A / 0x2122 / 0x214A (what can't be done dimmed),
-  ASK FOR MORE INFORMATION, CUT CONTACT. Not yet (shown as "not
+  ASK FOR MORE INFORMATION, CUT CONTACT. **Troop orders** (Dec 2026,
+  `engine/troopOrders.ts`; docs/engine.md "Troop orders"): the
+  occupation menus DS:0x215A…0x21A6 and the job set (loc_06A89, the
+  leader's answer from DIALOGUE 124 by DS:0x23, a no puts the job back),
+  GO & SEARCH FOR EQUIPMENT (the nearest place with the item, loc_07F90),
+  ESPIONAGE, MODIFY EQUIPMENT (the two panels loc_07DD9, clicks move
+  items, Done loc_07D81), MOVE TROOP / CHANGE DESTINATION (the density
+  window under the leader's box, the troop marked with its dotted route,
+  DN386 entry 19's slanting lines ported and checked against the driver:
+  160 cases; the prospectors take three sietches) and sending it
+  (loc_084A6: 7 steps at once, loc_08604). Not yet (shown as "not
   rebuilt"): scripted scenes, the shipment leaving the comms room, daily
-  restocking, the final attack, pictures, worms, the orders themselves
-  (occupation, equipment, moving), the hourly update.
+  restocking, the final attack, pictures, worms, troops arriving and the
+  hourly update that moves them on.
 - [ ] Stage 2: own emulator core with replacement gfx/music/sound drivers + a
   harness that diffs against the original. Stage 3: HD presentation. Stage 4:
   gradual logic port.

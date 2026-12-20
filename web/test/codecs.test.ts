@@ -225,8 +225,10 @@ import {
   openDensity,
   placeTypeCode,
   regionsWon,
+  routeLines,
   spiceRows,
   troopCounts,
+  troopPickMarker,
 } from "../src/engine/density";
 import { ANIMS, troopAnim, troopMarkers } from "../src/engine/mapTroops";
 import { viewPos } from "../src/engine/globe";
@@ -249,6 +251,26 @@ import {
   troopMenu,
 } from "../src/engine/troopTalk";
 import { withNumber } from "../src/engine/text";
+import {
+  addDestination,
+  clearRoute,
+  closeEquipment,
+  equipmentPanels,
+  equipmentRanges,
+  giveBack,
+  itemAt,
+  moveAnswer,
+  moveMenu,
+  occupationMenu,
+  openEquipment,
+  orderMove,
+  rowByte,
+  searchForEquipment,
+  setJob,
+  startMove,
+  takeFrom,
+  troopStep,
+} from "../src/engine/troopOrders";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const ROOT = resolve(here, "..", "..");
@@ -5575,6 +5597,119 @@ console.log("\nFind prospectors, troops on the map:");
       } else skip("map: marker", "no troop figures or ONMAP.HSQ");
     }
   } else skip("find prospectors", "saves or game files missing");
+}
+
+// ---------------------------------------------------------------------------
+// Troop orders on the map screen (engine/troopOrders.ts).
+console.log("\nTroop orders:");
+{
+  // DN386 entry 19's other lines (@0x1944): from (x1, y1), the first point left out
+  const fb = new Uint8Array(320 * 10);
+  patternLine(fb, 320, 0, 0, 4, 2, 7, 0xffff, { x0: 0, y0: 0, x1: 320, y1: 10 });
+  const lit = [...fb.keys()].filter((i) => fb[i]).map((i) => `${i % 320},${Math.floor(i / 320)}`);
+  ok("lines: a slanting dotted line steps along its longer way (DN386 @0x1944)", lit.join(" ") === "1,1 2,1 3,2 4,2", lit.join(" "));
+  ok("orders: the equipment row back as a byte, a count's bit 0 (loc_07F11)", rowByte([1, 1, 0, 0, 0, 0, 1]) === 0xc2 && rowByte([2, 0, 0, 0, 0, 0, 0]) === 0);
+  const ranges = equipmentRanges([1, 0, 2, 0, 0, 0, 1], (sp) => (sp === 0x63 ? 20 : 6), 100);
+  ok("orders: each item's place across its row, for the clicks (loc_07E3D / loc_07EE2)", JSON.stringify(ranges) === "[[100,121],null,[121,128],null,null,null,[128,135]]" && itemAt(ranges, 120) === 0 && itemAt(ranges, 121) === 2 && itemAt(ranges, 135) === null, JSON.stringify(ranges));
+  const hi = equipmentPanels(talkBox(0x60));
+  const lo = equipmentPanels(talkBox(0x20));
+  ok("orders: MODIFY EQUIPMENT's panels round the leader's box, the place's above it when it'd run low (loc_07DD9)", hi.troop.x0 === 0x82 && hi.troop.y0 === 0x30 && hi.place.y0 === 0x49 && hi.place.y1 === 0x71 && hi.row.x === 0x85 && lo.place.y0 === 0x94 - 0x6d && lo.label.x === 0x3d, JSON.stringify([hi.troop, hi.place.y0, lo.place.y0]));
+  const savs = ["SampleSave.SAV", "ModMe.SAV"].map((f) => join(ROOT, f));
+  const need = ["MAP.HSQ", "TABLAT.BIN", "CONDIT.HSQ", "PHRASE11.HSQ", "PHRASE12.HSQ", "COMMAND1.HSQ"].map((f) => join(GD, f));
+  if ([...savs, ...need].every((f) => existsSync(f))) {
+    const mapBytes = decodeMap(read(join(GD, "MAP.HSQ")));
+    const tab = read(join(GD, "TABLAT.BIN"));
+    const cf = loadCondit(read(join(GD, "CONDIT.HSQ")));
+    const command = loadTextTable(read(join(GD, "COMMAND1.HSQ")));
+    const phrase = [null, loadTextTable(read(join(GD, "PHRASE11.HSQ"))), loadTextTable(read(join(GD, "PHRASE12.HSQ")))];
+    const fresh = (f: string) => {
+      const mem = new GameMemory(new DuneSave(read(join(ROOT, f))).data);
+      const map = new WorldMap(mapBytes, tab);
+      map.mark(mem);
+      mem.set16(0x1176, 200);
+      const numbers = new Map<number, number>();
+      const ctx = makeCtx(cf, mem, (l) => formatString(phrase[l.part]!.entries[phraseIndex(l)].raw, mem, { command, phrase: phrase[l.part], numbers }));
+      return { mem, map, ctx, numbers };
+    };
+    const cmds = (m: { cmd: string; disabled?: boolean }[]) => m.map((e) => e.cmd + (e.disabled ? "-" : "")).join(" ");
+    const placeNamed = (mem: GameMemory, n: string) => locations(mem).find((l) => l.name === n)!;
+    {
+      const { mem, map, ctx, numbers } = fresh("ModMe.SAV");
+      const t = troopDs(1);
+      ok("occupation: a mining troop's menu, ECOLOGY dimmed until DS:0x0A bit 0x20 (DS:0x216E)", cmds(occupationMenu(mem, t)) === "jobSearch jobArmy jobEcology- cancelOrder", cmds(occupationMenu(mem, t)));
+      ok("occupation: the job it has already just closes the menu", setJob(ctx, t, 0, numbers) === null);
+      mem.set16(t + 0x0a, 0);
+      const a = setJob(ctx, t, 4, numbers)!;
+      ok("occupation: ARMY, the leader agrees and the job starts now (loc_06A89, event 0x0A)", a.accepted && a.line?.text === "Ahh! There's nothing like military training." && mem.u8(t + 3) === 4 && mem.u16(t + 0x0a) === mem.u16(2), a.line?.text);
+      ok("occupation: the army's menu, ESPIONAGE only with a fortress not found within 30 (DS:0x2182, DS:0xE2)", cmds(occupationMenu(mem, t)) === "jobSearch jobEspionage- jobSpice jobEcology- cancelOrder" && mem.u16(0xe2) >= 0x1e, cmds(occupationMenu(mem, t)));
+      const s = searchForEquipment(ctx, map, t, numbers);
+      ok(
+        "search: an army troop goes for a krys at the nearest place that has one free (loc_07F90), its search noted, off it goes",
+        s.kind === "sent" && s.to === placeNamed(mem, "Tuono-Clam").ds && s.answer.line?.text === "OK!" && mem.u8(t + 3) === 0x47 && mem.u16(t + 0x0e) === 0x2002 && mem.u16(t + 0x0c) === placeNamed(mem, "Carthag-Tuek").ds && s.moved?.steps === 7,
+        `${s.kind} ${s.answer.line?.text} ${mem.u8(t + 3).toString(16)}`,
+      );
+      const e = setJob(ctx, troopDs(2), 8, numbers)!;
+      ok("occupation: ECOLOGY without a wind-trap: it can't work yet (+3 bit 0x10, loc_06C15)", e.accepted && mem.u8(troopDs(2) + 3) === 0x18 && e.line?.text === "The first thing to do is construct a wind-trap to have water.", e.line?.text);
+      const n = searchForEquipment(ctx, map, troopDs(2), numbers);
+      ok("search: no bulb anywhere near, event 0x0E with the item's name (DS:0x1203)", n.kind === "none" && n.answer.line?.text === "I don't think I can find some bulbs available in all of the places around here." && mem.u16(0x1203) === 0xe8 + 6, n.answer.line?.text);
+    }
+    {
+      const { mem, ctx, numbers } = fresh("SampleSave.SAV");
+      const t = troopDs(1);
+      const before = [mem.u8(t + 3), mem.u16(t + 0x12)];
+      const a = setJob(ctx, t, 4, numbers)!;
+      ok("occupation: a troop that won't fight says so and keeps its job (GameStage 0x10)", !a.accepted && a.line?.text === "I don't think my troop feels the necessity to fight for you." && mem.u8(t + 3) === before[0] && mem.u16(t + 0x12) === before[1], a.line?.text);
+    }
+    {
+      const { mem, ctx, numbers } = fresh("ModMe.SAV");
+      const t = troopDs(4);
+      const sw = openEquipment(mem, t);
+      ok("equipment: the troop's row and its place's unused one, DS:0x3D = before (loc_07CBB)", sw.troop.join("") === "1100000" && sw.place.every((n) => !n) && mem.u8(0x3d) === 0xc0);
+      const g = giveBack(sw, 0)!;
+      ok("equipment: an item clicked in the troop's row goes to the place, one taken only when it has none (loc_07E97 / loc_07EB8)", g.troop.join("") === "0100000" && g.place[0] === 1 && giveBack(g, 0) === null && takeFrom(g, 0)?.troop[0] === 1 && takeFrom(g, 1) === null);
+      const a = closeEquipment(ctx, t, g, numbers);
+      ok("equipment: Done writes the row back, DS:0x3D got / 0x3E gave, and the leader answers (loc_07D81, event 0x0C)", mem.u8(t + 0x19) === 0x40 && mem.u8(0x3d) === 0 && mem.u8(0x3e) === 0x80 && a.line?.text === "Without a harvester, it's going to be hard to mine spice.", a.line?.text);
+    }
+    {
+      const { mem, map, ctx, numbers } = fresh("ModMe.SAV");
+      const p3 = startMove(mem, troopDs(3));
+      ok("move: the prospectors are asked for 3 sietches, their route so far from DS:0x11D3 (0x8064)", p3.prompt === 0x55 && p3.pick.prospectors && p3.pick.count === 1 && p3.pick.route[0] === placeNamed(mem, "Ergsun-Timin").ds);
+      const fort = locations(mem).find((l) => l.kind >= 0x28 && !(mem.u8(l.ds + 0x0a) & 8))!;
+      ok("move: the prospectors don't take a fortress not taken yet (loc_08256)", addDestination(mem, p3.pick, fort.ds) === null);
+      let p = clearRoute(p3.pick);
+      const goes: string[] = [];
+      for (const n of ["Carthag-Tabr", "Carthag-Timin", "Carthag-Tuek", "Carthag-Harg"]) {
+        const r = addDestination(mem, p, placeNamed(mem, n).ds)!;
+        p = r.pick;
+        goes.push(`${r.go ? "go" : p.count}${moveMenu(p)[0].disabled ? "-" : ""}`);
+      }
+      ok("move: three places in turn and they go; a fourth starts over; ADD A DESTINATION lit for 1–2 (DS:0x2136)", goes.join(" ") === "1 2 go- 1", goes.join(" "));
+      const t = troopDs(1);
+      const home = mem.u16(t + 4);
+      const stay = moveAnswer(ctx, t, home, numbers);
+      ok("move: its own place, the leader stays (event 0x10, a no: nothing moves)", !stay.accepted && stay.line?.text === "OK! We'll stay here.", stay.line?.text);
+      const m = startMove(mem, t);
+      ok("move: others are asked where (string 0x54) and go at the first click (DS:0x212E)", m.prompt === 0x54 && cmds(moveMenu(m.pick)) === "cancelOrder" && addDestination(mem, m.pick, home)?.go === true);
+      const dest = placeNamed(mem, "Tuono-Tabr");
+      const lists = mem.u8(home + 9);
+      const r = orderMove(ctx, map, addDestination(mem, m.pick, dest.ds)!.pick, numbers)!;
+      ok(
+        "move: sent off (loc_084A6): on its way (+3 bit 0x40), +4 the place, out of its place's list, 7 steps a cell each",
+        r.answer.accepted && r.answer.line?.text === "OK!" && mem.u8(t + 3) === 0x40 && mem.u16(t + 4) === dest.ds && lists === 1 && mem.u8(home + 9) !== 1 && mem.u8(t + 1) === 0 && r.moved?.steps === 7 && Math.round((mem.u16(t + 6) - mem.u16(home + 2)) / map.stepTable[8]) === 7,
+        `${r.answer.line?.text} ${mem.u16(t + 6).toString(16)} ${JSON.stringify(r.moved)}`,
+      );
+      mem.set16(t + 6, mem.u16(dest.ds + 2) - 3 * map.stepTable[8]);
+      ok("move: within 7 cells it's there (loc_08604)", troopStep(mem, map, t) === null);
+      mem.set16(t + 6, mem.u16(home + 2) + 7 * map.stepTable[8]);
+      const w = openDensity({ lon: mem.u16(t + 6), lat: mem.u16(t + 8) });
+      const mk = troopPickMarker(mem, map, w, t);
+      const lines = routeLines(mem, map, w, t, null);
+      const at = viewPos(map, w.view, mem.u16(t + 6), mem.u16(t + 8), 0, 0, 0);
+      ok("move: in the density window the troop is marked (ICONES 0x36) where it is, its dotted route to where it goes (loc_062F2, loc_0813E)", mk?.sprite === 0x36 && mk.sheet === "ICONES" && lines.length === 1 && lines[0].x1 === mk.x && lines[0].y1 === mk.y && lines[0].x2 > lines[0].x1 && lines[0].y2 === lines[0].y1 && at.x === 0, JSON.stringify([mk, lines]));
+      const pr = routeLines(mem, map, w, troopDs(3), [placeNamed(mem, "Carthag-Tabr").ds, placeNamed(mem, "Carthag-Timin").ds, 0]);
+      ok("move: the prospectors' route through the places picked", pr.length === 2 && pr[0].x2 === pr[1].x1 && pr[0].y2 === pr[1].y1);
+    }
+  } else skip("troop orders", "saves or game files missing");
 }
 
 // ---------------------------------------------------------------------------

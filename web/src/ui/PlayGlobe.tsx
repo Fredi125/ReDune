@@ -21,8 +21,13 @@
  * GIVE ORDERS TO TROOP do (engine/troopTalk.ts): a marker blinks on its
  * figure, its leader talks in a box over the map (ASK FOR MORE INFORMATION
  * goes on, NEXT TROOP picks the next one, CUT CONTACT / Cancel let go).
- * What isn't rebuilt (the orders themselves) goes to the Play tab, which
- * says so.
+ * The orders (engine/troopOrders.ts): the occupation menus, GO & SEARCH FOR
+ * EQUIPMENT, ESPIONAGE, MODIFY EQUIPMENT (two panels, a click moves an
+ * item, Done), MOVE TROOP / CHANGE DESTINATION (the density window opens
+ * under the leader's box with "Show me where…", the troop marked in it
+ * with its dotted route; a place clicked sends it, the prospectors take
+ * three). The leader answers each in his box. What isn't rebuilt goes to
+ * the Play tab, which says so.
  */
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { RGB, SpriteFile } from "../codecs/sprite";
@@ -82,6 +87,8 @@ import {
   GlobeScreen,
   globePalette,
   drawTroopTalk,
+  drawEquipmentPanels,
+  type EquipmentView,
   MapFigures,
   printCodes,
   SheetArt,
@@ -107,10 +114,37 @@ import {
   MARKER_NEAR,
   NO_EQUIPMENT,
   nextTroop,
+  PROSPECTORS,
   talkBox,
   type TroopContact,
+  troopDs,
   troopMenu,
 } from "../engine/troopTalk";
+import {
+  addDestination,
+  clearRoute,
+  closeEquipment,
+  type DestinationPick,
+  equipmentPanels,
+  equipmentRanges,
+  type EquipmentSwap,
+  giveBack,
+  itemAt,
+  jobFor,
+  type JobOrder,
+  type MoveResult,
+  moveMenu,
+  occupationMenu,
+  openEquipment,
+  type OrderAnswer,
+  orderMove,
+  PROSPECTOR_ROUTE,
+  searchForEquipment,
+  setJob,
+  spy,
+  startMove,
+  takeFrom,
+} from "../engine/troopOrders";
 import { SpiceStats } from "./SpiceStats";
 
 export type GameScreen = "room" | "map" | "globe";
@@ -217,6 +251,20 @@ function* chain(...gens: Generator<number>[]): Generator<number> {
   for (const g of gens) yield* g;
 }
 
+/** A pause of `n` ticks. */
+function* pause(n: number): Generator<number> {
+  yield n;
+}
+
+/** An order being given (its own menu replaces the troop's). */
+type Order =
+  /** CHANGE / SELECT TROOP OCCUPATION: the menu by its line of work */
+  | { kind: "occupation"; menu: MenuEntry[] }
+  /** MOVE TROOP / CHANGE DESTINATION: a place picked in the density window */
+  | { kind: "move"; pick: DestinationPick; prompt: number }
+  /** MODIFY EQUIPMENT: the two rows */
+  | { kind: "equipment"; swap: EquipmentSwap };
+
 export function PlayGlobe(props: PlayGlobeProps) {
   const { mem, map, assets, screen } = props;
   const canvas = useRef<HTMLCanvasElement>(null);
@@ -238,6 +286,14 @@ export function PlayGlobe(props: PlayGlobeProps) {
   const numbers = useRef(new Map<number, number>());
   /** DS:0x18E9: the box stays where it was when the figure isn't on the map */
   const boxAt = useRef({ y0: 5 });
+  /** the order being given to the picked troop */
+  const [order, setOrder] = useState<Order | null>(null);
+  /** loc_08770: sent off (moving, searching, spying): the map's menu is back, the troop still marked, its leader's box up */
+  const [released, setReleased] = useState(false);
+  /** the leader's answer drawn over the density window (it stays open after a move order) */
+  const [boxOver, setBoxOver] = useState(false);
+  /** what the rebuild leaves out of the last order (shown under the map) */
+  const [orderNote, setOrderNote] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [, setFrame] = useState(0);
   const repaint = () => setFrame((f) => f + 1);
@@ -386,16 +442,49 @@ export function PlayGlobe(props: PlayGlobeProps) {
   }, [props.active]);
 
   // the leader's box: placed by his troop's figure, his line cut to the text's width
+  const prompt = order?.kind === "move" ? order.prompt : null;
   const talkView = (() => {
-    if (screen !== "map" || !contact?.line?.text || density) return null;
+    if (screen !== "map" || !contact || (!prompt && !contact.line?.text)) return null;
+    // with the density window open: under it while a destination is picked, over it after an answer
+    if (density && !prompt && !boxOver) return null;
     const f = figures.figureOf(contact.troop);
     const box = talkBox(f ? f.y : null, boxAt.current);
     boxAt.current = { y0: box.y0 };
-    const lines = talkLines(assets.tall, gameCodes(contact.line.text), box.text.width).slice(0, Math.floor(box.text.height / 10));
+    if (prompt) {
+      // loc_080DF: the words cleared, the prompt lower down when the box is low (y ≥ 0x32), 0x19 high
+      const at = { y: box.text.y >= 0x32 ? box.text.y + 0x26 : box.text.y, height: 0x19 };
+      const lines = talkLines(assets.tall, raw(prompt), box.text.width).slice(0, Math.floor(at.height / 10));
+      return { box, lines, equipment: null, none: raw(NO_EQUIPMENT), at };
+    }
+    const lines = talkLines(assets.tall, gameCodes(contact.line?.text ?? ""), box.text.width).slice(0, Math.floor(box.text.height / 10));
     const e = box.equipment;
     const equipment = contact.equipment ? (equipmentLayout(contact.equipment, (sp) => assets.onmap.size(sp), e.x, e.y, e.bottom) ?? []) : null;
     return { box, lines, equipment, none: raw(NO_EQUIPMENT) };
   })();
+  // MODIFY EQUIPMENT: the panels round the box, and where each item is for the clicks (loc_07E3D)
+  const equipView = (() => {
+    if (order?.kind !== "equipment" || !talkView) return null;
+    const box = talkView.box;
+    const panels = equipmentPanels(box);
+    const size = (sp: number) => assets.onmap.size(sp);
+    const width = (sp: number) => assets.onmap.size(sp)?.w ?? 0;
+    const e = box.equipment;
+    const v: EquipmentView = {
+      panels,
+      troop: equipmentLayout(order.swap.troop, size, e.x, e.y, e.bottom),
+      troopAt: { x: e.x, y: e.y },
+      place: equipmentLayout(order.swap.place, size, panels.row.x, panels.row.y, panels.row.bottom),
+      label: raw(0x6f),
+      none: raw(NO_EQUIPMENT),
+    };
+    return { ...v, troopRanges: equipmentRanges(order.swap.troop, width, e.x), placeRanges: equipmentRanges(order.swap.place, width, panels.row.x) };
+  })();
+  /** loc_0813E: the prospectors' route is the places picked (DS:0x4718), kept from their last order (ours: DS:0x11D3 until then) */
+  const routeOf = (t: number): readonly number[] | null => {
+    if (t !== troopDs(PROSPECTORS)) return null;
+    if (order?.kind === "move") return order.pick.route;
+    return [0, 2, 4].map((k) => (mem.has(PROSPECTOR_ROUTE + k, 2) ? mem.u16(PROSPECTOR_ROUTE + k) : 0));
+  };
   const screenRef = useRef(screen);
   screenRef.current = screen;
   const figuresRef = useRef(figures);
@@ -415,17 +504,27 @@ export function PlayGlobe(props: PlayGlobeProps) {
     } else {
       fb = mapFb.slice();
       figures.draw(fb);
+      const windowUp = !!(density && assets.map2);
+      if (talkView && !(windowUp && boxOver)) drawTroopTalk(fb, assets.onmap, assets.tall, talkView);
       if (density && assets.map2) {
-        windowPlaces.current = drawDensityWindow(fb, { ...mapArt, small: assets.small, map2: assets.map2 }, tab, mem, map, density, view, caption());
+        const troop = contact ? { t: contact.troop, route: routeOf(contact.troop) } : undefined;
+        windowPlaces.current = drawDensityWindow(fb, { ...mapArt, small: assets.small, map2: assets.map2 }, tab, mem, map, density, view, caption(), troop);
+        c.dataset.windowPlaces = windowPlaces.current.map((m) => `${m.x},${m.y}`).join(" ");
         if (dHover.shade !== null && density.mode === "spice" && !dHover.place) xorLegendBox(fb, density, dHover.shade);
         if (drag) xorOutline(fb, drag.x, drag.y, DENSITY_SIZE.w, DENSITY_SIZE.h);
-      } else if (talkView) drawTroopTalk(fb, assets.onmap, assets.tall, talkView);
-      else if (st.current.info > 0 && infoCodes) drawMapInfo(fb, assets.tall, infoCodes);
+      }
+      if (talkView && windowUp && boxOver) drawTroopTalk(fb, assets.onmap, assets.tall, talkView);
+      if (equipView) drawEquipmentPanels(fb, assets.onmap, assets.tall, equipView);
+      if (!talkView && !windowUp && st.current.info > 0 && infoCodes) drawMapInfo(fb, assets.tall, infoCodes);
       pal = mapPal;
     }
     shown.current = fb;
     const rgba = viewRgba(fb, pal);
-    if (screen === "map" && talkView && props.leaderFace) drawFace(rgba, props.leaderFace, talkView.box.face);
+    if (screen === "map" && talkView && props.leaderFace) {
+      // under the window, the face shows where the window leaves it
+      const under = density && !boxOver ? { x0: density.x, y0: density.y, x1: density.x + DENSITY_SIZE.w, y1: density.y + DENSITY_SIZE.h } : null;
+      drawFace(rgba, props.leaderFace, talkView.box.face, under);
+    }
     c.getContext("2d")!.putImageData(new ImageData(rgba, VIEW_W, VIEW_H), 0, 0);
   };
   useEffect(() => {
@@ -448,7 +547,11 @@ export function PlayGlobe(props: PlayGlobeProps) {
   /** loc_053F1: the menu line opens the window (or closes it when it's open). */
   const toggleDensity = () => {
     if (density) return closeDensity();
-    if (!assets.map2) return props.onCommand({ str: 0x64, cmd: "density" });
+    if (!openWindow()) props.onCommand({ str: 0x64, cmd: "density" });
+  };
+  /** loc_0541F: the window opened on what the map's centre is on, SPICE DENSITY first. */
+  const openWindow = () => {
+    if (!assets.map2) return false;
     st.current.info = 0; // loc_05BEB: the box over the map goes
     // loc_05584: regions whose fortresses have all fallen go back to the Fremen
     if (regionsWon(mem, map.cells, assets.map2).length) {
@@ -457,6 +560,8 @@ export function PlayGlobe(props: PlayGlobeProps) {
     }
     setDensity(openDensity(view, lastSpot.current));
     setDHover({ place: null, strip: false, shade: null });
+    setBoxOver(false);
+    return true;
   };
   /** DS:0x11C1 / 0x11C3 stay where the window was last put. */
   const lastSpot = useRef<{ x: number; y: number } | undefined>(undefined);
@@ -470,9 +575,15 @@ export function PlayGlobe(props: PlayGlobeProps) {
   // --- What the buttons and the menu do.
   const scroll = (dir: 0 | 1 | 2 | 3) => {
     st.current.info = 0; // loc_05BEB: the box goes on a scroll
-    // loc_08858: with the window open the compass moves its view
-    if (density) setDensity((d) => (d ? scrollDensity(d, MAP_SCROLL[dir]) : d));
-    else setView((v) => scrollMapView(v, dir));
+    // loc_08858: with the window open the compass moves its view (drawn again over the leader's box)
+    if (density) {
+      setDensity((d) => (d ? scrollDensity(d, MAP_SCROLL[dir]) : d));
+      setBoxOver(false);
+    } else {
+      setView((v) => scrollMapView(v, dir));
+      // the map drawn again: a troop sent off keeps its marker, its leader's box goes
+      if (released) setContact((c) => (c ? { ...c, line: null, equipment: null } : c));
+    }
   };
   const globeCommand = (cmd: string) => {
     const gs = globeRef.current;
@@ -523,15 +634,94 @@ export function PlayGlobe(props: PlayGlobeProps) {
     const c = contactTroop(ctx, map, id, contact, numbers.current);
     if (!c && contact) endContact(ctx, contact);
     setContact(c);
+    resetOrder();
     props.onChange();
   };
   /** loc_08751: let go of the troop (its talk ends, loc_07B58); the map's menu comes back. */
   const letGo = () => {
+    resetOrder();
     if (!contact) return;
     const ctx = props.talk?.(numbers.current);
     if (ctx) endContact(ctx, contact);
     setContact(null);
     props.onChange();
+  };
+  const resetOrder = () => {
+    setOrder(null);
+    setReleased(false);
+    setBoxOver(false);
+    setOrderNote(null);
+  };
+
+  // --- The orders (engine/troopOrders.ts).
+  const ctxOf = () => props.talk?.(numbers.current) ?? null;
+  /** loc_07BB9: the leader's answer in his box (the talk starts again from the top, [47BAh] = 0). */
+  const answered = (a: OrderAnswer | null) => {
+    if (!a?.line) return;
+    setContact((c) => (c ? { ...c, line: a.line, numbers: a.numbers, equipment: null, next: 0 } : c));
+    if (density) setBoxOver(true);
+  };
+  /** The troop set off: what the rebuild leaves out of its trip. */
+  const moved = (m: MoveResult | null) => setOrderNote(m && m.notes.length ? m.notes.join("; ") : null);
+  /** loc_08770: the troop sent off; the map's menu, its marker and its leader's box stay. */
+  const release = () => {
+    setOrder(null);
+    setReleased(true);
+  };
+  /** An order's Cancel (loc_0D2E2): its menu goes; a destination's window closes with it. */
+  const cancelOrder = () => {
+    if (order?.kind === "equipment") return equipmentDone();
+    if (order?.kind === "move") closeDensity();
+    setOrder(null);
+  };
+  /** Done (0x7D68): the row written back, the leader answers; no line, he talks from the top (loc_07DCE). */
+  const equipmentDone = () => {
+    const ctx = ctxOf();
+    setOrder(null);
+    if (!contact || !ctx || order?.kind !== "equipment") return;
+    const a = closeEquipment(ctx, contact.troop, order.swap, numbers.current);
+    if (a.line) answered(a);
+    else setContact(askMore(ctx, map, { ...contact, next: 0 }, numbers.current));
+    props.onChange();
+  };
+  /** loc_08214: go to the place(s) picked; the leader answers, and on a yes the troop sets off. */
+  const goMove = (p: DestinationPick) => {
+    const ctx = ctxOf();
+    if (!ctx) return;
+    const r = orderMove(ctx, map, p, numbers.current);
+    props.onChange();
+    if (!r) return cancelOrder();
+    answered(r.answer);
+    setBoxOver(true);
+    if (r.answer.accepted) {
+      moved(r.moved);
+      release();
+    } else setOrder(null);
+  };
+  /** loc_08256: a place clicked in the window while picking. */
+  const pickPlace = (l: LocationRec) => {
+    if (order?.kind !== "move") return;
+    const r = addDestination(mem, order.pick, l.ds);
+    if (!r) return;
+    setOrder({ ...order, pick: r.pick });
+    if (!r.go) return;
+    // the prospectors' third place shows a moment (50 ticks) before they go
+    if (r.pick.prospectors) run(pause(50), () => goMove(r.pick));
+    else goMove(r.pick);
+  };
+  /** loc_07E97 / loc_07EB8: an item clicked in one of MODIFY EQUIPMENT's panels. */
+  const equipmentClick = (x: number, y: number) => {
+    if (order?.kind !== "equipment" || !equipView) return;
+    const inside = (r: { x0: number; y0: number; x1: number; y1: number }) => x >= r.x0 && x < r.x1 && y >= r.y0 && y < r.y1;
+    let next: EquipmentSwap | null = null;
+    if (inside(equipView.panels.troop)) {
+      const i = itemAt(equipView.troopRanges, x);
+      if (i !== null) next = giveBack(order.swap, i);
+    } else if (inside(equipView.panels.place)) {
+      const i = itemAt(equipView.placeRanges, x);
+      if (i !== null) next = takeFrom(order.swap, i);
+    }
+    if (next) setOrder({ kind: "equipment", swap: next });
   };
   /** loc_086CC (CONTACT FREMEN TROOPS / GIVE ORDERS TO TROOP) with the map at `v`. */
   const contactFrom = (v: MapView) => {
@@ -589,6 +779,92 @@ export function PlayGlobe(props: PlayGlobeProps) {
       case "cancelTroop":
         letGo();
         return;
+      case "occupation":
+      case "selectOccupation":
+        // 0x69B3: the menu by its line of work
+        if (contact) setOrder({ kind: "occupation", menu: occupationMenu(mem, contact.troop) });
+        return;
+      case "jobSpice":
+      case "jobArmy":
+      case "jobEcology":
+      case "jobWindtrap":
+      case "jobAttack": {
+        // loc_06A89: the job, the leader's answer (a no puts the old one back); the menu closes
+        const ctx = ctxOf();
+        setOrder(null);
+        if (!contact || !ctx) return;
+        const cl = jobFor(mem, contact.troop, e.cmd as JobOrder);
+        if (cl === null) return;
+        answered(setJob(ctx, contact.troop, cl, numbers.current));
+        props.onChange();
+        return;
+      }
+      case "jobSearch": {
+        const ctx = ctxOf();
+        setOrder(null);
+        if (!contact || !ctx) return;
+        const r = searchForEquipment(ctx, map, contact.troop, numbers.current);
+        answered(r.answer);
+        if (r.kind === "sent") {
+          moved(r.moved);
+          release();
+        }
+        props.onChange();
+        return;
+      }
+      case "jobEspionage": {
+        const ctx = ctxOf();
+        setOrder(null);
+        if (!contact || !ctx) return;
+        const r = spy(ctx, map, contact.troop, numbers.current);
+        answered(r.move ?? r.job);
+        if (r.moved) {
+          moved(r.moved);
+          release();
+        }
+        props.onChange();
+        return;
+      }
+      case "cancelOrder":
+        cancelOrder();
+        return;
+      case "equipment": {
+        // 0x7CBB: the leader talks from the top, up to three times, until his report is up ([46F4h])
+        const ctx = ctxOf();
+        if (!contact || !ctx) return;
+        let c = contact;
+        if (!c.equipment) {
+          c = { ...c, next: 0 };
+          for (let i = 0; i < 3 && !c.equipment; i++) c = askMore(ctx, map, c, numbers.current);
+        }
+        setContact(c);
+        setOrder({ kind: "equipment", swap: openEquipment(mem, c.troop) });
+        props.onChange();
+        return;
+      }
+      case "equipmentDone":
+        equipmentDone();
+        return;
+      case "moveTroop":
+      case "changeDestination": {
+        // 0x8064: "Show me where you want me to go..." in his box, the density window over it
+        if (!contact) return;
+        if (!assets.map2) return props.onCommand(e);
+        const m = startMove(mem, contact.troop);
+        setContact((c) => (c ? { ...c, equipment: null } : c));
+        setOrder({ kind: "move", pick: m.pick, prompt: m.prompt });
+        openWindow();
+        return;
+      }
+      case "addDestination":
+        // 0x80C7: nothing more (the places are clicked)
+        return;
+      case "newDestinations":
+        if (order?.kind === "move") setOrder({ ...order, pick: clearRoute(order.pick) });
+        return;
+      case "moveDone":
+        if (order?.kind === "move") goMove(order.pick);
+        return;
       case "exitGlobe":
         globeCommand("exit");
         return;
@@ -610,9 +886,11 @@ export function PlayGlobe(props: PlayGlobeProps) {
     }
   };
   const gs = globeRef.current;
+  const orderMenu: MenuEntry[] | null =
+    order?.kind === "occupation" ? order.menu : order?.kind === "move" ? moveMenu(order.pick) : order?.kind === "equipment" ? [{ str: 0xa1, cmd: "equipmentDone" }] : null;
   const items: MenuItem[] =
     screen === "map"
-      ? (contact ? troopMenu(mem, map, contact.troop) : mapMenu(mem)).map((e) => props.strItem(e, () => runEntry(e)))
+      ? (orderMenu ?? (contact && !released ? troopMenu(mem, map, contact.troop) : mapMenu(mem))).map((e) => props.strItem(e, () => runEntry(e)))
       : overGlobe
         ? GLOBE_HOVER_MENU.map((e) => ({ ...props.strItem(e, () => {}), lit: true }))
         : globeMenu(!!gs?.results).map((e) => props.strItem(e, () => runEntry(e)));
@@ -630,7 +908,8 @@ export function PlayGlobe(props: PlayGlobeProps) {
         else globeCommand(["tiltUp", "turnRight", "tiltDown", "turnLeft"][d]);
       } else if (e.key === "Escape") {
         e.preventDefault();
-        if (screen === "map" && density) closeDensity();
+        if (screen === "map" && order) cancelOrder();
+        else if (screen === "map" && density) closeDensity();
         else if (screen === "map" && contact) letGo();
         else if (screen === "map") props.setScreen("room");
         else globeCommand("exit");
@@ -696,18 +975,26 @@ export function PlayGlobe(props: PlayGlobeProps) {
       // loc_0599F: let go somewhere else, the window is put there
       if (!drag || !density) return;
       setDrag(null);
-      if (drag.x !== density.x || drag.y !== density.y) setDensity({ ...density, x: drag.x, y: drag.y });
+      if (drag.x !== density.x || drag.y !== density.y) {
+        setDensity({ ...density, x: drag.x, y: drag.y });
+        setBoxOver(false);
+      }
     },
     click: (x: number, y: number) => {
       if (props.disabled || st.current.script) return;
+      if (screen === "map" && order?.kind === "equipment") return equipmentClick(x, y);
       if (screen === "map" && density) {
         const part = densityPart(density, x, y);
+        // loc_081EC: picking a destination, a click outside the window or on its box gives up
+        if (order?.kind === "move" && (!part || part === "close")) return cancelOrder();
         if (part === "close") closeDensity();
         else if (part === "caption") {
           // loc_0596D: SPICE DENSITY ⇄ TROOP OCCUPATION
           setDensity({ ...density, mode: density.mode === "spice" ? "troops" : "spice" });
           setDHover((h) => ({ ...h, shade: null }));
-        } else if (part === "view" && dHover.place) {
+          setBoxOver(false);
+        } else if (part === "view" && dHover.place && order?.kind === "move") pickPlace(dHover.place);
+        else if (part === "view" && dHover.place) {
           // loc_05923: a place clicked closes the window and centres the map on it
           const l = dHover.place;
           closeDensity();
@@ -737,6 +1024,8 @@ export function PlayGlobe(props: PlayGlobeProps) {
           data-figures={screen === "map" ? figures.list.length : ""}
           data-contact={contact ? `${contact.id},${contact.far ? "far" : "near"}` : ""}
           data-line={contact?.line?.text ?? ""}
+          data-order={order ? (order.kind === "move" ? `move:${order.pick.route.filter(Boolean).length}` : order.kind) : released ? "released" : ""}
+          data-swap={order?.kind === "equipment" ? `${order.swap.troop.join("")}/${order.swap.place.join(",")}` : ""}
           data-results={gs?.results ? "1" : ""}
           data-rotation={gs ? gs.view.rotation : ""}
           style={{ width: "100%", display: "block", imageRendering: "pixelated", background: "#000", cursor: drag ? "grabbing" : (screen === "globe" && overGlobe) || hoverName || dHover.strip ? "pointer" : "default" }}
@@ -758,6 +1047,11 @@ export function PlayGlobe(props: PlayGlobeProps) {
             pointer.click(p.x, p.y);
           }}
         />
+        {orderNote && screen === "map" && (
+          <div className="small" style={{ position: "absolute", left: 8, top: 4, right: 8, background: "#000a", padding: "2px 6px", borderRadius: 4, pointerEvents: "none" }} data-testid="play-order-note">
+            Not rebuilt yet: {orderNote}
+          </div>
+        )}
         {hoverName && screen === "map" && (
           <div className="small" style={{ position: "absolute", left: 8, bottom: 30, background: "#000a", padding: "2px 6px", borderRadius: 4, pointerEvents: "none" }} data-testid="play-map-place">
             {hoverName}
@@ -826,7 +1120,7 @@ function talkLines(font: GameFont, codes: number[], width: number): number[][] {
  * from his close-up isn't decoded): the top of the close-up, a square
  * round his head, scaled to the square inside the edge.
  */
-function drawFace(rgba: Uint8ClampedArray, img: CloseUpImage, r: { x0: number; y0: number; x1: number; y1: number }): void {
+function drawFace(rgba: Uint8ClampedArray, img: CloseUpImage, r: { x0: number; y0: number; x1: number; y1: number }, under: { x0: number; y0: number; x1: number; y1: number } | null = null): void {
   let top = img.height;
   let sum = 0;
   let n = 0;
@@ -852,7 +1146,10 @@ function drawFace(rgba: Uint8ClampedArray, img: CloseUpImage, r: { x0: number; y
       const sy = sy0 + Math.floor((y * side) / h);
       const i = (sy * img.width + sx) * 4;
       if (!img.data[i + 3]) continue;
-      const o = ((r.y0 + 1 + y) * VIEW_W + r.x0 + 1 + x) * 4;
+      const px = r.x0 + 1 + x;
+      const py = r.y0 + 1 + y;
+      if (under && px >= under.x0 && px < under.x1 && py >= under.y0 && py < under.y1) continue;
+      const o = (py * VIEW_W + px) * 4;
       rgba[o] = img.data[i];
       rgba[o + 1] = img.data[i + 1];
       rgba[o + 2] = img.data[i + 2];

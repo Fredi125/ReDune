@@ -247,16 +247,78 @@ export function densityPos(map: WorldMap, w: DensityWindow, lon: number, lat: nu
   return viewPos(map, w.view, lon, lat, 0, cx, cy);
 }
 
-/** loc_05DCE and loc_06314 in the window: the places you know and you, inside its view. */
-export function densityMarkers(mem: GameMemory, map: WorldMap, w: DensityWindow): MapMarker[] {
+/**
+ * loc_05DCE and loc_06314 in the window: the places you know and you,
+ * inside its view. While a troop's destination is picked (`troop`, its
+ * record) loc_062F2 marks it instead of you.
+ */
+export function densityMarkers(mem: GameMemory, map: WorldMap, w: DensityWindow, troop?: number): MapMarker[] {
   const r = densityViewRect(w);
   const inside = (x: number, y: number) => x >= r.x0 && x < r.x1 && y >= r.y0 && y < r.y1;
   const pos = (lon: number, lat: number) => densityPos(map, w, lon, lat);
   const out = placeMarkers(mem, map, pos, inside);
-  const me = youMarker(mem, pos, inside);
+  const me = troop ? troopPickMarker(mem, map, w, troop) : youMarker(mem, pos, inside);
   if (me) out.push(me);
   return out;
 }
+
+/** loc_062F2: the troop's marker (ICONES 0x36, its foot on the point): at its place (+4), or where it is when it's on its way (+6 / +8). */
+export function troopPickMarker(mem: GameMemory, map: WorldMap, w: DensityWindow, t: number): MapMarker | null {
+  const r = densityViewRect(w);
+  const moving = mem.u8(t + 3) & 0x40;
+  const di = mem.u16(t + 4);
+  const p = moving ? densityPos(map, w, mem.u16(t + 6), mem.u16(t + 8)) : densityPos(map, w, mem.u16(di + 2), mem.u16(di + 4));
+  if (p.x < r.x0 || p.x >= r.x1 || p.y < r.y0 || p.y >= r.y1) return null;
+  return { sheet: "ICONES", sprite: 0x36, x: p.x, y: p.y, centred: false };
+}
+
+/** loc_0813E: the route's dotted lines (DN386 entry 19, colour 0x0C, pattern 0x5555, clipped to the view). */
+export const ROUTE_LINE = { colour: 0x0c, pattern: 0x5555 };
+
+/**
+ * loc_0813E: the troop's route in the window, from where it is (+6 / +8)
+ * to where it's going (+4), the prospectors' through the places picked so
+ * far (DS:0x4718). A segment whose screen x runs against its longitude by
+ * 0x50 or more went round the planet: its start is moved 400 pixels (the
+ * points swapped first when the start is inside the view).
+ */
+export function routeLines(mem: GameMemory, map: WorldMap, w: DensityWindow, t: number, picked: readonly number[] | null): { x1: number; y1: number; x2: number; y2: number }[] {
+  const r = densityViewRect(w);
+  const pts: { x: number; y: number; lon: number }[] = [];
+  const add = (lon: number, lat: number) => {
+    const p = densityPos(map, w, lon, lat);
+    pts.push({ x: p.x, y: p.y, lon });
+  };
+  add(mem.u16(t + 6), mem.u16(t + 8));
+  if (picked) {
+    for (const di of picked) {
+      if (!di) break;
+      add(mem.u16(di + 2), mem.u16(di + 4));
+    }
+  } else {
+    const di = mem.u16(t + 4);
+    add(mem.u16(di + 2), mem.u16(di + 4));
+  }
+  const out: { x1: number; y1: number; x2: number; y2: number }[] = [];
+  for (let i = 0; i + 1 < pts.length; i++) {
+    let x1 = s16w(pts[i].x);
+    let y1 = s16w(pts[i].y);
+    let x2 = s16w(pts[i + 1].x);
+    let y2 = s16w(pts[i + 1].y);
+    let si = s16w(x1 - x2);
+    if (s16w((pts[i].lon - pts[i + 1].lon) ^ si) < 0 && Math.abs(si) >= 0x50) {
+      if (x1 >= r.x0 && x1 < r.x1) {
+        [x1, x2] = [x2, x1];
+        [y1, y2] = [y2, y1];
+        si = -si;
+      }
+      x1 += si < 0 ? 400 : -400;
+    }
+    out.push({ x1, y1, x2, y2 });
+  }
+  return out;
+}
+const s16w = (v: number) => ((v & 0xffff) ^ 0x8000) - 0x8000;
 
 /**
  * loc_054AD: the dotted box of what the map screen shows (80 × 40 cells

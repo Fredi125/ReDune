@@ -68,6 +68,19 @@ export type Command =
   | "nextTroop" // NEXT TROOP 0x51 → 0x86FA
   | "noMoreOrders" // CUT CONTACT 0x53 / NO MORE ORDERS 0x52 → 0x8763 / 0x8770
   | "cancelTroop" // "  Cancel" 0xA3 → 0xD2E2
+  // the orders' menus (engine/troopOrders.ts)
+  | "jobSpice" // SPECIALIZE IN SPICE 0x75 → 0x6A71
+  | "jobArmy" // ARMY 0x76 → 0x6A83
+  | "jobEcology" // ECOLOGY 0x77 → 0x6A87
+  | "jobSearch" // GO & SEARCH FOR EQUIPMENT 0x5D → 0x776D / 0x7734 / 0x775C
+  | "jobEspionage" // ESPIONAGE 0x5F → 0x6A45
+  | "jobAttack" // ATTACK 0x60 → 0x6A2F
+  | "jobWindtrap" // ASSEMBLY WIND-TRAP 0x61 → 0x6A2B
+  | "cancelOrder" // "  Cancel" 0xA3 → 0xD2E2 (the order's menu closes)
+  | "addDestination" // ADD A DESTINATION 0x5B → 0x80C7 (the prospectors; places are added by clicking)
+  | "newDestinations" // GIVE NEW DESTINATIONS 0x5C → 0x80D9
+  | "moveDone" // Done 0xA1 → 0x8214
+  | "equipmentDone" // Done 0xA1 → 0xD2E2 → 0x7D68 (MODIFY EQUIPMENT, DS:0x2012)
   // the globe (DS:0x204A, loc_0B941; DS:0x2062 over the globe)
   | "exitGlobe" // EXIT GLOBE 0xB7 → 0xBC81
   | "results" // SEE RESULTS 0xB1 → 0xB96B

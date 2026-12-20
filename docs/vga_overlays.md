@@ -54,7 +54,7 @@ others are `E9 rel16` jumps.
 | 12,14,16 | 0x19F5 | scaled blits (4 sub-pixel phases) |
 | 17 | 0x1A91 | stretch blit (stride 0x280 = 2× vertical) |
 | 18 | 0x1AAE | copy 0x2F80 dwords |
-| 19 | 0x186F | fill variant |
+| 19 | 0x186F | dotted line (16-bit pattern, clipped) |
 | 20 | — | `retf` stub |
 | 21 | 0x0B14 | not traced |
 | 22 | 0x229B | not traced |
@@ -174,7 +174,10 @@ after each row. Rows from |latitude| 70 are cut in by cs:0x2334
 mode) it also writes the palette (not ported). Entry 19 draws a line from
 (dx, bx) to (di, cx) in al with a 16-bit pattern in bp: one bit rolled out
 of the top a pixel, drawn when 1, inside the rectangle at si
-(DS:0x276A). Entry 43 (@0x3630) xors 0x0F along a w × h outline kept
+(DS:0x276A). Level and upright lines (@0x18A2 / 0x18EE) run from their
+left / top end with both ends drawn; the others (@0x1944) step from
+(dx, bx) along the longer way, the error starting at half of it, the
+first point left out and the last drawn (160 random lines checked). Entry 43 (@0x3630) xors 0x0F along a w × h outline kept
 within 4…316 × 4…148 (the density window's drag outline and its legend
 box). `densityRows`, `drawDensity`, `patternLine` in
 `web/src/game/globeRender.ts`, `xorOutline` in `game/globeScreen.ts`;
