@@ -210,6 +210,26 @@ import {
   writeNumber5,
 } from "../src/engine/globe";
 import { drawMapInfo, drawMapScreen, GlobeScreen, globePalette, printCodes, SheetArt } from "../src/game/globeScreen";
+import { drawDensityWindow, MapFigures, xorOutline } from "../src/game/globeScreen";
+import { densityRows, drawDensity, patternLine, ROWS_STRIDE } from "../src/game/globeRender";
+import {
+  clampDensityView,
+  clampDensityWindow,
+  DENSITY_MAX_LAT,
+  densityPart,
+  densityShade,
+  densityTable,
+  mainViewBox,
+  nearestPlace,
+  occupationPattern,
+  openDensity,
+  placeTypeCode,
+  regionsWon,
+  spiceRows,
+  troopCounts,
+} from "../src/engine/density";
+import { ANIMS, troopAnim, troopMarkers } from "../src/engine/mapTroops";
+import { viewPos } from "../src/engine/globe";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const ROOT = resolve(here, "..", "..");
@@ -5245,6 +5265,170 @@ console.log("\nGlobe and map screen (DN386 entries 23, 24, 29; SEE RESULTS):");
 }
 
 // ---------------------------------------------------------------------------
+console.log("\nSEE SPICE DENSITY and the troops on the map (loc_053F1, DN386 entry 42, loc_06715):");
+{
+  const fnv = (b: Uint8Array) => {
+    let h = 0x811c9dc5;
+    for (const v of b) h = Math.imul(h ^ v, 0x01000193) >>> 0;
+    return h;
+  };
+  // loc_0586E's stripes
+  const P = (spice: number, army: number, ecology: number) => occupationPattern({ spice, army, ecology });
+  ok(
+    "occupation pattern (loc_0586E): one kind a solid colour, two or three striped towards the one with more",
+    P(0, 0, 0) === 0 && P(2, 0, 0) === 0x55 && P(0, 1, 0) === 0xaa && P(0, 0, 3) === 0xff && P(1, 1, 0) === 0x66 && P(1, 2, 0) === 0x9a && P(2, 1, 0) === 0x65 && P(1, 0, 2) === 0xdf && P(0, 2, 1) === 0xba && P(1, 2, 3) === 0xde && P(3, 2, 1) === 0x67,
+  );
+  ok("the legend's shade under the pointer (loc_05746): colour − 0x50 under 16", densityShade(0x50) === 0 && densityShade(0x5f) === 15 && densityShade(0x60) === null && densityShade(0x70) === null);
+  ok("the window's corner when dragged (loc_059C1): x 5–145, y 5–29", JSON.stringify(clampDensityWindow(0, 200)) === '{"x":5,"y":29}' && JSON.stringify(clampDensityWindow(300, -5)) === '{"x":145,"y":5}');
+  const w0 = { x: 75, y: 15 };
+  ok(
+    "what's under the pointer (loc_05944): the close box (left 10 of the title), the title, the view (160 × 89 from +5, +7), the caption strip",
+    densityPart(w0, 76, 16) === "close" && densityPart(w0, 100, 16) === "title" && densityPart(w0, 80, 22) === "view" && densityPart(w0, 80, 15 + 7 + 89) === "caption" && densityPart(w0, 74, 20) === null && densityPart(w0, 75 + 170, 20) === null,
+  );
+  ok("the view's latitude is kept within ±42 (@0xB74A, written back)", DENSITY_MAX_LAT === 42 && clampDensityView({ lon: 5, lat: -70 }).lat === -42 && clampDensityView({ lon: 5, lat: 41 }).lat === 41);
+  ok("the place's kind in the caption (get_location_type_string_offset + 0x44): Sietch, Palace, Village, Fort; 0x30 and over the palace's", [0x10, 0x20, 0x22, 0x28, 0x30].map(placeTypeCode).join() === "68,69,70,71,69");
+  ok("the nearest place (loc_05E6D): x + y apart under 9, the first of equals", nearestPlace([{ x: 10, y: 10 }, { x: 14, y: 10 }], 12, 10)?.x === 10 && nearestPlace([{ x: 10, y: 10 }], 15, 14) === null);
+  // patternLine: the pattern's top bit rolled out first, a pixel for each 1
+  {
+    const fb = new Uint8Array(320 * 10);
+    patternLine(fb, 320, 0, 2, 7, 2, 0xfb, 0x5555, { x0: 0, y0: 0, x1: 320, y1: 10 });
+    const row = Array.from(fb.subarray(640, 648)).map((v) => (v ? 1 : 0)).join("");
+    ok("entry 19's dotted line (DS:0x2772 = 0x5555): every other pixel, starting with the second", row === "01010101", row);
+  }
+  {
+    const fb = new Uint8Array(320 * 152);
+    xorOutline(fb, 20, 20, 5, 7);
+    const n = fb.reduce((k, v) => k + (v ? 1 : 0), 0);
+    const twice = fb.slice();
+    xorOutline(twice, 20, 20, 5, 7);
+    ok("entry 43 (@0x3630): a w × h outline xor 0x0F (5 × 7: 20 pixels), the same twice undoes it", n === 20 && fb[20 * 320 + 20] === 0x0f && fb[26 * 320 + 24] === 0x0f && fb[23 * 320 + 22] === 0 && twice.every((v) => v === 0), `${n}`);
+  }
+  const files = ["MAP.HSQ", "MAP2.HSQ", "TABLAT.BIN"].map((f) => join(GD, f));
+  const sample = join(ROOT, "SampleSave.SAV");
+  if (files.every((f) => existsSync(f)) && existsSync(sample)) {
+    const map = hsqDecompress(read(files[0]));
+    const map2 = hsqDecompress(read(files[1]));
+    const tablat = read(files[2]);
+    const mem = new GameMemory(new DuneSave(read(sample)).data);
+    ok("MAP2.HSQ: a spice field per cell (0–76), the same layout as MAP.HSQ", map2.length === map.length && Math.max(...map2) <= 76 && new Set(map2).size > 60, `${map2.length} ${Math.max(...map2)}`);
+    // the table (loc_057E5)
+    const t0 = densityTable(mem, "spice");
+    const found = locations(mem).filter((l) => !(l.status & 0x80));
+    const tableOk = found.every((l) => {
+      const f = mem.u8(l.ds + 0x10);
+      return t0[f] === (l.status & 0x40 ? 0x50 + (mem.u8(l.ds + 0x12) >> 4) : 0x75);
+    });
+    ok("SPICE DENSITY's colours (loc_057E5): a prospected place 0x50 + density / 16, one not prospected 0x75, the rest 0x70", tableOk && t0[0] === 0x70 && t0.filter((v) => v !== 0x70).length === found.length, `${found.length}`);
+    const t1 = densityTable(mem, "troops");
+    const carthag = found.find((l) => l.name === "Carthag-Tabr")!;
+    ok(
+      "TROOP OCCUPATION (loc_06639 + loc_05728): the sample's six places with a spice troop of yours striped 0x55, four with none 0x00",
+      t1.filter((v) => v === 0x55).length === 6 && t1.filter((v) => v === 0).length === 4 && JSON.stringify(troopCounts(mem, carthag)) === '{"spice":1,"army":0,"ecology":0}',
+    );
+    // the rows and entry 42: FNV-1a of the 320×200 screen DN386 itself drew (run in an x86 emulator, the sample's
+    // tables, window at (80, 22)): 118 random cases matched too
+    const REF: [number, number, "spice" | "troops", number][] = [
+      [9813, 10, "spice", 0xbd00dfca],
+      [9813, 10, "troops", 0x0bc9338e],
+      [32768, -42, "spice", 0xde97c1e1],
+      [61440, 42, "troops", 0x43af2e71],
+      [13911, 30, "spice", 0xa026a480],
+    ];
+    const bad = REF.filter(([lon, lat, mode, h]) => {
+      const tab = new GameTablat(tablat);
+      const buf = new Uint8Array(ROWS_STRIDE * 90);
+      const r = densityRows(buf, map2, tab, lon, lat, 160, 89);
+      const fb = new Uint8Array(64000);
+      drawDensity(fb, buf, densityTable(mem, mode), mode === "troops", 80, 22, 160, 89, r.top);
+      return fnv(fb) !== h;
+    });
+    ok("the density view (map_draw_zoomed_globe @0xB714 + DN386 entry 42) as the driver draws it, both modes, the poles' cut", bad.length === 0, bad.map((b) => b.slice(0, 3).join(" ")).join("; "));
+    {
+      const tab = new GameTablat(tablat);
+      const buf = new Uint8Array(ROWS_STRIDE * 90);
+      const r = densityRows(buf, map2, tab, 0, 80, 160, 89);
+      ok("the rows: the latitude kept within ±42, the top row 44 above", r.lat === 42 && r.top === -2);
+    }
+    // the window
+    const wm = new WorldMap(map, tablat);
+    wm.mark(mem);
+    wm.applySaved(mem.mapBits()!);
+    const view = mapViewAt(mem);
+    const w = openDensity(view);
+    ok("opened (loc_05400): at (75, 15), SPICE DENSITY, its view on the map's centre", w.x === 75 && w.y === 15 && w.mode === "spice" && w.view.lon === view.lon && w.view.lat === view.lat);
+    const centre = viewPos(wm, view, view.lon, view.lat, 0, 160, 66);
+    ok("a cell a pixel in the window (loc_0B647, cl = 0): one row down is one pixel", centre.x === 160 && centre.y === 66 && viewPos(wm, view, view.lon, view.lat + 1, 0, 160, 66).y === 67);
+    const box = mainViewBox(wm, w, view)!;
+    ok("the dotted box of the map's view (loc_054AD): 80 × 40 round its centre, inside the window's view", box && box.x2 - box.x1 === 79 && box.y2 - box.y1 === 39 && box.x1 >= 80 && box.y1 >= 22, JSON.stringify(box));
+    const far = mainViewBox(wm, w, { lon: (view.lon + 0x8000) & 0xffff, lat: view.lat });
+    ok("…squashed to the view's edge when the map looks elsewhere, gone when flat", !far || far.x1 === far.x2 || far.x1 >= 80, JSON.stringify(far));
+    const sheets = ["ONMAP.HSQ", "ICONES.HSQ", "DNCHAR.BIN"].map((f) => join(GD, f));
+    if (sheets.every((f) => existsSync(f))) {
+      const onmap = new SheetArt(loadSpriteFile(read(sheets[0])));
+      const icones = new SheetArt(loadSpriteFile(read(sheets[1])));
+      const fonts = dncharFonts(read(sheets[2]));
+      const fb = new Uint8Array(320 * 152);
+      const places = drawDensityWindow(fb, { onmap, icones, small: fonts.small, map2 }, new GameTablat(tablat), mem, wm, w, view, { kind: "title", codes: gameCodes("SPICE DENSITY"), inverted: false });
+      const used = new Set(fb.subarray(0, 320 * 152));
+      ok(
+        "the window drawn: ONMAP 0x8D's frame, the view's colours (0x70, 0x75, the 0x50 ramp), the caption strip 0xF5, the dotted box 0xFB, the places in it",
+        used.has(0x70) && used.has(0x75) && [...used].some((c) => c > 0x50 && c < 0x60) && fb[(15 + 0x63) * 320 + 75 + 8] !== 0 && used.has(0xf5) && used.has(0xfb) && places.length === 9,
+        `${places.length} ${[...used].sort((a, b) => a - b).map((c) => c.toString(16)).join(" ")}`,
+      );
+      // the troops
+      const marks = mapMarkers(mem, wm, view);
+      const spots = marks.filter((m) => m.place).map((m) => ({ place: m.place!, x: m.x, y: m.y }));
+      const tm = troopMarkers(mem, wm, view, spots);
+      ok(
+        "the troops on the map (loc_06715): the sample's miners digging at their slot (DS:0x16D6) and a harvester at work (DS:0x17BC)",
+        tm.length === 2 && tm[0].anim === 0x16d6 && tm[1].anim === 0x17bc && tm.every((t) => t.start >= 0 && t.start < t.frames.length),
+        tm.map((t) => `${t.troop.toString(16)}:${t.anim.toString(16)}@${t.x},${t.y}`).join(" "),
+      );
+      ok("every troop's figure is one of the game's animations (loc_06770)", allTroopsOk(mem));
+      const figs = new MapFigures(onmap, tm);
+      const before = figs.list.map((f) => f.sprite).join();
+      const steps = [figs.tick(), figs.tick(), figs.tick(), figs.tick()];
+      ok("the figures step on every fourth run of the map's task (loc_06B34)", steps.join() === "false,false,false,true" && figs.list.every((f, i) => f.next === ((tm[i].start % tm[i].frames.length) + 1)), before + " → " + figs.list.map((f) => f.sprite).join());
+    } else skip("the density window drawn", "needs ONMAP.HSQ, ICONES.HSQ, DNCHAR.BIN");
+    const rows = spiceRows(mem);
+    ok(
+      "our spice table: the sample's 10 places found, 7 prospected, 3 harvesters, the miners of Carthag-Tuek",
+      rows.length === 10 && rows.filter((r) => r.prospected).length === 7 && rows.reduce((n, r) => n + r.harvesters, 0) === 3 && rows.find((r) => r.place.name === "Carthag-Tuek")!.miners === 190,
+      rows.map((r) => `${r.place.name}:${r.density}/${r.harvesters}/${r.miners}`).join(" "),
+    );
+    // loc_05584: a region whose fortresses have all fallen gets its fields back
+    {
+      const m = mem.clone();
+      const ls = locations(m);
+      const fort = ls.find((l) => l.kind >= 0x28 && l.kind < 0x30 && m.u8(l.ds + 0x10))!;
+      for (const l of ls) if (l.region === fort.region && l.kind >= 0x28) m.set8(l.ds + 0x0a, m.u8(l.ds + 0x0a) | 8);
+      const cells = new Uint8Array(map2.length);
+      const field = m.u8(fort.ds + 0x10);
+      const marked: number[] = [];
+      for (let i = 0; i < map2.length && marked.length < 12; i++) if (map2[i] === field) marked.push(i);
+      for (const i of marked) cells[i] = 0x35;
+      const other = map2.findIndex((f) => f !== 0 && f !== field && !ls.some((l) => l.region === fort.region && m.u8(l.ds + 0x10) === f));
+      cells[other] = 0x35;
+      m.set16(0x115a, 1 << (fort.region - 1));
+      const won = regionsWon(m, cells, map2);
+      const bits = m.mapBits()!;
+      ok(
+        "a region won back (loc_05584, DS:0x115A): its fields' Harkonnen cells (0x30) lose bit 0x10, in the save's map bits too; other fields stay; the bits are cleared",
+        won.join() === String(fort.region) && marked.every((i) => cells[i] === 0x25 && ((bits[i >> 2] >> (6 - 2 * (i & 3))) & 3) === 2) && cells[other] === 0x35 && m.u16(0x115a) === 0,
+        `${fort.name} ${won}`,
+      );
+      const m2 = mem.clone();
+      m2.set16(0x115a, 1 << (fort.region - 1));
+      const c2 = new Uint8Array(map2.length);
+      for (const i of marked) c2[i] = 0x35;
+      const anyFortLeft = ls.some((l) => l.region === fort.region && l.kind >= 0x28 && !(m2.u8(l.ds + 0x0a) & 8));
+      ok("…not while one of its fortresses still holds", !anyFortLeft || (regionsWon(m2, c2, map2).length === 0 && marked.every((i) => c2[i] === 0x35)));
+    }
+  } else skip("spice density on the sample save", "needs MAP.HSQ, MAP2.HSQ, TABLAT.BIN and SampleSave.SAV");
+  ok("the animations: three bytes a frame, every sprite an ONMAP figure (1–0x6F)", Object.values(ANIMS).every((a) => a.length > 0 && a.every(([sp]) => sp >= 0 && sp < 0x70)));
+}
+
+// ---------------------------------------------------------------------------
 console.log("\nDesert view prompts (Rooms tab → 🌄 Desert views → 📋):");
 {
   const dn = desertViewPrompt("DN20");
@@ -5253,6 +5437,15 @@ console.log("\nDesert view prompts (Rooms tab → 🌄 Desert views → 📋):")
     "dunes and green views each get their own scene; both keep the layout (recoloured from the original at the same spot), a clear sky, empty sand, the 1.75:1 shape",
     dn.includes("open deep desert") && !dn.includes("twisted trunks") && vg.includes("twisted trunks") && [dn, vg].every((t) => t.includes("nothing may move") && t.includes("no clouds") && t.includes("no footprints") && t.includes("1920×1094, about 1.75:1") && t.includes("second picture")),
   );
+}
+
+/** Every troop of a save gets an animation the table has, or none. */
+function allTroopsOk(mem: GameMemory): boolean {
+  for (let t = 0x8aa; t < 0xfbb; t += 27) {
+    const a = troopAnim(mem, t);
+    if (a !== null && !ANIMS[a]) return false;
+  }
+  return true;
 }
 
 // ---------------------------------------------------------------------------

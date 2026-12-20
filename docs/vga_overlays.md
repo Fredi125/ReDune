@@ -160,6 +160,26 @@ TABLAT's +4 word, the word the globe's rotation table uses too
 (`recalculate_globe_rotation_table` @0xB9F6). `drawMapView` in
 `web/src/game/globeRender.ts`.
 
+## The spice density view (entry 42 @0x230C) and dotted lines (entry 19 @0x186F)
+
+Entry 42 (di = width, cx = rows, dx/bl = x/y, bh = mode, si = the rows at
+DS:0x4C60 200 a row, ax = the top row's latitude, bp = a 256-byte table):
+each cell is table[field] when the cells to its right and below are the
+same field, else 0x70 (the last of a row looks below only). In mode 0xFF
+(TROOP OCCUPATION) a table entry other than 0x70 is a 2-bit pattern:
+(entry & 3) + 0x71 is shown, and every entry is turned left by two bits
+after each row. Rows from |latitude| 70 are cut in by cs:0x2334
+(2, 4, 6, 8, 0x0B … 0x4B): zeros, then 0x1C 0x19 0x18 0x17 at the left and
+0x17 0x18 0x19 0x1C at the right. With cs:0x1BD set (the grey display
+mode) it also writes the palette (not ported). Entry 19 draws a line from
+(dx, bx) to (di, cx) in al with a 16-bit pattern in bp: one bit rolled out
+of the top a pixel, drawn when 1, inside the rectangle at si
+(DS:0x276A). Entry 43 (@0x3630) xors 0x0F along a w × h outline kept
+within 4…316 × 4…148 (the density window's drag outline and its legend
+box). `densityRows`, `drawDensity`, `patternLine` in
+`web/src/game/globeRender.ts`, `xorOutline` in `game/globeScreen.ts`;
+checked against the driver in an x86 emulator (118 random cases).
+
 ## Globe caller — `sub_1BA75` lives in DNCDPRG.EXE ("CS1"), not a missing binary
 
 The driver primitive above only *fills* the disc; the projection is set up by the

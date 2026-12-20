@@ -75,10 +75,19 @@ const halfAt = (map: WorldMap, lat: number) => map.halfLength[Math.min(MAX_LAT, 
  * screen, 4 pixels a cell and 4 a row, the view's centre at (160, 76).
  */
 export function mapScreenPos(map: WorldMap, view: MapView, lon: number, lat: number): { x: number; y: number } {
-  const y = u16((s16(lat - view.lat) << 2) + MAP_VIEW.cy);
+  return viewPos(map, view, lon, lat, 2, MAP_VIEW.cx, MAP_VIEW.cy);
+}
+
+/**
+ * loc_0B647 itself: `shift` 2 on the map screen (DS:0x46EB & 0x80), 0 in
+ * SEE SPICE DENSITY's window (a cell a pixel), round the centre (cx, cy)
+ * (DS:0xDCF6 / 0xDCF8).
+ */
+export function viewPos(map: WorldMap, view: MapView, lon: number, lat: number, shift: number, cx: number, cy: number): { x: number; y: number } {
+  const y = u16((s16(lat - view.lat) << shift) + cy);
   const rowLen = 2 * halfAt(map, lat);
-  const p = s16(lon - view.lon) * rowLen * 4;
-  const x = u16(Math.floor(p / 0x10000) + MAP_VIEW.cx);
+  const p = s16(lon - view.lon) * rowLen * (1 << shift);
+  const x = u16(Math.floor(p / 0x10000) + cx);
   return { x, y };
 }
 
@@ -170,22 +179,43 @@ export function mapMarkers(mem: GameMemory, map: WorldMap, view: MapView): MapMa
       }
     }
   }
-  // loc_05DCE: the places you know
+  const pos = (lon: number, lat: number) => mapScreenPos(map, view, lon, lat);
+  out.push(...placeMarkers(mem, map, pos, inMapView));
+  const me = youMarker(mem, pos, inMapView);
+  if (me) out.push(me);
+  return out;
+}
+
+/**
+ * loc_05DCE: the places you know, where `pos` puts them and `inside`
+ * keeps them (loc_062D6: the view's rectangle, DS:0x46E3), a sietch out
+ * of reach of Paul's powers dimmed (+5).
+ */
+export function placeMarkers(
+  mem: GameMemory,
+  map: WorldMap,
+  pos: (lon: number, lat: number) => { x: number; y: number },
+  inside: (x: number, y: number) => boolean,
+): MapMarker[] {
+  const out: MapMarker[] = [];
   const reach = mem.u16(0x1176);
   for (const l of locations(mem)) {
     if (l.status & 0x80) continue;
-    const { x, y } = mapScreenPos(map, view, mem.u16(l.ds + 2), mem.u16(l.ds + 4));
-    if (!inMapView(x, y)) continue;
+    const { x, y } = pos(mem.u16(l.ds + 2), mem.u16(l.ds + 4));
+    if (!inside(x, y)) continue;
     let sprite = 0x7a + placeClass(l.kind);
     const far = l.kind < 0x20 && contactDistance(mem, map, l) > reach;
     if (far) sprite += 5;
     out.push({ sheet: "ONMAP", sprite, x, y, centred: true, place: l, outOfReach: far });
   }
-  // loc_06314: you
-  const you = mapPosition(mem);
-  const p = mapScreenPos(map, view, you.lon, you.lat);
-  if (inMapView(p.x, p.y)) out.push({ sheet: "ICONES", sprite: 0x4c, x: u16(p.x - 13), y: p.y, centred: false });
   return out;
+}
+
+/** loc_06314: you (ICONES 0x4C, 13 to the left, standing on the point). */
+export function youMarker(mem: GameMemory, pos: (lon: number, lat: number) => { x: number; y: number }, inside: (x: number, y: number) => boolean): MapMarker | null {
+  const you = mapPosition(mem);
+  const p = pos(you.lon, you.lat);
+  return inside(p.x, p.y) ? { sheet: "ICONES", sprite: 0x4c, x: u16(p.x - 13), y: p.y, centred: false } : null;
 }
 
 /** The place marker under (x, y), the last drawn first (ours: the game's list DS:0xA5C0 goes to loc_05C76). */

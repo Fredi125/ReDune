@@ -11,8 +11,13 @@
  * the buttons round the globe button tilt and turn it, its middle turns it
  * back to you; a click on the planet opens the map there; EXIT GLOBE turns
  * back and opens the map where you are; SEE RESULTS / STANDARD VISION.
- * What isn't rebuilt (troops on the map, their orders, the spice density,
- * the prospectors) goes to the Play tab, which says so.
+ * The troops stand, work and walk on the map (loc_06715, their figures
+ * stepped by the map's frame task every 15 ticks). SEE SPICE DENSITY opens
+ * its window over the map (engine/density.ts): the compass scrolls its
+ * view, a click on its caption shows TROOP OCCUPATION instead, a click on
+ * a place in it closes it and centres the map there, its title bar drags
+ * it, the box in its corner closes it. What isn't rebuilt (orders, the
+ * prospectors) goes to the Play tab, which says so.
  */
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { RGB, SpriteFile } from "../codecs/sprite";
@@ -42,11 +47,48 @@ import {
   titleCodes,
 } from "../engine/globe";
 import { HEAD_UP, type MenuEntry } from "../engine/panel";
+import {
+  clampDensityWindow,
+  DENSITY_SIZE,
+  DENSITY_TITLE,
+  densityPart,
+  densityShade,
+  type DensityWindow,
+  NO_TROOPS,
+  nearestPlace,
+  OCCUPATION_TITLE,
+  openDensity,
+  placeCaption,
+  placeNameCodes,
+  placeTypeCode,
+  regionsWon,
+  scrollDensity,
+} from "../engine/density";
+import { MAP_TASK_TICKS, troopMarkers } from "../engine/mapTroops";
+import type { LocationRec } from "../engine/world";
+import { clampMapView, MAP_SCROLL } from "../engine/globe";
 import { GameTablat, GlobeView } from "../game/globeRender";
-import { drawMapInfo, drawMapScreen, GAME_TICK_HZ, GlobeScreen, globePalette, printCodes, SheetArt, VIEW_H, VIEW_W, viewRgba } from "../game/globeScreen";
+import {
+  type DensityCaption,
+  drawDensityWindow,
+  drawMapInfo,
+  drawMapScreen,
+  GAME_TICK_HZ,
+  GlobeScreen,
+  globePalette,
+  MapFigures,
+  printCodes,
+  SheetArt,
+  VIEW_H,
+  VIEW_W,
+  viewRgba,
+  xorLegendBox,
+  xorOutline,
+} from "../game/globeScreen";
 import { PANEL_HEAD_TOP, type PanelArt, type PanelHit } from "../game/panelRender";
 import type { GameFont } from "../codecs/font";
 import { PlayPanel, type MenuItem } from "./PlayScreen";
+import { SpiceStats } from "./SpiceStats";
 
 export type GameScreen = "room" | "map" | "globe";
 
@@ -59,6 +101,8 @@ export interface GlobeAssets {
   pers: Map<number, RGB> | null;
   tall: GameFont;
   small: GameFont | null;
+  /** MAP2.HSQ (every cell's spice field), for SEE SPICE DENSITY; null when it isn't there */
+  map2: Uint8Array | null;
 }
 
 /** Loads the screens' files once (null while loading, "missing" when a file isn't there). */
@@ -72,7 +116,7 @@ export function useGlobeAssets(
     if (!panel) return;
     let live = true;
     (async () => {
-      const [onmap, fresk, pers, gd] = await Promise.all([sheet("ONMAP.HSQ"), sheet("FRESK.HSQ"), sheet("PERS.HSQ"), bytes("GLOBDATA.HSQ")]);
+      const [onmap, fresk, pers, gd, m2] = await Promise.all([sheet("ONMAP.HSQ"), sheet("FRESK.HSQ"), sheet("PERS.HSQ"), bytes("GLOBDATA.HSQ"), bytes("MAP2.HSQ")]);
       if (!live) return;
       const missing = [!onmap && "ONMAP.HSQ", !fresk && "FRESK.HSQ", !gd && "GLOBDATA.HSQ"].filter((m): m is string => !!m);
       if (missing.length || !onmap || !fresk || !gd) return setOut({ missing });
@@ -85,6 +129,13 @@ export function useGlobeAssets(
           pers: pers?.palette ?? null,
           tall: panel.tall,
           small: panel.small,
+          map2: (() => {
+            try {
+              return m2 ? hsqDecompress(m2) : null;
+            } catch {
+              return null;
+            }
+          })(),
         });
       } catch {
         setOut({ missing: ["GLOBDATA.HSQ"] });
@@ -142,13 +193,20 @@ export function PlayGlobe(props: PlayGlobeProps) {
   /** DS:0x197C / 0x197E */
   const [view, setView] = useState<MapView>(() => mapViewAt(mem));
   const [hoverName, setHoverName] = useState<string | null>(null);
+  /** SEE SPICE DENSITY's window (DS:0x46EB & 0x40), and what the pointer is on in it */
+  const [density, setDensity] = useState<DensityWindow | null>(null);
+  const [dHover, setDHover] = useState<{ place: LocationRec | null; strip: boolean; shade: number | null }>({ place: null, strip: false, shade: null });
+  /** the title bar held (loc_05978): where the outline is and where it was grabbed */
+  const [drag, setDrag] = useState<{ x: number; y: number; gx: number; gy: number } | null>(null);
+  /** the map's cells changed (a region given back) */
+  const [cellsRev, setCellsRev] = useState(0);
   const [overGlobe, setOverGlobe] = useState(false);
   const [busy, setBusy] = useState(false);
   const [, setFrame] = useState(0);
   const repaint = () => setFrame((f) => f + 1);
 
   // the timer's state, read by the frame loop (refs: it runs outside React)
-  const st = useRef({ info: props.infoBox ? MAP_INFO_TICKS : 0, barClock: 0, script: null as Script | null, dirty: true });
+  const st = useRef({ info: props.infoBox ? MAP_INFO_TICKS : 0, barClock: 0, taskClock: 0, script: null as Script | null, dirty: true });
   const globeRef = useRef<GlobeScreen | null>(null);
 
   const mapPal = useMemo(() => globePalette({ por: props.porPal, pers: assets.pers, scene: props.scenePal, onmap: assets.onmap.file.palette }), [props.porPal, props.scenePal, assets]);
@@ -161,7 +219,19 @@ export function PlayGlobe(props: PlayGlobeProps) {
     const fb = new Uint8Array(VIEW_W * VIEW_H);
     drawMapScreen(fb, mapArt, map.cells, tab, view, markers);
     return fb;
-  }, [mapArt, map, tab, view, markers]);
+  }, [mapArt, map, tab, view, markers, cellsRev]); // eslint-disable-line react-hooks/exhaustive-deps
+  // loc_06715: the troops' figures, put up again with the map
+  const figures = useMemo(() => {
+    const spots = markers.filter((m) => m.place).map((m) => ({ place: m.place!, x: m.x, y: m.y }));
+    return new MapFigures(assets.onmap, troopMarkers(mem, map, view, spots));
+  }, [assets, mem, map, view, markers]);
+  /** the places drawn in the window (loc_05E6D looks among them), from the last picture */
+  const windowPlaces = useRef<ReturnType<typeof drawDensityWindow>>([]);
+  const raw = (code: number) => {
+    const b = props.raw(code);
+    return b ? printCodes(b) : [];
+  };
+  const text = (codes: number[]) => String.fromCharCode(...codes.filter((c) => c >= 0x20 && c < 0x7f)).trim();
   const infoCodes = useMemo(() => {
     const r = props.raw(MAP_INFO_STRING);
     return r ? mapInfoCodes(mem, printCodes(r)) : null;
@@ -170,6 +240,7 @@ export function PlayGlobe(props: PlayGlobeProps) {
   const you = () => mapPosition(mem);
   /** loc_0B8C6: the globe facing the map's centre. */
   const openGlobe = () => {
+    closeDensity();
     const gv = new GlobeView(tab);
     gv.face(view.lon, view.lat);
     const gs = new GlobeScreen({ fresk: assets.fresk, icones: assets.icones, tall: assets.tall, small: assets.small }, assets.globdata, map.cells, gv, you);
@@ -245,7 +316,14 @@ export function PlayGlobe(props: PlayGlobeProps) {
             s.barClock = 0;
             if (gs.barsTick()) s.dirty = true;
           }
-        } else if (s.info > 0 && --s.info === 0) s.dirty = true;
+        } else {
+          if (s.info > 0 && --s.info === 0) s.dirty = true;
+          // loc_06B34 every 15 ticks; the figures on every fourth run
+          if (++s.taskClock >= MAP_TASK_TICKS) {
+            s.taskClock = 0;
+            if (figuresRef.current.tick()) s.dirty = true;
+          }
+        }
       }
       if (s.dirty) {
         s.dirty = false;
@@ -260,6 +338,10 @@ export function PlayGlobe(props: PlayGlobeProps) {
 
   const screenRef = useRef(screen);
   screenRef.current = screen;
+  const figuresRef = useRef(figures);
+  figuresRef.current = figures;
+  /** the picture last put on the screen (entry 44 reads the colour under the pointer from it) */
+  const shown = useRef<Uint8Array | null>(null);
   const paintRef = useRef(() => {});
   paintRef.current = () => {
     const c = canvas.current;
@@ -271,23 +353,63 @@ export function PlayGlobe(props: PlayGlobeProps) {
       fb = gs.screen;
       pal = globePal;
     } else {
-      fb = mapFb;
-      if (st.current.info > 0 && infoCodes) {
-        fb = mapFb.slice();
-        drawMapInfo(fb, assets.tall, infoCodes);
-      }
+      fb = mapFb.slice();
+      figures.draw(fb);
+      if (density && assets.map2) {
+        windowPlaces.current = drawDensityWindow(fb, { ...mapArt, small: assets.small, map2: assets.map2 }, tab, mem, map, density, view, caption());
+        if (dHover.shade !== null && density.mode === "spice" && !dHover.place) xorLegendBox(fb, density, dHover.shade);
+        if (drag) xorOutline(fb, drag.x, drag.y, DENSITY_SIZE.w, DENSITY_SIZE.h);
+      } else if (st.current.info > 0 && infoCodes) drawMapInfo(fb, assets.tall, infoCodes);
       pal = mapPal;
     }
+    shown.current = fb;
     c.getContext("2d")!.putImageData(new ImageData(viewRgba(fb, pal), VIEW_W, VIEW_H), 0, 0);
   };
   useEffect(() => {
     paintRef.current();
   });
 
+  /** loc_05692 / loc_05746: what the caption strip says. */
+  const caption = (): DensityCaption => {
+    const l = dHover.place;
+    if (l)
+      return {
+        kind: "place",
+        type: raw(placeTypeCode(l.kind)),
+        name: placeNameCodes(mem, l, raw),
+        counts: placeCaption(mem, l).counts,
+        noTroops: raw(NO_TROOPS),
+      };
+    return { kind: "title", codes: raw(density?.mode === "troops" ? OCCUPATION_TITLE : DENSITY_TITLE), inverted: dHover.strip };
+  };
+  /** loc_053F1: the menu line opens the window (or closes it when it's open). */
+  const toggleDensity = () => {
+    if (density) return closeDensity();
+    if (!assets.map2) return props.onCommand({ str: 0x64, cmd: "density" });
+    st.current.info = 0; // loc_05BEB: the box over the map goes
+    // loc_05584: regions whose fortresses have all fallen go back to the Fremen
+    if (regionsWon(mem, map.cells, assets.map2).length) {
+      setCellsRev((r) => r + 1);
+      props.onChange();
+    }
+    setDensity(openDensity(view, lastSpot.current));
+    setDHover({ place: null, strip: false, shade: null });
+  };
+  /** DS:0x11C1 / 0x11C3 stay where the window was last put. */
+  const lastSpot = useRef<{ x: number; y: number } | undefined>(undefined);
+  const closeDensity = () => {
+    if (density) lastSpot.current = { x: density.x, y: density.y };
+    setDensity(null);
+    setDrag(null);
+    setDHover({ place: null, strip: false, shade: null });
+  };
+
   // --- What the buttons and the menu do.
   const scroll = (dir: 0 | 1 | 2 | 3) => {
     st.current.info = 0; // loc_05BEB: the box goes on a scroll
-    setView((v) => scrollMapView(v, dir));
+    // loc_08858: with the window open the compass moves its view
+    if (density) setDensity((d) => (d ? scrollDensity(d, MAP_SCROLL[dir]) : d));
+    else setView((v) => scrollMapView(v, dir));
   };
   const globeCommand = (cmd: string) => {
     const gs = globeRef.current;
@@ -348,6 +470,9 @@ export function PlayGlobe(props: PlayGlobeProps) {
       }
       case "seeArea":
         return;
+      case "density":
+        toggleDensity();
+        return;
       default:
         props.onCommand(e);
     }
@@ -373,7 +498,8 @@ export function PlayGlobe(props: PlayGlobeProps) {
         else globeCommand(["tiltUp", "turnRight", "tiltDown", "turnLeft"][d]);
       } else if (e.key === "Escape") {
         e.preventDefault();
-        if (screen === "map") props.setScreen("room");
+        if (screen === "map" && density) closeDensity();
+        else if (screen === "map") props.setScreen("room");
         else globeCommand("exit");
       }
     };
@@ -386,19 +512,76 @@ export function PlayGlobe(props: PlayGlobeProps) {
     return { x: Math.floor(((e.clientX - r.left) / r.width) * VIEW_W), y: Math.floor(((e.clientY - r.top) / r.height) * VIEW_H) };
   };
   const placeAt = (x: number, y: number) => markerAt(markers, x, y, (m) => (m.sheet === "ONMAP" ? assets.onmap : assets.icones).size(m.sprite))?.place ?? null;
+  /** Ours: what a troop's figure is (its occupation, COMMAND 0x24 + job, and how many). */
+  const troopAt = (x: number, y: number): string | null => {
+    const f = figures.at(x, y);
+    if (!f) return null;
+    const occ = mem.u8(f.troop + 3);
+    const who = mem.u8(f.troop + 0x10) & 0x80 ? "Harkonnen troop" : occ & 0x80 ? "Fremen troop (not with you yet)" : "Fremen troop";
+    const job = text(raw(0x24 + (occ & 0x0f)));
+    return `${who} ${mem.u8(f.troop)}${job ? ": " + job : ""}${occ & 0x40 ? " (on the move)" : ""} · population ${mem.u8(f.troop + 0x1a)}`;
+  };
+  /** loc_05C32 / loc_05746: the pointer over the window. */
+  const densityMove = (d: DensityWindow, x: number, y: number) => {
+    const part = densityPart(d, x, y);
+    const place = part === "view" ? (nearestPlace(windowPlaces.current, x, y)?.place ?? null) : null;
+    // entry 44: the colour on the screen under the pointer, a shade of the legend
+    const shade = part === "view" && !place && d.mode === "spice" && shown.current ? densityShade(shown.current[y * VIEW_W + x]) : null;
+    const strip = part === "caption";
+    if (place !== dHover.place || strip !== dHover.strip || shade !== dHover.shade) {
+      setDHover({ place, strip, shade });
+      st.current.dirty = true;
+    }
+    setHoverName(place?.name ?? null);
+  };
   const pointer = {
     move: (x: number, y: number) => {
       if (screen === "map") {
-        setHoverName(placeAt(x, y)?.name ?? null);
+        if (drag) {
+          const p = clampDensityWindow(x - drag.gx, y - drag.gy);
+          if (p.x !== drag.x || p.y !== drag.y) setDrag({ ...drag, ...p });
+          return;
+        }
+        if (density && assets.map2) {
+          if (densityPart(density, x, y)) return densityMove(density, x, y);
+          if (dHover.place || dHover.strip || dHover.shade !== null) setDHover({ place: null, strip: false, shade: null });
+          setHoverName(null);
+        } else setHoverName(placeAt(x, y)?.name ?? troopAt(x, y));
         setOverGlobe(false);
       } else setOverGlobe(onGlobe(x, y) && !st.current.script);
     },
     leave: () => {
       setHoverName(null);
       setOverGlobe(false);
+      if (dHover.place || dHover.strip || dHover.shade !== null) setDHover({ place: null, strip: false, shade: null });
+    },
+    down: (x: number, y: number) => {
+      // loc_05978: the title bar held drags an outline of the window
+      if (screen === "map" && density && !props.disabled && densityPart(density, x, y) === "title") setDrag({ x: density.x, y: density.y, gx: x - density.x, gy: y - density.y });
+    },
+    up: () => {
+      // loc_0599F: let go somewhere else, the window is put there
+      if (!drag || !density) return;
+      setDrag(null);
+      if (drag.x !== density.x || drag.y !== density.y) setDensity({ ...density, x: drag.x, y: drag.y });
     },
     click: (x: number, y: number) => {
       if (props.disabled || st.current.script) return;
+      if (screen === "map" && density) {
+        const part = densityPart(density, x, y);
+        if (part === "close") closeDensity();
+        else if (part === "caption") {
+          // loc_0596D: SPICE DENSITY ⇄ TROOP OCCUPATION
+          setDensity({ ...density, mode: density.mode === "spice" ? "troops" : "spice" });
+          setDHover((h) => ({ ...h, shade: null }));
+        } else if (part === "view" && dHover.place) {
+          // loc_05923: a place clicked closes the window and centres the map on it
+          const l = dHover.place;
+          closeDensity();
+          setView(clampMapView({ lon: mem.u16(l.ds + 2), lat: mem.u16(l.ds + 4) }));
+        }
+        return;
+      }
       if (screen !== "globe" || !gs || !onGlobe(x, y)) return;
       // loc_0BC64: the map opens on the point clicked
       const p = globePick(assets.globdata, gs.view, x, y);
@@ -417,14 +600,24 @@ export function PlayGlobe(props: PlayGlobeProps) {
           height={VIEW_H}
           data-testid={screen === "map" ? "play-map-screen" : "play-globe"}
           data-view={`${view.lon},${view.lat}`}
+          data-density={density ? `${density.mode},${density.x},${density.y},${density.view.lon},${density.view.lat}` : ""}
+          data-figures={screen === "map" ? figures.list.length : ""}
           data-results={gs?.results ? "1" : ""}
           data-rotation={gs ? gs.view.rotation : ""}
-          style={{ width: "100%", display: "block", imageRendering: "pixelated", background: "#000", cursor: (screen === "globe" && overGlobe) || hoverName ? "pointer" : "default" }}
+          style={{ width: "100%", display: "block", imageRendering: "pixelated", background: "#000", cursor: drag ? "grabbing" : (screen === "globe" && overGlobe) || hoverName || dHover.strip ? "pointer" : "default" }}
           onMouseMove={(e) => {
             const p = at(e);
             pointer.move(p.x, p.y);
           }}
-          onMouseLeave={pointer.leave}
+          onMouseLeave={() => {
+            pointer.leave();
+            pointer.up();
+          }}
+          onMouseDown={(e) => {
+            const p = at(e);
+            pointer.down(p.x, p.y);
+          }}
+          onMouseUp={() => pointer.up()}
           onClick={(e) => {
             const p = at(e);
             pointer.click(p.x, p.y);
@@ -457,6 +650,16 @@ export function PlayGlobe(props: PlayGlobeProps) {
           top={PANEL_HEAD_TOP}
         />
       </div>
+      {screen === "map" && (
+        <SpiceStats
+          mem={mem}
+          rev={props.rev + cellsRev}
+          onPlace={(r) => {
+            setView(clampMapView({ lon: mem.u16(r.place.ds + 2), lat: mem.u16(r.place.ds + 4) }));
+            st.current.info = 0;
+          }}
+        />
+      )}
     </>
   );
 }

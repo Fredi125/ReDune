@@ -47,7 +47,7 @@ dune1992-re/
 │   ├── src/codecs/         ← TS ports: compression, sprite, sal, text, voc, map, font, dialogue, condit, conditVM, save, globdata, dat, hnm, herad, tablat, palette, lop, portrait (validated vs Python)
 │   ├── src/ui/             ← Game, Sprites, Rooms, Map, Font, Text, Audio, Music, Video, Story, Play, SaveEditor, ConditStudio, Archive
 │   ├── src/game/           ← Game tab: DOSBox boot (emulators pkg), WebGL filters, audio, input, file loading, live memory link
-│   ├── src/engine/         ← the game's logic rebuilt (Play tab): memory, world (walk), events (leave/arrive), talk, lines, actions, story (chapters, book), smuggler (shop, bills), travel (map, flying), places (new places from packs), desert (on foot), troops, encounters (desert meetings), panel (menus, compass, dial), globe (map screen, globe, results), music (songs, sounds), random, scene, text
+│   ├── src/engine/         ← the game's logic rebuilt (Play tab): memory, world (walk), events (leave/arrive), talk, lines, actions, story (chapters, book), smuggler (shop, bills), travel (map, flying), places (new places from packs), desert (on foot), troops, encounters (desert meetings), panel (menus, compass, dial), globe (map screen, globe, results), density (SEE SPICE DENSITY), mapTroops (troops on the map), music (songs, sounds), random, scene, text
 │   └── test/codecs.test.ts ← Byte-for-byte cross-check against lib/ using gamedata (83 checks)
 ├── docs/               ← Technical documentation
 │   ├── save_format.md      ← Complete save file map
@@ -470,10 +470,23 @@ python3 tools/condit_decompiler.py samples/CONDIT.HSQ --chains
   the save's map bits, now applied: 4 cells a byte, top bits first; spice,
   men, arrows, bars growing, frescoes sliding; written to DS:0xA2…0xAC);
   SEKENCE / WATER. TAKE AN ORNITHOPTER and the 🗺 button open our flat
-  flying map. Not yet (shown as "not rebuilt"): scripted scenes, the
+  flying map.
+  **Troops on the map and SEE SPICE DENSITY** (Dec 2026,
+  `engine/mapTroops.ts`, `engine/density.ts`, `ui/SpiceStats.tsx`;
+  docs/engine.md): the troops' ONMAP figures (loc_06715: at their slot
+  round a place, DS:0x1672, or on their way; the game's animation tables,
+  stepped every 4th run of the 15-tick map task, drawn by x2 + y2); the
+  density window (ONMAP 0x8D at DS:0x11C1, the view one cell a pixel from
+  **MAP2.HSQ** = a spice field per cell, DN386 entry 42 ported and checked
+  against the driver: 118 cases; SPICE DENSITY 0x50 + density / 16 for a
+  prospected place, 0x75 not prospected; TROOP OCCUPATION striped by your
+  troops' work), its caption (place + troop counts, the legend's shade
+  boxed), the dotted box of the map's view, drag / close / mode / click a
+  place, the compass scrolling it, regions won back on opening (loc_05584,
+  DS:0x115A); our 📊 Spice production table under the map (the backlog
+  item). Not yet (shown as "not rebuilt"): scripted scenes, the
   shipment leaving the comms room, daily restocking, the final attack,
-  pictures, worms, the troops on the map and orders, spice density,
-  prospectors, the hourly update.
+  pictures, worms, orders to troops, prospectors, the hourly update.
 - [ ] Stage 2: own emulator core with replacement gfx/music/sound drivers + a
   harness that diffs against the original. Stage 3: HD presentation. Stage 4:
   gradual logic port.
@@ -578,9 +591,13 @@ python3 tools/condit_decompiler.py samples/CONDIT.HSQ --chains
   Everything else (sprites, UI, fonts, video) still needs the own-core hooks.
 
 ### Medium Priority
-- [ ] **Spice production stats on the map view** (user request): per sietch
-  spice field, density (+0x13), stockpile (+0x12), harvesters and the troop
-  mining there, totals per region, from a loaded save.
+- [x] **Spice production stats on the map view** (user request): Play tab
+  → SEE DUNE MAP → 📊 Spice production (`ui/SpiceStats.tsx`,
+  `engine/density.ts` `spiceRows`): per place found its spice field
+  (+0x10 DS-relative = save +0x11), density (+0x12 = save +0x13), spice
+  kept (+0x11), harvesters (+0x14), your troops there by work and the
+  people mining, totals per region; a click centres the map. The game's own
+  SEE SPICE DENSITY window is rebuilt too (see the Play-tab entry).
 - [ ] In-browser **MT-32** synthesis for true HERAD M32 playback (OPL2/AdLib is now a faithful software synth — see below; MT-32 still MIDI-export only)
 
 - [x] **HERAD playback rebuilt on the real driver** (Dec 2026). The earlier

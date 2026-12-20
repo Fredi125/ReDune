@@ -650,6 +650,130 @@ globe, turning, results, a click on the planet, back).
 turning back (12 ticks a step): the game draws them as fast as the machine
 goes.
 
+### The troops on the map
+
+`engine/mapTroops.ts`, drawn by `MapFigures` in `game/globeScreen.ts`.
+After the map is drawn, loc_06715 puts an ONMAP figure in the particle
+list (DS:0x3CBE, 17 bytes each) for every troop chained from a place in
+view (+9, then each one's +1; the places are DS:0xA5C0's list, 6 bytes:
+the record, x, y | DS:0x46EB << 8) and then every troop on the move
+(+3 & 0x40, DS:0x8AA … 0xFBB) whose spot is near the view (−16 < x < 328,
+−16 < y < 160, signed). None for a troop with +0x10 & 0x10.
+
+* **Which figure** (loc_06770): a Fremen troop not with you yet (+3 & 0x80,
+  +0x10 & 0x80 clear) only a mark (DS:0x181F, ONMAP 0x60) at a place you've
+  visited (+0x0A & 0x10); on the move, walking towards where it goes
+  (loc_06827: DS:0x18BF by its kind, job / 4, and the way, north / east /
+  south / west by the bigger of the longitude gap's high byte and the
+  latitude gap); resting (+3 & 0x30) DS:0x16B6 by job, a spice troop with
+  machines (+0x19 bits 0x80 harvester / 0x40 ornithopter / both) showing
+  them parked (DS:0x1813 / 0x1817 / 0x181B); at work DS:0x179C by job,
+  machines at work (DS:0x17BC, 0x17C9, 0x1806), an attack or training
+  swaying by its slot (loc_067ED: + 0, 0x0A, 0x14, 0x1E), a training troop
+  at a place with +0x0A & 2 standing (DS:0x16AA).
+* **Where**: one at a place stands at its slot (+2 − 1; the other eight
+  when the place's +0x0A & 2) round the place's marker, DS:0x1672
+  (16 × x, y); the y uses the marker's low byte. One on the move where it
+  is (+6 / +8) at the map's scale.
+* **Animations** (3 bytes a frame: ONMAP sprite, then a step x, y; 0 ends):
+  put up (loc_0C5CF) centred by the first frame's size, the frame pointer
+  at a random frame (loc_0E3DF, `GameRandom.upTo`); the map's frame task
+  (loc_06B34) runs every 15 ticks and on every fourth run steps every
+  animated figure: its next frame, moved by its step (the rectangle keeps
+  the first frame's size, loc_0C661), back to the first after the last
+  (a one-shot, flag 2, stops). On the other runs only the troop picked for
+  orders (DS:0x4752) steps. Drawn smallest x2 + y2 first (DS:0x2786 =
+  0xC835, a tie the later one first), clipped to the view.
+* **Ours**: hovering a figure names the troop, its occupation (COMMAND 0x24
+  + job: Spice Mining … Bulb growing) and its population.
+
+### SEE SPICE DENSITY
+
+`engine/density.ts`, drawn by `drawDensityWindow` in `game/globeScreen.ts`
+(the driver's entries 42 and 19 in `game/globeRender.ts`, 43 in
+`globeScreen.ts`); menu line 0x64 (loc_053F1), dim before GameStage 5.
+
+* **The window**: ONMAP 0x8D (170 × 108) at DS:0x11C1 / 0x11C3 (75, 15 to
+  start; kept where you leave it), over the map (the info box goes,
+  loc_05BEB; the troop figures stay under it: the particles' screen updates
+  skip DS:0xDBE0 / 0xDBE2's rectangles). Its view (DS:0x46E3, from +5, +7,
+  160 × 89, also the clip for what's drawn in it) is centred on DS:0x1980 /
+  0x1982, the map's centre when it opens (the two pairs and DS:0xDCF6 /
+  0xDCFA are swapped while it's drawn, loc_0B69A).
+* **The rows** (map_draw_zoomed_globe @0xB714 with DS:0x46EB & 0x80 clear):
+  one cell a pixel out of **MAP2.HSQ** (resource 0x3A: every cell's spice
+  field, 1–76, 0 none, MAP.HSQ's layout), into DS:0x4C60 200 a row; the
+  latitude kept within ±42 and written back, rows shorter than 160 centred
+  (the bytes beside them left as they were).
+* **The colours** (loc_057E5, a 256-byte table on the stack): 0x70 for
+  every field, then for each place you've found (+0x0A & 0x80 clear) its
+  field (+0x10): SPICE DENSITY (DS:0x4722 = 0) 0x50 + density (+0x12) / 16
+  if prospected (+0x0A & 0x40), else 0x75 (0x78 in the grey display mode,
+  DS:0x2942 bit 1, not saved); TROOP OCCUPATION (0xFF) a pattern of your
+  troops there or on their way (loc_06639: the chain, plus every troop
+  moving to it, +4, or +0x0C when +3 & 3 = 3; loc_05728: +3 < 0x80, job 2
+  not counted, job / 4 = spice / army / ecology), loc_0586E: 0x55 spice,
+  0xAA army, 0xFF ecology, two or three kinds striped towards the one with
+  more (0x66 / 0x9A / 0x65, 0x77 / 0xDF / 0x75, 0xBB / 0xEF / 0xBA, 0xDE /
+  0x9B / 0x7B / 0x67).
+* **Entry 42** (DN386 @0x230C): a cell is its field's colour when the cells
+  to its right and below are the same field, else 0x70 (the last of a row
+  looks below only; the last row at the 90th row of the buffer). With
+  TROOP OCCUPATION an entry other than 0x70 shows (entry & 3) + 0x71 (0x71
+  none, 0x72 orange spice, 0x73 red army, 0x74 green ecology) and every
+  entry is turned left two bits after each row, so mixed fields are
+  striped. From |latitude| 70 the rows are cut in (cs:0x2334: zeros, then
+  0x1C 0x19 0x18 0x17 … 0x17 0x18 0x19 0x1C). Then the places you know and
+  you, at a cell a pixel (loc_05DCE / loc_06314 with DS:0x46EB = 0x40,
+  loc_0B647 cl = 0), clipped to the view.
+* **The caption strip** (loc_05605: filled 0xF5 from (+6, +0x62) to
+  (+0xA4, +0x6A), the small font): "SPICE DENSITY" (COMMAND 0x65) in 0xFE
+  on 0xF5 with the legend: '-' at +0x59, ONMAP 0x80 (16 shades) at (+0x5F,
+  +0x63), 0x81 at (+0x9B, +0x63), '+' 0x41 after the '-' (loc_0563E);
+  "TROOP OCCUPATION" (0x68) alone. Over a place in the view (the nearest,
+  x + y apart under 9, loc_05E6D) its kind (0x44 + class: "Sietch: " …)
+  and name (first name, ' ' or '-' from the third second name, second
+  name + 0x0C), then for a place from 0x138 that isn't a village of the
+  first kind (appearance 0x21) your troops there: ONMAP 0x82 / 0x83 / 0x84
+  at +0x71, 0x12 apart, each with ':' and the count (+ '0') in 0xFB, or
+  "no troops" (0x66) in 0xFB (loc_05692). The pointer on the strip draws
+  the title inverted (0xFEF5, loc_057AD); over the view in SPICE DENSITY
+  the shade under it is boxed on the legend (entry 44 reads the screen's
+  colour; − 0x50 under 16 → a 5 × 7 outline xor 0x0F, entry 43, at +0x5E
+  + 4 a shade).
+* **The dotted box** (loc_054AD): the map's view, 80 × 40 cells round its
+  centre (x −0x28…+0x27, y −0x14…+0x13 at a cell a pixel), kept inside the
+  view (signed at the left / top, unsigned at the right / bottom), none if
+  flat; draw_rect_outline in 0xFB with DS:0x2772 = 0x5555 (entry 19: the
+  pattern starts again each line, a pixel for every 1 rolled out of the
+  top).
+* **Clicks** (loc_05944 / loc_05923): the title bar's left 10 pixels close
+  it; the rest of it held drags an outline (entry 43) kept within x 5–145,
+  y 5–29, and the window is put where it's let go; the caption strip
+  switches SPICE DENSITY ⇄ TROOP OCCUPATION; a place in the view closes it
+  and centres the map there (loc_05B55). The compass scrolls the window's
+  view (loc_08858, the map's steps); the map stays. The menu line again (or
+  Esc, ours) closes it.
+* **On opening** (loc_05584): DS:0x115A has a bit per region where a
+  fortress was taken (loc_07443: 0x8000 rol region). For each such region
+  whose fortresses (appearance ≥ 0x28) all have +0x0A & 8, the Harkonnens'
+  cells (bits 0x30) of its places' fields (and field 0x42 for region 7)
+  lose bit 0x10 (MAP2 == field): Fremen land now. Written to the save's map
+  bits too; DS:0x115A is cleared.
+* **Ours**: the 📊 Spice production table under the map screen
+  (`ui/SpiceStats.tsx`): every place you've found with its field, density
+  (shown even when not prospected), spice kept (+0x11), harvesters
+  (+0x14), your troops there by kind, the people mining (jobs 0, 1, 3,
+  +0x1A), totals per region; a click centres the map there.
+* **Checked**: entry 42 and the dotted lines against the real DN386 in an
+  x86 emulator (118 random cases, both modes, stale buffer bytes, polar
+  rows, clips; 5 kept in the tests); the tables, troop counts and figures
+  on SampleSave; in the browser: opening, hovering a place (caption with
+  its troops), the strip, scrolling the view, TROOP OCCUPATION, dragging,
+  clicking a place, the close box, the table, the figures animating.
+* **Not done**: the grey display mode's palette (entry 42's write at
+  cs:0x1BD); the troop picked for orders; FIND PROSPECTORS (loc_05B1E).
+
 ### Music and sounds
 
 `engine/music.ts` picks the song the way loc_0AA96 does, from where you are
@@ -817,9 +941,9 @@ and meetings there not checked yet.
   makes before talking at DS:0xC2 = 4 (loc_09F40 → loc_01243).
 * The vision after the Water of Life (3 hours, then an arrival event with
   DS:0x23 = 0x11) and the game over.
-* On the map screen: the troops (loc_06715) and clicking places and troops
-  (loc_05C76: orders), GIVE ORDERS TO TROOP, CONTACT FREMEN TROOPS, SEE
-  SPICE DENSITY, FIND PROSPECTORS; on the globe, EXIT GAME.
+* On the map screen: clicking places and troops (loc_05C76: orders), GIVE
+  ORDERS TO TROOP, CONTACT FREMEN TROOPS, FIND PROSPECTORS; on the globe,
+  EXIT GAME.
 * Autosaves; worms (CALL A WORM, from stage 0x4F), the palace
   plan; the music on collapsing (WORMSUIT); the hourly update while time passes (loc_01B23: troops, spice, the
   Harkonnen), dangers on the way (loc_04182: cells with bits 0x30), what

@@ -574,3 +574,161 @@ export function resultsColour(cell: number): number {
 
 /** A full globe pass in rows (55 up, 54 down, the call that ends it). */
 export const GLOBE_PASS_CALLS = 110;
+
+// ---------------------------------------------------------------------------
+// SEE SPICE DENSITY: the view's rows (map_draw_zoomed_globe @0xB714, the
+// half used when DS:0x46EB & 0x80 is clear, in DNCDPRG.EXE) and DN386
+// entry 42 (@0x230C), which colours them.
+
+/** DS:0x4C60, where the rows go: 200 bytes a row. */
+export const ROWS_STRIDE = 200;
+
+/**
+ * map_draw_zoomed_globe @0xB714: `h` rows of `w` cells round (lon, lat)
+ * out of `map` (MAP2.HSQ for the density: the same layout as MAP.HSQ),
+ * one a byte, into `buf` (200 a row; a row shorter than `w` is centred and
+ * the bytes beside it are left as they were). The latitude is kept within
+ * ±(0x56 − (h − 1) / 2) and returned with the top row's.
+ */
+export function densityRows(buf: Uint8Array, map: Uint8Array, tab: GameTablat, lon: number, lat: number, w: number, h: number): { lat: number; top: number } {
+  const half = (h - 1) >> 1;
+  const limit = 0x56 - half;
+  let l = s16(lat);
+  if (Math.abs(l) >= limit) l = l < 0 ? -limit : limit;
+  const top = l - half;
+  let k = top;
+  let di = 0;
+  for (let r = 0; r < h; r++, k++) {
+    const a = Math.abs(k);
+    const off = k < 0 ? -tab.rowOffset(a) : tab.rowOffset(a);
+    const width = 2 * tab.half(a);
+    // [bp+6] = the column at the view's longitude (shared with entry 29's scratch)
+    const col = Math.floor(((lon & 0xffff) * width) / 0x10000);
+    tab.w[4 * a + 3] = col;
+    let at = di;
+    let n = w;
+    if (width < n) {
+      at += (n - width) >> 1;
+      n = width;
+    }
+    let start = col - (n >> 1);
+    if (start < 0) start += width;
+    const src = u16(EQUATOR + off);
+    const first = width - start;
+    const rest = n - first;
+    if (rest < 0) for (let i = 0; i < n; i++) buf[at++] = mapByte(map, src + start + i);
+    else {
+      for (let i = 0; i < first; i++) buf[at++] = mapByte(map, src + start + i);
+      for (let i = 0; i < rest; i++) buf[at++] = mapByte(map, src + i);
+    }
+    di += ROWS_STRIDE;
+  }
+  return { lat: l, top };
+}
+
+/** cs:0x2334: how far a row is cut in at |latitude| 70 and over (entry 22 and 42). */
+const POLE_CUT = [0x02, 0x04, 0x06, 0x08, 0x0b, 0x0e, 0x10, 0x13, 0x16, 0x19, 0x1c, 0x20, 0x24, 0x29, 0x2f, 0x36, 0x41, 0x4b];
+/** What entry 42 gives an edge between fields, a field it has nothing for, and the cut. */
+export const DENSITY_EDGE = 0x70;
+
+/**
+ * DN386 entry 42 (@0x230C): `rows` × `w` cells of `buf` (200 a row, from
+ * the latitude `lat` down) onto `fb` (320 wide) at (x, y). A cell is its
+ * table colour when the cell to its right and the one below are the same
+ * field, else 0x70 (the last of a row only looks below, the last row at
+ * the row after it). Rows from |latitude| 70 are cut in at both ends
+ * (colour 0, then 0x1C 0x19 0x18 0x17 … 0x17 0x18 0x19 0x1C). With
+ * `occupation` (TROOP OCCUPATION) a table entry other than 0x70 is a
+ * pattern: (entry & 3) + 0x71 shown, then every entry turned left by two
+ * bits after each row; the table is changed. The grey display mode's
+ * palette write (cs:0x1BD set) isn't done.
+ */
+export function drawDensity(fb: Uint8Array, buf: Uint8Array, table: Uint8Array, occupation: boolean, x: number, y: number, w: number, rows: number, lat: number): void {
+  // 0xAF8: the screen offset (y clamped to 199)
+  let row = (y >= 200 ? 199 : y) * SCREEN_W + x;
+  let si = 0;
+  let ax = lat;
+  for (let r = 0; r < rows; r++) {
+    let di = row;
+    let s = si;
+    let cx = w;
+    // 0x2246: the cut near the poles
+    let cut = 0;
+    const a = Math.abs(s16(ax)) - 0x46;
+    if (a >= 0) {
+      cut = POLE_CUT[a] ?? 0x4b;
+      s += cut;
+      cx -= 2 * cut;
+      if (cx < 0) {
+        fb.fill(0, di, di + w);
+        cx = 0;
+        cut = 0;
+      } else {
+        for (let i = 0; i < cut - 4; i++) fb[di++] = 0;
+        if (cut >= 4) {
+          fb[di++] = 0x1c;
+          fb[di++] = 0x19;
+        }
+        fb[di++] = 0x18;
+        fb[di++] = 0x17;
+      }
+    }
+    if (cx > 0) {
+      const colour = (v: number) => {
+        const c = table[v];
+        return occupation && c !== DENSITY_EDGE ? (c & 3) + 0x71 : c;
+      };
+      for (let i = 0; i < cx - 1; i++, s++) {
+        const v = buf[s] ?? 0;
+        fb[di++] = v === (buf[s + 1] ?? 0) && v === (buf[s + ROWS_STRIDE] ?? 0) ? colour(v) : DENSITY_EDGE;
+      }
+      const v = buf[s] ?? 0;
+      fb[di++] = v === (buf[s + ROWS_STRIDE] ?? 0) ? colour(v) : DENSITY_EDGE;
+    }
+    // 0x2287
+    if (cut) {
+      fb[di++] = 0x17;
+      fb[di++] = 0x18;
+      if (cut >= 4) {
+        fb[di++] = 0x19;
+        fb[di++] = 0x1c;
+        for (let i = 0; i < cut - 4; i++) fb[di++] = 0;
+      }
+    }
+    ax = u16(ax + 1);
+    if (occupation) for (let i = 0; i < 256; i++) if (table[i] !== DENSITY_EDGE) table[i] = ((table[i] << 2) | (table[i] >> 6)) & 0xff;
+    si += ROWS_STRIDE;
+    row += SCREEN_W;
+  }
+}
+
+/**
+ * DN386 entry 19 (@0x186F) for the lines loc_0C551 / draw_rect_outline
+ * draw, level or upright only: from the lower end, a pixel for every bit
+ * of `pattern` turned out at the top (it starts again for every line),
+ * inside `clip` (right and bottom excluded).
+ */
+export function patternLine(fb: Uint8Array, width: number, x1: number, y1: number, x2: number, y2: number, colour: number, pattern: number, clip: { x0: number; y0: number; x1: number; y1: number }): void {
+  let p = pattern & 0xffff;
+  const bit = () => {
+    const c = p & 0x8000;
+    p = ((p << 1) | (c ? 1 : 0)) & 0xffff;
+    return !!c;
+  };
+  if (y1 === y2) {
+    if (y1 < clip.y0 || y1 >= clip.y1) return;
+    const x0 = Math.min(x1, x2);
+    const n = Math.abs(x2 - x1) + 1;
+    for (let i = 0, x = x0; i < n; i++, x++) if (bit() && x >= clip.x0 && x < clip.x1) fb[y1 * width + x] = colour;
+  } else if (x1 === x2) {
+    let y0 = Math.min(y1, y2);
+    let n = Math.abs(y2 - y1);
+    if (y0 >= 200) return;
+    if (y0 < 0) {
+      n += y0;
+      y0 = 0;
+    }
+    if (x1 < clip.x0 || x1 >= clip.x1) return;
+    for (let i = 0, y = y0; i <= n; i++, y++) if (bit() && y >= clip.y0 && y < clip.y1) fb[y * width + x1] = colour;
+  }
+}

@@ -347,6 +347,17 @@ globe projection.
 
 Reference: `tools/map_decoder.py`
 
+### MAP2.HSQ (spice fields)
+
+Resource 0x3A, 50,681 bytes decompressed: the same layout as MAP.HSQ (the
+equator row at 0x62FC, TABLAT's offsets), one byte a cell, the **spice
+field** the cell belongs to: 1–76 (a place's +0x10, every place has its
+own; 0x42 is Arrakeen's region's extra field), 0 = no spice. Read by SEE
+SPICE DENSITY (`map_draw_zoomed_globe` @0xB714, a cell a pixel; DN386 entry
+42 colours each field from a 256-entry table) and by loc_05584, which gives
+a region's fields back to the Fremen when its fortresses have all fallen
+(docs/engine.md "SEE SPICE DENSITY").
+
 ---
 
 ## GLOBDATA.HSQ (Globe Rendering Data)

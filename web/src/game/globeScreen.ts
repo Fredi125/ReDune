@@ -27,7 +27,24 @@
 import { decodeSprite, type RGB, type Sprite, type SpriteFile } from "../codecs/sprite";
 import type { GameFont } from "../codecs/font";
 import { blitSprite } from "./roomRender";
-import { drawMapView, type GameTablat, GlobeDrawer, type GlobeView, MAP_VIEW, SCREEN_W } from "./globeRender";
+import { densityRows, drawDensity, drawMapView, type GameTablat, GlobeDrawer, type GlobeView, MAP_VIEW, patternLine, ROWS_STRIDE, SCREEN_W } from "./globeRender";
+import type { GameMemory } from "../engine/memory";
+import type { WorldMap } from "../engine/travel";
+import {
+  DENSITY_CAPTION,
+  DENSITY_FRAME,
+  DENSITY_LEGEND,
+  DENSITY_LEGEND_BOX,
+  DENSITY_TROOP_ICONS,
+  DENSITY_VIEW,
+  densityMarkers,
+  densityTable,
+  type DensityWindow,
+  MAIN_VIEW_BOX,
+  mainViewBox,
+  type TroopCounts,
+} from "../engine/density";
+import type { Frame, TroopMarker } from "../engine/mapTroops";
 import {
   GLOBE_RECT,
   globeCursor,
@@ -185,14 +202,236 @@ export function drawMapScreen(fb: Uint8Array, art: MapArt, cells: Uint8Array, ta
   fb.fill(0);
   for (const [x0, y0, x1, y1, c] of MAP_FRAME) outline(fb, x0, y0, x1, y1, c);
   drawMapView(fb, cells, tab, view.lon, view.lat - MAP_VIEW_ROWS_ABOVE);
+  drawMarkers(fb, art, markers, MAP_CLIP);
+}
+
+function drawMarkers(fb: Uint8Array, art: MapArt, markers: MapMarker[], clip: Rect): void {
   for (const m of markers) {
     const sheet = m.sheet === "ONMAP" ? art.onmap : art.icones;
     const s = sheet.sprite(m.sprite);
     if (!s) continue;
-    if (m.centred) blit(fb, s, s16(m.x) - (s.width >> 1), s16(m.y) - (s.height >> 1), MAP_CLIP);
+    if (m.centred) blit(fb, s, s16(m.x) - (s.width >> 1), s16(m.y) - (s.height >> 1), clip);
     // loc_06314: the sprite's foot on the point, the subtraction in the low byte only
-    else blit(fb, s, s16(m.x), (m.y & 0xff00) | ((m.y - s.height) & 0xff), MAP_CLIP);
+    else blit(fb, s, s16(m.x), (m.y & 0xff00) | ((m.y - s.height) & 0xff), clip);
   }
+}
+
+// ---------------------------------------------------------------------------
+// The troops on the map (loc_06715): ONMAP figures in the game's particle
+// list (DS:0x3CBE), drawn over the map's picture on the screen.
+
+interface Figure {
+  troop: number;
+  frames: readonly Frame[];
+  animated: boolean;
+  /** +0x0D: the frame shown next */
+  next: number;
+  sprite: number;
+  x: number;
+  y: number;
+  /** the first sprite's far corner, moved with it (the drawing order) */
+  x2: number;
+  y2: number;
+}
+
+/**
+ * The figures: put up as loc_0C5CF does (centred on the point by the first
+ * frame's size, a moving one starting from a random frame), stepped by the
+ * map's frame task (`tick` every MAP_TASK_TICKS: every fourth run each
+ * animated figure takes its next frame and moves by its step, back to the
+ * first after the last) and drawn nearest last (DS:0x2786 = 0xC835: by
+ * x2 + y2, a tie the later one first).
+ */
+export class MapFigures {
+  readonly list: Figure[] = [];
+  private runs = 0;
+  constructor(
+    private readonly onmap: SheetArt,
+    markers: TroopMarker[],
+  ) {
+    for (const m of markers) {
+      const s0 = m.frames[0][0];
+      const size = onmap.size(s0) ?? { w: 0, h: 0 };
+      const x = m.x - (size.w >> 1);
+      const y = m.y - (size.h >> 1);
+      this.list.push({ troop: m.troop, frames: m.frames, animated: m.frames.length > 1, next: m.start, sprite: s0, x, y, x2: x + size.w, y2: y + size.h });
+    }
+  }
+  /** loc_06B34 (DS:0x46F6 counts the runs); true when a figure changed. */
+  tick(): boolean {
+    this.runs = (this.runs + 1) & 0xff;
+    if (this.runs & 3) return false;
+    let changed = false;
+    for (const f of this.list) {
+      if (!f.animated) continue;
+      if (f.next >= f.frames.length) f.next = 0;
+      const [sprite, dx, dy] = f.frames[f.next++];
+      f.sprite = sprite;
+      f.x += dx;
+      f.y += dy;
+      f.x2 += dx;
+      f.y2 += dy;
+      changed = true;
+    }
+    return changed;
+  }
+  /** The drawing order (the list is drawn smallest x2 + y2 first). */
+  order(): Figure[] {
+    const left = this.list.map((f, i) => ({ f, i }));
+    const out: Figure[] = [];
+    while (left.length) {
+      let best = 0;
+      for (let k = 1; k < left.length; k++) {
+        const a = left[k].f.x2 + left[k].f.y2;
+        const b = left[best].f.x2 + left[best].f.y2;
+        if (a <= b) best = k;
+      }
+      out.push(left[best].f);
+      left.splice(best, 1);
+    }
+    return out;
+  }
+  draw(fb: Uint8Array): void {
+    for (const f of this.order()) blit(fb, this.onmap.sprite(f.sprite), f.x, f.y, MAP_CLIP);
+  }
+  /** The figure under (x, y), the one drawn last first. */
+  at(x: number, y: number): Figure | null {
+    const o = this.order();
+    for (let i = o.length - 1; i >= 0; i--) {
+      const f = o[i];
+      const s = this.onmap.size(f.sprite);
+      if (s && x >= f.x && y >= f.y && x < f.x + s.w && y < f.y + s.h) return f;
+    }
+    return null;
+  }
+}
+
+// ---------------------------------------------------------------------------
+// SEE SPICE DENSITY's window (loc_0542F).
+
+export interface DensityArt extends MapArt {
+  small: GameFont | null;
+  /** MAP2.HSQ, decompressed */
+  map2: Uint8Array;
+}
+
+/** What goes in the caption strip (loc_05692, loc_057AD): the window's title, or the place under the pointer. */
+export type DensityCaption =
+  | { kind: "title"; codes: number[]; inverted: boolean }
+  | { kind: "place"; type: number[]; name: number[]; counts: TroopCounts | null; noTroops: number[] };
+
+/** The rows' buffer (DS:0x4C60), kept between draws as the game keeps it. */
+const densityBuf = new Uint8Array(ROWS_STRIDE * (DENSITY_VIEW.h + 1));
+
+/**
+ * The window over the map: the frame (ONMAP 0x8D), the view (the MAP2
+ * rows, entry 42 through loc_057E5's table), the places and you inside it,
+ * the caption strip, and the dotted box of what the map screen shows.
+ * Returns the place markers it drew (loc_05E6D looks among them).
+ */
+export function drawDensityWindow(
+  fb: Uint8Array,
+  art: DensityArt,
+  tab: GameTablat,
+  mem: GameMemory,
+  map: WorldMap,
+  w: DensityWindow,
+  main: MapView,
+  caption: DensityCaption,
+): MapMarker[] {
+  blit(fb, art.onmap.sprite(DENSITY_FRAME), w.x, w.y);
+  const vx = w.x + DENSITY_VIEW.dx;
+  const vy = w.y + DENSITY_VIEW.dy;
+  const rows = densityRows(densityBuf, art.map2, tab, w.view.lon, w.view.lat, DENSITY_VIEW.w, DENSITY_VIEW.h);
+  drawDensity(fb, densityBuf, densityTable(mem, w.mode), w.mode === "troops", vx, vy, DENSITY_VIEW.w, DENSITY_VIEW.h, rows.top);
+  const clip: Rect = { x0: vx, y0: vy, x1: vx + DENSITY_VIEW.w, y1: vy + DENSITY_VIEW.h };
+  const markers = densityMarkers(mem, map, w);
+  drawMarkers(fb, art, markers, clip);
+  drawDensityCaption(fb, art, w, caption);
+  const box = mainViewBox(map, w, main);
+  if (box) {
+    const c = MAIN_VIEW_BOX.colour;
+    const p = MAIN_VIEW_BOX.pattern;
+    const all = { x0: 0, y0: 0, x1: VIEW_W, y1: VIEW_H };
+    patternLine(fb, VIEW_W, box.x1, box.y1, box.x2, box.y1, c, p, all);
+    patternLine(fb, VIEW_W, box.x1, box.y2, box.x2, box.y2, c, p, all);
+    patternLine(fb, VIEW_W, box.x1, box.y1, box.x1, box.y2, c, p, all);
+    patternLine(fb, VIEW_W, box.x2, box.y1, box.x2, box.y2, c, p, all);
+  }
+  return markers.filter((m) => m.place);
+}
+
+/** loc_05605 + loc_0563E / loc_05692: the strip filled 0xF5, then its text (small font). */
+export function drawDensityCaption(fb: Uint8Array, art: DensityArt, w: DensityWindow, caption: DensityCaption): void {
+  const c = DENSITY_CAPTION;
+  fill(fb, { x0: w.x + c.x0, y0: w.y + c.y0, x1: w.x + c.x1, y1: w.y + c.y1 }, 0xf5);
+  const font = art.small;
+  if (!font) return;
+  const tx = w.x + c.x0;
+  const ty = w.y + c.y0;
+  const width = (codes: number[]) => codes.reduce((n, k) => n + (font.widths[k & 0x7f] ?? 0), 0);
+  if (caption.kind === "title") {
+    // loc_057AD: the pointer on the strip redraws the title 0xFEF5 (the legend stays)
+    const [fg, bg] = caption.inverted ? [0xf5, 0xfe] : [0xfe, 0xf5];
+    drawText(fb, font, caption.codes, tx, ty, fg, bg, SMALL_STEP);
+    if (w.mode !== "spice") return;
+    // the legend: '-', the 16 shades, '+'
+    const L = DENSITY_LEGEND;
+    drawText(fb, font, [0x2d], w.x + L.minus, ty, 0xfe, 0xf5, SMALL_STEP);
+    drawText(fb, font, [0x2b], w.x + L.minus + width([0x2d]) + L.plusGap, ty, 0xfe, 0xf5, SMALL_STEP);
+    blit(fb, art.onmap.sprite(L.bar.sprite), w.x + L.bar.x, w.y + L.bar.y);
+    blit(fb, art.onmap.sprite(L.end.sprite), w.x + L.end.x, w.y + L.end.y);
+    return;
+  }
+  drawText(fb, font, caption.type, tx, ty, 0xfe, 0xf5, SMALL_STEP);
+  drawText(fb, font, caption.name, tx + width(caption.type), ty, 0xfe, 0xf5, SMALL_STEP);
+  if (!caption.counts) return;
+  const I = DENSITY_TROOP_ICONS;
+  let x = w.x + I.x;
+  const { spice, army, ecology } = caption.counts;
+  if (!spice && !army && !ecology) {
+    drawText(fb, font, caption.noTroops, x, ty, 0xfb, 0xf5, SMALL_STEP);
+    return;
+  }
+  // [DBE4] − 3: the figures in 0xFB
+  [spice, army, ecology].forEach((n, k) => {
+    if (!n) return;
+    blit(fb, art.onmap.sprite(I.sprite + k), x, ty);
+    drawText(fb, font, [0x3a, (n + 0x30) & 0xff], x + 6, ty, 0xfb, 0xf5, SMALL_STEP);
+    x += I.step;
+  });
+}
+
+/** loc_0578B: the shade under the pointer boxed on the legend (DN386 entry 43: an outline xor 0x0F, kept within 4…316 × 4…148). */
+export function xorLegendBox(fb: Uint8Array, w: { x: number; y: number }, shade: number): void {
+  const B = DENSITY_LEGEND_BOX;
+  xorOutline(fb, w.x + B.x + B.step * shade, w.y + B.y, B.w, B.h);
+}
+
+/** DN386 entry 43 (@0x3630): a w × h outline, every pixel xor 0x0F (the drag outline too). */
+export function xorOutline(fb: Uint8Array, x: number, y: number, w: number, h: number): void {
+  const cl = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
+  let x1 = x;
+  let x2 = x + w - 1;
+  let y1 = y;
+  let y2 = y + h;
+  x1 = cl(x1, 4, 0x13c);
+  x2 = cl(x2, 4, 0x13c);
+  y1 = cl(y1, 4, 0x94);
+  y2 = cl(y2, 4, 0x94);
+  const n = x2 - x1 + 1;
+  const inner = y2 - y1 - 2;
+  const at = (px: number, py: number) => {
+    if (py >= 0 && py < VIEW_H && px >= 0 && px < VIEW_W) fb[py * VIEW_W + px] ^= 0x0f;
+  };
+  for (let i = 0; i < n; i++) at(x1 + i, y1);
+  let row = y1;
+  if (inner > 0) {
+    for (let i = 0; i < inner; i++) at(x1 + n - 1, ++row);
+    row++;
+  }
+  for (let i = 0; i < n; i++) at(x1 + n - 1 - i, row);
+  if (inner > 0) for (let i = 0; i < inner; i++) at(x1, --row);
 }
 
 /** loc_05BB0: the box over the map (drawn on the screen, so it goes when fb1 is copied back). */
