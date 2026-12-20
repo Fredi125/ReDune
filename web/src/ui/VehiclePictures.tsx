@@ -45,7 +45,7 @@ export function VehiclePictures(props: { source: AssetSource }) {
   const pics = useMemo(() => vehicleFiles(pf.active?.files ?? []), [pf.active?.files]);
   const [hour, setHour] = useState(6);
   const [ornyAt, setOrnyAt] = useState(0);
-  const [ornyCount, setOrnyCount] = useState(2);
+  const [ornyCount, setOrnyCount] = useState(1);
   const [harvAt, setHarvAt] = useState(0);
   const [working, setWorking] = useState(true);
   const [msg, setMsg] = useState("");
@@ -214,9 +214,16 @@ export function VehiclePictures(props: { source: AssetSource }) {
                       </button>
                     ))}
                     <span className="grow" />
+                    <span className="muted">parked</span>
                     {[1, 2, 3].map((n) => (
-                      <button key={n} className={"btn tiny" + (ornyCount === n ? " primary" : "")} title={`${n} parked`} onClick={() => setOrnyCount(n)}>
-                        ×{n}
+                      <button
+                        key={n}
+                        className={"btn tiny" + (ornyCount === n ? " primary" : "")}
+                        data-testid={`${id}-count-${n}`}
+                        title={`${n} ornithopter${n === 1 ? "" : "s"} parked: the game draws the same picture again 70 px right and 10 px down for each one more, in front of the one before`}
+                        onClick={() => setOrnyCount(n)}
+                      >
+                        {n}
                       </button>
                     ))}
                   </>
