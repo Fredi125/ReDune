@@ -27,8 +27,9 @@
  *   once the machine was used, the machine once it's broken) keep their
  *   section byte: `stationLook` says which picture goes over them.
  * - The first station had nine rooms (version 1, the weather room up from the
- *   gallery). A save with it is brought up to date as it's opened (`update`):
- *   what was done stays done.
+ *   gallery), the second twelve (version 2, nothing beside the worm hall). A
+ *   save with either is brought up to date as it's opened (`update`): what was
+ *   done stays done.
  *
  * The story: the botanists built their iron station on something much older,
  * dark metal that never rusts. In its shaft they hung a worm, drowned it and
@@ -36,9 +37,15 @@
  * machine from before the Butlerian Jihad; when they understood what they
  * were listening to they left in one night. The plates on the walls are how
  * it watches, and the weather room can lean on storms because it does it.
+ * Beside the worm hall is what it was for: to the left the hall where it kept
+ * people and a globe of what Arrakis was, to the right the moulds of its
+ * hands and, in the botanists' workshop, the last of them. That robot can be
+ * mended with a harvester, an ornithopter and a laser gun. It wakes, and what
+ * it does from there on is still to come: it asks for work, and three bytes
+ * are left for it (`SPARE`).
  */
 import { trainable } from "./council";
-import { CHANI, companions, doDeed, HARAH, STILGAR, type Deed, type DeedRules } from "./deeds";
+import { CHANI, companions, DEFAULT_DEEDS, doDeed, HARAH, STILGAR, type Deed, type DeedRules } from "./deeds";
 import { drankWaterOfLife } from "./desert";
 import { refreshPopulations, WATER, WATER_MAX } from "./encounters";
 import { harkonnenHeld } from "./mapInfo";
@@ -53,8 +60,8 @@ import { locations, type LocationRec } from "./world";
 
 import {
   BLOOM_SECTION,
-  isFirstStation,
   isStationRooms,
+  oldStation,
   STATION_DS,
   STATION_KIND,
   STATION_NEW_ROOMS,
@@ -65,7 +72,7 @@ import {
 } from "./stationLayout";
 import type { StationRules } from "./stationRules";
 
-export { BLOOM_SECTION, STATION_DS, STATION_KIND, STATION_ROOMS, STATION_SIZE, STATION_VERSION } from "./stationLayout";
+export { BLOOM_SECTION, DEEP_FROM, STATION_DS, STATION_KIND, STATION_ROOMS, STATION_SIZE, STATION_VERSION } from "./stationLayout";
 export * from "./stationRules";
 
 /** DS:0x13C4 + 2 × kind: the layout word the running game needs to find the rooms. */
@@ -78,7 +85,7 @@ const STORE = 0x14;
 const STORE_SIZE = 7;
 
 /** The rooms, by the game's number (1 = the view from outside). */
-export const ROOM = { outside: 1, gate: 2, quarters: 3, cistern: 4, hangar: 5, gallery: 6, weather: 7, vault: 8, garden: 9, shaft: 10, wormHall: 11, machine: 12 } as const;
+export const ROOM = { outside: 1, gate: 2, quarters: 3, cistern: 4, hangar: 5, gallery: 6, weather: 7, vault: 8, garden: 9, shaft: 10, wormHall: 11, machine: 12, glass: 13, globe: 14, moulds: 15, robot: 16 } as const;
 export const ROOM_NAMES: Record<number, string> = {
   1: "at the door",
   2: "the gate hall",
@@ -91,28 +98,36 @@ export const ROOM_NAMES: Record<number, string> = {
   9: "the garden under the dune",
   10: "the shaft",
   11: "the worm hall",
-  12: "the last room",
+  12: "the machine room",
+  13: "the glass hall",
+  14: "the globe",
+  15: "the hall of moulds",
+  16: "the workshop",
 };
-// After the rooms: what you did. The first 16 bytes are the first station's, in its order.
-const OLD_STATE = 3 + 9 * 5;
-const OLD_STATE_SIZE = 16;
+// After the rooms: what you did.
 const STATE = 3 + STATION_ROOMS * 5;
 const FLAGS = STATE; // F_*
-const SEEN = STATE + 1; // word: rooms whose first words were read
-const SIGN = STATE + 3; // the vault's sign, 0–3
+const SEEN = STATE + 1; // word: rooms whose first words were read (`seenBit`)
+const PICKS = STATE + 3; // four choices of two bits: SIGN, TAKEN, TEETH, MACHINE
 const WATERED = STATE + 4; // times the garden was watered
-const VAULT_AT = STATE + 5; // word: the dial works again from this hour (0: now)
-const SEEKER_AT = STATE + 7; // word: the gallery opens again
-const PUMP_AT = STATE + 9; // word
-const WEATHER_AT = STATE + 11; // word
-const SEEDS_AT = STATE + 13; // word
-const TAKEN = STATE + 15; // what was taken from the vault (1–3)
+const ASKED = STATE + 5; // victories the machine gave
+const GALLERY_AT = STATE + 6; // word: the gallery opens again after the seeker, and once that's gone the dial works again (0: now)
+const PUMP_AT = STATE + 8; // word
+const WEATHER_AT = STATE + 10; // word
+const SEEDS_AT = STATE + 12; // word
+const ASK_AT = STATE + 14; // word: the machine can be asked again
 const FLAGS2 = STATE + 16; // F2_*
-const TEETH = STATE + 17; // the worm's teeth: 1 taken, 2 laid to rest
-const MACHINE = STATE + 18; // M_*
-const ASKED = STATE + 19; // victories the machine gave
-const ASK_AT = STATE + 20; // word: it can be asked again
-if (STATE + 22 > STATION_SIZE) throw new Error("the station's state doesn't fit");
+const ROBOT = STATE + 17; // R_*
+/** Free, for what the robot does once it's awake. */
+export const SPARE = STATE + 18;
+export const SPARE_SIZE = 3;
+if (SPARE + SPARE_SIZE !== STATION_SIZE) throw new Error("the station's state doesn't fit");
+
+// PICKS: each one's place
+const SIGN = 0; // the vault's sign, 0–3
+const TAKEN = 2; // what was taken from the vault (1–3)
+const TEETH = 4; // the worm's teeth: 1 taken, 2 laid to rest
+const MACHINE = 6; // M_*
 
 const F_POWER = 1;
 const F_SEEKER = 2; // the hunter-seeker is dealt with
@@ -133,6 +148,12 @@ const M_USED = 1;
 const M_SEALED = 2;
 const M_BROKEN = 3;
 
+// the robot: which parts it has; with all three it's awake
+const R_HEART = 1;
+const R_ARM = 2;
+const R_EYE = 4;
+const R_ALL = 7;
+
 const s16 = (v: number) => ((v & 0xffff) << 16) >> 16;
 const pick = ([lo, hi]: [number, number], rng: { rand(): number }) => lo + (rng.rand() % (hi - lo + 1));
 const at = (off: number) => STATION_DS + off;
@@ -141,7 +162,12 @@ const has = (mem: GameMemory, f: number) => (flags(mem) & f) !== 0;
 const raise = (mem: GameMemory, f: number) => mem.set8(at(FLAGS), flags(mem) | f);
 const has2 = (mem: GameMemory, f: number) => (mem.u8(at(FLAGS2)) & f) !== 0;
 const raise2 = (mem: GameMemory, f: number) => mem.set8(at(FLAGS2), mem.u8(at(FLAGS2)) | f);
-const seen = (mem: GameMemory, room: number) => (mem.u16(at(SEEN)) & (1 << room)) !== 0;
+const picked = (mem: GameMemory, what: number) => ((mem.u8(at(PICKS)) >> what) & 3) as 0 | 1 | 2 | 3;
+const setPick = (mem: GameMemory, what: number, v: number) => mem.set8(at(PICKS), (mem.u8(at(PICKS)) & ~(3 << what)) | ((v & 3) << what));
+/** (room 1, at the door, has no words: its bit is free, and room 16's is bit 0) */
+const seenBit = (room: number) => 1 << (room & 15);
+const seen = (mem: GameMemory, room: number) => (mem.u16(at(SEEN)) & seenBit(room)) !== 0;
+const robotAwake = (mem: GameMemory) => (mem.u8(at(ROBOT)) & R_ALL) === R_ALL;
 /** Point a room's way (1 up, 2 right, 3 down, 4 left) to `room`. */
 const setWay = (mem: GameMemory, room: number, way: number, to: number) => mem.set8(at(3 + (room - 1) * 5 + way), to);
 const setSection = (mem: GameMemory, room: number, section: number) => mem.set8(at(3 + (room - 1) * 5), section);
@@ -153,9 +179,9 @@ function setDoors(mem: GameMemory): void {
   door(has(mem, F_SHUTTER), ROOM.weather, 2, ROOM.garden);
   door(has(mem, F_SEEKER), ROOM.gallery, 1, ROOM.shaft);
   // the vault shuts for good behind you once a crate is lifted
-  door(has(mem, F_DIAL) && !mem.u8(at(TAKEN)), ROOM.gallery, 2, ROOM.vault);
+  door(has(mem, F_DIAL) && !picked(mem, TAKEN), ROOM.gallery, 2, ROOM.vault);
   door(has2(mem, F2_STAIRS), ROOM.shaft, 1, ROOM.wormHall);
-  door(mem.u8(at(TEETH)) > 0 && mem.u8(at(MACHINE)) !== M_SEALED, ROOM.wormHall, 1, ROOM.machine);
+  door(picked(mem, TEETH) > 0 && picked(mem, MACHINE) !== M_SEALED, ROOM.wormHall, 1, ROOM.machine);
   setSection(mem, ROOM.garden, has(mem, F_BLOOM) ? BLOOM_SECTION : STATION_ROOM_SECTIONS[ROOM.garden - 1]);
 }
 /** Days (rounded up) until the hour kept at `off` (0: it has come). */
@@ -194,15 +220,36 @@ function fresh(mem: GameMemory, sign: number): void {
   mem.set8(at(1), 0x53);
   mem.set8(at(2), STATION_VERSION);
   STATION_NEW_ROOMS.forEach((r, n) => r.forEach((b, i) => mem.set8(at(3 + n * 5 + i), b)));
-  mem.set8(at(SIGN), sign & 3);
+  setPick(mem, SIGN, sign);
 }
 
-/** A save with the first station (nine rooms): the twelve rooms, with everything that was done there kept. */
+/**
+ * A save with an older station (nine rooms or twelve): the sixteen rooms, with
+ * everything that was done there kept. What it kept, after its rooms: flags,
+ * rooms seen (word), sign, waterings, the dial's hour, the seeker's, the
+ * pump's, the weather room's, the seedlings' (words), what the vault gave;
+ * and in the second one flags 2, teeth, machine, victories, the machine's hour.
+ */
 function update(mem: GameMemory): boolean {
-  if (!isFirstStation(mem)) return false;
-  const old = Array.from({ length: OLD_STATE_SIZE }, (_, i) => mem.u8(at(OLD_STATE + i)));
-  fresh(mem, 0);
-  old.forEach((b, i) => mem.set8(at(STATE + i), b));
+  const v = oldStation(mem);
+  if (!v) return false;
+  const from = 3 + (v === 1 ? 9 : 12) * 5;
+  const old = Array.from({ length: 22 }, (_, i) => (i < 16 || v === 2 ? mem.u8(at(from + i)) : 0));
+  const word = (i: number) => old[i] | (old[i + 1] << 8);
+  fresh(mem, old[3]);
+  mem.set8(at(FLAGS), old[0]);
+  mem.set16(at(SEEN), word(1) & ~1);
+  mem.set8(at(WATERED), old[4]);
+  mem.set16(at(GALLERY_AT), old[0] & F_SEEKER ? word(5) : word(7));
+  mem.set16(at(PUMP_AT), word(9));
+  mem.set16(at(WEATHER_AT), word(11));
+  mem.set16(at(SEEDS_AT), word(13));
+  setPick(mem, TAKEN, old[15]);
+  mem.set8(at(FLAGS2), old[16]);
+  setPick(mem, TEETH, old[17]);
+  setPick(mem, MACHINE, old[18]);
+  mem.set8(at(ASKED), old[19]);
+  mem.set16(at(ASK_AT), word(20));
   setDoors(mem);
   return true;
 }
@@ -213,7 +260,7 @@ function update(mem: GameMemory): boolean {
  * while you're inside, while the record is lent to another place, or while
  * the Harkonnens hold it (it's a fortress then, and the station again when
  * they lose it). A record nobody ever found starts it afresh. A save with
- * the first, smaller station gets the new rooms wherever you are. True when
+ * an older, smaller station gets the new rooms wherever you are. True when
  * something changed.
  */
 export function ensureStation(mem: GameMemory, rules: StationRules, rng: { rand(): number } = random): boolean {
@@ -328,7 +375,17 @@ export type StationChoiceId =
   | "blue"
   | "ask"
   | "seal"
-  | "break";
+  | "break"
+  | "glass"
+  | "marks"
+  | "arrakeen"
+  | "turn"
+  | "hollow"
+  | "places"
+  | "heart"
+  | "arm"
+  | "eye"
+  | "talk";
 export interface StationChoice {
   id: StationChoiceId;
   action: string;
@@ -419,33 +476,59 @@ export interface StationState {
   met: boolean;
   /** the garden is in flower */
   bloom: boolean;
+  /** parts the robot has (0–3); with all three it's awake */
+  robot: number;
 }
 export function stationState(mem: GameMemory): StationState | null {
   if (!isStation(mem)) return null;
   return {
     power: has(mem, F_POWER),
     seeker: has(mem, F_SEEKER),
-    vault: mem.u8(at(TAKEN)) ? "emptied" : has(mem, F_DIAL) ? "open" : "shut",
+    vault: picked(mem, TAKEN) ? "emptied" : has(mem, F_DIAL) ? "open" : "shut",
     satchel: has2(mem, F2_SATCHEL),
     knocked: has2(mem, F2_KNOCK),
     stairs: has2(mem, F2_STAIRS),
-    teeth: mem.u8(at(TEETH)) as 0 | 1 | 2,
+    teeth: picked(mem, TEETH) as 0 | 1 | 2,
     blue: has2(mem, F2_BLUE),
-    machine: mem.u8(at(MACHINE)) as 0 | 1 | 2 | 3,
+    machine: picked(mem, MACHINE),
     met: seen(mem, ROOM.machine),
     bloom: has(mem, F_BLOOM),
+    robot: ROBOT_PARTS.filter((p) => mem.u8(at(ROBOT)) & p.bit).length,
   };
 }
 
 const withPaul = (mem: GameMemory, id: number) => companions(mem).has(id);
-/** The Fremen with you, by name: they won't go into the last room. */
+/** The Fremen with you, by name: they won't go in to the machine. */
 const fremenWith = (mem: GameMemory) => [STILGAR, CHANI, HARAH].map((id) => companions(mem).get(id)).filter((n): n is string => !!n);
 /** The closest sietch with troops of yours that the blue water can still lift. */
 const blueAt = (mem: GameMemory) => closest(mem, (l) => trainable(mem, l).some((t) => mem.u8(t + 0x15) < 0x64));
 
+/** What the robot is missing, and what each part comes out of. */
+const ROBOT_PARTS = [
+  { id: "heart", bit: R_HEART, part: "a heart", now: "a harvester's cell in its chest", action: "SCRAP A HARVESTER", i: 0, off: HARVESTERS, one: "harvester", why: "its cell for a heart" },
+  { id: "arm", bit: R_ARM, part: "an arm", now: "an ornithopter's wing joint for an arm", action: "SCRAP AN ORNITHOPTER", i: 1, off: ORNIS, one: "ornithopter", why: "a wing joint for an arm" },
+  { id: "eye", bit: R_EYE, part: "an eye", now: "a laser gun's crystal for an eye", action: "SCRAP A LASER GUN", i: 3, off: LASERS, one: "laser gun", why: "its crystal for an eye" },
+] as const;
+
+/** What the robot says when Paul talks to it: it only knows what it made of the machine's story so far. */
+function robotWords(mem: GameMemory): string {
+  const m = picked(mem, MACHINE);
+  const it =
+    m === M_BROKEN
+      ? "“It's quiet next door,” it says. “It was never quiet. I don't know yet what I do in the quiet.”"
+      : m === M_SEALED
+        ? "“You shut it in,” it says. “Good. It's still counting. I can hear it through the wall.”"
+        : m === M_USED
+          ? "“You asked it for something,” it says. “It doesn't give. It lends. Did it tell you what it wants back?”"
+          : seen(mem, ROOM.machine)
+            ? "“It talks well, the one next door,” it says. “It made us so that it wouldn't have to get up.”"
+            : "“There's one behind the slab that talks better than I do,” it says. “It made us so that it wouldn't have to get up. Don't let it ask you anything.”";
+  return `${it} Then it asks what you want it to do, and waits. You have no answer for it yet. It doesn't mind waiting.`;
+}
+
 /** What the clean round plate in the gate hall is like now. */
 function plateText(mem: GameMemory): string {
-  const m = mem.u8(at(MACHINE));
+  const m = picked(mem, MACHINE);
   if (m === M_BROKEN) return "Rust has crept in over its rim. Whatever kept it clean all this time has stopped, and it's only iron now, like the rest.";
   if (m === M_SEALED) return "It's shut, and it's silent. Put your hand on it and it's cold metal, nothing more.";
   if (m === M_USED) return "It stands open. There's nothing behind it but dark and a low hum, and the feeling of having been counted as you came in.";
@@ -461,11 +544,14 @@ const GARDEN = [
   "half the beds are green, and a creeper has found its way up the iron",
 ];
 
-/** What there is in the room you're in, or null outside the station (and at its door). */
-export function stationVisit(mem: GameMemory, rules: StationRules): StationVisit | null {
+/**
+ * What there is in the room you're in, or null outside the station (and at
+ * its door). `deeds` (WORLD/EVENTS.JSON `charisma`): what waking the robot costs.
+ */
+export function stationVisit(mem: GameMemory, rules: StationRules, deeds: DeedRules = DEFAULT_DEEDS): StationVisit | null {
   const room = stationRoom(mem);
   if (room === null || room < 2 || room > STATION_ROOMS) return null;
-  const first = !(mem.u16(at(SEEN)) & (1 << room));
+  const first = !seen(mem, room);
   const power = has(mem, F_POWER);
   const c = (id: StationChoiceId, action: string, info: string, blocked: string | null = null): StationChoice => ({ id, action, info, blocked });
   const visit = (text: string, choices: StationChoice[] = []): StationVisit => ({ room, name: ROOM_NAMES[room], text, choices, first });
@@ -552,7 +638,7 @@ export function stationVisit(mem: GameMemory, rules: StationRules): StationVisit
     }
     case ROOM.gallery: {
       if (!has(mem, F_SEEKER)) {
-        const shut = wait(mem, SEEKER_AT);
+        const shut = wait(mem, GALLERY_AT);
         const why = shut ? "the hunter-seeker is awake: it goes back to its slot by tomorrow" : null;
         return visit(
           shut
@@ -566,9 +652,9 @@ export function stationVisit(mem: GameMemory, rules: StationRules): StationVisit
         );
       }
       const open = has(mem, F_DIAL);
-      const emptied = mem.u8(at(TAKEN)) > 0;
-      const jam = wait(mem, VAULT_AT);
-      const m = mem.u8(at(MACHINE));
+      const emptied = picked(mem, TAKEN) > 0;
+      const jam = wait(mem, GALLERY_AT);
+      const m = picked(mem, MACHINE);
       const plates = m === M_USED ? " Further down on the left one of the round plates stands open." : m === M_BROKEN ? " The round plates along the walls have begun to rust." : "";
       return visit(
         `The long gallery is quiet, and dark as far as you can see: it only goes on, and down. ${
@@ -591,7 +677,7 @@ export function stationVisit(mem: GameMemory, rules: StationRules): StationVisit
       const rest = days ? `the masts are still swinging from the last time, ${again(days)}` : null;
       const f = stormTarget(mem);
       const dry = unprospected(mem);
-      const dead = mem.u8(at(MACHINE)) === M_BROKEN ? "the dials are dead: what leaned on the storms was the machine" : null;
+      const dead = picked(mem, MACHINE) === M_BROKEN ? "the dials are dead: what leaned on the storms was the machine" : null;
       return visit(
         `Banks of dials under the dust: wind, heat, dew. The masts outside still turn. ${dead ? "Every needle has dropped to its pin, and the levers move nothing." : `The botanists didn't only watch the storms from here: they could lean on them.${seen(mem, ROOM.machine) ? " Now you know who did it for them." : ""}`} ${has(mem, F_SHUTTER) ? "Daylight falls in from the right, green at the edges." : "In the wall on the right there's an iron shutter, with warm light under it."}`,
         [
@@ -602,7 +688,7 @@ export function stationVisit(mem: GameMemory, rules: StationRules): StationVisit
       );
     }
     case ROOM.vault: {
-      const taken = mem.u8(at(TAKEN));
+      const taken = picked(mem, TAKEN);
       const to = closest(mem);
       const why = to ? null : NOWHERE;
       if (taken) return visit("Two crates are left on the plinth, and nobody will lift them: the wire is as tight as a string. The door only waits for you to leave.");
@@ -641,7 +727,7 @@ export function stationVisit(mem: GameMemory, rules: StationRules): StationVisit
       );
     }
     case ROOM.wormHall: {
-      const teeth = mem.u8(at(TEETH));
+      const teeth = picked(mem, TEETH);
       const to = closest(mem);
       const knows = drankWaterOfLife(mem);
       const chani = withPaul(mem, CHANI);
@@ -654,11 +740,11 @@ export function stationVisit(mem: GameMemory, rules: StationRules): StationVisit
             : "The worm hangs over its basin and doesn't stir. It never will."
         } ${
           teeth
-            ? mem.u8(at(MACHINE)) === M_SEALED
+            ? picked(mem, MACHINE) === M_SEALED
               ? "The doorway in the far wall is shut for good."
               : "The doorway in the far wall stands open."
             : "Three teeth stand on a rack, each as long as your arm. The doorway in the far wall is filled by a slab of the same dark metal as the shaft: no handle, no dial, no lamp."
-        }`,
+        } Behind the winch on the left there's a round opening at the height of the floor. Behind the broken one on the right a second slab has been dragged half open.`,
         [
           ...(teeth
             ? []
@@ -680,7 +766,7 @@ export function stationVisit(mem: GameMemory, rules: StationRules): StationVisit
       );
     }
     case ROOM.machine: {
-      const m = mem.u8(at(MACHINE));
+      const m = picked(mem, MACHINE);
       if (m === M_SEALED) return visit("You can't hear it any more. The slab in the doorway has begun to move, slowly: it only waits for you to leave.");
       if (m === M_BROKEN) return visit("What stood here is a heap of dark metal, and rust grows over it like lichen. The room is as cold as any other cellar. Nobody is counting you.");
       const asked = mem.u8(at(ASKED));
@@ -689,7 +775,7 @@ export function stationVisit(mem: GameMemory, rules: StationRules): StationVisit
       const bomb = closest(mem, (l) => freeEquipment(mem, l.ds)[5] > 0);
       const lost = asked >= rules.asks;
       const alone = fremenWith(mem);
-      const theirs = mem.u8(at(TEETH)) === 1 ? "“You took the teeth,” it says. “They all take something. So I opened the door.”" : "“You laid the teeth to rest,” it says. “Nobody has done that before. I opened the door to see who would.”";
+      const theirs = picked(mem, TEETH) === 1 ? "“You took the teeth,” it says. “They all take something. So I opened the door.”" : "“You laid the teeth to rest,” it says. “Nobody has done that before. I opened the door to see who would.”";
       return visit(
         first
           ? `${alone.length ? `${list(alone)} stop${alone.length === 1 ? "s" : ""} at the door, and nothing you can say moves them. You go in alone.` : "You go in alone."} There's no lamp in here, and you can see. What stands in the middle of the room has no face, but it turns to you. ${theirs} It speaks well, in a voice you almost know. This is a machine that thinks, older than the Jihad that burned the rest of them. The botanists built their station on its roof. It told them how to hang a worm and how to drown it, and it leaned on the storms for them. When they understood what they were listening to, they left in one night. It has been watching you since the gate hall.`
@@ -715,13 +801,58 @@ export function stationVisit(mem: GameMemory, rules: StationRules): StationVisit
         ],
       );
     }
+    case ROOM.glass:
+      return visit(
+        first
+          ? "One of the round openings, big enough to go in bent. The hall behind it is so long that its far end is only a guess. Glass columns stand in it in rows, floor to ceiling, full of something clear that isn't water, and in every one hangs a harness of straps. Every harness has the shape of a man. They're all empty. The straps are worn. On the left a second opening leads on."
+          : "The glass columns stand in their rows, lit from nowhere. You count them as you go past, and you never get the same number twice. The worm hall is to the right, the second opening to the left.",
+        [c("glass", "LOOK INTO THE GLASS", ""), c("marks", "READ THE MARKS", "somebody cut them into the edge of a column")],
+      );
+    case ROOM.globe:
+      return visit(
+        first
+          ? "The passage comes out on a walkway over nothing. In front of you, in the dark, with nothing to hold it, a globe turns, as big as a house and lit from inside: blue seas, white clouds, green coasts, a little ice at both ends. It takes you a long time to know it. It's the mountains that do it in the end. This is Arrakis."
+          : "The globe turns in the dark over its pit, blue and white and green, and doesn't make a sound. The only way is back, to the right.",
+        [c("arrakeen", "FIND ARRAKEEN", ""), c("turn", "WATCH IT TURN", "")],
+      );
+    case ROOM.moulds:
+      return visit(
+        first
+          ? "They hooked the broken winch to a slab in this wall, and the slab gave by the width of a man before the winch did. You squeeze through, and your knife is out before you understand: the people standing along both walls aren't people. They're moulds, split open like seed pods, and each of them is hollow in the shape of a man. None of the hollows has a face. On the right there's lamplight, yellow, and the smell of rust."
+          : "The moulds stand open along both walls, as clean as if somebody meant to use them tomorrow. The worm hall is back through the gap on the left, the lamplight is on the right.",
+        [c("hollow", "TOUCH A HOLLOW HAND", ""), c("places", "COUNT THE MOULDS", "")],
+      );
+    case ROOM.robot: {
+      if (robotAwake(mem)) {
+        const alone = fremenWith(mem);
+        return visit(
+          `The robot stands by the bench where it sat for so long. It has put the tools back in order of size. It looks up when you come in, and the crystal that was a laser gun's gets a little brighter.${alone.length ? ` ${list(alone)} ${alone.length === 1 ? "doesn't" : "don't"} turn their back on it.` : ""}`,
+          [c("talk", "TALK TO IT", "it's waiting to be told what to do")],
+        );
+      }
+      const got = ROBOT_PARTS.filter((p) => mem.u8(at(ROBOT)) & p.bit);
+      const left = ROBOT_PARTS.filter((p) => !(mem.u8(at(ROBOT)) & p.bit));
+      const cost = -(deeds.robotWoken ?? 0) >> 1;
+      return visit(
+        first
+          ? "Somebody cut a doorway into the dark metal here and framed it in iron: the botanists had a workshop. Benches, lamps, tools laid out by size and rusted fast. And against the far wall sits what they were working on. It has the shape of a man, and it's the same clean dark metal as the walls, legs stretched out, head on its chest. One arm is gone, its chest is open and empty, and there's a hole where its one eye was. Every child in the Imperium knows the words: thou shalt not make a machine in the likeness of a human mind. Over the bench hangs a list in the director's small neat hand. “A heart, an arm, an eye. Then we ask it what happened here.”"
+          : got.length
+            ? `The robot sits against the far wall as you left it, with ${list(got.map((p) => p.now))}. Something in it has begun to tick. It still wants ${list(left.map((p) => p.part))}.`
+            : "The robot sits against the far wall, its head on its chest. The director's list still hangs over the bench: a heart, an arm, an eye.",
+        left.map((p) => {
+          const from = closest(mem, (l) => freeEquipment(mem, l.ds)[p.i] > 0);
+          const wakes = left.length === 1 ? `; it's the last part: the robot wakes${cost > 0 ? `, and it costs you ${cost} charisma` : ""}` : "";
+          return c(p.id, p.action, from ? `${p.why}, from ${from.name}'s free ones${wakes}` : "", from ? null : `no sietch on your map has ${p.one === "ornithopter" ? "an" : "a"} ${p.one} to spare`);
+        }),
+      );
+    }
   }
   return null;
 }
 
 /** The room's first words were read: its page doesn't open by itself any more. */
 export function stationSeen(mem: GameMemory, room: number): void {
-  mem.set16(at(SEEN), mem.u16(at(SEEN)) | (1 << room));
+  mem.set16(at(SEEN), mem.u16(at(SEEN)) | seenBit(room));
 }
 
 /** Equipment into a place's store (at most 255): how many went in. */
@@ -736,7 +867,7 @@ function give(mem: GameMemory, l: LocationRec, off: number, n: number): number {
  * `deeds`: WORLD/EVENTS.JSON `charisma`.
  */
 export function stationDo(mem: GameMemory, rules: StationRules, id: StationChoiceId, deeds: DeedRules, rng: { rand(): number } = random): string {
-  const v = stationVisit(mem, rules);
+  const v = stationVisit(mem, rules, deeds);
   const choice = v?.choices.find((c) => c.id === id);
   if (!v || !choice) return "";
   if (choice.blocked) return `${choice.action}: ${choice.blocked}.`;
@@ -747,7 +878,7 @@ export function stationDo(mem: GameMemory, rules: StationRules, id: StationChoic
   switch (id) {
     case "log":
       raise(mem, F_LOG);
-      return `The writing is the station director's, small and neat to the end: ${SIGNS[mem.u8(at(SIGN)) & 3].log}`;
+      return `The writing is the station director's, small and neat to the end: ${SIGNS[picked(mem, SIGN)].log}`;
     case "crates": {
       const to = closest(mem)!;
       const l = give(mem, to, LASERS, pick(rules.lasers, rng));
@@ -799,21 +930,21 @@ export function stationDo(mem: GameMemory, rules: StationRules, id: StationChoic
         setDoors(mem);
         return `It turns towards your hand, and your hand is no longer there: it's round the seeker, and the seeker breaks against the wall. The way is open.${deed("seeker")}`;
       }
-      later(mem, SEEKER_AT, 1);
+      later(mem, GALLERY_AT, 1);
       return "It's quicker than your hand. The needle opens your sleeve from the wrist to the elbow and misses the skin by a hair. You're back in the doorway before you know it, and the seeker hangs in the middle of the gallery, wide awake.";
     case "run":
-      later(mem, SEEKER_AT, 1);
+      later(mem, GALLERY_AT, 1);
       return "Three steps. That's as far as you get before it has turned, and only the closing door stops the needle. The seeker hangs in the middle of the gallery, wide awake.";
     case "hand":
     case "mouse":
     case "worm":
     case "thorn":
-      if (SIGNS[mem.u8(at(SIGN)) & 3].id === id) {
+      if (SIGNS[picked(mem, SIGN)].id === id) {
         raise(mem, F_DIAL);
         setDoors(mem);
         return "The dial goes round without a sound, and the round door swings out as if it had been oiled this morning.";
       }
-      later(mem, VAULT_AT, rules.jam);
+      later(mem, GALLERY_AT, rules.jam);
       return `The dial turns half way and stops, and bolts slam home inside the door.${rules.jam ? ` It lets go ${rules.jam === 1 ? "tomorrow" : `in ${rules.jam} days`}.` : ""} Whoever chose the sign must have written it down somewhere.`;
     case "shutter":
       raise(mem, F_SHUTTER);
@@ -837,7 +968,7 @@ export function stationDo(mem: GameMemory, rules: StationRules, id: StationChoic
       const to = closest(mem)!;
       const [off, one, many] = ({ bulbs: [BULBS, "bulb", "bulbs"], weirding: [WEIRDING, "weirding module", "weirding modules"], atomics: [ATOMICS, "atomic", "atomics"] } as const)[id];
       const n = give(mem, to, off, rules.vault[id]);
-      mem.set8(at(TAKEN), id === "bulbs" ? 1 : id === "weirding" ? 2 : 3);
+      setPick(mem, TAKEN, id === "bulbs" ? 1 : id === "weirding" ? 2 : 3);
       setDoors(mem);
       return `You lift the crate, and above the door the blades begin to count. ${count(n, one, many)} for ${to.name}. The other two stay behind for good.`;
     }
@@ -873,12 +1004,12 @@ export function stationDo(mem: GameMemory, rules: StationRules, id: StationChoic
     case "teeth": {
       const to = closest(mem)!;
       const n = give(mem, to, KRYS, pick(rules.teeth, rng));
-      mem.set8(at(TEETH), 1);
+      setPick(mem, TEETH, 1);
       setDoors(mem);
       return `They come off the rack like tools off a wall. Cut and ground they make ${count(n, "krys knife", "krys knives")} for ${to.name}.${fremenWith(mem).length ? ` ${list(fremenWith(mem))} won't look at them.` : ""}${deed("wormTeeth")} In the far wall the slab slides aside without a sound. Nobody touched it. It was waiting to see what you would do.`;
     }
     case "rest": {
-      mem.set8(at(TEETH), 2);
+      setPick(mem, TEETH, 2);
       setDoors(mem);
       return `You wrap them in your cloak and carry them up, step by step, and out under the sky, and you give them back to the sand. It takes until dark.${deed("wormRest")} When you come down again the slab in the far wall has slid aside. Nobody touched it. It was waiting to see what you would do.`;
     }
@@ -898,7 +1029,7 @@ export function stationDo(mem: GameMemory, rules: StationRules, id: StationChoic
       const { men, of } = bury(mem, f, pick(rules.victory, rng));
       const n = Math.min(255, mem.u8(at(ASKED)) + 1);
       mem.set8(at(ASKED), n);
-      mem.set8(at(MACHINE), M_USED);
+      setPick(mem, MACHINE, M_USED);
       later(mem, ASK_AT, rules.ask);
       setDoors(mem);
       const after =
@@ -910,17 +1041,47 @@ export function stationDo(mem: GameMemory, rules: StationRules, id: StationChoic
       return `“${f.name},” it says, before you've finished. Then it speaks again, somewhere else, in the Baron's own voice, and orders them out to a place where there is nothing. ${men} of ${of} Harkonnens march into the desert, and none of them come back.${deed("machineUsed")}${after}`;
     }
     case "seal":
-      mem.set8(at(MACHINE), M_SEALED);
+      setPick(mem, MACHINE, M_SEALED);
       setDoors(mem);
       return `You tell it that you're leaving and that nobody will come down here again. It thinks about that. “They always come back,” it says, and then the hum goes down and down until you can't hear it.${deed("machineSealed")} The slab in the doorway has begun to move: when you're through, it shuts for good.`;
     case "break": {
       const from = closest(mem, (l) => freeEquipment(mem, l.ds)[5] > 0)!;
       mem.set8(from.ds + ATOMICS, mem.u8(from.ds + ATOMICS) - 1);
-      mem.set8(at(MACHINE), M_BROKEN);
+      setPick(mem, MACHINE, M_BROKEN);
       setDoors(mem);
       if (rules.morale) allMotivationUp(mem, rules.morale);
       return `The atomic comes down the shaft on the worm's own cables, from ${from.name}, and you set it at the machine's feet. It watches you do it. “You could have asked,” it says. The whole desert feels it. When you climb down again there's a heap of dark metal, and there's already rust on it.${deed("machineBroken")} Every troop of yours has heard what you broke (motivation up by ${rules.morale}). In the weather room all the needles have dropped at once.`;
     }
+    case "glass":
+      return "Your own face looks back at you, and behind it the harness hangs with its arms a little open. Then it turns, slowly, the way a thing turns in water when something has gone past. Nothing has gone past.";
+    case "marks":
+      return "A row of short lines, one above the other, a hand's breadth apart. Somebody was measured here once a year, the way children are measured against a doorpost. The row starts at your knee. It stops at your shoulder.";
+    case "arrakeen":
+      return "You look for the Shield Wall, and there, where the palace stands, you find a harbour. A small light burns beside it. There are lights all along the coasts, hundreds of them, and as you watch they go out, one after the other.";
+    case "turn":
+      return "It seems to feel you watching, and turns faster. The seas draw back from their coasts. The green goes, then the white, and there's the Arrakis you know, brown from pole to pole. It doesn't stop there. Specks of green come up round the sietches, one here, one there. You know those places. In some of them you haven't planted anything yet.";
+    case "hollow":
+      return "You lay your hand in the hollow of a hand. It fits, every finger, and the metal is warm. You take it out faster than you put it in.";
+    case "places":
+      return "Fifty on the left, forty-nine on the right and one that isn't like the rest: it stands wider open, and the floor in front of it is worn. Something got up from here, and it went towards the lamplight.";
+    case "heart":
+    case "arm":
+    case "eye": {
+      const p = ROBOT_PARTS.find((x) => x.id === id)!;
+      const from = closest(mem, (l) => freeEquipment(mem, l.ds)[p.i] > 0)!;
+      mem.set8(from.ds + p.off, mem.u8(from.ds + p.off) - 1);
+      mem.set8(at(ROBOT), mem.u8(at(ROBOT)) | p.bit);
+      const did = {
+        heart: `They take a harvester apart at ${from.name} and carry its cell down the stairs in a sling. It goes into the open chest as if the hollow had been made for it, and something in there begins to tick.`,
+        arm: `They take an ornithopter apart at ${from.name}, and bring you the joint of a wing. It's too long, and the colour of sand. You hold it to the shoulder, and the dark metal closes round it by itself.`,
+        eye: `They take a laser gun apart at ${from.name}. All you want of it is the crystal, no bigger than a date stone. You set it in the empty socket, and it stays there.`,
+      }[id];
+      if (!robotAwake(mem)) return did;
+      const friends = fremenWith(mem);
+      return `${did} For a moment nothing else happens. Then the robot lifts its head off its chest and finds you. It gets up, and goes on getting up until it has to stoop under the lamps. It looks at its new hand, opens it and closes it. “Thank you,” it says. “Who won?”${friends.length ? ` ${list(friends)} ${friends.length === 1 ? "has a knife" : "have their knives"} out, for all the good it would do.` : ""}${deed("robotWoken")}`;
+    }
+    case "talk":
+      return robotWords(mem);
   }
 }
 
@@ -943,17 +1104,19 @@ function bury(mem: GameMemory, f: LocationRec, pct: number): { men: number; of: 
 export function stationStatus(mem: GameMemory, rules: StationRules): string | null {
   if (!stationFound(mem)) return null;
   const power = has(mem, F_POWER);
-  if (!(mem.u16(at(SEEN)) & ~1)) return "not explored yet";
+  if (!mem.u16(at(SEEN))) return "not explored yet";
   if (!power) return "no power yet";
   const out: string[] = [];
   const say = (name: string, days: number) => out.push(`${name} ${days ? (days <= 1 ? "tomorrow" : `in ${days} days`) : "ready"}`);
   say("pump", wait(mem, PUMP_AT));
-  if (mem.u8(at(MACHINE)) !== M_BROKEN) say("weather room", wait(mem, WEATHER_AT));
+  if (picked(mem, MACHINE) !== M_BROKEN) say("weather room", wait(mem, WEATHER_AT));
   if (has(mem, F_SHUTTER)) {
     const n = mem.u8(at(WATERED));
     if (n >= rules.waterings) say("seedlings", wait(mem, SEEDS_AT));
     else out.push(`garden ${n} of ${rules.waterings}`);
   }
-  if (seen(mem, ROOM.machine) && mem.u8(at(MACHINE)) <= M_USED) say("the machine", wait(mem, ASK_AT));
+  if (seen(mem, ROOM.machine) && picked(mem, MACHINE) <= M_USED) say("the machine", wait(mem, ASK_AT));
+  const parts = stationState(mem)!.robot;
+  if (seen(mem, ROOM.robot) && parts < ROBOT_PARTS.length) out.push(`the robot has ${parts} of ${ROBOT_PARTS.length} parts`);
   return out.join(", ");
 }

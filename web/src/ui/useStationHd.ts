@@ -12,7 +12,7 @@ import { indexPlayHd, PlayHd } from "../game/playHd";
 
 export function useStationHd(on: boolean, profileFiles: readonly StationFile[], files: SceneFiles, look: StationLook = NEW_LOOK): PlayHd | null {
   const [hd, setHd] = useState<PlayHd | null>(null);
-  const key = useMemo(() => (on ? stationFilesKey(profileFiles, look) : ""), [on, profileFiles, look.machine]); // eslint-disable-line react-hooks/exhaustive-deps
+  const key = useMemo(() => (on ? stationFilesKey(profileFiles, look) : ""), [on, profileFiles, look.machine, look.robot, look.deep]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     if (!key) {
       setHd(null);

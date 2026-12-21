@@ -12,6 +12,7 @@
  */
 import type { GameMemory } from "../engine/memory";
 import {
+  DEEP_FROM,
   ensureStation,
   isStation,
   STATION_DS,
@@ -20,6 +21,7 @@ import {
   STATION_SIZE,
   stationFound,
   stationInView,
+  stationRoom,
   stationRumour,
   stationState,
   type StationRules,
@@ -42,6 +44,10 @@ export interface StationLiveView {
   inView: boolean;
   /** the machine (station.ts stationState): some rooms look different by it */
   machine: 0 | 1 | 2 | 3;
+  /** the robot is awake: the workshop looks different */
+  robot: boolean;
+  /** you're in the shaft or below it (hdStation.ts StationLook) */
+  deep: boolean;
   /** why it can't be there */
   off: string | null;
 }
@@ -50,10 +56,10 @@ export interface StationLiveView {
 export async function keepStation(link: Pick<MemLink, "write" | "writeDiff">, mem: GameMemory, word: number, rules: StationRules): Promise<StationLiveView> {
   const view = (off: string | null = null): StationLiveView => {
     const on = isStation(mem);
-    return { on, found: on && stationFound(mem), inView: on && stationInView(mem), machine: stationState(mem)?.machine ?? 0, off };
+    return { on, found: on && stationFound(mem), inView: on && stationInView(mem), machine: stationState(mem)?.machine ?? 0, robot: stationState(mem)?.robot === 3, deep: (stationRoom(mem) ?? 0) >= DEEP_FROM, off };
   };
   if (word !== STATION_POINTER && word !== STATION_POINTER_WAS)
-    return { on: false, found: false, inView: false, machine: 0, off: `not this version of the game (DS:0x1402 = ${word.toString(16)})` };
+    return { on: false, found: false, inView: false, machine: 0, robot: false, deep: false, off: `not this version of the game (DS:0x1402 = ${word.toString(16)})` };
   const setWord = (v: number) => (word === v ? Promise.resolve(true) : link.write(STATION_POINTER_DS, Uint8Array.of(v & 0xff, v >> 8)));
   const before = mem.clone();
   const changed = ensureStation(mem, rules);

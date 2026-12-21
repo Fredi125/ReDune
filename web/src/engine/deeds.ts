@@ -19,8 +19,8 @@ import type { GameMemory } from "./memory";
 import { charismaDown, charismaUp } from "./troopWork";
 import { characters } from "./world";
 
-export type Deed = "water" | "passBy" | "rescue" | "patrol" | "test" | "cistern" | "botanists" | "deserters" | "child" | "childRefused" | "seeker" | "garden" | "wormTeeth" | "wormRest" | "machineUsed" | "machineSealed" | "machineBroken";
-export const DEED_NAMES: Deed[] = ["water", "passBy", "rescue", "patrol", "test", "cistern", "botanists", "deserters", "child", "childRefused", "seeker", "garden", "wormTeeth", "wormRest", "machineUsed", "machineSealed", "machineBroken"];
+export type Deed = "water" | "passBy" | "rescue" | "patrol" | "test" | "cistern" | "botanists" | "deserters" | "child" | "childRefused" | "seeker" | "garden" | "wormTeeth" | "wormRest" | "machineUsed" | "machineSealed" | "machineBroken" | "robotWoken";
+export const DEED_NAMES: Deed[] = ["water", "passBy", "rescue", "patrol", "test", "cistern", "botanists", "deserters", "child", "childRefused", "seeker", "garden", "wormTeeth", "wormRest", "machineUsed", "machineSealed", "machineBroken", "robotWoken"];
 
 /** What each deed is, and its raw charisma by default (the game shows half). */
 export const DEEDS: Record<Deed, { label: string; def: number }> = {
@@ -41,6 +41,7 @@ export const DEEDS: Record<Deed, { label: string; def: number }> = {
   machineUsed: { label: "asking the machine under the old station for a victory", def: -6 },
   machineSealed: { label: "sealing the machine in", def: 2 },
   machineBroken: { label: "breaking the machine", def: 8 },
+  robotWoken: { label: "bringing the old robot under the station back to life", def: -20 },
 };
 export const MAX_DEED = 20;
 

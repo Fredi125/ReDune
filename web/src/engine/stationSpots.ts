@@ -168,10 +168,13 @@ const ROOM_SPOTS: Partial<Record<number, Make>> = {
             ? "You left the empty husks on the rack. What was in them is back in the sand."
             : "Three teeth, each as long as your arm, sorted by size like tools. Somebody meant to come back for them.",
     },
+    // the two ways beside the machine are behind the winches, at the picture's edges
+    { id: "left", name: "the round opening behind the winch", areas: [[0, 14, 28, 122]], way: "left", look: "" },
+    { id: "right", name: "the slab behind the broken winch", areas: [[306, 320, 40, 118]], way: "right", look: "" },
     { id: "saw", name: "the saw", areas: [[226, 247, 30, 63]], look: "A saw for cutting the rings apart. A strip of hide has dried in its teeth, as hard as horn." },
     { id: "ladder", name: "the ladder", areas: [[259, 270, 29, 62]], look: "It goes up to the gantry, and the gantry goes nowhere: the last of them cut the walkway behind them." },
     { id: "winch", name: "the winch", areas: [[0, 64, 6, 122]], look: "The brake is still on. It has held the worm up for longer than anybody has known what spice is." },
-    { id: "broken", name: "the broken winch", areas: [[253, 320, 63, 115]], look: "It tore itself off its bed. Whatever was pulling on the other end was still alive then." },
+    { id: "broken", name: "the broken winch", areas: [[253, 320, 63, 115]], look: "It tore itself off its bed. They had hooked it to the slab in the wall behind it, and the slab moved by the width of a man before the winch did." },
   ],
 };
 
@@ -189,10 +192,17 @@ export function leadsOn(mem: GameMemory, s: StationSpot): boolean {
   return !way || way.kind !== "room" || way.room !== place(mem).room;
 }
 
-/** On foot south of the station: the gateway in its picture from there (`steps` away, 1–2 close by, 3–4 far off) is the way back. */
+/** The gateway in the picture from 1, 2, 3 and 4 steps south (game/hdStation.ts STEP1–STEP4: the doorway stays where it is and gets smaller). */
+const GATEWAYS: readonly SpotArea[] = [
+  [238, 248, 45, 89],
+  [238, 252, 52, 80],
+  [238, 251, 55, 77],
+  [241, 247, 59, 73],
+];
+/** On foot south of the station: the gateway in its picture from there (`steps` away) is the way back. */
 export function gatewayFrom(steps: number): StationSpot[] {
-  if (steps < 1 || steps > 4) return [];
-  return [{ id: "gateway", name: "back to the station", areas: [steps <= 2 ? [238, 248, 45, 89] : [241, 247, 59, 73]], way: "up", look: "" }];
+  const area = GATEWAYS[steps - 1];
+  return area ? [{ id: "gateway", name: "back to the station", areas: [area], way: "up", look: "" }] : [];
 }
 
 /** The spot at a point of the room, small ones over big ones; `slack` pixels round it still count. */

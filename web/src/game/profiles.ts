@@ -133,7 +133,7 @@ const HD_FOLDER_FILES: RegExp[] = [
   /^HD\/VILLAGE\/[A-Z]+\d+\.(PNG|JPE?G|WEBP|JSON)$/,
   /^HD\/QUEST\/[A-Z0-9_]+\.(PNG|JPE?G|WEBP)$/,
   /^HD\/PLACE\/[A-Z0-9_]+\/ROOM\d{1,2}(@[0-9A-F]{1,2})?\.(PNG|JPE?G|WEBP|JSON)$/,
-  /^HD\/STATION\/[A-Z]+(@[0-9A-F]{1,2})?\.(PNG|JPE?G|WEBP|JSON)$/,
+  /^HD\/STATION\/[A-Z0-9]+(@[0-9A-F]{1,2})?\.(PNG|JPE?G|WEBP|JSON)$/,
 ];
 /** An HD file the studio uses: a room or view picture, a room's character spots, a character picture, or one of the folders above. */
 export const isHdFile = (path: string) =>

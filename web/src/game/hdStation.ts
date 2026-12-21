@@ -5,8 +5,13 @@
  *
  * - `HD/STATION/<SLOT>.PNG`, one per room (GATE, QUARTERS, CISTERN, HANGAR,
  *   GALLERY, CONTROL, VAULT, GARDEN, BLOOM = the garden in flower, SHAFT,
- *   WORMHALL, MACHINE), and three views from outside painted in daylight: `DOOR@09` (at its door), `NEAR@09`
- *   (1–2 steps south) and `FAR@09` (3–4 steps south).
+ *   WORMHALL, MACHINE, GLASS, GLOBE, MOULDS, ROBOT), and five views from
+ *   outside painted in daylight: `DOOR@09` (at its door) and `STEP1@09` …
+ *   `STEP4@09` (that many steps south). `NEAR@09` and `FAR@09` are the older
+ *   names of the first and the last step's.
+ * - The steps are the same picture from further and further away: the doorway
+ *   stays where it is and shrinks as it would (`DOORWAY`). So a step without a
+ *   picture is the next one further out, cut to the size it has from there.
  * - The original draws the station with a sietch's caves and views (it only
  *   knows those), so a room's picture goes over the cave its section byte
  *   names, and the outside ones over DS0–DS4. The profile's own pictures of
@@ -17,9 +22,12 @@
  *   that has its shape (a fortress's hall, the palace's stores…), drained and
  *   tinted to rust. Without that either, the game's cave shows.
  * - A room can look different later (GATEOPEN, GALLERYOPEN once the machine
- *   was used, MACHINEBROKEN). There's no cave left for them, so they go over
- *   the same one: which file is used follows what was done there
+ *   was used, MACHINEBROKEN, ROBOTAWAKE). There's no cave left for them, so
+ *   they go over the same one: which file is used follows what was done there
  *   (`StationLook`), and the set is made again when that changes.
+ * - The four rooms beside the worm hall have the caves of rooms upstairs
+ *   (stationLayout.ts). Which of the two is meant follows from how deep you
+ *   are (`StationLook.deep`: in the shaft or below).
  * - The outside views aren't painted over the sietch's pixel for pixel, so
  *   they're recoloured to the hour by height only (`band`).
  */
@@ -27,22 +35,58 @@ import { renderScene, renderView, type Scene, type SceneFiles } from "../engine/
 import { HOME_RECORD, SLOT, SLOT_DS } from "../engine/spareSlot";
 import type { GameMemory } from "../engine/memory";
 import { DEFAULT_STATION, ensureStation, stationRoom, stationState } from "../engine/station";
-import { BLOOM_SECTION, STATION_DS, STATION_KIND, STATION_ROOM_SECTIONS } from "../engine/stationLayout";
+import { BLOOM_SECTION, DEEP_FROM, STATION_DS, STATION_KIND, STATION_ROOM_SECTIONS } from "../engine/stationLayout";
 import { keyOf } from "./files";
 import { memoryAt } from "./hdEvents";
+import { parseSpotsPath } from "./hdChars";
 import { hdMime, hdRoomPath, hdViewPath, parseHdPath, REF_SKY } from "./hdOverlay";
 
 /** A profile's picture; `band`: recoloured by height only (its shapes aren't the game's). */
 export type StationFile = { path: string; blob: Blob; band?: boolean };
 
-export type StationSlot = "DOOR" | "NEAR" | "FAR" | "GATE" | "QUARTERS" | "CISTERN" | "HANGAR" | "GALLERY" | "CONTROL" | "VAULT" | "GARDEN" | "BLOOM" | "SHAFT" | "WORMHALL" | "MACHINE" | "GATEOPEN" | "GALLERYOPEN" | "MACHINEBROKEN";
+export type StationSlot =
+  | "DOOR"
+  | "STEP1"
+  | "STEP2"
+  | "STEP3"
+  | "STEP4"
+  | "GATE"
+  | "QUARTERS"
+  | "CISTERN"
+  | "HANGAR"
+  | "GALLERY"
+  | "CONTROL"
+  | "VAULT"
+  | "GARDEN"
+  | "BLOOM"
+  | "SHAFT"
+  | "WORMHALL"
+  | "MACHINE"
+  | "GLASS"
+  | "GLOBE"
+  | "MOULDS"
+  | "ROBOT"
+  | "GATEOPEN"
+  | "GALLERYOPEN"
+  | "MACHINEBROKEN"
+  | "ROBOTAWAKE";
+/** Older names of a slot's file. */
+const OLD_NAMES: Record<string, StationSlot> = { NEAR: "STEP1", FAR: "STEP4" };
 
-/** What the pictures depend on: the machine (station.ts stationState: 0 untouched, 1 used, 2 sealed, 3 broken). */
+/** What the pictures depend on. */
 export interface StationLook {
+  /** the machine (station.ts stationState: 0 untouched, 1 used, 2 sealed, 3 broken) */
   machine: 0 | 1 | 2 | 3;
+  /** the robot is awake */
+  robot?: boolean;
+  /** you're in the shaft or below it: the caves the original draws twice are the deep rooms' */
+  deep?: boolean;
 }
 export const NEW_LOOK: StationLook = { machine: 0 };
-export const stationLook = (mem: GameMemory): StationLook => ({ machine: stationState(mem)?.machine ?? 0 });
+export const stationLook = (mem: GameMemory): StationLook => {
+  const s = stationState(mem);
+  return { machine: s?.machine ?? 0, robot: s?.robot === 3, deep: (stationRoom(mem) ?? 0) >= DEEP_FROM };
+};
 
 export interface StationSlotInfo {
   slot: StationSlot;
@@ -61,8 +105,14 @@ export interface StationSlotInfo {
   ways: string;
   /** the profile's room that stands in until it's painted, and how it's aged */
   standIn?: { sal: "SIET" | "PALACE" | "HARK"; section: number; colour: number; light: number; tint: [number, number, number] };
-  /** the same room, seen instead of that slot when the machine is in that state */
-  later?: { of: StationSlot; machine: 1 | 3 };
+  /** the same room, seen instead of that slot when the machine is in that state, or once the robot is awake */
+  later?: { of: StationSlot; machine: 1 | 3 } | { of: StationSlot; robot: true };
+  /** until a later look is painted: how the room's own picture is changed for it (without: like a stand-in) */
+  relit?: { colour: number; light: number; tint: [number, number, number] };
+  /** a view from outside: how many steps south */
+  step?: 1 | 2 | 3 | 4;
+  /** what the room has got since its picture could first be painted: the prompt that puts it into that picture */
+  added?: string;
   /** until it's painted: a round plate of that picture (x0, x1, y0, y1 in the room's 320×152) drawn open, its lid to the left (−1) or the right (1) */
   opens?: { plate: readonly [number, number, number, number]; lid: -1 | 1 };
 }
@@ -85,24 +135,48 @@ export const STATION_SLOTS: StationSlotInfo[] = [
     ways: "The dark doorway in the middle is the way in.",
   },
   {
-    slot: "NEAR",
-    name: "Close by",
+    slot: "STEP1",
+    name: "1 step back",
     room: 1,
-    views: ["DS1", "DS2"],
+    views: ["DS1"],
     section: null,
-    where: "1 or 2 steps south of it, on foot",
-    about: "the station from a hundred paces across the sand: a squat tower of rusted iron over long low walls, sand drifted against them, a small dark doorway to the right",
-    ways: "",
+    step: 1,
+    where: "1 step south of it, on foot",
+    about: "the station from a hundred paces across the sand: its long rusted iron wall with great slanting buttresses runs from the right edge into the distance on the left, a squat round tower stands behind the wall near the middle, sand is drifted against the foot of it, and the tall dark doorway stands in the wall on the right",
+    ways: "The dark doorway on the right is the way back in.",
   },
   {
-    slot: "FAR",
-    name: "From afar",
+    slot: "STEP2",
+    name: "2 steps back",
     room: 1,
-    views: ["DS3", "DS4"],
+    views: ["DS2"],
     section: null,
-    where: "3 or 4 steps south of it, on foot",
-    about: "the whole station far off across the dunes, small under the sky: rusted towers and broken masts, half swallowed by the sand",
-    ways: "",
+    step: 2,
+    where: "2 steps south of it, on foot",
+    about: "the station from two hundred paces across the sand: the same long rusted iron wall with its slanting buttresses and the squat round tower behind it, now with sky above all of it and one low dune between it and the viewer, and the dark doorway small in the wall on the right",
+    ways: "The dark doorway on the right is the way back in.",
+  },
+  {
+    slot: "STEP3",
+    name: "3 steps back",
+    room: 1,
+    views: ["DS3"],
+    section: null,
+    step: 3,
+    where: "3 steps south of it, on foot",
+    about: "the station from three hundred paces across the dunes: the whole length of the rusted iron wall, its buttresses and its round tower, a second tower far behind it in the haze, two or three rows of dunes between it and the viewer, and the dark doorway a small dark mark in the wall on the right",
+    ways: "The dark doorway on the right is the way back in.",
+  },
+  {
+    slot: "STEP4",
+    name: "4 steps back",
+    room: 1,
+    views: ["DS4"],
+    section: null,
+    step: 4,
+    where: "4 steps south of it, on foot",
+    about: "the whole station far off across the dunes, small under the sky: its long rusted iron wall and buttresses half swallowed by the sand, the round tower, a second one far behind it in the haze, wide dunes in front, and the doorway no more than a dark dot in the wall on the right",
+    ways: "The dark doorway on the right is the way back in.",
   },
   {
     slot: "GATE",
@@ -222,19 +296,65 @@ export const STATION_SLOTS: StationSlotInfo[] = [
     section: section(11),
     where: "down the shaft's stairs",
     about: "a great dark hall where a giant dead sandworm hangs head down from steel cables through a round opening in the ceiling, its hide gone to stone and its mouth of crystal teeth open over a wide shallow basin stained blue; rusted winches on both sides, one torn off its bed, glass vessels with a little blue left in them, a rack with three long teeth",
-    ways: "A narrow doorway in the far wall, right of the middle; the stairs back up are behind the viewer.",
+    ways: "Three ways lead on: a narrow doorway in the far wall, right of the middle; at the left edge, behind the winch, a round opening in the dark metal at the height of the floor, as tall as a man and black inside; at the right edge, behind the broken winch, a tall slab of the wall dragged half open, with a black gap beside it just wide enough to squeeze through. The stairs back up are behind the viewer.",
     standIn: { sal: "HARK", section: 0xa6, colour: 0.2, light: 0.7, tint: COLD },
+    added:
+      "At the left edge, behind the winch, a round opening in the dark metal wall at the height of the floor, as tall as a man, with a plain smooth rim and only blackness inside. At the right edge, behind the broken winch, a tall slab of the wall that the winch has dragged half open, with a black gap beside it just wide enough for a man to squeeze through. Move or shrink the two winches a little if that's needed to see both",
   },
   {
     slot: "MACHINE",
-    name: "The last room",
+    name: "Machine room",
     room: 12,
     views: null,
     section: section(12),
-    where: "behind the slab in the worm hall",
+    where: "up from the worm hall, behind the slab: where the machine that thinks stands",
     about: "a bare round room of smooth dark metal without a seam or a grain of rust, cold and clean, with no lamps and yet a faint even blue-grey light, no iron and nothing the botanists brought, and standing alone in the middle a machine that thinks, older than anything men build now: tall, dark and still, without a face, screens, keys or lights, only a ring of round plates like the ones in the station's walls, all turned towards the viewer",
     ways: "The doorway back is behind the viewer: no other door.",
     standIn: { sal: "PALACE", section: 0x64, colour: 0.1, light: 1.15, tint: COLD },
+  },
+  {
+    slot: "GLASS",
+    name: "Glass hall",
+    room: 13,
+    views: null,
+    section: section(13),
+    where: "left of the worm hall, through the round opening behind the winch",
+    about: "a long hall of the same smooth dark metal running away from the viewer until it's lost in the dark, with rows of tall glass columns standing from floor to ceiling on both sides, each filled with a clear still liquid and lit faintly from inside, and in every column an empty harness of worn straps hanging in the shape of a standing man; every harness is empty; small marks are cut one above the other into the metal edge of the nearest column",
+    ways: "A round opening in the wall at the right edge leads back; a second, smaller round opening, black inside, in the wall at the left edge leads on.",
+    standIn: { sal: "PALACE", section: 0x3a, colour: 0.12, light: 0.8, tint: COLD },
+  },
+  {
+    slot: "GLOBE",
+    name: "The globe",
+    room: 14,
+    views: null,
+    section: section(14),
+    where: "left of the glass hall",
+    about: "a vast dark round chamber of the same smooth metal with no floor but a narrow walkway along the near side, and in the middle of the dark, with nothing holding it, a globe of a planet as big as a house, lit from inside: blue seas, white clouds, green coasts and small ice caps, with hundreds of tiny lights along the shores, many of them gone out; its blue light falls on the walkway",
+    ways: "The round opening in the wall at the right edge is the only way out.",
+    standIn: { sal: "SIET", section: 0x7d, colour: 0.15, light: 0.55, tint: COLD },
+  },
+  {
+    slot: "MOULDS",
+    name: "Hall of moulds",
+    room: 15,
+    views: null,
+    section: section(15),
+    where: "right of the worm hall, through the gap behind the broken winch",
+    about: "a long narrow hall of the same smooth dark metal with tall moulds standing upright side by side along both walls, each one split open down the middle like a seed pod and hollow inside, and every hollow the smooth shape of a standing man without a face; they shine as if they were new; the last one on the right stands wider open than the others, and the floor in front of it is worn",
+    ways: "At the left edge a gap beside a slab dragged half open leads back; at the right edge a doorway the botanists cut and framed in rusted iron leads on, with yellow lamplight behind it.",
+    standIn: { sal: "PALACE", section: 0x5d, colour: 0.1, light: 0.75, tint: COLD },
+  },
+  {
+    slot: "ROBOT",
+    name: "Workshop",
+    room: 16,
+    views: null,
+    section: section(16),
+    where: "right of the hall of moulds: the robot, as you find it",
+    about: "a small workshop the botanists set up in a chamber of the same smooth dark metal: rusted iron benches, hand tools laid out by size and rusted fast, yellow work lamps on stands, paper drawings pinned to a board, and against the far wall in the middle, sitting on the floor with its legs stretched out and its head on its chest, the lifeless robot they were working on: the shape of a man but a head taller, of the same clean dark metal as the walls, one arm gone at the shoulder, its chest open and empty, and an empty round socket where its one eye was",
+    ways: "The doorway framed in rusted iron at the left edge is the only way out.",
+    standIn: { sal: "PALACE", section: 0x5e, colour: 0.3, light: 0.75, tint: DAMP },
   },
   {
     slot: "GATEOPEN",
@@ -262,17 +382,40 @@ export const STATION_SLOTS: StationSlotInfo[] = [
   },
   {
     slot: "MACHINEBROKEN",
-    name: "The last room, broken",
+    name: "Machine room, broken",
     room: 12,
     views: null,
     section: section(12),
-    where: "the last room after the atomic",
+    where: "the machine room after the atomic",
     about: "the same room with the machine broken: a dark collapsed heap in the middle, its round plates split and blind, rust spreading over everything that was clean, the light gone except for a little that falls in from the doorway",
     ways: "The room and the camera stay exactly where they are.",
     standIn: { sal: "PALACE", section: 0x64, colour: 0.3, light: 0.55, tint: RUST },
     later: { of: "MACHINE", machine: 3 },
   },
+  {
+    slot: "ROBOTAWAKE",
+    name: "Workshop, the robot awake",
+    room: 16,
+    views: null,
+    section: section(16),
+    where: "the workshop once the robot has its three parts",
+    about: "the same workshop, with one change: the robot is awake. It no longer sits against the wall: it stands by the bench in the middle, stooping a little under the lamps, and looks at the viewer with one small steady amber light for an eye; a harvester's power cell glows dull orange in its open chest, and its missing arm is now the long jointed strut of an ornithopter's wing, the colour of sand",
+    ways: "Everything else stays exactly where it is.",
+    relit: { colour: 1, light: 1.12, tint: [1.04, 1, 0.95] },
+    later: { of: "ROBOT", robot: true },
+  },
 ];
+/** The room is in the shaft or below it. */
+const isDeep = (s: StationSlotInfo) => s.room >= DEEP_FROM;
+/** The caves two rooms have, one upstairs and one below: which file goes over them depends on `StationLook.deep`. */
+export const SHARED_CAVES: ReadonlySet<number> = new Set(
+  STATION_SLOTS.filter((s) => s.section !== null && STATION_SLOTS.some((o) => o.section === s.section && isDeep(o) !== isDeep(s))).map((s) => s.section!),
+);
+/** Its picture is in the set for that look: of two rooms with one cave, the one on your level. */
+const onLevel = (s: StationSlotInfo, look: StationLook) => s.section === null || !SHARED_CAVES.has(s.section) || isDeep(s) === !!look.deep;
+/** A later look's time has come. */
+const isNow = (s: StationSlotInfo, look: StationLook) => !!s.later && ("robot" in s.later ? !!look.robot : s.later.machine === look.machine);
+
 /** The rooms and views as you first see them, without the looks they take later. */
 export const STATION_MAIN: StationSlotInfo[] = STATION_SLOTS.filter((s) => !s.later);
 export const stationSlot = (slot: string): StationSlotInfo | null => STATION_SLOTS.find((s) => s.slot === slot) ?? null;
@@ -284,28 +427,57 @@ const lightTag = (sky: number) => `@${sky.toString(16).toUpperCase().padStart(2,
 export const stationPicturePath = (slot: StationSlot, ext = "PNG") => `HD/STATION/${slot}${stationSlot(slot)!.views ? lightTag(REF_SKY) : ""}.${extOf(ext)}`;
 /** A profile's file of the station: which picture, the light it's painted for (outside), or a room's character spots. */
 export function parseStationPath(path: string): { slot: StationSlot; sky: number | null; spots: boolean } | null {
-  const m = /^HD\/STATION\/([A-Z]+)(?:@([0-9A-F]{1,2}))?\.(PNG|JPE?G|WEBP|JSON)$/.exec(keyOf(path).replace(/^\/+/, ""));
-  const s = m && stationSlot(m[1]);
+  const m = /^HD\/STATION\/([A-Z0-9]+)(?:@([0-9A-F]{1,2}))?\.(PNG|JPE?G|WEBP|JSON)$/.exec(keyOf(path).replace(/^\/+/, ""));
+  const s = m && stationSlot(OLD_NAMES[m[1]] ?? m[1]);
   if (!m || !s) return null;
   const spots = m[3] === "JSON";
   if (m[2] !== undefined && (!s.views || spots)) return null;
   return { slot: s.slot, sky: s.views && !spots ? (m[2] === undefined ? REF_SKY : parseInt(m[2], 16)) : null, spots };
 }
 
-/** The profile's own picture of a slot (null: none). */
-export const stationPicture = <F extends { path: string }>(files: readonly F[], slot: StationSlot): F | null =>
-  files.find((f) => {
+/** The profile's own picture of a slot (null: none); one under the slot's name before one under its older name. */
+export function stationPicture<F extends { path: string }>(files: readonly F[], slot: StationSlot): F | null {
+  const all = files.filter((f) => {
     const p = parseStationPath(f.path);
     return p?.slot === slot && !p.spots;
-  }) ?? null;
+  });
+  return all.find((f) => keyOf(f.path).includes(`/${slot}`)) ?? all[0] ?? null;
+}
+
+/** How tall the doorway is in the pictures from 0 (at the door) to 4 steps, of the room's 152 rows; its middle stays at (243, 66). */
+const DOORWAY = [105, 44, 25, 19, 14];
+const DOORWAY_AT = [243, 66] as const;
+/**
+ * A step nobody painted: the closest painted one further out, `zoom` times
+ * closer (its doorway as big as it is from here), else one closer in as it is.
+ */
+export function stepSource<F extends { path: string }>(files: readonly F[], step: number): { file: F; step: number; zoom: number } | null {
+  const of = (n: number) => (n >= 1 && n <= 4 ? stationPicture(files, `STEP${n}` as StationSlot) : null);
+  for (let n = step; n <= 4; n++) {
+    const file = of(n);
+    if (file) return { file, step: n, zoom: DOORWAY[step] / DOORWAY[n] };
+  }
+  for (let n = step - 1; n >= 1; n--) {
+    const file = of(n);
+    if (file) return { file, step: n, zoom: 1 };
+  }
+  return null;
+}
+/** The part of a w×h picture that `zoom` times closer fills it, the doorway where it was. */
+export const zoomRect = (w: number, h: number, zoom: number) => {
+  const [cw, ch] = [w / zoom, h / zoom];
+  return { x: (DOORWAY_AT[0] / 320) * (w - cw), y: (DOORWAY_AT[1] / 152) * (h - ch), w: cw, h: ch };
+};
 
 /**
  * What stands in for a slot nobody painted: the picture of the same room as
  * it was before (a plate drawn open, a broken machine from the whole one),
- * else the profile's room of its shape (null: it hasn't got it).
+ * else the profile's room of its shape (null: it hasn't got it). From
+ * outside: the picture from another step.
  */
 export function standInSource<F extends { path: string }>(files: readonly F[], slot: StationSlot): F | null {
   const info = stationSlot(slot);
+  if (info?.step) return stepSource(files, info.step)?.file ?? null;
   const before = info?.later ? stationPicture(files, info.later.of) : null;
   if (before) return before;
   const s = info?.standIn;
@@ -396,7 +568,7 @@ function openPlate(cx: CanvasRenderingContext2D, w: number, h: number, o: NonNul
 const STAND_IN_W = 1280;
 const made = new WeakMap<Blob, Map<StationSlot, Promise<Blob | null>>>();
 
-/** A stand-in's picture, made once per source picture (browser only). */
+/** A stand-in's picture, made once per source picture (browser only). From outside it's cut out of the picture from further away. */
 export function standInPicture(file: { path: string; blob: Blob }, slot: StationSlot): Promise<Blob | null> {
   let of = made.get(file.blob);
   if (!of) made.set(file.blob, (of = new Map()));
@@ -405,7 +577,19 @@ export function standInPicture(file: { path: string; blob: Blob }, slot: Station
     p = (async () => {
       const bmp = await createImageBitmap(new Blob([file.blob], { type: hdMime(file.path) }));
       const info = stationSlot(slot)!;
-      const w = Math.min(info.opens ? 1920 : STAND_IN_W, bmp.width);
+      if (info.step) {
+        const cut = zoomRect(bmp.width, bmp.height, stepSource([file], info.step)?.zoom ?? 1);
+        const c = document.createElement("canvas");
+        c.width = Math.min(1920, bmp.width);
+        c.height = Math.round((bmp.height * c.width) / bmp.width);
+        const cx = c.getContext("2d")!;
+        cx.imageSmoothingQuality = "high";
+        cx.drawImage(bmp, cut.x, cut.y, cut.w, cut.h, 0, 0, c.width, c.height);
+        bmp.close();
+        return new Promise<Blob | null>((r) => c.toBlob(r, "image/jpeg", 0.94));
+      }
+      const own = !!info.opens || !!info.relit;
+      const w = Math.min(own ? 1920 : STAND_IN_W, bmp.width);
       const h = Math.round((bmp.height * w) / bmp.width);
       const c = document.createElement("canvas");
       c.width = w;
@@ -417,10 +601,10 @@ export function standInPicture(file: { path: string; blob: Blob }, slot: Station
       if (info.opens) openPlate(cx, w, h, info.opens);
       else {
         const img = cx.getImageData(0, 0, w, h);
-        agePixels(img.data, w, h, info.standIn!);
+        agePixels(img.data, w, h, info.relit ?? info.standIn!);
         cx.putImageData(img, 0, 0);
       }
-      return new Promise<Blob | null>((r) => c.toBlob(r, "image/jpeg", info.opens ? 0.94 : 0.9));
+      return new Promise<Blob | null>((r) => c.toBlob(r, "image/jpeg", own ? 0.94 : 0.9));
     })().catch(() => null);
     of.set(slot, p);
   }
@@ -429,17 +613,18 @@ export function standInPicture(file: { path: string; blob: Blob }, slot: Station
 
 /** The slot whose picture a room shows: a later look only when there's a picture of it (or one can be made). */
 export function slotShown(files: readonly { path: string }[], s: StationSlotInfo, look: StationLook): StationSlotInfo {
-  const now = STATION_SLOTS.find((o) => o.later?.of === s.slot && o.later.machine === look.machine);
+  const now = STATION_SLOTS.find((o) => o.later?.of === s.slot && isNow(o, look));
   return now && (stationPicture(files, now.slot) || standInSource(files, now.slot)) ? now : s;
 }
 
 /** The slot of the station's room (or view from outside) you see, and whether the profile has its own picture of it. */
 export function slotOf(files: readonly { path: string }[], at: { room: number; bloom?: boolean } | { steps: number }, look: StationLook): { slot: StationSlot; own: boolean } | null {
-  const main = "steps" in at ? stationSlot(at.steps <= 2 ? "NEAR" : "FAR") : STATION_MAIN.find((s) => s.room === at.room && (s.room !== 1 || s.slot === "DOOR") && (s.room !== 9 || (s.slot === "BLOOM") === !!at.bloom));
+  const main = "steps" in at ? stationSlot(`STEP${at.steps}`) : STATION_MAIN.find((s) => s.room === at.room && (s.room !== 1 || s.slot === "DOOR") && (s.room !== 9 || (s.slot === "BLOOM") === !!at.bloom));
   if (!main) return null;
   const s = slotShown(files, main, look);
-  // (a later look made from the profile's picture of the room is still that picture)
-  return { slot: s.slot, own: !!stationPicture(files, s.slot) || (!!s.later && !!stationPicture(files, s.later.of)) };
+  // (a later look made from the profile's picture of the room is still that picture, and so is a step cut out of the picture from further away)
+  const from = s.step ? stepSource(files, s.step) : null;
+  return { slot: s.slot, own: !!stationPicture(files, s.slot) || (!!s.later && !!stationPicture(files, s.later.of)) || (!!from && from.step > s.step!) };
 }
 
 /** …of the room you're in (or its door), from the game's memory; null when you're not in the station. */
@@ -474,13 +659,22 @@ export async function stationHdFiles(
   const of = (slot: StationSlot) => files.filter((f) => parseStationPath(f.path)?.slot === slot);
   const ext = (p: string) => /\.([A-Za-z]+)$/.exec(p)?.[1] ?? "PNG";
   for (const { view, slot } of VIEWS) {
-    const own = of(slot).filter((f) => !parseStationPath(f.path)!.spots);
-    if (own.length) for (const f of own) out.push({ path: hdViewPath(view, parseStationPath(f.path)!.sky!, ext(f.path)), blob: f.blob, band: true });
-    // (no picture of the station from here: the profile's sietch, as the game shows one)
+    const all = of(slot).filter((f) => !parseStationPath(f.path)!.spots);
+    // (under the slot's name rather than its older one, where there are both)
+    const named = all.filter((f) => keyOf(f.path).includes(`/${slot}`));
+    const own = named.length ? named : all;
+    if (own.length) {
+      for (const f of own) out.push({ path: hdViewPath(view, parseStationPath(f.path)!.sky!, ext(f.path)), blob: f.blob, band: true });
+      continue;
+    }
+    const from = stationSlot(slot)!.step ? stepSource(files, stationSlot(slot)!.step!) : null;
+    const blob = from && (from.zoom === 1 ? from.file.blob : await standIn(from.file, slot));
+    if (blob) out.push({ path: hdViewPath(view, parseStationPath(from!.file.path)!.sky!, from!.zoom === 1 ? ext(from!.file.path) : "JPG"), blob, band: true });
+    // (no picture of the station from any step: the profile's sietch, as the game shows one)
     else out.push(...files.filter((f) => parseHdPath(f.path)?.id === `view/${view}`));
   }
   await Promise.all(
-    STATION_MAIN.filter((s) => s.section !== null).map(async (main) => {
+    STATION_MAIN.filter((s) => s.section !== null && onLevel(s, look)).map(async (main) => {
       const s = slotShown(files, main, look);
       const own = of(s.slot);
       const pic = own.find((f) => !parseStationPath(f.path)!.spots);
@@ -516,14 +710,34 @@ export async function stationScene(files: SceneFiles, slot: StationSlot, hour: n
   return renderScene(mem, files);
 }
 
+/** The files of a set that go over the caves two rooms have (the Game tab holds both rooms' ready), and the characters. */
+export const sharedFiles = (set: readonly StationFile[]): StationFile[] =>
+  set.filter((f) => {
+    const id = parseHdPath(f.path)?.id ?? parseSpotsPath(f.path);
+    return /^HD\/CHAR\//.test(keyOf(f.path)) || [...SHARED_CAVES].some((c) => id === parseHdPath(hdRoomPath("SIET", c))!.id);
+  });
+
 /** The profile's files the station's set is made of and the looks its rooms have, as one key (it's made again when this changes). */
 export const stationFilesKey = (files: readonly StationFile[], look: StationLook = NEW_LOOK) =>
-  `${STATION_MAIN.map((s) => slotShown(files, s, look).slot).join()}|` +
+  `${STATION_MAIN.filter((s) => onLevel(s, look)).map((s) => slotShown(files, s, look).slot).join()}|` +
   files
     .filter((f) => /^HD\/(STATION|CHAR|VEHICLE|VIEW|ROOM|QUEST)\//.test(keyOf(f.path)))
     .map((f) => `${f.path}:${f.blob.size}`)
     .sort()
     .join("|");
+
+/** A prompt that puts what a room has got since into the picture there is of it (attach that picture), or null when nothing was added. */
+export function stationAddPrompt(slot: StationSlot, size = { width: 1920, height: 1094 }): string | null {
+  const s = stationSlot(slot)!;
+  if (!s.added) return null;
+  return `Repaint the attached picture for a remastered version of the 1992 Dune video game by Cryo. Keep the picture as it is, its camera, its objects and its light, and add two things to it: ${s.added}.
+
+The player walks between the rooms with a compass, and these are the ways to the left and to the right: both must be easy to see at the very edges of the picture. The doorway in the far wall stays where it is.
+
+Style: the same as the attached picture. No people, text, frame, border, logo or interface.
+
+Wide landscape format (${size.width}×${size.height}, about 1.75:1), with nothing cropped.`;
+}
 
 /** A prompt for one of the station's pictures (attach the template, or its picture from outside, with it). */
 export function stationPrompt(slot: StationSlot, size = { width: 1920, height: 1094 }): string {
@@ -531,19 +745,23 @@ export function stationPrompt(slot: StationSlot, size = { width: 1920, height: 1
   const STATION =
     "an abandoned Imperial botanical testing station on Arrakis, sealed and forgotten centuries before the spice, half swallowed by the dunes and used by smugglers since";
   if (s.views)
-    return `Paint a high-resolution picture of ${STATION}, for a remastered version of the 1992 Dune video game by Cryo: ${s.about}. ${s.ways ? `${s.ways} ` : ""}
+    return `Paint a high-resolution picture of ${STATION}, for a remastered version of the 1992 Dune video game by Cryo: ${s.about}. ${s.ways}
 
-If a picture of the station is attached, it's the same building: keep its walls, towers, doorway and rust.
+${
+  s.step
+    ? `The player walks away from the station step by step, and this is the view from step ${s.step} of 4. If the attached picture shows the station, that's how it lies from here, but coarse and short of detail: paint it sharp, with everything where it is and as big as it is there. Above all the dark doorway must keep its place, three quarters of the way across the picture and a little above the middle, and its height, about ${Math.round((DOORWAY[s.step] / 152) * 100)} % of the picture's: the player clicks on it to go back. If other pictures of the station are attached too, it's the same building: keep its walls, buttresses, towers and rust.`
+    : "If a picture of the station is attached, it's the same building: keep its walls, towers, doorway and rust."
+}
 
 Style: the same as the remastered views of the game: detailed painted concept art in the spirit of the original, warm rose and ochre sand and red-brown rusted iron under a deep blue sky, soft haze toward the horizon. Paint it in full daylight: the game recolours it for mornings, sunsets and nights by height (sky at the top, sand at the bottom), so keep the sky above and the sand below, and the light even.
 
 Leave the sand in the foreground clear: the game parks ornithopters there and draws people on it. No people, text, frame, border, logo or interface. The bottom edge must stay sand: the game's menu bar sits right below it.
 
 Wide landscape format (${size.width}×${size.height}, about 1.75:1), with nothing cropped.`;
-  const deep = s.room >= 10;
+  const deep = isDeep(s);
   const back = /no other door/.test(s.ways);
   if (s.later)
-    return `Repaint the attached picture for a remastered version of the 1992 Dune video game by Cryo. It shows the ${stationSlot(s.later.of)!.name.toLowerCase().replace(/^the /, "")} of ${STATION}. Paint ${s.about}.
+    return `Repaint the attached picture for a remastered version of the 1992 Dune video game by Cryo. It shows the ${stationSlot(s.later.of)!.name.toLowerCase()} of ${STATION}. Paint ${s.about}.
 
 ${s.ways} The player walks into the same room and sees that something in it has changed, so the camera, every wall, every object and the light must match the attached picture exactly, apart from that change.
 

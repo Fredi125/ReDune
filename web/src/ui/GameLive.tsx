@@ -261,7 +261,7 @@ export function GameLive(props: {
   /** a meeting is open (the Game tab then hides its own "paused" button) */
   onMeeting: (open: boolean) => void;
   /** the old station: on your map (its pictures are worth loading), and what you see now (they're used) */
-  onStation?: (s: { found: boolean; inView: boolean; machine: 0 | 1 | 2 | 3 }) => void;
+  onStation?: (s: { found: boolean; inView: boolean; machine: 0 | 1 | 2 | 3; robot: boolean; deep: boolean }) => void;
   /** HD pictures are on (the meetings' own pictures are shown then) */
   hdOn?: boolean;
   /** where the game's picture is in the overlay host (CSS pixels) and the frame's height, for the meeting's picture */
@@ -323,7 +323,9 @@ export function GameLive(props: {
   const stationFoundNow = !!station?.found;
   const stationInViewNow = !!station?.inView;
   const machineNow = station?.machine ?? 0;
-  useEffect(() => onStation?.({ found: stationFoundNow, inView: stationInViewNow, machine: machineNow }), [stationFoundNow, stationInViewNow, machineNow]); // eslint-disable-line react-hooks/exhaustive-deps
+  const robotNow = !!station?.robot;
+  const deepNow = !!station?.deep;
+  useEffect(() => onStation?.({ found: stationFoundNow, inView: stationInViewNow, machine: machineNow, robot: robotNow, deep: deepNow }), [stationFoundNow, stationInViewNow, machineNow, robotNow, deepNow]); // eslint-disable-line react-hooks/exhaustive-deps
   // the game has been on a while (then the screen says if the link isn't there)
   const lateRef = useRef(false);
   const [, setLate] = useState(false);
@@ -664,7 +666,7 @@ export function GameLive(props: {
       if (rulesReady.current && !meetingRef.current && !stationPageRef.current) {
         const sv = await keepStation(link, mem, sw[0] | (sw[1] << 8), rulesRef.current.station);
         if (stop) return;
-        setStation((was) => (was && was.on === sv.on && was.found === sv.found && was.inView === sv.inView && was.machine === sv.machine && was.off === sv.off ? was : sv));
+        setStation((was) => (was && was.on === sv.on && was.found === sv.found && was.inView === sv.inView && was.machine === sv.machine && was.robot === sv.robot && was.deep === sv.deep && was.off === sv.off ? was : sv));
         stationRoomRef.current(mem, !!(screen.flag & 0x80));
       }
       observeRef.current(mem, steps);
@@ -759,7 +761,7 @@ export function GameLive(props: {
 
   /** Each reading in the old station: the room you're in; its page opens by itself the first time you're there. */
   const stationRoomNow = (mem: GameMemory, onMap: boolean) => {
-    const v = onMap ? null : stationVisit(mem, rulesRef.current.station);
+    const v = onMap ? null : stationVisit(mem, rulesRef.current.station, rulesRef.current.charisma);
     setStationHere((was) => (was?.room === v?.room ? was : v ? { room: v.room, name: v.name } : null));
     if (!v) {
       stationSince.current = null;
@@ -781,7 +783,7 @@ export function GameLive(props: {
     if (!link || meetingRef.current || stationPageRef.current) return;
     props.pause();
     const got = await link.snapshot();
-    const v = got ? stationVisit(got.mem, rulesRef.current.station) : null;
+    const v = got ? stationVisit(got.mem, rulesRef.current.station, rulesRef.current.charisma) : null;
     if (!got || !v) {
       props.resume();
       return;
@@ -804,7 +806,7 @@ export function GameLive(props: {
     const page = stationPage;
     if (!page || !link || c.blocked) return;
     const got = await link.snapshot();
-    const now = got ? stationVisit(got.mem, rulesRef.current.station) : null;
+    const now = got ? stationVisit(got.mem, rulesRef.current.station, rulesRef.current.charisma) : null;
     if (!got || !now?.choices.some((x) => x.id === c.id && !x.blocked)) {
       setStationPage({ ...page, lines: [...page.lines, "The game's memory can't be read right now: nothing was changed."] });
       return;
@@ -812,7 +814,7 @@ export function GameLive(props: {
     const before = got.mem.clone();
     const text = stationDo(got.mem, rulesRef.current.station, c.id, events.rules.charisma);
     const n = await link.writeChanges(before, got.mem);
-    const after = n < 0 ? page.visit : stationVisit(got.mem, rulesRef.current.station) ?? page.visit;
+    const after = n < 0 ? page.visit : stationVisit(got.mem, rulesRef.current.station, rulesRef.current.charisma) ?? page.visit;
     setStationPage({ visit: after, looks: looksOf(got.mem, after), lines: [...page.lines, n < 0 ? "The game's memory couldn't be written: nothing was changed." : text] });
   };
 

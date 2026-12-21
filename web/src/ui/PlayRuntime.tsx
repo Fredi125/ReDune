@@ -615,8 +615,11 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
   // At the old testing station its own pictures go over the caves and views the game has there (game/hdStation.ts).
   const stationFiles = useMemo(() => profiles.active?.files ?? [], [profiles.active?.files]);
   const stationLooks = mem ? stationLook(mem) : NEW_LOOK;
-  const stationSet = useStationHd(!!mem && hdOn && stationFound(mem), stationFiles, files, stationLooks);
+  // (below, some caves are other rooms': their set is made ready as soon as you're in the station)
   const atStation = !!mem && stationInView(mem);
+  const stationUp = useStationHd(!!mem && hdOn && stationFound(mem), stationFiles, files, { ...stationLooks, deep: false });
+  const stationDown = useStationHd(!!mem && hdOn && atStation && place(mem).inside, stationFiles, files, { ...stationLooks, deep: true });
+  const stationSet = stationLooks.deep ? stationDown : stationUp;
   const hd = atStation ? stationSet : profileHd;
   const showing = cut ? null : sun && sunScene && !sunScene.missing.includes(SUN_PICTURE) ? sunScene : scene;
   const [hdFrame, setHdFrame] = useState<{ frame: HdFrame; scene: Scene } | null>(null);
@@ -891,7 +894,7 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
     return { who: roomTitle(v.room), text: v.text, note: v.first ? "(the old station, from your profile: not in the original)" : undefined };
   };
   const lookRound = () => {
-    const v = mem && stationVisit(mem, events.rules.station);
+    const v = mem && stationVisit(mem, events.rules.station, events.rules.charisma);
     if (!v) return;
     setTalk(null);
     setLog([looked(v)]);
@@ -946,7 +949,7 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
     const speaker = r.moved ? r.arrive : r.leave;
     if (speaker) setScript(speaker.id);
     // a room of the old station: what's there, by itself the first time (LOOK ROUND after that)
-    const visit = speaker ? null : stationVisit(mem, events.rules.station);
+    const visit = speaker ? null : stationVisit(mem, events.rules.station, events.rules.charisma);
     if (visit?.first) out.push(looked(visit));
     setMenu(speaker ? { kind: "talk", id: speaker.id } : visit?.first ? { kind: "station" } : { kind: "walk" });
     setMenuPageNo(0);
@@ -1003,7 +1006,7 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
   const clickSpot = (s: StationSpot) => {
     if (!mem || talk?.asking || busy) return;
     if (s.way && leadsOn(mem, s)) return go(s.way);
-    const v = stationVisit(mem, events.rules.station);
+    const v = stationVisit(mem, events.rules.station, events.rules.charisma);
     const act = v?.choices.find((c) => c.id === s.act);
     if (act) return stationChoice(act);
     setTalk(null);
@@ -1402,7 +1405,7 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
   const stopTalking = () => {
     setTalk(null);
     // someone spoke as you walked into a room of the old station: now what's there
-    if (mem && stationVisit(mem, events.rules.station)?.first) return lookRound();
+    if (mem && stationVisit(mem, events.rules.station, events.rules.charisma)?.first) return lookRound();
     setMenu({ kind: "walk" });
     setMenuPageNo(0);
   };
@@ -1562,7 +1565,7 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
     return [...items.slice(p * per, p * per + per), strItem({ str: STR_OTHERS, cmd: "others" }, () => setMenuPageNo((n) => n + 1))];
   };
   /** the old station's room you're in (null: elsewhere, or at its door) */
-  const station = mem ? stationVisit(mem, events.rules.station) : null;
+  const station = mem ? stationVisit(mem, events.rules.station, events.rules.charisma) : null;
   const menuItems: MenuItem[] = !mem
     ? []
     : menu.kind === "ended"
