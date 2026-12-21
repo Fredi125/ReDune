@@ -68,7 +68,7 @@ export function detectAssetType(name: string, bytes: Uint8Array): TabId | null {
   }
 
   // 2) Name hints for the overloaded .HSQ extension (canonical game names).
-  if (s === "MAP" || s.startsWith("GLOBDATA")) return "map";
+  if (s === "MAP" || s === "MAP2" || s.startsWith("GLOBDATA")) return "map";
   if (s.startsWith("CONDIT")) return "condit";
   if (s.startsWith("DIALOGUE")) return "story";
   if (s.startsWith("PHRASE") || s.startsWith("COMMAND")) return "text";

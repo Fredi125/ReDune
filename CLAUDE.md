@@ -30,7 +30,7 @@ dune1992-re/
 │   ├── extract_all.py       ← Batch pipeline → web-ready PNG/WAV/JSON + manifest
 │   ├── bin_decoder.py       ← BIN file decoder (font, tables, anim; --png)
 │   ├── sprite_decoder.py    ← Sprite/graphics HSQ decoder (palettes, pixels; --png/--atlas)
-│   ├── map_decoder.py       ← MAP.HSQ world map decoder
+│   ├── map_decoder.py       ← MAP.HSQ world map decoder (TABLAT rows; --world PNG)
 │   ├── command_decoder.py   ← COMMAND.HSQ string table decoder
 │   ├── hnm_decoder.py       ← HNM video decoder (BMP frame + WAV audio export)
 │   ├── lop_decoder.py       ← LOP background animation decoder
@@ -259,7 +259,7 @@ python3 tools/condit_decompiler.py samples/CONDIT.HSQ --chains
 - [x] **8-bit scene-background decode** → the ~82 full-screen 320×152 images (room interiors `DS*`/`DP*`/`DH*`/`DV*`/`DF*`/`VIL*`, `INT*` landscapes, `VG*`, `PALAIS`, `BOOK`, `IRUL*` subtitle strips) are **256-colour**, not 4-bit. `palette_offset 0xFE/0xFF` flags 8-bit mode (one byte/pixel, same RLE control, no scanline align). Added the branch to `decode_sprite`/`decodeSprite` (Python↔TS byte-identical, tested); **0xFE = opaque (colour 0 drawn), 0xFF = colour 0 transparent** (DN386 blit @0x0E2D; an older note here read 0xFE as "has its own palette": the palette is the file's, e.g. BALCON.HSQ has none). Was previously mis-decoded as 4-bit dither-noise. **No extra header bytes in palette-less sheets** (`pal_end == 2`): the old `dunespr.c` rule skipped 2 bytes there and wrapped/shifted every outside view, the balcony (by 370 px), IRUL*, ICONES, ORNY, SKY…; without it 447/448 compressed streams end exactly at the next sprite and all 77 raw ones fit (test "Palette-less sheets"). Encoder fixed too (it wrote 2 zero bytes).
 - [x] **Web: scene-background viewing wired** → Sprites tab now renders the 8-bit backgrounds; palette-bearing ones show immediately, and a 🎨 "scene palette…" picker borrows any other file's palette to colourise the palette-less ones (also fills gaps for partial palettes like `VG*`); grayscale fallback so they're never blank. Editing 8-bit backgrounds is guarded (4-bit quantiser); export still re-emits them verbatim.
 - [x] **Irulan intro subtitles decoded** → `IRUL1..9.HSQ` are 8-bit subtitle text strips (IRUL1 = "A beginning...", readable via the 8-bit decode + IRULAN.HNM palette / grayscale). Extracted the 30-pair show/clear frame timeline (`IRULAN_SUBTITLE_FRAMES` in `lib/constants.py`, verified @0x22A58). Strips are viewable in the Sprites tab today; a frame-synced subtitle overlay on the Video tab is a ready follow-up (gamedata has IRUL1-9, a subset of the full ~30-line sequence).
-- [x] Decode MAP.HSQ world map → `tools/map_decoder.py` (320×152 tiles, regions, locations)
+- [x] Decode MAP.HSQ world map → `tools/map_decoder.py`: **197 TABLAT rows** (398 cells at the equator row 0x62FC … 6 at the poles, 399 gap bytes), cell = height (0x0F) + zone (0x30: green / Fremen / Harkonnen) + location (0x40, set at start-up); `--world` / `--stored` PNGs match the web Map tab pixel for pixel. (Fixed Dec 2026: it was read 320 wide, which gave stripes.)
 - [x] Decode COMMAND.HSQ string table → `tools/command_decoder.py` (all 186 HSQ files classified)
 - [x] Decode HNM video format → `tools/hnm_decoder.py` (LZ frame decompression, BMP+WAV export)
 - [x] Decode LOP background animations → `tools/lop_decoder.py` (4-phase PackBits, 152×190 blit)
@@ -286,7 +286,7 @@ python3 tools/condit_decompiler.py samples/CONDIT.HSQ --chains
 - [x] Codec parity tests → `web/test/codecs.test.ts` (35 checks, byte-for-byte vs Python on real game files)
 - [x] Web Rooms tab → SAL decode/edit + canvas compositor (layout + decoration sprites) + byte-identical .SAL export
 - [x] Web Text tab → PHRASE/COMMAND string editor (lossless edit form, re-export .HSQ) for translations/mods
-- [x] Web Map tab → MAP.HSQ heatmap viewer + **terrain paint editor** (✎ brush, export valid MAP.HSQ); Web Audio tab → VOC sound playback + WAV export
+- [x] Web Map tab (rebuilt Dec 2026, `ui/MapViewer.tsx` + `game/mapViews.ts`): MAP.HSQ by its real TABLAT rows (was read 320 wide: stripes). Views: 🗺 world (rows stretched to 398), ▤ as stored, 🌍 the game's own globe (DN386 23/24 + ONMAP colours; drag, spin, SEE RESULTS colours), ▣ the SEE DUNE MAP view (entry 29; arrows, drag). Colours: the game's, SEE RESULTS, height, zones, spice fields (MAP2.HSQ). Inspector (latitude/longitude, row, byte, height, zone, field and the place that owns it), counts, a save's places (table, markers on every view) and zones. Paint editor on the cells: height / zone / spice field brush, Alt+click picks, undo/redo, ⤓ MAP.HSQ / MAP2.HSQ + ▶ use in game, ⤓ PNG of any view. Files found like the other tabs (profile → Game tab → DUNE.DAT → gamedata); Web Audio tab → VOC sound playback + WAV export
 - [x] Data-format recompile verified → MAP/MAP2/GLOBDATA decode→hsqCompress decode back to the (edited) grid losslessly (HSQ is non-unique so not byte-identical, but a valid replacement); foundation for the MAP terrain editor
 - [x] CONDIT studio file-type detection (warns when a sprite/other HSQ is loaded instead of CONDIT)
 - [x] Web Story tab → DIALOGUE×CONDIT×PHRASE cross-reference ("visual novel" tier: option, gating condition, spoken line)
@@ -708,7 +708,7 @@ python3 tools/condit_decompiler.py samples/CONDIT.HSQ --chains
   Export .HSQ" that writes edited patches back and re-compresses — closes the
   music mod loop.
 
-- [x] True MAP globe projection → `MapViewer` globe mode wraps the **real
+- [x] True MAP globe projection (superseded Dec 2026 by the game's own globe in the Map tab) → `MapViewer` globe mode wraps the **real
   MAP.HSQ terrain** onto the sphere (GLOBDATA longitude ramps + TABLAT
   foreshortening + limb shading) with a Dune desert palette (`map.ts planetColor`),
   replacing the row-major heatmap. Verified: real terrain varies across the disc

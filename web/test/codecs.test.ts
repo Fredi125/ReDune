@@ -163,6 +163,7 @@ import {
 } from "../src/engine/footMap";
 import { CAMP_SEED, campPieces } from "../src/game/campDraw";
 import { addPopulation, allTroops, troopsAt } from "../src/engine/troops";
+import * as MV from "../src/game/mapViews";
 import { canTakeOrnithopter, destinations, enterPlace, fly, headingTo, headingVector, mapPosition, mapXY, moveTo, takeOff, WorldMap } from "../src/engine/travel";
 import { artFolder, installPlaces, parsePlaces, PLACES_PATH } from "../src/engine/places";
 import { bookPages, entryPtr, makeCtx, phraseIndex, Talk } from "../src/engine/talk";
@@ -7195,6 +7196,121 @@ console.log("\nThe hourly update:");
     const msg = tell(0x0201, 0, false);
     ok("entry 132, kind 1: a message has arrived (DS:0xEB = 1)", NEWS_ENTRY === 132 && /message has arrived/.test(msg.text) && msg.mem.u8(0xeb) === 1, msg.text);
   }
+}
+
+// The Map tab's views (game/mapViews.ts): MAP.HSQ read by its real TABLAT rows.
+console.log("\nMap tab views (MAP.HSQ by TABLAT rows):");
+{
+  const mapPath = join(GD, "MAP.HSQ");
+  const map2Path = join(GD, "MAP2.HSQ");
+  const tabPath = join(GD, "TABLAT.BIN");
+  if (existsSync(mapPath) && existsSync(tabPath) && existsSync(map2Path)) {
+    const cells = decodeMap(read(mapPath));
+    const map2 = decodeMap(read(map2Path));
+    const geo = new WorldMap(cells, read(tabPath));
+    const index = MV.indexRows(geo);
+    // every byte in at most one row; the 197 rows cover 50,282 of the 50,681 bytes
+    let inRows = 0;
+    let rowsOk = true;
+    for (let lat = -98; lat <= 98; lat++) {
+      const start = MV.rowStart(geo, lat);
+      const len = geo.rowLength(lat);
+      for (let c = 0; c < len; c++) {
+        const cell = start + c;
+        if (index.lat[cell] !== lat || index.column[cell] !== c) rowsOk = false;
+        inRows++;
+      }
+    }
+    ok("197 rows of 398 (equator) … 6 (poles) cells, each byte in one row", rowsOk && MV.WORLD_ROWS === 197 && geo.rowLength(0) === 398 && geo.rowLength(98) === 6, `${geo.rowLength(0)} ${geo.rowLength(98)}`);
+    ok("rows cover 50,282 bytes, 399 lie between them", inRows === 50282 && index.inRows === 50282 && cells.length - inRows === 399, `${inRows} ${cells.length}`);
+    // the row lookup agrees with map_func (WorldMap.locate) everywhere
+    let locOk = true;
+    for (let lat = -98; lat <= 98; lat += 7)
+      for (let col = 0; col < geo.rowLength(lat); col += 5) {
+        const lon = MV.columnLon(geo, lat, col);
+        const at = geo.locate(lon, lat);
+        if (at.column !== col || at.cell !== MV.rowStart(geo, lat) + col) locOk = false;
+      }
+    ok("a column's longitude locates back to that column (map_func @0xB58B)", locOk);
+    // a position's marker lands inside its cell's rectangle
+    let posOk = true;
+    for (const view of ["world", "stored"] as const)
+      for (let lat = -98; lat <= 98; lat += 9)
+        for (let lon = 0; lon < 0x10000; lon += 0x0777) {
+          const cell = geo.cell(lon, lat);
+          if (index.lat[cell] !== lat) continue; // the rounding past the row's end (the game's own quirk)
+          const r = MV.cellRect(geo, index, view, cell)!;
+          const p = MV.positionXY(geo, view, lon, lat);
+          // the world view's cells are whole pixels: a marker may sit less than a pixel before its first one
+          const slack = view === "world" ? 1 : 1e-6;
+          if (p.x < r.x - slack || p.x > r.x + r.w + 1e-6) posOk = false;
+        }
+    ok("a position's marker sits in its cell", posOk);
+    // view pixels ↔ cells, both flat views
+    let viewOk = true;
+    for (const view of ["world", "stored"] as const)
+      for (let y = 0; y < MV.WORLD_ROWS; y += 11)
+        for (let x = 0; x < MV.WORLD_W; x += 13) {
+          const cell = MV.viewCell(geo, view, x, y);
+          if (cell === null) continue;
+          const r = MV.cellRect(geo, index, view, cell);
+          if (!r || y !== r.y || x < r.x || x >= r.x + r.w) viewOk = false;
+        }
+    ok("view pixel → cell → its rectangle holds the pixel (world + stored)", viewOk);
+    ok("stored view: outside a polar row is no cell", MV.viewCell(geo, "stored", 0, 0) === null && MV.viewCell(geo, "stored", 199, 0) !== null);
+    // the shipped file's counts
+    const st = MV.mapStats(index, cells, map2);
+    ok("zones: 39,836 desert, 0 green, 102 Fremen, 10,344 Harkonnen", st.zones.join(",") === "39836,0,102,10344", st.zones.join(","));
+    ok("heights 4–15 only, 19,750 at 4", st.heights.slice(0, 4).every((n) => n === 0) && st.heights[4] === 19750, st.heights.join(","));
+    ok("MAP2: 76 spice fields + no spice", st.fields.size === 77 && st.fields.has(0), `${st.fields.size}`);
+    // painting: a brush, an undo, a redo, and the export reading back
+    const work = cells.slice();
+    const work2 = map2.slice();
+    const brush = MV.brushCells(geo, "world", 200, 120, 3);
+    const e = MV.paint(work, work2, brush, "zone", 1)!;
+    const greened = brush.every((c) => (work[c] & 0x30) === 0x10 && (work[c] & 0xcf) === (cells[c] & 0xcf));
+    ok("zone brush sets bits 0x30 only", !!e && e.target === "map" && greened && brush.length > 20, `${brush.length}`);
+    const h = MV.paint(work, work2, brush, "height", 9)!;
+    ok("height brush keeps the zone", brush.every((c) => (work[c] & 0x0f) === 9 && (work[c] & 0x30) === 0x10));
+    MV.undoEdit(work, work2, h);
+    MV.undoEdit(work, work2, e);
+    ok("undo puts every byte back", eq(work, cells));
+    MV.redoEdit(work, work2, e);
+    ok("redo paints it again", brush.every((c) => (work[c] & 0x30) === 0x10));
+    ok("a painted MAP.HSQ reads back the same", eq(decodeMap(hsqCompress(work)), work));
+    const f = MV.paint(work, work2, brush, "field", 33)!;
+    ok("field brush writes MAP2 only", f.target === "map2" && brush.every((c) => work2[c] === 33) && eq(decodeMap(hsqCompress(work2)), work2));
+    // the world view wraps east–west
+    const edge = MV.brushCells(geo, "world", 0, 98, 2);
+    ok("world brush wraps past longitude 0", edge.some((c) => index.column[c] > 390), `${edge.length}`);
+    // pictures: transparent outside the stored rows, opaque everywhere in the world view
+    const w = MV.renderFlat(geo, "world", "height", { cells });
+    const sv = MV.renderFlat(geo, "stored", "height", { cells });
+    let wOpaque = true;
+    for (let i = 3; i < w.length; i += 4) if (w[i] !== 255) wOpaque = false;
+    ok("world view: every pixel a cell; stored view: the poles' corners empty", wOpaque && sv[3] === 0 && sv[(98 * MV.WORLD_W + 199) * 4 + 3] === 255);
+    const info = MV.cellInfo(geo, index, cells, map2, MV.viewCell(geo, "world", 199, 98)!)!;
+    ok("cell info at the equator's middle", info.lat === 0 && info.length === 398 && info.height === (cells[info.cell] & 15), JSON.stringify(info));
+    // tools/map_decoder.py --world draws the same picture
+    if (PY) {
+      try {
+        const out = "/tmp/redune_world.bin";
+        py(
+          `import sys;sys.path.insert(0,'tools')\nfrom map_decoder import world_rgb\nfrom compression import hsq_decompress\nd=hsq_decompress(open('gamedata/MAP.HSQ','rb').read())\nt=open('gamedata/TABLAT.BIN','rb').read()\nopen('${out}','wb').write(world_rgb(d,t)+world_rgb(d,t,True))`,
+        );
+        const ref = read(out);
+        const n = MV.WORLD_W * MV.WORLD_ROWS;
+        let mism = 0;
+        for (let i = 0; i < n; i++) {
+          for (let k = 0; k < 3; k++) if (w[4 * i + k] !== ref[3 * i + k]) mism++;
+          if (sv[4 * i + 3]) for (let k = 0; k < 3; k++) if (sv[4 * i + k] !== ref[3 * (n + i) + k]) mism++;
+        }
+        ok("map_decoder.py --world / --stored match the Map tab pixel for pixel", ref.length === 6 * n && mism === 0, `${mism} mismatch`);
+      } catch (e) {
+        skip("world map vs Python", String(e));
+      }
+    } else skip("world map vs Python", "python3 unavailable");
+  } else skip("Map tab views", "MAP.HSQ / MAP2.HSQ / TABLAT.BIN missing");
 }
 
 // The status panel (engine/status.ts): numbers read from memory like the game keeps them.

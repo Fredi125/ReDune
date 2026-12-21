@@ -328,22 +328,44 @@ Reference: `tools/save_editor.py`, `tools/npc_smuggler_decoder.py`
 
 ## MAP.HSQ (World Map Terrain)
 
-50,681 bytes decompressed (`RES_MAP_SIZE = 0x0C5F9`).
+50,681 bytes decompressed (`RES_MAP_SIZE = 0x0C5F9`), one byte a cell.
 
-Terrain/region data for the flat map and globe views. Each byte encodes terrain
-type used for rendering and gameplay (spice fields, sietches, rocky terrain, sand).
+**Not a rectangle.** The cells are 197 latitude rows (−98 … 98, north =
+negative, first in the file) of different lengths, placed by TABLAT.BIN:
+99 records of 8 bytes, words **big-endian**, record k = |latitude| k:
++0 the row's offset from the equator row, +2 half its length (+4/+6 are
+filled at run time: the globe's rotation, the column facing you). The
+equator row starts at **0x62FC** and has 398 cells; the polar rows have 6.
+`map_func` @0xB58B:
 
-Accessed linearly for the flat map, and via TABLAT.BIN latitude lookup for the
-globe projection.
+    cell = 0x62FC − offset[|lat|] (north) or + offset[|lat|] (south)
+         + round(lon × 2·half[|lat|] / 0x10000)     (lon a 16-bit word)
+
+The rows cover 50,282 bytes once each; the other 399 are 1–2 byte gaps
+between them (7 of them non-zero). Reading the file 320 wide, as the first
+viewers here did, gives stripes: every row is a different length.
+
+| Bits | Meaning |
+|------|---------|
+| 0x0F | height 0–15 (4–15 used: 19,750 cells at 4 … 49 at 15); the globe draws colour 0x10 + height, the map screen shades it (DN386 entries 23/24/29) |
+| 0x30 | zone: 0x10 green (vegetation), 0x20 held by the Fremen, 0x30 by the Harkonnens; the file has 39,836 desert, 102 Fremen (round Arrakeen), 10,344 Harkonnen (the north). A save's 2-bit map bits (4 cells a byte, top bits first) replace these when it loads (`restore_from_save_memory` @0xB473) |
+| 0x40 | a location's cell: set at start-up from the location table (@0x0169), never in the file |
+
+Views (web Map tab, `web/src/game/mapViews.ts`; `tools/map_decoder.py
+--world`, `--stored`): rows stretched to 398 columns (a column = a
+longitude), or at their real lengths, centred; the game's globe and SEE
+DUNE MAP view are the driver ports in `web/src/game/globeRender.ts`.
 
 ### Related ASM Functions
-- `sub_1B58B`: map access using TABLAT latitude offsets
-- `sub_1B427`: map data conversion (2-bit extraction)
-- `sub_1B473`: map region overlay (2-bit bitfield insert)
+- `map_func` @0xB58B: a position's cell (TABLAT offsets, rounded column)
+- @0xB427: a save's map bits → the cells' 0x30 bits
+- @0xB473: the cells' 0x30 bits → the save's map bits
 
 ### Related Resources
-- **TABLAT.BIN**: 99 × 8-byte latitude lookup table
-- **GLOBDATA.HSQ**: globe rendering parameters
+- **TABLAT.BIN**: the rows (above)
+- **GLOBDATA.HSQ**: the globe's projection
+- **MAP2.HSQ**: the spice fields, same layout (below)
+- **ONMAP.HSQ**: the map and globe colours 0x14–0x1F (0x10–0x13 are VGA greys)
 
 Reference: `tools/map_decoder.py`
 
