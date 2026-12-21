@@ -74,6 +74,9 @@ import { loadSpriteFile } from "../codecs/sprite";
 import { globePalette, SheetArt } from "../game/globeScreen";
 import { mapScreenPos } from "../engine/globe";
 import { MAP_VIEW } from "../game/globeRender";
+import { parsePlaces, PLACES_PATH, type PackPlace } from "../engine/places";
+import { HOME_KEY } from "../engine/spareSlot";
+import { SpareLive, type SpareView } from "../game/spareLive";
 import { gameStatus } from "../engine/status";
 import { EventsEditor } from "./PlayDesert";
 import { useProfiles } from "./ProfileContext";
@@ -107,6 +110,9 @@ interface MapScreen {
   boxRect: { x0: number; y0: number; x1: number; y1: number };
 }
 const s16 = (v: number) => ((v & 0xffff) << 16) >> 16;
+/** What the panel shows of the moving sietch, to update it only when that changes. */
+const spareKey = (v: SpareView | null) =>
+  v ? [v.hosted?.key, v.pins.join(), v.found.map((f) => f.p.key + (f.hosted ? "*" : "")).join(), v.note, v.off, v.list.length, v.problems.join()].join("|") : "";
 const HUD_KEY = "redune.game.hudMap";
 /** which page the box over the game shows: the map (on foot) or the status, and whether the status is open elsewhere */
 const HUD_TAB_KEY = "redune.game.hudTab";
@@ -339,16 +345,24 @@ export function GameLive(props: {
   // The world map, from the same files the other tabs use.
   const source = useMemo(() => createAssetSource(fetchGame), []);
   const [map, setMap] = useState<WorldMap | null>(null);
+  // MAP2.HSQ: the spice field under a place the moving sietch brings (engine/spareSlot.ts)
+  const [map2, setMap2] = useState<Uint8Array | null>(null);
   useEffect(() => {
     let live = true;
     (async () => {
       const m = (await source.find("MAP.HSQ"))?.bytes;
       const t = (await source.find("TABLAT.BIN"))?.bytes;
+      const m2 = (await source.find("MAP2.HSQ"))?.bytes;
       if (!live || !m || !t) return;
       try {
         setMap(new WorldMap(decodeMap(m), t));
       } catch {
         /* no mini-map without them */
+      }
+      try {
+        if (m2) setMap2(decodeMap(m2));
+      } catch {
+        /* the fields from the places they're like */
       }
     })();
     return () => {
@@ -470,6 +484,24 @@ export function GameLive(props: {
 
   // The meetings, from the active profile (as in the Play tab).
   const eventsFile = profiles.active?.files.find((f) => keyOf(f.path) === EVENTS_PATH) ?? null;
+
+  // The moving sietch: the profile's new places, brought one at a time into Celimyn-Tuek's record (game/spareLive.ts)
+  const placesFile = profiles.active?.files.find((f) => keyOf(f.path) === PLACES_PATH) ?? null;
+  const [packPlaces, setPackPlaces] = useState<PackPlace[]>([]);
+  useEffect(() => {
+    let live = true;
+    if (!placesFile) setPackPlaces([]);
+    else placesFile.blob.text().then((t) => live && setPackPlaces(parsePlaces(t).places), () => live && setPackPlaces([]));
+    return () => {
+      live = false;
+    };
+  }, [placesFile]);
+  const spareRef = useRef<SpareLive | null>(null);
+  spareRef.current ??= new SpareLive();
+  spareRef.current.configure(packPlaces, map, map2);
+  const [spare, setSpare] = useState<SpareView | null>(null);
+  /** the place pointed at on the map screen (its key), for the next reading */
+  const spareHoverRef = useRef<string | null>(null);
   const [eventsText, setEventsText] = useState<string | null>(null);
   useEffect(() => {
     let live = true;
@@ -537,6 +569,12 @@ export function GameLive(props: {
       noteIntel(mem, footMaps.current.done);
       const walking = onFoot(mem);
       const onMap = !!(screen.flag & 0x80);
+      // the moving sietch: to the place nearest you, or pointed at on the map screen (never during a meeting)
+      if (!meetingRef.current && spareRef.current) {
+        const sv = await spareRef.current.step(link, mem, { onMap, boxPlace: screen.box, prefer: onMap ? spareHoverRef.current : null });
+        if (stop) return;
+        setSpare((was) => (spareKey(was) === spareKey(sv) ? was : sv));
+      }
       const key = `${mem.u16(4)}:${mem.u16(6)}:${steps}:${screen.flag}:${screen.lon}:${screen.lat}:${screen.picked}:${screen.box}`;
       const now = performance.now();
       if (key !== shownKey || now - shownAt >= POLL_MS) {
@@ -718,6 +756,30 @@ export function GameLive(props: {
       host.removeEventListener("pointerleave", leave);
     };
   }, [props.overlayHost, onMapScreen]);
+
+  // the moving sietch's places on the game's map screen: marks (the game draws only the one in the record, and only when the map opens)
+  const spareMarks = useMemo(() => {
+    const sc = snap?.screen;
+    if (!spare || !onMapScreen || !sc || !map || sc.flag & 0x40 || sc.picked) return [];
+    return spare.found
+      .filter((f) => f.p.key !== HOME_KEY || f.hosted)
+      .map((f) => {
+        const q = mapScreenPos(map, { lon: sc.lon, lat: sc.lat }, f.p.lon, f.p.lat);
+        return { ...f, x: s16(q.x), y: s16(q.y) };
+      })
+      .filter((m) => m.x >= MAP_VIEW.x0 && m.x < MAP_VIEW.x1 && m.y >= MAP_VIEW.y0 && m.y < MAP_VIEW.y1);
+  }, [spare, onMapScreen, snap?.screen?.lon, snap?.screen?.lat, snap?.screen?.flag, snap?.screen?.picked, map]); // eslint-disable-line react-hooks/exhaustive-deps
+  const spareHover = useMemo(() => {
+    if (!infoHover) return null;
+    let best: (typeof spareMarks)[number] | null = null;
+    let d = 10;
+    for (const m of spareMarks) {
+      const e = Math.hypot(m.x - infoHover.x, m.y - infoHover.y);
+      if (e <= d) (best = m), (d = e);
+    }
+    return best;
+  }, [infoHover, spareMarks]);
+  spareHoverRef.current = spareHover?.p.key ?? null;
 
   // (above the early return: a hook after it broke the panel once the game started)
   const linked = status.kind === "linked";
@@ -1004,10 +1066,38 @@ export function GameLive(props: {
         )
       : null;
 
+  const markView = spareMarks.length && props.overlayHost && !meeting ? props.view?.() ?? null : null;
+  const spareBox =
+    markView && spareMarks.length
+      ? createPortal(
+          <svg
+            style={{ position: "absolute", left: markView.x, top: markView.y, width: markView.w, height: markView.h, pointerEvents: "none" }}
+            viewBox={`0 0 320 ${markView.frameH || 200}`}
+            preserveAspectRatio="none"
+            data-testid="game-spare-marks"
+          >
+            {spareMarks.map((m) => (
+              <g key={m.p.key} data-spare={m.p.key}>
+                <circle cx={m.x + 0.5} cy={m.y + 0.5} r={3.2} fill={m.hosted ? "#f4d27a" : "none"} stroke="#000" strokeWidth={1.6} />
+                <circle cx={m.x + 0.5} cy={m.y + 0.5} r={3.2} fill="none" stroke="#f4d27a" strokeWidth={0.8} />
+                {(spareHover?.p === m.p || m.hosted) && (
+                  <text x={m.x + 6} y={m.y + 3} fontSize={6.5} fontFamily="monospace" fill="#f4d27a" stroke="#000" strokeWidth={1.4} paintOrder="stroke">
+                    {m.p.name}
+                    {m.p.gameName !== m.p.name ? ` (${m.p.gameName})` : ""}
+                  </text>
+                )}
+              </g>
+            ))}
+          </svg>,
+          props.overlayHost!,
+        )
+      : null;
+
   return (
     <div className="panel small" style={{ marginTop: 8 }} data-testid="game-live">
       {overlay}
       {infoBox}
+      {spareBox}
       {trailBox}
       {campBox}
       {spotBox}
@@ -1069,6 +1159,32 @@ export function GameLive(props: {
         />}
       {mem && walking && !fm && <div className="muted">You're on foot, but the place you left (DS:0x1150) isn't one of the game's locations: no map.</div>}
       {mem && walking && !map && meetingsOn && <div className="muted">MAP.HSQ or TABLAT.BIN isn't in your game files: tracks can't lead anywhere.</div>}
+      {spare && (
+        <div style={{ marginTop: 4 }} data-testid="game-spare">
+          <b>Moving sietch</b>{" "}
+          {spare.off ? (
+            <span className="muted">off: {spare.off}</span>
+          ) : (
+            <>
+              <span data-testid="game-spare-hosted">
+                Celimyn-Tuek's record holds{" "}
+                <b>{spare.hosted ? (spare.hosted.key === HOME_KEY ? "Celimyn-Tuek" : `${spare.hosted.name} (${spare.hosted.gameName})`) : "a place not in your WORLD/PLACES.JSON"}</b>
+              </span>
+              <span className="muted">
+                {" "}
+                · {spare.list.length - 1} new place{spare.list.length === 2 ? "" : "s"} for the original, {spare.found.filter((f) => f.p.key !== HOME_KEY).length} on your map
+                {spare.pins.length ? ` · kept there: ${spare.pins.join(", ")}` : " · it goes to the one nearest you (on the map screen: the one you point at)"}
+              </span>
+            </>
+          )}
+          {spare.note && <div className="muted">{spare.note}</div>}
+          {spare.problems.map((x, i) => (
+            <div key={i} className="muted">
+              {x}
+            </div>
+          ))}
+        </div>
+      )}
       {link && (
         <div style={{ maxWidth: 420 }}>
           <EventsEditor events={events.rules} onEvents={saveEvents} where="game" />
