@@ -8,6 +8,7 @@
  *     X----QX     -  the path, Q its end (a meeting)
  *                 F  the botanists' camp, M the Reverend Mothers' cave,
  *                 *  a spice blow's field, C a cistern (they stay once found)
+ *                 V  a village's square, just south of it (market day, ...)
  *
  * You're the white ring. The view keeps you, S and a quest's B in it while
  * they fit, then you and S, else follows you, with an arrow on the edge
@@ -30,9 +31,10 @@ export const SQUARE_COLOURS: Record<SquareKind, { fill: string; text: string }> 
   M: { fill: "#b48cff", text: "#1a0a33" },
   "*": { fill: "#ff7a1a", text: "#2a0e00" },
   C: { fill: "#4fb6ff", text: "#03192a" },
+  V: { fill: "#f2b6a0", text: "#3a1408" },
 };
 
-const LETTER: Record<SquareKind, string> = { S: "S", X: "X", B: "B", "-": "–", Q: "Q", F: "F", M: "M", "*": "*", C: "C" };
+const LETTER: Record<SquareKind, string> = { S: "S", X: "X", B: "B", "-": "–", Q: "Q", F: "F", M: "M", "*": "*", C: "C", V: "V" };
 /** What each square is, for the legend. */
 const SQUARE_NAMES: Record<SquareKind, string> = {
   S: "where you left",
@@ -44,6 +46,7 @@ const SQUARE_NAMES: Record<SquareKind, string> = {
   M: "the Reverend Mothers",
   "*": "a spice blow",
   C: "a cistern",
+  V: "the village square",
 };
 
 /** A quest that doesn't wait (FootMap.ends): its B, path and Q in orange. */
@@ -262,7 +265,7 @@ export function FootMapView(props: {
         </div>
       )}
       <div className="row muted" style={{ gap: 10, flexWrap: "wrap", marginTop: 4 }} data-testid="foot-map-legend">
-        {(["S", "X", "B", "-", "Q", ...new Set(knownSquares(fm).map((q) => q.k).filter((k) => k === "F" || k === "M" || k === "*" || k === "C"))] as SquareKind[]).map((k) => (
+        {(["S", "X", "B", "-", "Q", ...new Set(knownSquares(fm).map((q) => q.k).filter((k) => k === "F" || k === "M" || k === "*" || k === "C" || k === "V"))] as SquareKind[]).map((k) => (
           <span key={k} className="row" style={{ gap: 4, alignItems: "center" }}>
             <span
               style={{

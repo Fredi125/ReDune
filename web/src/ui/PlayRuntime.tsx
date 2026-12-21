@@ -81,6 +81,8 @@ import {
   parseEventRules,
   questMeeting,
   spotMeeting,
+  villageMeeting,
+  villageUsed,
   refuseJoin,
   rollEncounter,
   type EventKind,
@@ -129,6 +131,8 @@ const MEETING_WHO: Partial<Record<EventKind, string>> = {
   spiceBlow: "In the dunes",
   deserters: "On the dunes",
   traderReturns: "On the dunes",
+  market: "In the village",
+  sickChild: "In the village",
 };
 
 interface Said {
@@ -609,7 +613,11 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
   // shown whole in place of the view while the meeting is on, recoloured to the hour.
   const eventPics = useMemo(() => eventFiles(profiles.active?.files ?? []), [profiles.active?.files]);
   // at the botanists' camp: the picture of its look (or the look before), meeting or not
-  const eventPic = camp ? eventPictureFor(eventPics, "botanists", camp.stage) : meeting ? eventPictureFor(eventPics, meeting.kind) : null;
+  const eventPic = camp
+    ? eventPictureFor(eventPics, "botanists", camp.stage)
+    : meeting
+      ? eventPictureFor(eventPics, meeting.kind, isFind(meeting) ? (meeting.village?.view ?? null) : null)
+      : null;
   const [eventFrame, setEventFrame] = useState<{ canvas: HTMLCanvasElement; path: string } | null>(null);
   useEffect(() => {
     if (!eventPic || !hdOn || !showing || cut) {
@@ -792,7 +800,12 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
       const fm = isOriginalDesert(rules) ? footMapOf(mem) : null;
       if (fm) {
         const atQ = footStepTo(fm, mem.u16(4), mem.u16(6), out);
-        if (fm.atSpot && !e) {
+        if (fm.atVillage && !e) {
+          // the village square (V, south of a village): its people's meeting today, else a quiet day
+          const got = villageMeeting(mem, travel.map, events.rules, footMaps.current, fm);
+          m = got.e;
+          if (!m && got.busy) lines.push({ who: "In the village", text: got.busy, note: "(the village square, from your profile)" });
+        } else if (fm.atSpot && !e) {
           // a permanent spot (the botanists' camp, the Reverend Mothers, a spice blow, a cistern): its meeting unless it was used lately
           const kind = fm.atSpot.kind;
           footMaps.current.spotArrived(fm);
@@ -993,6 +1006,9 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
       // a use of a permanent spot (a trade at the camp: it grows): busy for a few days (kept in the browser, like the quests done)
       const fm = meeting.spot && meeting.taken ? footMapOf(mem) : null;
       if (fm && meeting.spot) footMaps.current.spotUsed(fm, meeting.spot.key);
+      // a village meeting done: done for its time, the square shows what's next
+      const vm = meeting.village && meeting.taken ? footMapOf(mem) : null;
+      if (vm && meeting.village) villageUsed(footMaps.current, vm, mem, ev, meeting.village.key);
       // a meeting this one brings back later (the trader, the patrol's survivors): kept in the browser like the quests done
       const back = meeting.followUp ? footMapOf(mem) : null;
       if (back && meeting.followUp) footMaps.current.followUp(back, meeting.followUp);

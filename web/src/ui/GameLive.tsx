@@ -45,6 +45,8 @@ import {
   revealPlace,
   seenText,
   spotMeeting,
+  villageMeeting,
+  villageUsed,
   storyPlace,
   walkOn,
 } from "../engine/encounters";
@@ -382,8 +384,12 @@ export function GameLive(props: {
   const eventPics = useMemo(() => eventFiles(profiles.active?.files ?? []), [profiles.active?.files]);
   // at the camp: the picture of its look (or the look before), meeting or not
   const meetingKind: EventKind | null = meeting?.e.kind ?? (camp ? "botanists" : null);
+  // a village meeting: its village's own picture (its close view VIL1..6)
+  const meetingVillage = meeting && isFind(meeting.e) ? (meeting.e.village?.view ?? null) : null;
   const eventPic =
-    meetingKind && props.hdOn !== false ? eventPictureFor(eventPics, meetingKind, meetingKind === "botanists" ? camp?.look.stage ?? (meeting && isFind(meeting.e) ? meeting.e.camp?.stage : null) : null) : null;
+    meetingKind && props.hdOn !== false
+      ? eventPictureFor(eventPics, meetingKind, meetingKind === "botanists" ? (camp?.look.stage ?? (meeting && isFind(meeting.e) ? meeting.e.camp?.stage : null)) : meetingVillage)
+      : null;
   const [eventCanvas, setEventCanvas] = useState<HTMLCanvasElement | null>(null);
   // the botanists' pixels for the camp layer (the view where you stand, at the game's hour)
   const [campFigures, setCampFigures] = useState<Uint8ClampedArray | null>(null);
@@ -414,7 +420,7 @@ export function GameLive(props: {
     }
     let live = true;
     (async () => {
-      const scene = await eventScene(mem, sceneFiles, meetingKind);
+      const scene = await eventScene(mem, sceneFiles, meetingKind, false, meetingVillage);
       const bmp = await createImageBitmap(eventPic.blob);
       if (!live) return;
       const w = Math.min(EVENT_MAX_W, bmp.width);
@@ -424,7 +430,7 @@ export function GameLive(props: {
     return () => {
       live = false;
     };
-  }, [eventPic, meetingKind, sceneFiles, camp?.look.stage]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [eventPic, meetingKind, meetingVillage, sceneFiles, camp?.look.stage]); // eslint-disable-line react-hooks/exhaustive-deps
   // A trail's own picture (HD/TRAIL/, game/trailClues.ts) in the open desert, recoloured to the hour; else the clue alone is drawn.
   const trailPics = useMemo(() => trailFiles(profiles.active?.files ?? []), [profiles.active?.files]);
   const trailPic = trail?.open && props.hdOn !== false && !meeting ? trailPics.get(trailKey(trail.clue.phase, trail.clue.kind)) ?? null : null;
@@ -568,7 +574,15 @@ export function GameLive(props: {
     const atQ = !!fm && footStepTo(fm, mem.u16(4), mem.u16(6), out);
     // a permanent spot (the botanists' camp, the Reverend Mothers, a spice blow, a cistern): its meeting unless it was used lately
     let busy: string | null = null;
-    if (fm?.atSpot && !meetingRef.current) {
+    // the village square (V, south of a village): its people's meeting today, else a quiet day
+    if (fm?.atVillage && !meetingRef.current) {
+      const r = villageMeeting(mem, map, rules, footMaps.current, fm);
+      if (r.e) {
+        props.pause();
+        setMeeting({ e: r.e, lines: [meetText(r.e, rules)], choices: findChoices(mem, r.e, rules) });
+        props.onMeeting(true);
+      } else busy = r.busy;
+    } else if (fm?.atSpot && !meetingRef.current) {
       footMaps.current.spotArrived(fm);
       const r = spotMeeting(mem, map, rules, fm, fm.atSpot);
       if (r.e) {
@@ -585,7 +599,8 @@ export function GameLive(props: {
     if (here) showCamp({ stage: here.state.stage, view: dv!.file, note: busy ?? camp?.note ?? null }, hour);
     else showCamp(null, hour);
     // kept while you stand there (a reading that didn't step keeps the line)
-    setSpotNote((was) => (at && !here ? (busy ?? was) : null));
+    const onV = !!fm?.village && fm.you.x === fm.village.s.x && fm.you.y === fm.village.s.y;
+    setSpotNote((was) => ((at && !here) || onV ? (busy ?? was) : null));
     const c = dv && !meetingRef.current && !here ? trailClue(fm!, dv.green) : null;
     showTrail(c ? { clue: c, open: !dv!.place, view: dv!.file } : null, hour);
     if (!fm || !atQ || meetingRef.current || !fm.path) return;
@@ -651,6 +666,8 @@ export function GameLive(props: {
         lines.push(n < 0 ? "The game's memory couldn't be written: nothing was changed." : text);
         // a use of a permanent spot (a trade at the camp: it grows): busy for a few days
         if (n >= 0 && e.spot && e.taken && foot.current) footMaps.current.spotUsed(foot.current, e.spot.key);
+        // a village meeting done: done for its time (the square shows what's next)
+        if (n >= 0 && e.village && e.taken && foot.current) villageUsed(footMaps.current, foot.current, mem, rules, e.village.key);
         // a meeting this one brings back later (the trader, the patrol's survivors)
         if (n >= 0 && e.followUp && foot.current) footMaps.current.followUp(foot.current, e.followUp);
       } else lines.push(walkOn(e, rules, mem));

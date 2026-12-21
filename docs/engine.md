@@ -773,6 +773,47 @@ is a fortress not on your map leaves survivors' tracks the next day
 keeps them with the quests (`QuestLog`: `follow|<place>|<kind>|<day>|<data>`,
 met = `…|met`).
 
+**Village meetings** (`engine/villages.ts`; the meetings in
+`encounters.ts`, `villageMeeting` / `villageUsed`; rebuilt game and the Game
+tab): the six villages (location kind 0x21, regions 1/3/5/6/9/11) have a
+square **V** one step south of their own (0, +1), where the village's life
+goes on. It shows on your map as soon as you're out with stillsuits
+(GameStage ≥ 0x04, no V while you wait out the sun), and stepping out of a
+village southwards lands on it. Two meetings come there on the village's
+own days: a phase seeded per village and meeting, `start = day − ((day +
+phase) mod every)`, up while `day − start < min(lasts, every)` and its key
+`village|<n>|<kind>|<start>` isn't done by the hour (DS:2) in the quest
+log, so an older save brings it back like any quest. When both are up the
+sick child comes first; on other days V says what's next ("Market day
+comes in 2 days") and the quiet text.
+
+* **Market day** (`market`, every 3 days for 1): one deal, paid from your
+  spice (DS:0xA0, 10 kg a unit). BUY A KRYS KNIFE: the village smuggler's
+  krys price (his record's prices[2] × 10 kg; 200 kg without one) × `krys`
+  (70 %), to the nearest sietch on your map that can keep it (+0x16 + 1,
+  at most 255). BUY WATER: `water` (20–30) measures for `waterPrice`
+  (150 kg) to the nearest wind-trap with room (+0x1B, at most 0xFA).
+  Duncan with you takes a fifth off both prices. A choice you can't make is
+  dimmed with why (the price and your stock, no sietch, no wind-trap).
+* **A sick child** (`sickChild`, every 5 days for 2): GIVE THEM WATER
+  takes `water` (5–15) measures from the nearest wind-trap that has them
+  (half with Jessica or Chani: they know the fever); charisma +2 (the deed
+  `child`); the mother names the nearest sietch where a quest waits
+  (`questsUp`). Walking on costs nothing.
+
+Neither ever ends a quest's path (`pathKinds` leaves them out). Pictures:
+`HD/EVENT/MARKET<n>.PNG` / `SICKCHILD<n>.PNG` for village view n (VIL1–6:
+Arrakeen, Carthag, Oxtyn, Haga, Ergsun, Sihaya), else the plain
+`MARKET.PNG`, never another village's; the Rooms tab's 🏜 Desert meetings
+has a 🏘 Village meetings grid, a card per village with its template (the
+village view with the figures: the smuggler between two Fremen at the
+market, Harah's look as the mother) and a prompt for that village.
+
+```json
+{ "market": { "on": true, "every": 3, "lasts": 1, "krys": 70, "water": [20, 30], "waterPrice": 150 },
+  "sickChild": { "on": true, "every": 5, "lasts": 2, "water": [5, 15] } }
+```
+
 ### The status panel
 
 Not in the original (`engine/status.ts`, `ui/StatusPanel.tsx`): 📊 in the

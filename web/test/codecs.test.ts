@@ -50,7 +50,7 @@ import { loadDialogue, encodeDialogue, conditEntry, phrasePart, phraseRef, phras
 import { GameMemory } from "../src/engine/memory";
 import { parsePortrait, portraitImage } from "../src/codecs/portrait";
 import { charBackground, CHAR_INFO, charPrompt, desertViewPrompt, portraitOf } from "../src/game/hdPrompts";
-import { EVENT_PICTURES, EVENT_TINT, softenTint, eventFiles, eventKey, eventPictureFor, eventPrompt, eventScene, eventSlots, eventTint, hdEventPath, memoryAt, parseEventFile, parseEventPath } from "../src/game/hdEvents";
+import { EVENT_PICTURES, EVENT_TINT, softenTint, eventFiles, eventInfo, eventKey, eventPictureFor, eventPrompt, eventScene, eventSlots, eventTint, eventView, hdEventPath, memoryAt, parseEventFile, parseEventPath, stageCount } from "../src/game/hdEvents";
 import { MemLink } from "../src/game/memLink";
 import { characters, fremenLook, inRoom, location, locations, markPresent, place, roomRecord, roomSeating, troopLook, walk } from "../src/engine/world";
 import {
@@ -146,7 +146,12 @@ import {
   DENSITY_LEVEL,
   spotEvery,
   afterWaterLabel,
+  villageMeeting,
+  villageUsed,
+  nearestSietch,
+  KRYS_KG,
 } from "../src/engine/encounters";
+import { isVillage, VILLAGE_SQUARE, VILLAGE_VIEWS, villageKey, villageNow, villageStart, villageView } from "../src/engine/villages";
 import { fightOdds, squadAt } from "../src/engine/patrol";
 import {
   DEFAULT_QUESTS,
@@ -5811,6 +5816,138 @@ console.log("\nMeetings in the desert:");
       );
     }
 
+    // Village meetings: the square south of a village (V), market day and a sick child by the village's own days; done until a later hour.
+    {
+      const { mem, map, ctx } = fresh(savs[0]);
+      const vil = locations(mem).find((l) => isVillage(l))!;
+      mem.set8(vil.ds + 0x0a, mem.u8(vil.ds + 0x0a) & 0x7f);
+      if (mem.u8(0x2a) < 0x04) mem.set8(0x2a, 0x04);
+      for (let i = 0; i < 16; i++) mem.set8(0xfd8 + i * 16 + 0x0f, mem.u8(0xfd8 + i * 16 + 0x0f) & ~0x40);
+      // a wind-trap with room near by, and spice to pay with
+      const trap = nearestSietch(mem, map, (l) => mem.has(l.ds + 0x1b))!;
+      mem.set8(trap.place.ds + 0x0a, mem.u8(trap.place.ds + 0x0a) | 0x20);
+      mem.set8(trap.place.ds + WATER, 100);
+      mem.set16(0xa0, 1000);
+      enterPlace(ctx, vil);
+      const R = parseEventRules('{"sickChild": {"on": false}, "market": {"every": 1, "lasts": 1}, "quests": {"on": false}, "spots": {"on": false}}').rules;
+      const store = new Map<string, number>();
+      const maps = new FootMaps<EventKind>({ load: () => [...store], save: (e) => (store.clear(), e.forEach(([k, v]) => store.set(k, v))) });
+      const w = newDesertWalk();
+      stepOut(ctx, map, 0xff, w);
+      let fm = footMapNow(maps, mem, R, map)!;
+      footStepTo(fm, mem.u16(4), mem.u16(6));
+      const shown = fm.village?.kind === "market" && fm.village.view === villageView(vil) && squareAt(fm, VILLAGE_SQUARE) === "V" && knownSquares(fm).some((k) => k.k === "V");
+      // walk onto V (round S: stepping on the village's own cell takes you in)
+      const dirTo = (dx: number, dy: number) => (SQUARE_DIRS.findIndex((d) => d.x === dx && d.y === dy) + 1) as 1 | 2 | 3 | 4;
+      const go = (dx: number, dy: number) => {
+        walkDesert(ctx, map, dirTo(dx, dy), w);
+        footStepTo(fm, mem.u16(4), mem.u16(6));
+      };
+      const start = { ...fm.you };
+      if (start.x === 0) go(start.y < 0 ? 1 : 1, 0);
+      while (fm.you.y < 1) go(0, 1);
+      while (fm.you.y > 1) go(0, -1);
+      while (fm.you.x > 0) go(-1, 0);
+      while (fm.you.x < 0) go(1, 0);
+      const onV = fm.atVillage && fm.you.x === 0 && fm.you.y === 1;
+      const zero = { rand: () => 0 };
+      const met = villageMeeting(mem, map, R, maps, fm, zero);
+      const e = met.e!;
+      const sm = smugglers(mem).find((x) => x.region === vil.region);
+      const base = sm?.prices[2] ? sm.prices[2] * 10 : KRYS_KG;
+      const price = Math.max(10, Math.round((base * 0.7) / 10) * 10);
+      const choices = findChoices(mem, e, R);
+      const kTo = e.market?.krysTo;
+      const k0 = kTo ? mem.u8(kTo.ds + 0x16) : -1;
+      const a0 = mem.u16(0xa0);
+      const kText = takeFind(mem, map, e, R, "buyKrys");
+      const bought = !!kTo && mem.u8(kTo.ds + 0x16) === k0 + 1 && mem.u16(0xa0) === a0 - price / 10 && e.taken === true;
+      villageUsed(maps, fm, mem, R, e.village!.key);
+      const after = villageMeeting(mem, map, R, maps, fm, zero);
+      const doneToday = fm.village?.kind === null && fm.village.next?.days === 1 && after.e === null && !!after.busy?.includes("tomorrow");
+      // the next day: market again; no spice, no water deal; then 20 measures for 150 kg
+      const t0 = mem.u16(2);
+      mem.set16(2, t0 + 16);
+      fm = footMapNow(maps, mem, R, map)!;
+      fm.atVillage = true;
+      const e2 = villageMeeting(mem, map, R, maps, fm, zero).e!;
+      mem.set16(0xa0, 0);
+      const poor = findChoices(mem, e2, R).every((c) => !!c.blocked && c.blocked.includes("it costs"));
+      mem.set16(0xa0, 1000);
+      const w0 = e2.place ? mem.u8(e2.place.ds + WATER) : -1;
+      const wText = takeFind(mem, map, e2, R, "buyWater");
+      const watered = e2.amount === 20 && e2.market?.waterPrice === 150 && !!e2.place && mem.u8(e2.place.ds + WATER) === Math.min(WATER_MAX, w0 + 20) && mem.u16(0xa0) === 1000 - 15;
+      // an older save (an hour before the first deal) has the first market back
+      mem.set16(2, t0 - 1);
+      const older = footMapNow(new FootMaps<EventKind>({ load: () => [...store], save: () => {} }), mem, R, map)!;
+      mem.set16(2, t0);
+      const same = footMapNow(new FootMaps<EventKind>({ load: () => [...store], save: () => {} }), mem, R, map)!;
+      ok(
+        `village meetings: V south of ${vil.name} (view VIL${villageView(vil)}); market day there: a krys knife for ${price} kg (70 % of ${base}) to ${kTo?.name} (${k0} → ${k0 + 1}), done for the day; next day 20 water for 150 kg (blocked with no spice); an older save has the market back`,
+        shown && onV && e.kind === "market" && e.view === `VIL${villageView(vil)}.HSQ` && e.market?.krys === price && choices.map((c) => c.id).join() === "buyKrys,buyWater" &&
+          choices.every((c) => !c.blocked) && bought && kText.includes(kTo!.name) && doneToday && e2.kind === "market" && e2.village!.key !== e.village!.key && poor && watered && wText.includes(e2.place!.name) &&
+          older.village?.kind === "market" && older.village.key === e.village!.key && same.village?.kind === null,
+        `${kText} | ${wText} | ${after.busy} | start ${start.x},${start.y}`,
+      );
+
+      // The sick child: water from the nearest wind-trap, charisma, a sietch where a quest waits; Jessica halves it.
+      const RC = parseEventRules('{"market": {"on": false}, "sickChild": {"every": 1, "lasts": 1}}').rules;
+      fm = footMapNow(maps, mem, RC, map)!;
+      fm.atVillage = true;
+      const hi = { rand: () => 1e9 };
+      const c1 = villageMeeting(mem, map, RC, maps, fm, zero).e!;
+      const c0 = mem.u8(0x29);
+      const wb = c1.place ? mem.u8(c1.place.ds + WATER) : -1;
+      const cText = takeFind(mem, map, c1, RC);
+      const quest = questsUp(mem, RC.quests, maps.done, map)[0]?.place.name ?? null;
+      const given = c1.kind === "sickChild" && c1.amount === 5 && !!c1.place && mem.u8(c1.place.ds + WATER) === wb - 5 && mem.u8(0x29) > c0 && c1.rumour === quest && (!quest || cText.includes(quest));
+      const jess = characters(mem).findIndex((c) => c.id === JESSICA);
+      if (jess >= 0) mem.set8(0xfd8 + jess * 16 + 0x0f, mem.u8(0xfd8 + jess * 16 + 0x0f) | 0x40);
+      const c2 = villageMeeting(mem, map, RC, maps, fm, { rand: () => 10 }).e!;
+      const halved = jess < 0 || (c2.amount === 8 && !!c2.aid?.[0]?.includes("Half"));
+      // no wind-trap with that much: blocked, nothing taken
+      for (const l of locations(mem)) if (l.kind < 0x20 && mem.has(l.ds + WATER)) mem.set8(l.ds + WATER, 2);
+      const c3 = villageMeeting(mem, map, RC, maps, fm, hi).e!;
+      const dry = findChoices(mem, c3, RC)[0];
+      ok(
+        `village meetings: a sick child takes ${c1.amount} measures from ${c1.place?.name} (${wb} → ${wb - 5}), charisma ${c0} → ${mem.u8(0x29)}, and the mother names ${quest ?? "no quest"}; with Jessica half (${c2.amount}); with too little water the choice is dimmed`,
+        given && halved && c3.amount === (jess >= 0 ? 8 : 15) && !!dry.blocked && dry.blocked.includes(`${c3.amount} measures`),
+        `${cText} | ${dry.blocked}`,
+      );
+      // the days: every village has its own, both meetings only every few days, never on a path
+      const days = Array.from({ length: 30 }, (_, d) => villageNow(vil, d, d * 16, new QuestLog(), DEFAULT_EVENTS));
+      const upDays = days.filter((v) => v?.kind === "market").length;
+      const childDays = days.filter((v) => v?.kind === "sickChild").length;
+      const starts = [0, 1, 2, 3, 4, 5].map((n) => villageStart(n, "market", 10, 3));
+      const notVillage = villageNow({ ...vil, kind: 0x10 }, 0, 0, new QuestLog(), DEFAULT_EVENTS) === null;
+      ok(
+        `village meetings: market day 1 day in 3 (${upDays}/30), a sick child 2 days in 5 (${childDays}/30, first when both are up), each village on its own days; none at a sietch; never a quest's end`,
+        upDays >= 6 && upDays <= 10 && childDays === 12 && starts.every((d) => d <= 10 && d > 7) && new Set(starts).size > 1 && notVillage &&
+          !pathKinds(mem, DEFAULT_EVENTS, map).some((k) => k === "market" || k === "sickChild") && villageKey(3, "market", 12) === "village|3|market|12",
+        `starts ${starts.join()}`,
+      );
+      const p = parseEventRules('{"market": {"every": 4, "lasts": 2, "krys": 50, "waterPrice": 90, "water": [10, 12]}, "sickChild": {"every": 6, "lasts": 1, "water": [3, 4]}}');
+      const back = parseEventRules(eventRulesJson(p.rules));
+      const bad = parseEventRules('{"market": {"every": 0, "krys": 300, "waterPrice": -1}, "sickChild": {"lasts": 99}}');
+      ok(
+        "WORLD/EVENTS.JSON market and sickChild: every, lasts, krys %, water price, water read and written back; bad values reported",
+        p.problems.length === 0 && p.rules.market.every === 4 && p.rules.market.lasts === 2 && p.rules.market.krys === 50 && p.rules.market.waterPrice === 90 && p.rules.market.amount.join() === "10,12" &&
+          p.rules.sickChild.every === 6 && p.rules.sickChild.amount.join() === "3,4" && JSON.stringify(back.rules.market) === JSON.stringify(p.rules.market) &&
+          JSON.stringify(back.rules.sickChild) === JSON.stringify(p.rules.sickChild) && bad.problems.length === 4 && JSON.stringify(bad.rules.market) === JSON.stringify(DEFAULT_EVENTS.market),
+        bad.problems.join(" | "),
+      );
+      // their pictures: one per village view, the plain one for all, never another village's
+      const pics = new Map([["market", "plain"], [eventKey("market", 3), "three"]]);
+      ok(
+        "village meeting pictures: HD/EVENT/MARKET<1–6>.PNG and SICKCHILD<n>.PNG per village view, else the plain one; the template draws VIL<n>",
+        JSON.stringify(parseEventFile("HD/EVENT/MARKET3.PNG")) === JSON.stringify({ kind: "market", stage: 3 }) && parseEventFile("HD/EVENT/MARKET7.PNG") === null &&
+          parseEventFile("HD/EVENT/SICKCHILD6.PNG")?.stage === 6 && eventPictureFor(pics, "market", 3) === "three" && eventPictureFor(pics, "market", 2) === "plain" &&
+          eventPictureFor(new Map([[eventKey("market", 3), "three"]]), "market", 2) === null && eventView(eventInfo("market"), 3) === "VIL3.HSQ" && eventView(eventInfo("sickChild"), 1) === "VIL1.HSQ" &&
+          stageCount(eventInfo("market")) === 6,
+        `${eventView(eventInfo("market"), 3)}`,
+      );
+    }
+
     // Permanent spots: a spice blow's quest end stays on the map (*), a harvester renews the field there two days later; caps, regions, the rules file.
     {
       type Sq = { x: number; y: number };
@@ -6186,7 +6323,7 @@ console.log("\nClose-ups, character prompts, meeting pictures, quests remembered
       hdEventPath("botanists", "png", 3) === "HD/EVENT/BOTANISTS3.PNG" && parseEventFile("HD/EVENT/BOTANISTS3.PNG")?.stage === 3 && parseEventFile("HD/EVENT/BOTANISTS9.PNG") === null &&
         parseEventFile("HD/EVENT/WRECK2.PNG") === null && camp.size === 3 && camp.has(eventKey("botanists", 2)) &&
         pick(1) === "HD/EVENT/BOTANISTS.PNG" && pick(2) === "HD/EVENT/BOTANISTS2.WEBP" && pick(3) === "HD/EVENT/BOTANISTS2.WEBP" && pick(5) === "HD/EVENT/BOTANISTS4.PNG" &&
-        eventSlots() === EVENT_KINDS.length - 1 + CAMP_LOOKS.length && [1, 2, 3, 4].every((n) => pieces(n + 1) > pieces(n)) && pieces(1) >= 4,
+        eventSlots() === EVENT_KINDS.length - 3 + CAMP_LOOKS.length + 2 * VILLAGE_VIEWS.length && [1, 2, 3, 4].every((n) => pieces(n + 1) > pieces(n)) && pieces(1) >= 4,
       `${[1, 2, 3, 4, 5].map(pieces).join(" ")}`,
     );
     const p3 = eventPrompt("botanists", undefined, false, 3);
@@ -6201,7 +6338,7 @@ console.log("\nClose-ups, character prompts, meeting pictures, quests remembered
     EVENT_PICTURES.length === EVENT_KINDS.length &&
       EVENT_PICTURES.every((e) => {
         const t = eventPrompt(e.kind);
-        return t.includes(e.scene.replace("{camp}", e.stages?.[0] ?? "")) && !t.includes("{camp}") && t.includes("daylight") && t.includes("1920×1094");
+        return e.scene.replace("{camp}", e.stages?.[0] ?? "").split("{place}").every((part) => t.includes(part)) && !t.includes("{camp}") && !t.includes("{place}") && t.includes("daylight") && t.includes("1920×1094");
       }),
   );
   {
@@ -6210,7 +6347,7 @@ console.log("\nClose-ups, character prompts, meeting pictures, quests remembered
     const patrol = eventPrompt("scouts", undefined, true);
     ok(
       "meeting prompts with the remaster's own people: stray Fremen keep the chief's and the troop leader's looks, the patrol the captain's; meetings without people don't change",
-      people === "strayFremen:14+15,scouts:12,trader:13,botanists:14+15,crashedTrader:13,deserters:12,traderReturns:13" &&
+      people === "strayFremen:14+15,scouts:12,trader:13,botanists:14+15,crashedTrader:13,deserters:12,traderReturns:13,market:13+14+15,sickChild:8+14" &&
         /already painted/.test(fremen) && /two kinds/.test(fremen) && fremen.includes(`the chief (${CHAR_INFO[0x0e].quirks}; a fitted blue stillsuit (with a huge ribbed blue collar))`) &&
         fremen.includes(CHAR_INFO[0x0f].quirks) && fremen.includes(CHAR_INFO[0x0f].clothes) && !fremen.includes("sand-coloured stillsuits") && !fremen.includes("in the close-up") &&
         !/two kinds/.test(patrol) &&

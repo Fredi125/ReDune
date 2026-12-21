@@ -47,7 +47,7 @@ dune1992-re/
 │   ├── src/codecs/         ← TS ports: compression, sprite, sal, text, voc, map, font, dialogue, condit, conditVM, save, globdata, dat, hnm, herad, tablat, palette, lop, portrait (validated vs Python)
 │   ├── src/ui/             ← Game, Sprites, Rooms, Map, Font, Text, Audio, Music, Video, Story, Play, SaveEditor, ConditStudio, Archive
 │   ├── src/game/           ← Game tab: DOSBox boot (emulators pkg), WebGL filters, audio, input, file loading, live memory link
-│   ├── src/engine/         ← the game's logic rebuilt (Play tab): memory, world (walk), events (leave/arrive), talk, lines, actions, story (chapters, book), smuggler (shop, bills), travel (map, flying), places (new places from packs), desert (on foot), troops, encounters (desert meetings), panel (menus, compass, dial), globe (map screen, globe, results), density (SEE SPICE DENSITY), mapTroops (troops on the map), troopTalk (FIND PROSPECTORS, troop contacts), troopOrders (occupation, equipment, moving troops), hourly + troopWork (the hourly update), emperor (shipments, messages), raids, news, ending, music (songs, sounds), random, scene, text
+│   ├── src/engine/         ← the game's logic rebuilt (Play tab): memory, world (walk), events (leave/arrive), talk, lines, actions, story (chapters, book), smuggler (shop, bills), travel (map, flying), places (new places from packs), desert (on foot), troops, encounters (desert meetings), villages (village squares: market day, a sick child), panel (menus, compass, dial), globe (map screen, globe, results), density (SEE SPICE DENSITY), mapTroops (troops on the map), troopTalk (FIND PROSPECTORS, troop contacts), troopOrders (occupation, equipment, moving troops), hourly + troopWork (the hourly update), emperor (shipments, messages), raids, news, ending, music (songs, sounds), random, scene, text
 │   └── test/codecs.test.ts ← Byte-for-byte cross-check against lib/ using gamedata (83 checks)
 ├── docs/               ← Technical documentation
 │   ├── save_format.md      ← Complete save file map
@@ -602,6 +602,19 @@ python3 tools/condit_decompiler.py samples/CONDIT.HSQ --chains
   squares show as walked, the spot stands alone). The Game and Play tabs
   share one quest log (`browserQuestLog`; each used to save its own copy
   over the other's, which could wipe a spot found in the other tab).
+  **Village meetings** (`engine/villages.ts`, docs/engine.md): the six
+  villages have a square V one step south (0, +1, shown once you're out
+  with stillsuits), where on each village's own seeded days come market day
+  (every 3 days: a krys knife at 70 % of the village smuggler's price to
+  the nearest sietch +0x16, or 20–30 water for 150 kg to the nearest
+  wind-trap; Duncan a fifth off) and a sick child (every 5 days for 2:
+  5–15 water, half with Jessica or Chani, charisma +2, the mother names a
+  sietch where a quest waits); done by the hour in the quest log
+  (`village|n|kind|start`), EVENTS.JSON `market` / `sickChild`; both tabs
+  (Game tab: pauses on V like a spot). Pictures `HD/EVENT/MARKET<n>.PNG` /
+  `SICKCHILD<n>.PNG` per village view VIL1–6, Rooms tab → 🏜 Desert
+  meetings → 🏘 Village meetings (template with the profile's HD figures,
+  a prompt per village).
 - [ ] Stage 2: own emulator core with replacement gfx/music/sound drivers + a
   harness that diffs against the original. Stage 3: HD presentation. Stage 4:
   gradual logic port.
