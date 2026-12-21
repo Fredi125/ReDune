@@ -97,6 +97,8 @@ import { portraitOf } from "../game/hdPrompts";
 import { CloseUps, closeUpImage, drawCloseUp, drawSpeech, PlayPanel, speakingMs, talkingFrames, textItem, type CloseUpImage, type MenuItem } from "./PlayScreen";
 import { type GameScreen, PlayGlobe, useGlobeAssets } from "./PlayGlobe";
 import { downloadBytes, fetchGame, hex, Panel, Tag } from "./shared";
+import { StatusPanel } from "./StatusPanel";
+import { gameStatus } from "../engine/status";
 import { useIncoming, useOpenIn } from "./routing";
 
 const LANGUAGES: [number, string][] = [
@@ -526,6 +528,22 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
       }
       return !v;
     });
+  // the status panel next to the screen (not in the original; remembered per browser)
+  const [statusOn, setStatusOnState] = useState(() => {
+    try {
+      return localStorage.getItem("redune.play.status") === "1";
+    } catch {
+      return false;
+    }
+  });
+  const setStatusOn = (on: boolean) => {
+    setStatusOnState(on);
+    try {
+      localStorage.setItem("redune.play.status", on ? "1" : "0");
+    } catch {
+      /* private window */
+    }
+  };
   const hdIndex = useMemo(() => indexPlayHd(profiles.active?.files ?? []), [profiles.active?.files]);
   const [hd, setHd] = useState<PlayHd | null>(null);
   useEffect(() => {
@@ -1366,6 +1384,14 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
                   🗺 {showMap ? "close the flat map" : "flat map"}
                 </button>
               )}
+              <button
+                className={"btn small" + (statusOn ? " primary" : "")}
+                data-testid="play-status"
+                onClick={(e) => (e.currentTarget.blur(), setStatusOn(!statusOn))}
+                title="Spice, charisma, Paul's powers, troops (not in the original)"
+              >
+                📊 status
+              </button>
               {(hd || eventPics.size > 0) && (
                 <button
                   className={"btn small" + (hdOn ? " primary" : "")}
@@ -1578,6 +1604,7 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
           </div>
 
           <div className="col grow" style={{ minWidth: 260 }}>
+            {statusOn && <StatusPanel status={gameStatus(mem, travel?.map)} />}
             {foot && travel && (
               <DesertPanel
                 mem={mem}

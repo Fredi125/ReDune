@@ -208,6 +208,17 @@ tr.clickable:hover { background: #ffffff08; cursor: pointer; }
 .game-hud-line { min-height: 1.3em; margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .game-hud-line.wrap { white-space: normal; }
 .game-hud-show { position: absolute; top: 36px; right: 8px; z-index: 4; opacity: 0.85; }
+.game-hud-tabs { flex: 1; display: flex; gap: 3px; min-width: 0; }
+.game-hud-tabs .btn.tiny { padding: 0 6px; }
+.status-panel .status-row { display: flex; gap: 6px; align-items: baseline; margin-top: 3px; line-height: 1.35; }
+.status-panel .status-label { flex: 0 0 74px; color: var(--muted); }
+.status-panel.compact .status-label { flex-basis: 64px; }
+.status-panel .status-value { flex: 1; min-width: 0; }
+.status-panel .status-sub { font-size: 0.92em; }
+.status-panel.compact { font-size: 11px; }
+.status-bar { position: relative; display: inline-block; width: 64px; height: 6px; vertical-align: middle; background: #2a2116; border-radius: 3px; overflow: hidden; }
+.status-bar > span { position: absolute; left: 0; top: 0; bottom: 0; }
+.status-bar > i { position: absolute; top: -1px; bottom: -1px; width: 2px; background: #fff; opacity: 0.85; }
 .game-link-chip { position: absolute; top: 8px; left: 8px; max-width: calc(100% - 120px); display: flex; gap: 6px; align-items: center; padding: 3px 6px; border-radius: 6px; background: #2a0f08e0; border: 1px solid var(--red); font-size: 11px; z-index: 4; cursor: default; }
 .btn.tiny { font-size: 11px; padding: 1px 6px; line-height: 1.4; }
 .game-camp-note { position: absolute; max-width: 60%; padding: 4px 8px; border-radius: 6px; background: #0b1f0ee0; border: 1px solid #5fd36b; color: #d8f5dc; font-size: 11px; z-index: 4; pointer-events: none; }

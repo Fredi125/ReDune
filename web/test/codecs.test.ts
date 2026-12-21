@@ -49,7 +49,7 @@ import { parsePortrait, portraitImage } from "../src/codecs/portrait";
 import { CHAR_INFO, charPrompt, desertViewPrompt, portraitOf } from "../src/game/hdPrompts";
 import { EVENT_PICTURES, eventFiles, eventKey, eventPictureFor, eventPrompt, eventScene, eventSlots, eventTint, hdEventPath, memoryAt, parseEventFile, parseEventPath } from "../src/game/hdEvents";
 import { MemLink } from "../src/game/memLink";
-import { inRoom, location, locations, markPresent, place, roomRecord, walk } from "../src/engine/world";
+import { characters, inRoom, location, locations, markPresent, place, roomRecord, walk } from "../src/engine/world";
 import {
   cellsTo,
   compass,
@@ -239,7 +239,9 @@ import {
   turnTowards,
   writeNumber3,
   writeNumber5,
+  countHolders,
 } from "../src/engine/globe";
+import { CHARISMA_MAX, gameStatus, reachText, shownCharisma, WATER_OF_LIFE_CHARISMA } from "../src/engine/status";
 import { drawMapInfo, drawMapScreen, GlobeScreen, globePalette, printCodes, SheetArt } from "../src/game/globeScreen";
 import { drawDensityWindow, MapFigures, xorOutline } from "../src/game/globeScreen";
 import { densityRows, drawDensity, patternLine, ROWS_STRIDE } from "../src/game/globeRender";
@@ -6490,6 +6492,36 @@ console.log("\nThe hourly update:");
       ok("a week on each save: every place's troop list stays whole (each once, pointing back, not on the move)", whole === 3, `${whole}/3`);
     }
   } else skip("the hourly update on the saves", "needs MAP.HSQ, TABLAT.BIN, CONDIT.HSQ and the saves");
+}
+
+// ---------------------------------------------------------------------------
+// The status panel (engine/status.ts): numbers read from memory like the game keeps them.
+{
+  const f = join(ROOT, "SampleSave.SAV");
+  const need = ["MAP.HSQ", "TABLAT.BIN"].map((x) => join(GD, x));
+  if ([f, ...need].every((x) => existsSync(x))) {
+    const mem = new GameMemory(new DuneSave(read(f)).data);
+    const map = new WorldMap(decodeMap(read(join(GD, "MAP.HSQ"))), read(join(GD, "TABLAT.BIN")));
+    const st = gameStatus(mem, map);
+    ok("status: spice and charisma straight from DS:0xA0 / DS:0x29, charisma shown halved like SEE RESULTS", st.spice === mem.u16(0xa0) && st.charisma === mem.u8(0x29) && shownCharisma(st.charisma) === mem.u8(0x29) >> 1);
+    const check = new GameMemory(new DuneSave(read(f)).data);
+    countHolders(check, new Uint8Array(0));
+    ok("status: the men on each side are the ones SEE RESULTS counts (DS:0xAA yours, 0xAC the Harkonnens')", st.yours.men === check.u16(0xaa) && st.harkonnen.men === check.u16(0xac), `${st.yours.men}/${check.u16(0xaa)} ${st.harkonnen.men}/${check.u16(0xac)}`);
+    ok("status: the jobs add up to your troops", st.yours.jobs.reduce((n, j) => n + j.troops, 0) === st.yours.troops && st.yours.jobs.reduce((n, j) => n + j.men, 0) === st.yours.men);
+    ok("status: sietches found never more than there are, fortresses counted", st.sietches.found <= st.sietches.all && st.sietches.all > 0 && st.fortresses.all > 0 && st.fortresses.harkonnen <= st.fortresses.all, JSON.stringify([st.sietches, st.fortresses]));
+    const followers = characters(mem).filter((c) => c.flags & 0x40).map((c) => c.name);
+    ok("status: who follows you (flag 0x40)", JSON.stringify(st.followers) === JSON.stringify(followers), st.followers.join(", "));
+    mem.set16(0x1176, 1);
+    ok("status: Paul's powers hidden until they wake (DS:0x1176 under 2)", gameStatus(mem, map).reach === null && gameStatus(mem, map).inReach === null);
+    mem.set16(0x1176, 30);
+    const w = gameStatus(mem, map);
+    ok("status: once woken, his reach and the sietches it reaches from here", w.reach === 30 && w.inReach !== null && w.inReach <= w.sietches.found && reachText(w) === "30 steps", `${w.inReach}`);
+    mem.set16(0x1176, 0xffe2);
+    mem.set8(0x0a, mem.u8(0x0a) | 2);
+    const wol = gameStatus(mem, map);
+    ok("status: after the Water of Life he reaches all of Dune", wol.waterOfLife && reachText(wol) === "all of Dune");
+    ok("status: the Water of Life needs charisma 100 (shown 50, @0x2CEE), the top is 0xC8 (shown 100)", shownCharisma(WATER_OF_LIFE_CHARISMA) === 50 && shownCharisma(CHARISMA_MAX) === 100);
+  } else skip("the status panel", "needs the sample save, MAP.HSQ and TABLAT.BIN");
 }
 
 console.log(`\n${passed} passed, ${failed} failed, ${skipped} skipped`);

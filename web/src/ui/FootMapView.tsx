@@ -12,7 +12,7 @@
  * they fit, then you and S, else follows you, with an arrow on the edge
  * towards S.
  */
-import { useEffect, useRef } from "react";
+import { type ReactNode, useEffect, useRef } from "react";
 import type { GameMemory } from "../engine/memory";
 import { hasStillsuits } from "../engine/desert";
 import type { WorldMap } from "../engine/travel";
@@ -105,8 +105,8 @@ export function FootMapView(props: {
   h?: number;
   /** pixels a square */
   px?: number;
-  /** over the game screen (smaller, no legend); `onHide` puts it away */
-  compact?: { onHide: () => void };
+  /** over the game screen (smaller, no legend); `onHide` puts it away, `tabs` go in its header */
+  compact?: { onHide: () => void; tabs?: ReactNode };
 }) {
   const { fm, rev } = props;
   const w = props.w ?? (props.compact ? 13 : 21);
@@ -194,7 +194,8 @@ export function FootMapView(props: {
         onClick={(e) => e.stopPropagation()}
       >
         <div className="row" style={{ gap: 4, alignItems: "center", marginBottom: 2 }}>
-          <span style={{ flex: 1, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }} title={fm.place.name}>
+          {props.compact.tabs}
+          <span style={{ flex: props.compact.tabs ? "0 1 auto" : 1, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }} title={fm.place.name}>
             S = {fm.place.name}
           </span>
           <button className="btn tiny" title="Hide the map (it stays under the game)" data-testid="game-hud-hide" onClick={props.compact.onHide}>

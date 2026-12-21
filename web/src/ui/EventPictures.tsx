@@ -9,7 +9,7 @@
  */
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import type { EventKind } from "../engine/encounters";
+import { type EventKind, withEvent } from "../engine/encounters";
 import type { TrailClue, TrailClueKind, TrailPhase } from "../engine/footMap";
 import { renderView, sceneRgba, SceneFiles, type Scene } from "../engine/scene";
 import type { AssetSource } from "../game/assetSource";
@@ -37,6 +37,7 @@ import { drawTrailClue, hdTrailPath, TRAIL_PICTURES, trailFiles, trailInfo, trai
 import { HD_TEMPLATE } from "./HdPicture";
 import { useProfiles } from "./ProfileContext";
 import { downloadBytes } from "./shared";
+import { useEventRules } from "./useEventRules";
 
 /** The hours to preview at (day 1): their sky lights are daylight, the evening, the night and the morning. */
 export const HOURS: { hour: number; name: string }[] = [
@@ -67,6 +68,28 @@ export function EventPictures(props: { source: AssetSource }) {
   const files = useMemo(() => new SceneFiles((n) => source.find(n).then((f) => f?.bytes ?? null)), [source]);
   const pics = useMemo(() => eventFiles(pf.active?.files ?? []), [pf.active?.files]);
   const [hour, setHour] = useState(6);
+  // the meetings' on/off switches (the profile's WORLD/EVENTS.JSON, as in the Play and Game tabs)
+  const events = useEventRules("rooms");
+  // shown at once, while the profile saves
+  const [pending, setPending] = useState<Partial<Record<EventKind, boolean>>>({});
+  const isOn = (kind: EventKind) => pending[kind] ?? events.rules[kind].on;
+  // a switch shown early is dropped once the profile's file says the same
+  useEffect(() => {
+    setPending((p) => {
+      const left = Object.fromEntries(Object.entries(p).filter(([k, v]) => v !== undefined && events.rules[k as EventKind].on !== v));
+      return Object.keys(left).length === Object.keys(p).length ? p : left;
+    });
+  }, [events.rules]);
+  const toggle = async (kind: EventKind, on: boolean) => {
+    setPending((p) => ({ ...p, [kind]: on }));
+    const saved = await events.save(withEvent(events.rules, kind, on));
+    if (!saved) setPending((p) => ({ ...p, [kind]: undefined }));
+    setMsg(
+      saved
+        ? `${eventInfo(kind).name}: ${on ? "on" : "off"} in “${saved.profile.name}” (WORLD/EVENTS.JSON). The Play and Game tabs use it from their next meeting.`
+        : "Couldn't save the switch.",
+    );
+  };
   const [msg, setMsg] = useState("");
   const [busy, setBusy] = useState<string | null>(null);
   const input = useRef<HTMLInputElement>(null);
@@ -234,6 +257,17 @@ export function EventPictures(props: { source: AssetSource }) {
             <div key={id} className="col" style={{ gap: 4 }} data-testid={`event-${id}`}>
               <EventPreview files={files} kind={e.kind} stage={sl.stage} hour={hour} pic={pic?.blob ?? null} hd={hdPeople(e.kind).length ? hd : null} />
               {sl.stage && e.stages && <div className="small muted">{e.stages[sl.stage - 1]}</div>}
+              {(sl.stage ?? 1) === 1 && (
+                <label className="row small" style={{ gap: 6, alignItems: "center" }} title="Whether this meeting happens at all (the Play and Game tabs; saved in the profile's WORLD/EVENTS.JSON)">
+                  <input
+                    type="checkbox"
+                    checked={isOn(e.kind)}
+                    data-testid={`event-on-${e.kind}`}
+                    onChange={(ev) => void toggle(e.kind, ev.currentTarget.checked)}
+                  />
+                  {isOn(e.kind) ? "on in the game" : <span className="muted">off: never met</span>}
+                </label>
+              )}
               <div className="row" style={{ gap: 6, alignItems: "center", flexWrap: "wrap" }}>
                 <span style={{ flex: "1 1 120px" }}>
                   {slotName(sl)}

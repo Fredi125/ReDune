@@ -62,6 +62,8 @@ import { keyOf } from "../game/files";
 import { emulatorsBase } from "../game/emulator";
 import { type MemLink, whyNoLink } from "../game/memLink";
 import { FootMapView, QuestsNow } from "./FootMapView";
+import { StatusPanel } from "./StatusPanel";
+import { gameStatus } from "../engine/status";
 import { EventsEditor } from "./PlayDesert";
 import { useProfiles } from "./ProfileContext";
 import { fetchGame, hex } from "./shared";
@@ -73,6 +75,9 @@ const POLL_MS = 250;
 const FOOT_POLL_MS = 80;
 const FIND_MS = 1500;
 const HUD_KEY = "redune.game.hudMap";
+/** which page the box over the game shows: the map (on foot) or the status, and whether the status is open elsewhere */
+const HUD_TAB_KEY = "redune.game.hudTab";
+const HUD_STATUS_KEY = "redune.game.hudStatus";
 /** How long the game runs before the screen says the link isn't there. */
 const LINK_GRACE_MS = 8000;
 
@@ -274,6 +279,25 @@ export function GameLive(props: {
       /* not remembered */
     }
   };
+  // the box's page on foot (map / status), and the status box away from the desert
+  const remembered = (key: string, fallback: string) => {
+    try {
+      return localStorage.getItem(key) ?? fallback;
+    } catch {
+      return fallback;
+    }
+  };
+  const remember = (key: string, v: string) => {
+    try {
+      localStorage.setItem(key, v);
+    } catch {
+      /* not remembered */
+    }
+  };
+  const [hudTab, setHudTabState] = useState<"map" | "status">(() => (remembered(HUD_TAB_KEY, "map") === "status" ? "status" : "map"));
+  const setHudTab = (t: "map" | "status") => (setHudTabState(t), remember(HUD_TAB_KEY, t));
+  const [statusOn, setStatusOnState] = useState(() => remembered(HUD_STATUS_KEY, "off") === "on");
+  const setStatusOn = (on: boolean) => (setStatusOnState(on), remember(HUD_STATUS_KEY, on ? "on" : "off"));
 
   // The world map, from the same files the other tabs use.
   const source = useMemo(() => createAssetSource(fetchGame), []);
@@ -711,25 +735,58 @@ export function GameLive(props: {
         )
       : null;
 
+  // Over the game: on foot the map and the status (tabs), elsewhere the status alone (📊).
+  const linked = status.kind === "linked";
+  const standing = useMemo(() => (mem && linked ? gameStatus(mem, map) : null), [mem, snap?.rev, map, linked]); // eslint-disable-line react-hooks/exhaustive-deps
+  const hudTabs = (
+    <span className="game-hud-tabs">
+      {fm && (
+        <button className={"btn tiny" + (hudTab === "map" ? " primary" : "")} data-testid="game-hud-tab-map" onClick={() => setHudTab("map")} title="Your map on foot">
+          🗺 map
+        </button>
+      )}
+      <button
+        className={"btn tiny" + (!fm || hudTab === "status" ? " primary" : "")}
+        data-testid="game-hud-tab-status"
+        onClick={() => setHudTab("status")}
+        title="Spice, charisma, Paul's powers, troops (not in the original)"
+      >
+        📊 status
+      </button>
+    </span>
+  );
+  const showButton = (label: string, title: string, open: () => void) => (
+    <button
+      className="btn tiny game-hud-show"
+      data-testid="game-hud-show"
+      title={title}
+      onPointerDown={(e) => e.stopPropagation()}
+      onMouseDown={(e) => e.preventDefault()}
+      onClick={(e) => {
+        e.stopPropagation();
+        open();
+      }}
+    >
+      {label}
+    </button>
+  );
   const hudBox =
-    mem && fm && props.overlayHost && !meeting
+    mem && props.overlayHost && !meeting && (fm || standing)
       ? createPortal(
-          hud ? (
-            <FootMapView fm={fm} rev={snap!.rev} meetingsOn={meetingsOn} compact={{ onHide: () => setHud(false) }} />
+          fm ? (
+            hud ? (
+              hudTab === "status" && standing ? (
+                <StatusPanel status={standing} compact={{ tabs: hudTabs, onHide: () => setHud(false) }} />
+              ) : (
+                <FootMapView fm={fm} rev={snap!.rev} meetingsOn={meetingsOn} compact={{ tabs: hudTabs, onHide: () => setHud(false) }} />
+              )
+            ) : (
+              showButton("🗺 map", "Show the mini-map and the status over the game", () => setHud(true))
+            )
+          ) : statusOn && standing ? (
+            <StatusPanel status={standing} compact={{ onHide: () => setStatusOn(false) }} />
           ) : (
-            <button
-              className="btn tiny game-hud-show"
-              data-testid="game-hud-show"
-              title="Show the mini-map over the game"
-              onPointerDown={(e) => e.stopPropagation()}
-              onMouseDown={(e) => e.preventDefault()}
-              onClick={(e) => {
-                e.stopPropagation();
-                setHud(true);
-              }}
-            >
-              🗺 map
-            </button>
+            showButton("📊", "Show the status over the game: spice, charisma, Paul's powers, troops (not in the original)", () => setStatusOn(true))
           ),
           props.overlayHost,
         )
