@@ -12,14 +12,19 @@
  *     plays, each song once;
  *   - sounds are the VOC files (SN*.HSQ / SN*.VOC), one at a time like the
  *     game's Sound Blaster code (audio_start_voc @0xAB15 skips a sound while
- *     one is playing).
+ *     one is playing);
+ *   - voices (engine/voice.ts) go through the same one PCM channel: a voice
+ *     stops the sound playing (pcm_stop_voc_q) and no sound starts while it
+ *     speaks; a line's pages play one after the other.
  *
  * Browsers only start audio after a click or a key: call `unlock()` from one.
  */
 import { loadHerad, type HeradInfo, type HeradInstrument } from "../codecs/herad";
 import { decodeVoc } from "../codecs/voc";
+import { hsqDecompress, isHsq } from "../codecs/compression";
 import { DEFAULT_SYNTH_PARAMS, HeradStream, heradSongSeconds } from "./opl2";
 import { FADE_SECONDS, PLAYLIST, SONGS, SOUNDS, songFile } from "../engine/music";
+import { DEFAULT_LIP_STEP_S, lipStep, readVoiceFile } from "../engine/voice";
 
 export type MusicMode = "off" | "game" | "cd";
 export type Loader = (name: string) => Promise<Uint8Array | null>;
@@ -68,6 +73,31 @@ export interface AudioStatus {
   sound: number;
   locked: boolean;
   missing: string[];
+  /** the voice file speaking ("" for none) */
+  voice: string;
+  /** voices looked for and not found (the game is just silent then) */
+  voicesMissing: number;
+}
+
+/** One page of a voice, as it plays. */
+export interface VoicePage {
+  name: string;
+  seconds: number;
+  /** lip-sync bytes, one per step (engine/voice.ts), or null */
+  lips: Uint8Array | null;
+  /** ms from the track's start */
+  at: number;
+}
+
+/** A line's voice playing: its pages back to back, timed on performance.now()'s clock. */
+export interface VoiceTrack {
+  pages: VoicePage[];
+  /** performance.now() when the first page starts */
+  startedAt: number;
+  /** all pages, in ms */
+  ms: number;
+  /** seconds per lip-sync byte */
+  lipStep: number;
 }
 
 export class GameAudio {
@@ -86,6 +116,12 @@ export class GameAudio {
   private suspended = false;
   private loading = false;
   private missing = new Set<string>();
+  private voiceGen = 0;
+  private voiceNodes: AudioBufferSourceNode[] = [];
+  private voiceName = "";
+  private voiceUntil = 0;
+  private voiceMissing = new Set<string>();
+  private lipStepS: Promise<number> | null = null;
   mode: MusicMode = "game";
   musicVolume = 0.8;
   sfxVolume = 0.9;
@@ -131,6 +167,8 @@ export class GameAudio {
       sound: this.soundOn,
       locked: !this.ctx || this.ctx.state === "suspended",
       missing: [...this.missing],
+      voice: this.speaking ? this.voiceName : "",
+      voicesMissing: this.voiceMissing.size,
     };
   }
 
@@ -187,6 +225,7 @@ export class GameAudio {
    */
   sound(n: number, cut = false): void {
     if (!this.ctx || !this.sfxBus || !SOUNDS[n]) return;
+    if (this.speaking) return;
     if (this.soundOn && !cut) return;
     if (this.soundOn) {
       const old = this.soundNode;
@@ -222,7 +261,112 @@ export class GameAudio {
     });
   }
 
+  /** A voice is speaking (is_voc_pcm_playing). */
+  get speaking(): boolean {
+    return this.voiceNodes.length > 0 && performance.now() < this.voiceUntil;
+  }
+
+  /**
+   * Speak a line: `pages` are the files to try for each page (engine/voice.ts
+   * `lineVoice`), the first found plays. The track comes back once it has
+   * started, null when there is no voice (audio still locked, the files
+   * missing: the game is silent then and the text stays up).
+   */
+  async voice(pages: string[][]): Promise<VoiceTrack | null> {
+    this.stopVoice();
+    const gen = this.voiceGen;
+    if (!this.ctx || !this.sfxBus || !pages.length) return null;
+    const step = await (this.lipStepS ??= this.load("FREQ.HSQ").then(
+      (raw) => {
+        try {
+          return lipStep(raw && isHsq(raw) ? hsqDecompress(raw) : raw);
+        } catch {
+          return DEFAULT_LIP_STEP_S;
+        }
+      },
+      () => DEFAULT_LIP_STEP_S,
+    ));
+    const found: { name: string; buf: AudioBuffer | null; seconds: number; lips: Uint8Array | null }[] = [];
+    for (const names of pages) {
+      let page: (typeof found)[number] | null = null;
+      for (const name of names) {
+        if (this.voiceMissing.has(name)) continue;
+        const raw = await this.load(name).catch(() => null);
+        if (gen !== this.voiceGen || !this.ctx) return null;
+        const v = raw ? readVoiceFile(raw) : null;
+        if (!v) {
+          this.voiceMissing.add(name);
+          continue;
+        }
+        let buf: AudioBuffer | null = null;
+        if (v.samples.length) {
+          buf = this.ctx.createBuffer(1, v.samples.length, v.sampleRate);
+          const ch = buf.getChannelData(0);
+          for (let i = 0; i < v.samples.length; i++) ch[i] = (v.samples[i] - 128) / 128;
+        }
+        page = { name, buf, seconds: v.seconds, lips: v.lips };
+        break;
+      }
+      // a page without a file: the game speaks the pages it has
+      if (!page) break;
+      found.push(page);
+    }
+    if (gen !== this.voiceGen || !this.ctx || !this.sfxBus || !found.length) {
+      if (gen === this.voiceGen) this.changed();
+      return null;
+    }
+    // pcm_stop_voc_q: the sound playing stops for the voice
+    if (this.soundNode) {
+      const old = this.soundNode;
+      this.soundNode = null;
+      old.onended = null;
+      stopNode(old);
+      this.soundOn = 0;
+    }
+    const lead = 0.03;
+    let t = this.ctx.currentTime + lead;
+    let ms = 0;
+    const out: VoicePage[] = [];
+    for (const p of found) {
+      out.push({ name: p.name, seconds: p.seconds, lips: p.lips, at: ms });
+      if (p.buf) {
+        const src = this.ctx.createBufferSource();
+        src.buffer = p.buf;
+        src.connect(this.sfxBus);
+        src.start(t);
+        this.voiceNodes.push(src);
+      }
+      t += p.seconds;
+      ms += p.seconds * 1000;
+    }
+    const startedAt = performance.now() + lead * 1000;
+    this.voiceName = found[0].name;
+    this.voiceUntil = startedAt + ms;
+    const last = this.voiceNodes[this.voiceNodes.length - 1];
+    if (last)
+      last.onended = () => {
+        if (gen !== this.voiceGen) return;
+        this.voiceNodes = [];
+        this.changed();
+      };
+    this.changed();
+    return { pages: out, startedAt, ms, lipStep: step };
+  }
+
+  /** Stop the voice speaking (a new line, leaving the talk). */
+  stopVoice(): void {
+    this.voiceGen++;
+    const nodes = this.voiceNodes;
+    this.voiceNodes = [];
+    for (const n of nodes) {
+      n.onended = null;
+      stopNode(n);
+    }
+    if (nodes.length) this.changed();
+  }
+
   close(): void {
+    this.stopVoice();
     this.stopMusic();
     this.ctx?.close().catch(() => {});
     this.ctx = null;

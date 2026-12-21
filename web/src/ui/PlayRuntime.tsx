@@ -82,6 +82,7 @@ import { FootMaps, footStepTo, trailClue, type TrailClue } from "../engine/footM
 import { drawTrailClue, hdTrailPath, trailFiles, trailInfo, trailKey } from "../game/trailClues";
 import { formatString } from "../engine/text";
 import { GameAudio, type MusicMode } from "../audio/gameAudio";
+import { useLineVoice, voiceMouth } from "./useLineVoice";
 import { dripsHere, musicFor, SFX, SITUATION_NAMES, SOUND_NAMES } from "../engine/music";
 import { compass as compassOf, dayLabel, followerFaces, HEAD_UP, MIXER_MENU, menuPage, sunMoon, talkMenu, walkMenu, type MenuEntry } from "../engine/panel";
 import { PANEL_HEAD_TOP, PANEL_TOP, PanelArt, panelPalette, type Frieze, type PanelHit } from "../game/panelRender";
@@ -977,14 +978,30 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
     }
     return null;
   })();
-  // their head moves while the line is up (its animations in turn), then rests
+  // the line's voice (engine/voice.ts): PA/PA001I.VOC… from the game's files, silent when they aren't there
+  const voice = useLineVoice(audio, mem, log, (l) => {
+    const t = texts?.phrase[l.part] ?? null;
+    return { raw: t?.entries[phraseIndex(l)]?.raw ?? null, strings: { command: texts?.command, phrase: t } };
+  });
+  // their head moves while the line is up (its animations in turn), then rests;
+  // while its voice speaks, as long as the voice and with its lip-sync bytes
   const [mouth, setMouth] = useState(-1);
+  const voiced = voice && spoken && voice.i === spoken.i && voice.text === spoken.text ? voice.track : null;
   useEffect(() => {
     if (!closeUp || !spoken) {
       setMouth(-1);
       return;
     }
     const n = talkingFrames(closeUp.portrait).length;
+    if (voiced) {
+      let at: { frame: number; lip: number | null } | null = { frame: -1, lip: null };
+      const t = window.setInterval(() => {
+        at = voiceMouth(voiced, performance.now(), n, at);
+        setMouth(at ? at.frame : -1);
+        if (!at) window.clearInterval(t);
+      }, 40);
+      return () => window.clearInterval(t);
+    }
     const until = performance.now() + speakingMs(spoken.text);
     let f = 0;
     setMouth(0);
@@ -998,7 +1015,7 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
       setMouth(f);
     }, 100);
     return () => window.clearInterval(t);
-  }, [closeUp, spoken?.i, spoken?.text]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [closeUp, spoken?.i, spoken?.text, voiced]); // eslint-disable-line react-hooks/exhaustive-deps
   const closeUpImg = useMemo<CloseUpImage | null>(() => {
     if (!closeUp) return null;
     const frames = talkingFrames(closeUp.portrait);
@@ -1488,6 +1505,7 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
                   ? "♪ click the screen to start the music and sounds"
                   : `♪ ${audioNow.name || (audioNow.pending ? "…" : "—")}${audioNow.fading ? " (fading out)" : ""}${music ? ` · ${SITUATION_NAMES[music.situation]}` : ""}${audioPrefs.mode === "cd" ? " · CD-style order" : ""}`}
               {audioNow.sound > 0 && <span data-testid="play-sound-now"> · 🔊 {SOUND_NAMES[audioNow.sound]}</span>}
+              {audioNow.voice && <span data-testid="play-voice-now"> · 🗣 {audioNow.voice}</span>}
               {audioNow.missing.length > 0 && <span style={{ color: "var(--red)" }}> · missing {audioNow.missing.join(", ")}</span>}
             </div>
             <div className="panel" style={{ minHeight: 92, width: 960, maxWidth: "100%", boxSizing: "border-box" }} data-testid="walk-dialogue">

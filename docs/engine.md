@@ -1141,6 +1141,47 @@ the scenes they belong to aren't rebuilt: 1 (a scripted scene, @0x2638),
 3 (the night attack, @0x0B1E), 8 (the worm ride, @0x4924), 9 / 10 (the
 comm room's screen off / on, @0x277B / @0x28BD).
 
+### Voices
+
+`engine/voice.ts` names a line's recording the way
+create_voc_file_name_from_bx (@0xA8BC) does, `audio/gameAudio.ts` plays it
+(`voice`), `ui/useLineVoice.ts` starts it with each new line in the Play tab
+and moves the close-up's mouth with it. A file is
+`P<s>\P<s><nnn><I|O><v>.VOC`:
+
+* `s` = `'A'` + the speaker (0–14, the two Fremen 14 and 15 share O):
+  A Leto, B Jessica, C Thufir, D Duncan, E Gurney, F Stilgar, G Kynes,
+  H Chani, I Harah, J the Baron, K Feyd, L the Emperor, M the Harkonnen
+  captain, N the smuggler, O a Fremen.
+* `nnn` = the phrase − the speaker's base: DS:0xD7F4, 17 words built by
+  loc_0CFB9 from the DIALOGUE table, one per 8 entries: the first line of
+  the first non-empty entry, its phrase − 1 (an empty entry's first word is
+  0xFFFF: `cmp word [si], 0FFh` sign-extends). Stilgar.SAV: 0 49 136 201
+  286 381 0 20 94 139 146 155 173 186 210 242 437.
+* `I` indoors (DS:0xEA ≤ 0, DS:6 = 0x80, DS:4 ≠ 1), else `O`; when that file
+  is missing the other one (`xor [37E2h], 6`).
+* `v` = `'A'` + (page | DS:0x47E0): a text page break (0xFE) adds 0x1000 to
+  the number (@0x94E8), so page 2 of a line is variant B; DS:0x47E0 is the
+  value lines with byte 0 bit 4 (0x10) note while their text is made
+  (loc_08A3B for inserted strings: an occupation is told by 0x84, an item by
+  0x86–0x88 and 0x85; loc_08ACC for numbers: "in Ï days" = min(8, DS:0xCF));
+  nothing inserted → `rand & 3` at the end of the first page. Reset per line
+  (loc_088AF).
+
+A VOC's 26-byte header is skipped whatever it says; the first block (type
+5, text) holds the lip-sync bytes from its third byte to 0xFF, one per
+FREQ.HSQ length / 32 (28,224 samples at 22,222 Hz → 39.7 ms). The mouth
+changes frame on every new byte and rests on 0; which frame a byte picks
+(via DS:0x47D2, the head's last animation entry) isn't traced, so frames
+step in turn. 953 of the 955 lines of characters 0–15 have a recording
+(not the Emperor's 91:156–157); every page of the 38 multi-page lines and
+every variant the 0x10 lines can pick is there (`test/voice.test.ts`). A
+voice stops the sound playing and no sound starts while it talks; a line
+whose file is missing stays silent (the text shows for its reading time).
+Not yet: the troop leaders' lines on the map (@0x8110, numbered from
+0x10A), the narrator's lines told by a companion (DS:0x47DC, 0x3E8 up) and
+the narrator's COMMAND strings (loc_0AB4F, the PZ folder).
+
 ### HD pictures
 
 The Play tab shows the active profile's HD pictures (`game/playHd.ts`,
@@ -1275,8 +1316,6 @@ and meetings there not checked yet.
   plan; the music on collapsing (WORMSUIT); dangers on the way (loc_04182:
   cells with bits 0x30), what happens on arriving (loc_02170 characters
   moving, loc_0503C battles where you are).
-* Phrase voices (WHAT? replays one); the speech bubble's own shape and the
-  talking heads' timing; the book's pages (its cover only).
-* Lines with byte 0 bit 4 (0x10) note a value in DS:0x47E0 while the text is
-  made (@0x89D3, loc_08ACC → loc_08AC3; a random one if nothing is inserted).
-  What reads it isn't traced yet.
+* The voices of troop leaders on the map and of the narrator (see Voices);
+  the speech bubble's own shape and the talking heads' timing; the book's
+  pages (its cover only).
