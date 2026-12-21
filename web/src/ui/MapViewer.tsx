@@ -28,6 +28,9 @@ import {
   renderFlat,
   undoEdit,
   viewCell,
+  withZones,
+  zonesFromBits,
+  zonesToBits,
   WORLD_ROWS,
   WORLD_W,
   ZONE_COLOURS,
@@ -40,7 +43,7 @@ import {
 } from "../game/mapViews";
 import { downloadBytes, fetchGame, Panel, Tag } from "./shared";
 import { useTint } from "./tint";
-import { useIncoming } from "./routing";
+import { useIncoming, useOpenIn } from "./routing";
 import { UseInGame } from "./UseInGame";
 
 type View = FlatView | "globe" | "screen";
@@ -127,8 +130,11 @@ export function MapViewer() {
   const [picked, setPicked] = useState<number | null>(null);
   const [pickedField, setPickedField] = useState<number | null>(null);
   const [showPlaces, setShowPlaces] = useState(true);
-  const [save, setSave] = useState<{ name: string; mem: GameMemory } | null>(null);
+  const [save, setSave] = useState<{ name: string; sav: DuneSave; mem: GameMemory } | null>(null);
+  /** the save's zones, a byte a cell (bits 0x30), painted on when shown */
+  const [zones, setZones] = useState<Uint8Array | null>(null);
   const [saveZones, setSaveZones] = useState(true);
+  const sendTo = useOpenIn();
   const [gameSaves, setGameSaves] = useState<{ path: string; blob: Blob }[]>([]);
   // editing
   const [editing, setEditing] = useState(false);
@@ -138,7 +144,7 @@ export function MapViewer() {
   const undo = useRef<Edit[][]>([]);
   const redo = useRef<Edit[][]>([]);
   const stroke = useRef<Edit[] | null>(null);
-  const [dirty, setDirty] = useState<{ map: boolean; map2: boolean }>({ map: false, map2: false });
+  const [dirty, setDirty] = useState<{ map: boolean; map2: boolean; save: boolean }>({ map: false, map2: false, save: false });
   // globe + map screen
   const [spin, setSpin] = useState(false);
   const [results, setResults] = useState(false);
@@ -179,7 +185,16 @@ export function MapViewer() {
 
   const openSave = (name: string, bytes: Uint8Array) => {
     try {
-      setSave({ name, mem: new GameMemory(new DuneSave(bytes).data) });
+      const sav = new DuneSave(bytes);
+      const mem = new GameMemory(sav.data);
+      const bits = mem.mapBits();
+      setSave({ name, sav, mem });
+      setZones(bits ? zonesFromBits(bits, 0xc5f9) : null);
+      setSaveZones(true);
+      setDirty((d) => ({ ...d, save: false }));
+      // strokes on the last save's zones mean nothing for this one
+      undo.current = undo.current.filter((st) => !st.some((e) => e.target === "save"));
+      redo.current = redo.current.filter((st) => !st.some((e) => e.target === "save"));
       setError("");
     } catch (e) {
       setError(`Couldn't read ${name} as a save: ${e}`);
@@ -235,23 +250,21 @@ export function MapViewer() {
   const gamePal = useMemo(() => (files?.onmap ? globePalette({ onmap: files.onmap }) : null), [files]);
   const resultsPal = useMemo(() => (files?.onmap ? globePalette({ onmap: files.onmap, fresk: files.fresk }) : null), [files]);
 
-  // A save's places, and its zones over the map's (restore_from_save_memory @0xB473).
+  // A save's places (and its zones, `zones`: the game puts them over the map's, restore_from_save_memory @0xB473).
   const withSave = useMemo(() => {
     if (!files || !save) return null;
     const wm = new WorldMap(files.cells, files.tablat);
-    wm.mark(save.mem);
     const places: Place[] = locations(save.mem).map((l) => {
       const lon = save.mem.u16(l.ds + 2);
       const lat = s16(save.mem.u16(l.ds + 4));
       return { n: l.n, name: l.name, kind: l.kind, lon, lat, cell: wm.cell(lon, lat), field: save.mem.u8(l.ds + 0x10), density: save.mem.u8(l.ds + 0x12) };
     });
-    const bits = save.mem.mapBits();
-    const zoned = new WorldMap(files.cells, files.tablat);
-    if (bits) zoned.applySaved(bits);
-    return { places, zoned: zoned.cells, hasBits: !!bits };
-  }, [files, save, rev]); // eslint-disable-line react-hooks/exhaustive-deps
+    return { places, hasBits: !!zones };
+  }, [files, save, zones]);
 
-  const shown = files ? (withSave && saveZones && withSave.hasBits ? withSave.zoned : files.cells) : null;
+  /** painting zones goes to the save while its zones are shown, else to MAP.HSQ */
+  const onSave = !!(zones && saveZones);
+  const shown = useMemo(() => (files ? (zones && saveZones ? withZones(files.cells, zones) : files.cells) : null), [files, zones, saveZones, rev]); // eslint-disable-line react-hooks/exhaustive-deps
   const density = useMemo(() => (withSave ? new Map(withSave.places.filter((p) => p.field).map((p) => [p.field, p.density] as const)) : null), [withSave]);
   const places = showPlaces ? (withSave?.places ?? []) : [];
   const inp = shown ? { cells: shown, map2: files?.map2, gamePal, resultsPal, pickedField, density } : null;
@@ -308,11 +321,12 @@ export function MapViewer() {
   const paintAt = (x: number, y: number) => {
     if (!files || !geo) return;
     const cells = brushCells(geo, view as FlatView, x, y, radius);
-    const e = paint(files.cells, files.map2, cells, tool, value[tool]);
+    const toSave = tool === "zone" && onSave && zones;
+    const e = toSave ? paint(zones, null, cells, "zone", value.zone) : paint(files.cells, files.map2, cells, tool, value[tool]);
     if (!e) return;
+    if (toSave) e.target = "save";
     (stroke.current ??= []).push(e);
-    setDirty((d) => (e.target === "map" ? { ...d, map: true } : { ...d, map2: true }));
-    if (tool === "zone") setSaveZones(false);
+    setDirty((d) => ({ ...d, [e.target]: true }));
     bump();
   };
   const endStroke = () => {
@@ -325,20 +339,20 @@ export function MapViewer() {
   const doUndo = () => {
     const s = undo.current.pop();
     if (!s || !files) return;
-    for (let i = s.length - 1; i >= 0; i--) undoEdit(files.cells, files.map2, s[i]);
+    for (let i = s.length - 1; i >= 0; i--) undoEdit(files.cells, files.map2, s[i], zones);
     redo.current.push(s);
     bump();
   };
   const doRedo = () => {
     const s = redo.current.pop();
     if (!s || !files) return;
-    for (const e of s) redoEdit(files.cells, files.map2, e);
+    for (const e of s) redoEdit(files.cells, files.map2, e, zones);
     undo.current.push(s);
     bump();
   };
   const pickValue = (cell: number) => {
-    if (!files) return;
-    const b = files.cells[cell];
+    if (!files || !shown) return;
+    const b = shown[cell];
     setValue((v) => ({ ...v, height: b & 0x0f, zone: (b >> 4) & 3, field: files.map2?.[cell] ?? v.field }));
   };
 
@@ -500,6 +514,14 @@ export function MapViewer() {
     g.drawImage(src, 0, 0, c.width, c.height);
     if (view === "world" || view === "stored") g.drawImage(overRef.current!, 0, 0, c.width, c.height);
     c.toBlob((b) => b && b.arrayBuffer().then((a) => downloadBytes(`DUNE-${view.toUpperCase()}-${layer.toUpperCase()}.PNG`, new Uint8Array(a))));
+  };
+
+  /** The save with the painted zones packed back in (create_save_in_memory @0xB427). */
+  const savedBytes = () => {
+    if (!save || !zones) return new Uint8Array();
+    const bits = save.mem.mapBits();
+    if (bits) zonesToBits(zones, bits);
+    return save.sav.serialize();
   };
 
   const flat = view === "world" || view === "stored";
@@ -884,6 +906,19 @@ export function MapViewer() {
                   ⤓ MAP2.HSQ
                 </button>
               )}
+              {dirty.save && save && (
+                <>
+                  <button className="btn primary" title="The save with the zones you painted" onClick={() => downloadBytes(save.name, savedBytes())} data-testid="map-save-export">
+                    ⤓ {save.name}
+                  </button>
+                  <button className="btn" title="Put this save into your game files in the Game tab, then load it from the game's own menu" onClick={() => sendTo("game", save.name, savedBytes())}>
+                    ▶ Play this save
+                  </button>
+                  <button className="btn" title="Open it in the Play tab (the rebuilt game)" onClick={() => sendTo("play", save.name, savedBytes())} data-testid="map-save-play">
+                    🚶 Walk &amp; talk
+                  </button>
+                </>
+              )}
             </div>
           }
         >
@@ -918,9 +953,25 @@ export function MapViewer() {
             <span className="muted">{radius}</span>
           </div>
           <div className="small muted" style={{ marginTop: 6 }}>
-            ✎ paint is on: drag over the map. Alt+click takes the cell's values. Height and zone change MAP.HSQ (the zones only matter until a save
-            puts its own over them, so new games see them); spice fields change MAP2.HSQ (SEE SPICE DENSITY, and which place a cell's spice goes to).
-            Export or ▶ use in game when done.
+            {editing ? "✎ paint is on: drag over the map. Alt+click takes the cell's values. " : "Tick ✎ paint, then drag over the map. "}
+            {tool === "zone" ? (
+              onSave ? (
+                <>
+                  <b>Zones go into {save!.name}</b> (a save keeps its own: they replace MAP.HSQ's when it loads), so load it to see them: green
+                  turns the desert views on foot green (VG01–10) and shows on the globe and map; Fremen / Harkonnen areas count in SEE RESULTS.
+                  Untick “zones from the save” to paint MAP.HSQ's instead (only new games see those).
+                </>
+              ) : (
+                <>
+                  Zones go into MAP.HSQ: a new game starts with them, a save brings its own. Open a save above to paint its zones instead.
+                </>
+              )
+            ) : tool === "height" ? (
+              "Height changes MAP.HSQ (the globe's and the map's shading)."
+            ) : (
+              "Spice fields change MAP2.HSQ: SEE SPICE DENSITY, and which place a cell's spice goes to."
+            )}{" "}
+            Export or ▶ use when done.
           </div>
         </Panel>
       )}

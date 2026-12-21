@@ -356,10 +356,19 @@ Views (web Map tab, `web/src/game/mapViews.ts`; `tools/map_decoder.py
 longitude), or at their real lengths, centred; the game's globe and SEE
 DUNE MAP view are the driver ports in `web/src/game/globeRender.ts`.
 
+Zones in a save: 0x317F bytes before DS:0 (save offset 6), four cells a
+byte, the first in the top two bits (docs/save_format.md). Green painted
+into MAP.HSQ only reaches new games; the Map tab paints an opened save's
+zones instead when it shows them. What reads them: the desert view on foot
+(loc_0380C: green VG01–10 when one of the cells from 1 left to 2 right of
+yours is 0x10), the globe and map screen (green colours), SEE RESULTS
+(@0xBFE3: 0x30 counts for the Harkonnens, the rest for you), the hourly
+ecology and wind-trap updates.
+
 ### Related ASM Functions
 - `map_func` @0xB58B: a position's cell (TABLAT offsets, rounded column)
-- @0xB427: a save's map bits → the cells' 0x30 bits
-- @0xB473: the cells' 0x30 bits → the save's map bits
+- `create_save_in_memory` @0xB427: the cells' 0x30 bits → the save's map bits (0xC5FC / 4 bytes)
+- `restore_from_save_memory` @0xB473: the save's map bits → the cells' 0x30 bits
 
 ### Related Resources
 - **TABLAT.BIN**: the rows (above)

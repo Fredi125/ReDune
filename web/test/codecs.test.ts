@@ -7310,6 +7310,59 @@ console.log("\nMap tab views (MAP.HSQ by TABLAT rows):");
         skip("world map vs Python", String(e));
       }
     } else skip("world map vs Python", "python3 unavailable");
+    // a save's zones: unpacked like restore_from_save_memory @0xB473, packed back like create_save_in_memory @0xB427
+    const saves = ["SampleSave.SAV", "Stilgar.SAV", "ModMe.SAV"].map((f) => join(ROOT, f)).filter((p) => existsSync(p));
+    let zonesOk = saves.length > 0;
+    for (const f of saves) {
+      const mem = new GameMemory(new DuneSave(read(f)).data);
+      const bits = mem.mapBits()!;
+      const z = MV.zonesFromBits(bits, cells.length);
+      const wm = new WorldMap(cells, read(tabPath));
+      wm.applySaved(bits);
+      const before = bits.slice();
+      MV.zonesToBits(z, bits);
+      if (!eq(MV.withZones(cells, z), wm.cells) || !eq(bits, before)) zonesOk = false;
+    }
+    ok("a save's zones unpack like the game and pack back byte for byte", zonesOk, `${saves.length} saves`);
+    // paint green near a place in a save, write it, load it again: the desert there is green
+    const stil = join(ROOT, "Stilgar.SAV");
+    if (existsSync(stil)) {
+      const tab = read(tabPath);
+      const sav = new DuneSave(read(stil));
+      const mem = new GameMemory(sav.data);
+      const zones = MV.zonesFromBits(mem.mapBits()!, cells.length);
+      const viewAt = (m: GameMemory) => {
+        const wm = new WorldMap(cells, tab);
+        wm.applySaved(m.mapBits()!);
+        return desertView(m, wm);
+      };
+      // standing on foot two rows north of a sietch with no green round it
+      const spot = locations(mem).find((l) => {
+        if (l.kind >= 0x20) return false;
+        const lon = (mem.u16(l.ds + 2) + 0x0300) & 0xffff;
+        const lat = s16v(mem.u16(l.ds + 4)) - 2;
+        const c = geo.cell(lon, lat);
+        for (let k = -6; k <= 6; k++) if ((zones[c + k] ?? 0) === 0x10) return false;
+        return Math.abs(lat) < 90;
+      });
+      if (spot) {
+        const lon = (mem.u16(spot.ds + 2) + 0x0300) & 0xffff;
+        const lat = s16v(mem.u16(spot.ds + 4)) - 2;
+        mem.set16(0x1150, spot.ds);
+        mem.set16(4, lon);
+        mem.set16(6, lat & 0xff);
+        const was = viewAt(mem);
+        const p = MV.positionXY(geo, "world", lon, lat);
+        const e = MV.paint(zones, null, MV.brushCells(geo, "world", Math.floor(p.x), p.y, 3), "zone", 1)!;
+        MV.zonesToBits(zones, mem.mapBits()!);
+        const again = new GameMemory(new DuneSave(sav.serialize()).data);
+        const now = viewAt(again);
+        ok(
+          `green painted next to ${spot.name} turns its desert view on foot green (${was.file} → ${now.file})`,
+          !!e && !was.green && now.green && /^VG\d\d/.test(now.file) && /^DN\d\d/.test(was.file),
+        );
+      } else skip("painted green in the desert", "no sietch without green found");
+    }
   } else skip("Map tab views", "MAP.HSQ / MAP2.HSQ / TABLAT.BIN missing");
 }
 

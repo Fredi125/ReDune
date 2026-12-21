@@ -276,7 +276,8 @@ export function renderFlat(map: WorldMap, view: FlatView, layer: Layer, inp: Lay
 export type Tool = "height" | "zone" | "field";
 
 export interface Edit {
-  target: "map" | "map2";
+  /** MAP.HSQ's cells, MAP2.HSQ's, or an opened save's zones (`zonesFromBits`) */
+  target: "map" | "map2" | "save";
   cells: number[];
   before: number[];
   /** what was painted (for redo) */
@@ -316,16 +317,51 @@ export function paint(mapCells: Uint8Array, map2: Uint8Array | null, cells: numb
   return edit.cells.length ? edit : null;
 }
 
-export function undoEdit(mapCells: Uint8Array, map2: Uint8Array | null, e: Edit): void {
-  const arr = e.target === "map2" ? map2 : mapCells;
+export function undoEdit(mapCells: Uint8Array, map2: Uint8Array | null, e: Edit, save: Uint8Array | null = null): void {
+  const arr = e.target === "map2" ? map2 : e.target === "save" ? save : mapCells;
   if (!arr) return;
   for (let i = e.cells.length - 1; i >= 0; i--) arr[e.cells[i]] = e.before[i];
 }
 
-export function redoEdit(mapCells: Uint8Array, map2: Uint8Array | null, e: Edit): void {
-  const arr = e.target === "map2" ? map2 : mapCells;
+export function redoEdit(mapCells: Uint8Array, map2: Uint8Array | null, e: Edit, save: Uint8Array | null = null): void {
+  const arr = e.target === "map2" ? map2 : e.target === "save" ? save : mapCells;
   if (!arr) return;
   for (let i = 0; i < e.cells.length; i++) arr[e.cells[i]] = e.after[i];
+}
+
+// ---------------------------------------------------------------------------
+// A save's zones: the map bits it keeps (DS-relative 0x317F bytes before DS:0).
+
+/**
+ * restore_from_save_memory @0xB473: a save's packed bits → each cell's
+ * bits 0x30 (0x00, 0x10 green, 0x20 Fremen, 0x30 Harkonnen), four cells a
+ * byte, the first cell in the top two bits.
+ */
+export function zonesFromBits(bits: Uint8Array, cells: number): Uint8Array {
+  const out = new Uint8Array(cells);
+  for (let i = 0; i < cells && i >> 2 < bits.length; i++) out[i] = ((bits[i >> 2] >> (6 - 2 * (i & 3))) & 3) << 4;
+  return out;
+}
+
+/**
+ * create_save_in_memory @0xB427: each cell's bits 0x30 back into the packed
+ * bits (the game packs 0xC5FC / 4 bytes; the last 3 cells past the map keep
+ * what they had).
+ */
+export function zonesToBits(zones: Uint8Array, bits: Uint8Array): void {
+  const n = Math.min(zones.length, bits.length * 4);
+  for (let i = 0; i < n; i++) {
+    const sh = 6 - 2 * (i & 3);
+    bits[i >> 2] = (bits[i >> 2] & ~(3 << sh)) | (((zones[i] >> 4) & 3) << sh);
+  }
+}
+
+/** The cells with a save's zones over MAP.HSQ's (what the game holds after loading it). */
+export function withZones(cells: Uint8Array, zones: Uint8Array): Uint8Array {
+  const out = cells.slice();
+  const n = Math.min(cells.length, zones.length);
+  for (let i = 0; i < n; i++) out[i] = (cells[i] & 0xcf) | (zones[i] & 0x30);
+  return out;
 }
 
 // ---------------------------------------------------------------------------
