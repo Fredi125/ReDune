@@ -13,9 +13,15 @@ import { fileURLToPath } from "node:url";
 import { hsqDecompress } from "../src/codecs/compression";
 import { DuneSave } from "../src/codecs/save";
 import { loadTextTable } from "../src/codecs/text";
-import { entryPtr, lineAt } from "../src/engine/lines";
+import { entryPtr, lineAt, type Line } from "../src/engine/lines";
 import { GameMemory } from "../src/engine/memory";
-import { DEFAULT_LIP_STEP_S, lineVoice, lipAt, lipStep, phrasePages, readVoiceFile, voiceBases, voiceNames, voicePlace, voiceVariant } from "../src/engine/voice";
+import { DEFAULT_LIP_STEP_S, lineVoice, lipAt, lipStep, phrasePages, promptVoice, readVoiceFile, TROOP_LEADER_SPEAKER, voiceBases, voiceNames, voicePlace, voiceVariant } from "../src/engine/voice";
+import { decodeMap } from "../src/codecs/map";
+import { loadCondit } from "../src/codecs/condit";
+import { WorldMap } from "../src/engine/travel";
+import { makeCtx, phraseIndex } from "../src/engine/talk";
+import { formatString } from "../src/engine/text";
+import { askMore, contactTroop, endContact } from "../src/engine/troopTalk";
 import { voiceMouth } from "../src/ui/useLineVoice";
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -175,6 +181,44 @@ if (existsSync(MANIFEST) && existsSync(SAVE) && existsSync(join(GD, "PHRASE11.HS
   m2.set8(6, 0x40);
   const out = voicePlace(m2);
   ok("I inside a building (DS:6 = 0x80, not room 1, nobody visiting), else O", inside === "I" && room1 === "O" && visitor === "O" && out === "O", [inside, room1, visitor, out].join(""));
+
+  // the troop leaders on the map screen
+  const pr = [0x54, 0x55].map((s) => promptVoice(mem, s, bases));
+  ok(
+    "map: MOVE TROOP's prompts (COMMAND 0x54 / 0x55) numbered 0x10A + DS:0xD810 past the string (@0x8110): PO15E, PO15F",
+    pr.every((v) => v && v.speaker === TROOP_LEADER_SPEAKER && v.pages.length === 1 && voices.has(v.pages[0][0])) && pr[0]!.pages[0][0] === "PO/PO15E" + voicePlace(mem) + ".VOC" && pr[1]!.pages[0][0].startsWith("PO/PO15F"),
+    pr.map((v) => v?.pages[0].join("|")).join(" "),
+  );
+  ok("map: no prompt, no voice", promptVoice(mem, 0, bases) === null);
+  if (["MAP.HSQ", "TABLAT.BIN", "CONDIT.HSQ"].every((f) => existsSync(join(GD, f)))) {
+    const sav = new DuneSave(read(SAVE));
+    const m4 = new GameMemory(sav.data);
+    const map = new WorldMap(decodeMap(read(join(GD, "MAP.HSQ"))), read(join(GD, "TABLAT.BIN")));
+    map.mark(m4);
+    const numbers = new Map<number, number>();
+    const ctx = makeCtx(loadCondit(read(join(GD, "CONDIT.HSQ"))), m4, (l) => formatString(part[l.part].entries[phraseIndex(l)].raw, m4, { command, phrase: part[l.part], numbers }));
+    const b4 = voiceBases(m4);
+    const said = new Set<string>();
+    let voiced = 0;
+    let total = 0;
+    // each line's voice made as it's said (its variant reads the talk's variables then)
+    const voiceOf = (l: Line | null) => {
+      if (!l?.text) return;
+      total++;
+      const v = lineVoice(m4, l, part[l.part].entries[phraseIndex(l)]?.raw ?? null, { command, phrase: part[l.part] }, b4);
+      if (l.id === TROOP_LEADER_SPEAKER && v && v.pages.every((p) => voices.has(p[0]))) voiced++;
+      if (v) said.add(v.pages.map((p) => p[0].slice(3, -4)).join("+"));
+    };
+    for (let id = 0; id < 68; id++) {
+      const c = contactTroop(ctx, map, id, null, numbers);
+      if (!c) continue;
+      voiceOf(c.line);
+      const more = askMore(ctx, map, c, numbers);
+      voiceOf(more.line);
+      endContact(ctx, more);
+    }
+    ok("map: what the troop leaders say in their box (DIALOGUE lines of character 15, \"too far\" too) has its PO voice", total >= 20 && voiced === total && said.size >= 6, `${voiced}/${total}: ${[...said].join(" ")}`);
+  } else skip("map: the troop leaders' lines", "needs MAP.HSQ, TABLAT.BIN and CONDIT.HSQ");
 } else skip("voice names", "needs gamedata/manifest.txt, Stilgar.SAV and the PHRASE files");
 
 console.log(`\n${passed} passed, ${failed} failed, ${skipped} skipped`);

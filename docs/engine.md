@@ -926,8 +926,8 @@ the record, x, y | DS:0x46EB << 8) and then every troop on the move
   ModMe's out of reach and, with more power, in reach (the report with
   the ornithopter and the knife); in the browser, all of it on the map.
 * **Not done**: the troop box while hovering a figure (loc_078BC: ours is
-  a line of text), a place's box on a click (loc_05FB0), the leader's
-  voice (numbered from 0x10A, @0x8110). The orders are below.
+  a line of text), a place's box on a click (loc_05FB0). The leader's
+  voice: see Voices. The orders are below.
 
 ### Troop orders
 
@@ -1254,9 +1254,19 @@ step in turn. 953 of the 955 lines of characters 0–15 have a recording
 every variant the 0x10 lines can pick is there (`test/voice.test.ts`). A
 voice stops the sound playing and no sound starts while it talks; a line
 whose file is missing stays silent (the text shows for its reading time).
-Not yet: the troop leaders' lines on the map (@0x8110, numbered from
-0x10A), the narrator's lines told by a companion (DS:0x47DC, 0x3E8 up) and
-the narrator's COMMAND strings (loc_0AB4F, the PZ folder).
+**On the map screen** (`ui/useMapVoice.ts`) the troop leader speaks too:
+what he says in his box (loc_07C02 → loc_09719, ASK FOR MORE INFORMATION,
+his answer to an occupation loc_07BBE) are DIALOGUE lines of character 15,
+voiced like any other (loc_09EFD, folder PO: "My troop is settled in
+Habbanya-Tabr, awaiting your orders." = PO046I + a variant); the prompt his
+box shows while you pick MOVE TROOP's destination (loc_080DF, COMMAND 0x54 /
+0x55) is a string numbered past the lines (loc_088AF, @0x8110: [4780h] +=
+0x10A + DS:0xD810), PO15EI / PO15FI.VOC (`promptVoice`). His face in the
+box moves with the voice (speaker < 0x10, loc_09F1C), cut to the same
+square as at rest; CUT CONTACT or leaving the map stops him. All 26 lines
+the leaders say on Stilgar.SAV's map have their file. Not yet: the
+narrator's lines told by a companion (DS:0x47DC, 0x3E8 up) and the
+narrator's COMMAND strings (loc_0AB4F, the PZ folder).
 
 ### HD pictures
 
@@ -1393,6 +1403,6 @@ and meetings there not checked yet.
   plan; the music on collapsing (WORMSUIT); dangers on the way (loc_04182:
   cells with bits 0x30), what happens on arriving (loc_02170 characters
   moving, loc_0503C battles where you are).
-* The voices of troop leaders on the map and of the narrator (see Voices);
+* The narrator's voice (see Voices);
   the speech bubble's own shape and the talking heads' timing; the book's
   pages (its cover only).

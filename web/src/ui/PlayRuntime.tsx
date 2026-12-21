@@ -980,10 +980,11 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
     return null;
   })();
   // the line's voice (engine/voice.ts): PA/PA001I.VOC… from the game's files, silent when they aren't there
-  const voice = useLineVoice(audio, mem, log, (l) => {
+  const linePhrase = (l: Line) => {
     const t = texts?.phrase[l.part] ?? null;
     return { raw: t?.entries[phraseIndex(l)]?.raw ?? null, strings: { command: texts?.command, phrase: t } };
-  });
+  };
+  const voice = useLineVoice(audio, mem, log, linePhrase);
   // their head moves while the line is up (its animations in turn), then rests;
   // while its voice speaks, as long as the voice and with its lip-sync bytes
   const [mouth, setMouth] = useState(-1);
@@ -1401,6 +1402,9 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
                 porPal={panelArt!.por}
                 strItem={strItem}
                 raw={commandRaw}
+                audio={audio}
+                closeUps={closeUps}
+                phraseOf={linePhrase}
                 lang={lang}
                 onCommand={onGlobeCommand}
                 onChange={bump}

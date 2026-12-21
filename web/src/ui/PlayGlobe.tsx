@@ -106,6 +106,10 @@ import { PlayPanel, wrapText, type CloseUpImage, type MenuItem } from "./PlayScr
 import { gameCodes } from "../codecs/font";
 import type { Ctx } from "../engine/lines";
 import { clearOrdersFromRoom, orderedFromRoom, takeOrdersPick } from "../engine/roomTroops";
+import type { GameAudio } from "../audio/gameAudio";
+import type { CloseUps } from "./PlayScreen";
+import type { PhraseOf } from "./useLineVoice";
+import { useLeaderFrames, useMapVoice, useVoiceMouth } from "./useMapVoice";
 import {
   askMore,
   contactPick,
@@ -238,6 +242,10 @@ export interface PlayGlobeProps {
    * number the game rewrote for the line.
    */
   talk?: (numbers: ReadonlyMap<number, number>) => Ctx | null;
+  /** the leader's voice: where it plays, his talking frames and a line's phrase (none: he's silent) */
+  audio?: GameAudio;
+  closeUps?: CloseUps;
+  phraseOf?: PhraseOf;
   /** the troop leader's close-up at rest (his face goes in the box's square) */
   leaderFace?: CloseUpImage | null;
   active: boolean;
@@ -471,6 +479,14 @@ export function PlayGlobe(props: PlayGlobeProps) {
 
   // the leader's box: placed by his troop's figure, his line cut to the text's width
   const prompt = order?.kind === "move" ? order.prompt : null;
+  // his voice (loc_09EFD), his mouth in the box moving with it
+  const leaderVoice = useMapVoice(props.audio, mem, screen === "map" && props.active, { line: contact?.line ?? null, prompt }, props.phraseOf);
+  const leaderTalk = useLeaderFrames(props.closeUps, mem, screen === "map");
+  const leaderMouth = useVoiceMouth(leaderVoice, leaderTalk?.length ?? 0, () => {
+    st.current.dirty = true;
+  });
+  /** the face in his box: the talking frame while he speaks, else at rest */
+  const faceNow = (leaderMouth >= 0 && leaderTalk?.[leaderMouth]) || props.leaderFace;
   const talkView = (() => {
     if (screen !== "map" || !contact || (!prompt && !contact.line?.text)) return null;
     // with the density window open: under it while a destination is picked, over it after an answer
@@ -560,9 +576,9 @@ export function PlayGlobe(props: PlayGlobeProps) {
           invertOutline(rgba, o, a, b);
         }
         shown.current = a;
-        if (talkView && props.leaderFace) {
+        if (talkView && faceNow) {
           const under = density && !boxOver ? { x0: density.x, y0: density.y, x1: density.x + DENSITY_SIZE.w, y1: density.y + DENSITY_SIZE.h } : null;
-          drawFace(rgba, props.leaderFace, talkView.box.face, under, WIDE_S);
+          drawFace(rgba, faceNow, talkView.box.face, under, WIDE_S, props.leaderFace);
         }
         c.getContext("2d")!.putImageData(new ImageData(rgba, WIDE_W, WIDE_H), 0, 0);
         return;
@@ -573,10 +589,10 @@ export function PlayGlobe(props: PlayGlobeProps) {
     }
     shown.current = fb;
     const rgba = viewRgba(fb, pal);
-    if (screen === "map" && talkView && props.leaderFace) {
+    if (screen === "map" && talkView && faceNow) {
       // under the window, the face shows where the window leaves it
       const under = density && !boxOver ? { x0: density.x, y0: density.y, x1: density.x + DENSITY_SIZE.w, y1: density.y + DENSITY_SIZE.h } : null;
-      drawFace(rgba, props.leaderFace, talkView.box.face, under);
+      drawFace(rgba, faceNow, talkView.box.face, under, 1, props.leaderFace);
     }
     c.getContext("2d")!.putImageData(new ImageData(rgba, VIEW_W, VIEW_H), 0, 0);
   };
@@ -1145,6 +1161,7 @@ export function PlayGlobe(props: PlayGlobeProps) {
           data-figure-spots={screen === "map" ? figureSpots() : ""}
           data-contact={contact ? `${contact.id},${contact.far ? "far" : "near"}` : ""}
           data-line={contact?.line?.text ?? ""}
+          data-voice={leaderVoice ? `${leaderMouth}` : ""}
           data-order={order ? (order.kind === "move" ? `move:${order.pick.route.filter(Boolean).length}` : order.kind) : released ? "released" : ""}
           data-swap={order?.kind === "equipment" ? `${order.swap.troop.join("")}/${order.swap.place.join(",")}` : ""}
           data-results={gs?.results ? "1" : ""}
@@ -1250,14 +1267,17 @@ function drawFace(
   under: { x0: number; y0: number; x1: number; y1: number } | null = null,
   /** ours: canvas pixels a pixel of the game's screen (the wider map's canvas) */
   scale = 1,
+  /** the picture the square is cut by (the face at rest: a talking frame keeps its square) */
+  crop: CloseUpImage | null = null,
 ): void {
+  const c = crop && crop.width === img.width && crop.height === img.height ? crop : img;
   let top = img.height;
   let sum = 0;
   let n = 0;
   const side = Math.min(img.width, Math.round(img.height * 0.6));
-  for (let y = 0; y < img.height; y++)
-    for (let x = 0; x < img.width; x++)
-      if (img.data[(y * img.width + x) * 4 + 3]) {
+  for (let y = 0; y < c.height; y++)
+    for (let x = 0; x < c.width; x++)
+      if (c.data[(y * c.width + x) * 4 + 3]) {
         if (y < top) top = y;
         if (y < side) {
           sum += x;

@@ -35,8 +35,14 @@
  * length / 32: the game times its own test sound and keeps 0x800/0x10000
  * of it.
  *
- * Not here: the troop leaders' lines on the map screen (@0x8110 numbers
- * them past 0x10A), a character telling you the narrator's lines (DS:0x47DC,
+ * On the map screen the troop leaders' lines (loc_07C02 → loc_09719, the
+ * occupation answers loc_07BBE) are DIALOGUE lines of character 15, voiced
+ * like any other (loc_09EFD: folder PO); the prompt the leader's box shows
+ * while you pick a destination (loc_080DF, COMMAND 0x54 / 0x55) is numbered
+ * 0x10A past the string (@0x8110: [4780h] += 0x10A + DS:0xD810), so
+ * PO15EI.VOC / PO15FI.VOC (`promptVoice`).
+ *
+ * Not here: a character telling you the narrator's lines (DS:0x47DC,
  * numbered from 0x3E8) and the narrator's COMMAND strings (folder PZ,
  * loc_0AB4F).
  */
@@ -223,6 +229,25 @@ export function voiceVariant(raw: Uint8Array, mem: GameMemory | null, s: Strings
   // loc_089C1: the end of the first page, nothing picked: one of 4 at random
   if (pending) set(random() & 3);
   return variant;
+}
+
+/** The troop leaders' speaker: character 15, its voices in folder PO (load_voc_and_lipsync_data clamps to 14). */
+export const TROOP_LEADER_SPEAKER = 0x0f;
+/** @0x8110: a COMMAND string the leader says on the map is numbered this far past it. */
+export const PROMPT_VOICE_OFFSET = 0x10a;
+
+/**
+ * loc_080DF: the voice of COMMAND string `str` said by the troop leader in
+ * his box on the map: loc_088AF sets [4780h] to the string and the variant
+ * to 0, @0x8110 adds 0x10A and DS:0xD810 (the 'O' speakers' base), and
+ * loc_09EFD plays it for speaker [47C4h] (the leader). One page.
+ */
+export function promptVoice(mem: GameMemory, str: number, bases = voiceBases(mem)): LineVoice | null {
+  const base = bases[LAST_SPEAKER];
+  if (base === undefined || str <= 0) return null;
+  const phrase = (str + PROMPT_VOICE_OFFSET + base) & 0xffff;
+  const names = voiceNames(bases, TROOP_LEADER_SPEAKER, phrase, voicePlace(mem));
+  return names.length ? { speaker: TROOP_LEADER_SPEAKER, phrase, variant: 0, pages: [names] } : null;
 }
 
 /** A line's voice, page by page: the files to try for each. */
