@@ -949,7 +949,7 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
     if (!mem || !meeting || !travel || !texts?.cf) return;
     const ev = events.rules;
     const add: Said[] = [];
-    if (c === "walk") add.push({ who: "Paul", text: "", you: true, note: walkOn(meeting, ev) });
+    if (c === "walk") add.push({ who: "Paul", text: "", you: true, note: walkOn(meeting, ev, mem) });
     else if (isFind(meeting)) {
       const choice = findChoices(mem, meeting, ev).find((x) => x.id === c);
       if (!choice) return;

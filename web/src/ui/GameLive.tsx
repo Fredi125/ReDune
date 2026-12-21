@@ -550,16 +550,14 @@ export function GameLive(props: {
     const lines = [...m.lines];
     const e = m.e;
     if (e.kind === "strayFremen") {
-      if (what === "water") lines.push(giveWater(mem, map, e, rules));
-      else if (what === "accept") {
-        const before = mem.clone();
-        const r = acceptJoin(mem, e, rules);
-        if (r) {
-          const n = await link.writeChanges(before, mem);
-          lines.push(n < 0 ? "The game's memory couldn't be written: they didn't join." : r.text);
-        }
-      } else if (what === "refuse") lines.push(refuseJoin(e, rules));
-      else lines.push(walkOn(e, rules));
+      // water given (charisma), joining (the troop), walking past (charisma): all written back
+      const before = mem.clone();
+      const text =
+        what === "water" ? giveWater(mem, map, e, rules) : what === "accept" ? (acceptJoin(mem, e, rules)?.text ?? null) : what === "refuse" ? refuseJoin(e, rules) : walkOn(e, rules, mem);
+      if (text !== null) {
+        const n = await link.writeChanges(before, mem);
+        lines.push(n < 0 ? (what === "accept" ? "The game's memory couldn't be written: they didn't join." : "The game's memory couldn't be written: nothing was changed.") : text);
+      }
     } else if (isFind(e)) {
       const choice = what === "walk" ? null : findChoices(mem, e, rules).find((c) => c.id === what);
       if (choice?.blocked) lines.push(`${choice.action}: ${choice.blocked}.`);
@@ -570,7 +568,7 @@ export function GameLive(props: {
         lines.push(n < 0 ? "The game's memory couldn't be written: nothing was changed." : text);
         // a trade at the camp: it grows, and they're busy for a few days
         if (n >= 0 && e.kind === "botanists" && e.taken && foot.current) footMaps.current.campTraded(foot.current);
-      } else lines.push(walkOn(e, rules));
+      } else lines.push(walkOn(e, rules, mem));
     } else if (what === "mark") {
       e.stage = "done";
       const before = mem.clone();
@@ -581,7 +579,7 @@ export function GameLive(props: {
       }
     } else {
       eventState.current.seen = eventState.current.seen.filter((s) => s.place !== e.place.n);
-      lines.push(walkOn(e, rules));
+      lines.push(walkOn(e, rules, mem));
     }
     setMeeting({ e: { ...e } as Encounter, lines, choices: isFind(e) && e.stage !== "done" ? findChoices(mem, e, rules) : undefined });
   };

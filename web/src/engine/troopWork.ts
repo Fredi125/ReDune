@@ -287,6 +287,16 @@ function allMotivationUp(mem: GameMemory, al: number): void {
   for (let t = TROOPS_FIRST; t < TROOPS_END; t += TROOP_SIZE) if (!(mem.u8(t + 3) & 0xa0)) motivationUp(mem, t, al);
 }
 
+/** increase_charisma_by_al @0x6F78 on memory alone (story.ts increaseCharisma notes it too): up to 0xC8; every 4 points raise your troops' motivation. */
+export function charismaUp(mem: GameMemory, by: number): void {
+  const ah = mem.u8(0x29);
+  let al = (by + ah) & 0xff;
+  if (al > 0xc8) al = 0xc8;
+  mem.set8(0x29, al);
+  const step = (((al & 0xfc) - (ah & 0xfc)) & 0xff) >> 2;
+  if (step) allMotivationUp(mem, step);
+}
+
 /** loc_06FB0: charisma − al (at least 1); every 4 points lost lower your troops' motivation. */
 export function charismaDown(mem: GameMemory, by: number): void {
   const old = mem.u8(0x29);

@@ -17,6 +17,10 @@
  *   `seen` % of the time a sentry sees you and you run with nothing.
  * - WALK ON.
  *
+ * Companions (encounters.ts, `PatrolAid`): each of Gurney and Stilgar with
+ * you makes your Fremen fight one army level better; with Thufir the
+ * sentries see you half as often.
+ *
  * A patrol with half or more hurt breaks (a chance of 2 · hurt / men below
  * that), and its camp may give a reward, by `rewards` percent: laser guns
  * (1–2), spice (150–400 kg), its ornithopter (+0x15) for the sietch, or none
@@ -107,6 +111,13 @@ export interface Patrol {
   men: number;
 }
 
+/** Who's with you: Gurney / Stilgar lead the fight (+1 army level each), Thufir (his name) times the sentries' rounds. */
+export interface PatrolAid {
+  leaders: string[];
+  quiet: string | null;
+}
+export const NO_AID: PatrolAid = { leaders: [], quiet: null };
+
 /** One choice: its menu line, why it can't be made (null: it can), what you know about it. */
 export interface PatrolOption {
   id: PatrolChoiceId;
@@ -163,8 +174,8 @@ export function squadAt(mem: GameMemory, place: LocationRec | null): Troop | nul
 }
 
 /** What your troop does to the patrol, and what it risks. */
-export function fightOdds(mem: GameMemory, t: Troop, p: Patrol, r: PatrolRules) {
-  const level = armyLevel(mem, t);
+export function fightOdds(mem: GameMemory, t: Troop, p: Patrol, r: PatrolRules, aid: PatrolAid = NO_AID) {
+  const level = Math.min(MAX_LEVEL, armyLevel(mem, t) + aid.leaders.length);
   const hurt = Math.min(p.men, Math.round(t.population * 2 * (1 + level / 4)));
   const scale = r.safeAt <= 0 ? 0 : Math.max(0, 1 - level / r.safeAt);
   const lossChance = r.risk[0] * scale;
@@ -200,15 +211,21 @@ export function equipmentText(e: number): string {
 }
 
 /** The choices, with what blocks them and what you'd risk (`place`: the sietch the quest is from). */
-export function patrolOptions(mem: GameMemory, place: LocationRec | null, p: Patrol, r: PatrolRules): PatrolOption[] {
+/** The sentries' chance of seeing you steal: halved with Thufir. */
+const seenChance = (r: PatrolRules, aid: PatrolAid) => (aid.quiet ? r.seen / 2 : r.seen);
+
+export function patrolOptions(mem: GameMemory, place: LocationRec | null, p: Patrol, r: PatrolRules, aid: PatrolAid = NO_AID): PatrolOption[] {
   const out: PatrolOption[] = [];
   const at = place && !(place.status & 0x80) ? place.name : "the sietch";
   const t = squadAt(mem, place);
   if (!t) out.push({ id: "fremen", action: PATROL_ACTIONS.fremen, blocked: `no troop of yours at ${at} to send`, info: "" });
   else {
-    const o = fightOdds(mem, t, p, r);
+    const o = fightOdds(mem, t, p, r, aid);
     const job = JOBS[mem.u8(t.ds + 3) & 0x0f] ?? "waiting";
-    const who = `the troop at ${at}: ${t.population} Fremen, ${job}, army skill ${LEVEL_NAMES[o.level]} (${armySkill(mem, t)}), ${equipmentText(mem.u8(t.ds + 0x19))}`;
+    const own = armyLevel(mem, t);
+    const led =
+      aid.leaders.length && o.level > own ? ` — ${aid.leaders.join(" and ")} ${aid.leaders.length === 1 ? "leads" : "lead"} them: they fight as ${LEVEL_NAMES[o.level]}` : "";
+    const who = `the troop at ${at}: ${t.population} Fremen, ${job}, army skill ${LEVEL_NAMES[own]} (${armySkill(mem, t)}), ${equipmentText(mem.u8(t.ds + 0x19))}${led}`;
     const hits = o.hurt >= p.men ? `They'd take out all ${p.men}` : `They'd hurt ${o.hurt} of the ${p.men} (${o.breaks} % it breaks)`;
     const risk =
       o.most > 0
@@ -228,7 +245,13 @@ export function patrolOptions(mem: GameMemory, place: LocationRec | null, p: Pat
   }
   if (!place || !mem.has(place.ds + 0x17)) out.push({ id: "steal", action: PATROL_ACTIONS.steal, blocked: "no sietch to bring them to", info: "" });
   else if (mem.u8(place.ds + 0x17) >= 0xff) out.push({ id: "steal", action: PATROL_ACTIONS.steal, blocked: `${at} can't hold more laser guns`, info: "" });
-  else out.push({ id: "steal", action: PATROL_ACTIONS.steal, blocked: null, info: `1 or 2 laser guns for ${at}; ${r.seen} % of the time a sentry sees you and you run with nothing.` });
+  else
+    out.push({
+      id: "steal",
+      action: PATROL_ACTIONS.steal,
+      blocked: null,
+      info: `1 or 2 laser guns for ${at}; ${seenChance(r, aid)} % of the time a sentry sees you and you run with nothing${aid.quiet ? ` (${aid.quiet} times the sentries' rounds: half as often)` : ""}.`,
+    });
   return out;
 }
 
@@ -283,13 +306,22 @@ function reward(mem: GameMemory, place: LocationRec | null, p: Patrol, hurt: num
 }
 
 /** The choice made: what happens (the save keeps it). */
-export function choosePatrol(mem: GameMemory, place: LocationRec | null, p: Patrol, id: PatrolChoiceId, r: PatrolRules, t: PatrolText, rng: Rng): { text: string; done: boolean } {
-  const opt = patrolOptions(mem, place, p, r).find((o) => o.id === id);
+export function choosePatrol(
+  mem: GameMemory,
+  place: LocationRec | null,
+  p: Patrol,
+  id: PatrolChoiceId,
+  r: PatrolRules,
+  t: PatrolText,
+  rng: Rng,
+  aid: PatrolAid = NO_AID,
+): { text: string; done: boolean; broke?: boolean } {
+  const opt = patrolOptions(mem, place, p, r, aid).find((o) => o.id === id);
   if (!opt || opt.blocked) return { text: opt?.blocked ? `${opt.action}: ${opt.blocked}.` : "", done: false };
   const at = place && !(place.status & 0x80) ? place.name : "the sietch";
   const v = { men: p.men, from: p.from, place: at };
   if (id === "steal") {
-    if (chance(rng, r.seen)) return { text: t.seen, done: true };
+    if (chance(rng, seenChance(r, aid))) return { text: t.seen, done: true };
     const n = addAt(mem, place!, 0x17, pick(rng, 1, 2));
     return { text: fill(t.steal, { ...v, what: n === 1 ? "a laser gun" : `${n} laser guns` }), done: true };
   }
@@ -297,7 +329,7 @@ export function choosePatrol(mem: GameMemory, place: LocationRec | null, p: Patr
   const parts: string[] = [];
   if (id === "fremen") {
     const sq = squadAt(mem, place)!;
-    const o = fightOdds(mem, sq, p, r);
+    const o = fightOdds(mem, sq, p, r, aid);
     hurt = o.hurt;
     parts.push(fill(t.fremen, { ...v, hurt }));
     if (o.most > 0 && chance(rng, o.lossChance)) {
@@ -314,5 +346,5 @@ export function choosePatrol(mem: GameMemory, place: LocationRec | null, p: Patr
   const breaks = hurt * 2 >= p.men || chance(rng, (200 * hurt) / p.men);
   if (!breaks) parts.push(fill(id === "fremen" ? t.fremenHeld : t.powersHeld, v));
   else parts.push(t.broke, reward(mem, place, p, hurt, r, t, rng));
-  return { text: parts.join(" "), done: true };
+  return { text: parts.join(" "), done: true, broke: breaks };
 }

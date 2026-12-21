@@ -73,7 +73,8 @@ import { addPopulation, allTroops, isFremen, MAX_POPULATION, type Troop, TROOP_B
 import { currentRecord, enterPlace, freeEquipment, headingTo, isPackPlace, type TravelNote, type WorldMap } from "./travel";
 import { locations, type LocationRec } from "./world";
 import { kg } from "./smuggler";
-import { choosePatrol, copyPatrol, DEFAULT_PATROL, makePatrol, MAX_LEVEL, MAX_PATROL_SHARE, type Patrol, type PatrolChoiceId, PATROL_REWARDS, PATROL_TEXT, patrolOptions, type PatrolReward, type PatrolRules, type PatrolText, squadAt } from "./patrol";
+import { choosePatrol, copyPatrol, DEFAULT_PATROL, makePatrol, MAX_LEVEL, MAX_PATROL_SHARE, type Patrol, type PatrolAid, type PatrolChoiceId, PATROL_REWARDS, PATROL_TEXT, patrolOptions, type PatrolReward, type PatrolRules, type PatrolText, squadAt } from "./patrol";
+import { CHANI, companions, DEED_NAMES, type DeedRules, DEFAULT_DEEDS, doDeed, DUNCAN, GURNEY, HARAH, JESSICA, MAX_DEED, STILGAR, THUFIR } from "./deeds";
 import { type CampSpot, DEFAULT_QUESTS, type FootMap, type FootMaps, MAX_EVERY, MAX_NEAR, MAX_PATH_LENGTH, type QuestRules, seeded } from "./footMap";
 
 export const EVENTS_PATH = "WORLD/EVENTS.JSON";
@@ -533,6 +534,10 @@ export interface EventRules {
   reverendMothers: MothersRules;
   /** where the meetings wait with the original's steps: quests at some sietches */
   quests: QuestRules;
+  /** raw charisma (DS:0x29, shown halved) for each deed (deeds.ts); 0 = none */
+  charisma: DeedRules;
+  /** the characters following you change what happens (deeds.ts COMPANION_HELP) */
+  companions: boolean;
 }
 
 export const STRAY_FREMEN_TEXT: StrayFremenText = {
@@ -564,6 +569,8 @@ export const DEFAULT_EVENTS: EventRules = {
   crashedTrader: { on: true, amount: [2000, 2500], repair: 500, text: FIND_TEXT.crashedTrader },
   reverendMothers: { on: true, amount: [1, 10], questions: TRIAL_QUESTIONS, text: FIND_TEXT.reverendMothers },
   quests: DEFAULT_QUESTS,
+  charisma: DEFAULT_DEEDS,
+  companions: true,
 };
 
 /** Any meeting is on (else there are no quests). */
@@ -611,6 +618,8 @@ export function parseEventRules(text: string): { rules: EventRules; problems: st
     crashedTrader: { ...DEFAULT_EVENTS.crashedTrader, amount: [...DEFAULT_EVENTS.crashedTrader.amount], text: { ...FIND_TEXT.crashedTrader } },
     reverendMothers: { ...DEFAULT_EVENTS.reverendMothers, amount: [...DEFAULT_EVENTS.reverendMothers.amount], questions: copyQuestions(TRIAL_QUESTIONS), text: { ...FIND_TEXT.reverendMothers } },
     quests: { ...DEFAULT_QUESTS, every: [...DEFAULT_QUESTS.every], length: [...DEFAULT_QUESTS.length] },
+    charisma: { ...DEFAULT_DEEDS },
+    companions: true,
   });
   let json: unknown;
   try {
@@ -622,7 +631,22 @@ export function parseEventRules(text: string): { rules: EventRules; problems: st
   if (!top) return { rules: fresh(), problems: [`${EVENTS_PATH} should be an object like { "strayFremen": { "on": true } }`] };
   const out = fresh();
   for (const k of Object.keys(top))
-    if (k !== "quests" && k !== "paths" && !(EVENT_KINDS as string[]).includes(k)) problems.push(`${EVENTS_PATH}: unknown event "${k}" (known: ${EVENT_KINDS.join(", ")}, and "quests")`);
+    if (!["quests", "paths", "charisma", "companions"].includes(k) && !(EVENT_KINDS as string[]).includes(k))
+      problems.push(`${EVENTS_PATH}: unknown event "${k}" (known: ${EVENT_KINDS.join(", ")}, and "quests", "charisma", "companions")`);
+  if (top.companions !== undefined) {
+    if (typeof top.companions === "boolean") out.companions = top.companions;
+    else problems.push("companions should be true or false (whether the characters following you change what happens)");
+  }
+  if (top.charisma !== undefined) {
+    const o = top.charisma as Record<string, unknown>;
+    if (!o || typeof o !== "object" || Array.isArray(o)) problems.push(`${EVENTS_PATH}: charisma should be an object like { "water": 2, "passBy": -2 }`);
+    else
+      for (const [k, v] of Object.entries(o)) {
+        if (!(DEED_NAMES as string[]).includes(k)) problems.push(`charisma: unknown deed "${k}" (known: ${DEED_NAMES.join(", ")})`);
+        else if (Number.isInteger(v) && Math.abs(v as number) <= MAX_DEED) out.charisma[k as keyof DeedRules] = v as number;
+        else problems.push(`charisma.${k} should be a whole number from ${-MAX_DEED} to ${MAX_DEED} (raw charisma, the game shows half)`);
+      }
+  }
   const range = (o: Record<string, unknown>, k: string, lo: number, hi: number, what: string): [number, number] | null => {
     const l = o[k];
     if (l === undefined) return null;
@@ -924,7 +948,13 @@ export function eventRulesJson(r: EventRules): string {
     finds[k] = f;
   }
   const q = r.quests;
-  return JSON.stringify({ strayFremen: stray, tracks, ...finds, quests: { sietches: q.sietches, every: q.every, near: q.near, length: q.length } }, null, 2) + "\n";
+  return (
+    JSON.stringify(
+      { strayFremen: stray, tracks, ...finds, quests: { sietches: q.sietches, every: q.every, near: q.near, length: q.length }, charisma: r.charisma, companions: r.companions },
+      null,
+      2,
+    ) + "\n"
+  );
 }
 
 /** What the meetings remember (not saved: reopening a save starts afresh). */
@@ -948,6 +978,8 @@ export interface StrayEncounter {
   troop: Troop | null;
   /** its place is on your map (else they don't name it) */
   named: boolean;
+  /** what the characters with you add (shown after the first line) */
+  aid?: string[];
 }
 
 export interface TracksEncounter {
@@ -965,6 +997,7 @@ export interface TracksEncounter {
   ruts: boolean;
   /** nobody stands in the view */
   figures: ViewFigure[];
+  aid?: string[];
 }
 
 /** A find at a quest's end, or the botanists: one choice (FIND_INFO action) or walking on. */
@@ -988,8 +1021,12 @@ export interface FindEncounter {
   taken?: boolean;
   /** the Harkonnen patrol: the troop it's from, how many */
   patrol?: Patrol;
-  /** the Reverend Mothers' question: its answers in the order shown, which is right, what she says to a wrong one */
-  trial?: { q: string; answers: string[]; right: number; why: string };
+  /** the Reverend Mothers' question: its answers in the order shown, which is right, what she says to a wrong one; one Chani struck out, a wrong answer softened by Jessica */
+  trial?: { q: string; answers: string[]; right: number; why: string; struck?: string; softened?: boolean };
+  /** what the crashed trader pays for the repair (Duncan's quarter on it) */
+  repair?: number;
+  /** what the characters with you add (shown after the first line) */
+  aid?: string[];
   /** the meeting's own desert view (the Reverend Mothers' rock), else the square's */
   view?: string;
   /** ornithopters in the view (the crashed trader's), at draw_orni anchors */
@@ -1031,9 +1068,22 @@ function findVars(e: FindEncounter): Record<string, string | number> {
 
 /** A meeting's first line, what you see. */
 export function meetText(e: Encounter, rules: EventRules): string {
-  if (isFind(e)) return fill(rules[e.kind].text.meet, findVars(e));
-  if (e.kind === "strayFremen") return rules.strayFremen.text.meet;
-  return fill(e.ruts ? rules.tracks.text.meetRuts : rules.tracks.text.meet, { direction: compass(e.heading) });
+  const first = isFind(e)
+    ? fill(rules[e.kind].text.meet, findVars(e))
+    : e.kind === "strayFremen"
+      ? rules.strayFremen.text.meet
+      : fill(e.ruts ? rules.tracks.text.meetRuts : rules.tracks.text.meet, { direction: compass(e.heading) });
+  return e.aid?.length ? `${first} ${e.aid.join(" ")}` : first;
+}
+
+/** The companions who count (rules.companions): id → first name. */
+const helpers = (mem: GameMemory, rules: EventRules) => (rules.companions ? companions(mem) : new Map<number, string>());
+/** a deed's charisma note after a line ("" = none) */
+const plus = (text: string, note: string) => (note ? `${text} ${note}` : text);
+/** the patrol's help: Gurney and Stilgar lead the fight, Thufir times the sentries */
+function patrolAid(mem: GameMemory, rules: EventRules): PatrolAid {
+  const h = helpers(mem, rules);
+  return { leaders: [GURNEY, STILGAR].filter((id) => h.has(id)).map((id) => h.get(id)!), quiet: h.get(THUFIR) ?? null };
 }
 
 /**
@@ -1071,7 +1121,13 @@ function strayMeeting(mem: GameMemory, rules: EventRules, state: EventState, rng
   state.lastMet.strayFremen = mem.u16(2);
   const [lo, hi] = rules.strayFremen.troops;
   const bonus = lo + (rng.rand() % (hi - lo + 1));
-  return { kind: "strayFremen", stage: "met", bonus, figures: strayFigures(bonus), troop: null, named: false };
+  const e: StrayEncounter = { kind: "strayFremen", stage: "met", bonus, figures: strayFigures(bonus), troop: null, named: false };
+  const st = helpers(mem, rules).get(STILGAR);
+  if (st) {
+    e.bonus = Math.min(MAX_POPULATION, Math.round(bonus * 1.5));
+    e.aid = [`${st} is with you: his word will bring half as many again to your troop.`];
+  }
+  return e;
 }
 
 function tracksMeeting(mem: GameMemory, target: { place: LocationRec; cells: number; heading: number | null }, rules: EventRules, state: EventState): TracksEncounter {
@@ -1174,14 +1230,24 @@ export function rollLoot(loot: readonly WreckLoot[], rng: { rand(): number }): W
 }
 
 function findMeeting(mem: GameMemory, map: WorldMap | undefined, kind: QuestFindKind, rules: EventRules, rng: { rand(): number }, from?: LocationRec | null): FindEncounter | null {
+  const h = helpers(mem, rules);
   if (kind === "cistern") {
     const [lo, hi] = rules.cistern.amount;
     const w = map ? nearestWindtrap(mem, map, hasRoom(mem)) : null;
-    return { kind, stage: "met", amount: lo + (rng.rand() % (hi - lo + 1)), place: w?.place ?? null, figures: [] };
+    const n = lo + (rng.rand() % (hi - lo + 1));
+    const harah = h.get(HARAH);
+    const e: FindEncounter = { kind, stage: "met", amount: harah ? Math.round(n * 1.5) : n, place: w?.place ?? null, figures: [] };
+    if (harah) e.aid = [`${harah} knows these old cisterns: she finds a second chamber, half as much water again.`];
+    return e;
   }
   if (kind === "trader") {
     const d = map ? traderDeal(mem, map, rules.trader, rng) : null;
-    return d ? { kind, stage: "met", amount: d.offer.water, offer: d.offer, place: d.place, figures: traderFigures() } : null;
+    if (!d) return null;
+    const duncan = h.get(DUNCAN);
+    const offer = duncan ? { ...d.offer, water: Math.round(d.offer.water * 1.25) } : d.offer;
+    const e: FindEncounter = { kind, stage: "met", amount: offer.water, offer, place: d.place, figures: traderFigures() };
+    if (duncan) e.aid = [`${duncan} haggles with him: a quarter more water for the same price.`];
+    return e;
   }
   if (kind === "wreck") {
     const l = rollLoot(rules.wreck.loot.length ? rules.wreck.loot : DEFAULT_WRECK_LOOT, rng);
@@ -1195,14 +1261,37 @@ function findMeeting(mem: GameMemory, map: WorldMap | undefined, kind: QuestFind
   }
   if (kind === "crashedTrader") {
     const [lo, hi] = rules.crashedTrader.amount;
-    const amount = Math.max(10, Math.round((lo + (rng.rand() % (hi - lo + 1))) / 10) * 10);
-    return { kind, stage: "met", amount, place: from ?? null, figures: crashFigures(), ornis: [{ ...CRASH_ORNI }] };
+    const duncan = h.get(DUNCAN);
+    const rate = duncan ? 1.25 : 1;
+    const tens = (n: number) => Math.max(10, Math.round(n / 10) * 10);
+    const amount = tens((lo + (rng.rand() % (hi - lo + 1))) * rate);
+    const e: FindEncounter = { kind, stage: "met", amount, repair: tens(rules.crashedTrader.repair * rate), place: from ?? null, figures: crashFigures(), ornis: [{ ...CRASH_ORNI }] };
+    if (duncan) e.aid = [`${duncan} knows his kind: he gets him to pay a quarter more.`];
+    return e;
   }
   if (kind === "reverendMothers") {
     const qs = rules.reverendMothers.questions;
     if (!qs.length) return null;
     const trial = askTrial(qs[rng.rand() % qs.length], rng);
-    return { kind, stage: "met", amount: 0, place: from ?? null, figures: mothersFigures(), trial, view: MOTHERS_VIEW };
+    const e: FindEncounter = { kind, stage: "met", amount: 0, place: from ?? null, figures: mothersFigures(), trial, view: MOTHERS_VIEW };
+    const aid: string[] = [];
+    const chani = h.get(CHANI);
+    if (chani && trial.answers.length > 2) {
+      // she strikes out one of the wrong answers (a random one)
+      const wrong = trial.answers.map((_, i) => i).filter((i) => i !== trial.right);
+      const out = wrong[rng.rand() % wrong.length];
+      trial.struck = trial.answers[out];
+      trial.answers = trial.answers.filter((_, i) => i !== out);
+      if (out < trial.right) trial.right--;
+      aid.push(`${chani} is with you: she knows the old women's ways.`);
+    }
+    const jessica = h.get(JESSICA);
+    if (jessica) {
+      trial.softened = true;
+      aid.push(`${jessica} stands with him: if he's wrong, she'll speak for him.`);
+    }
+    if (aid.length) e.aid = aid;
+    return e;
   }
   const [lo, hi] = rules[kind].amount;
   let amount = lo + (rng.rand() % (hi - lo + 1));
@@ -1264,8 +1353,8 @@ export function scoutFigures(): ViewFigure[] {
 
 /** The find's choices now (the patrol's depend on your troop at the sietch and Paul's powers). */
 export function findChoices(mem: GameMemory, e: FindEncounter, rules: EventRules): FindChoice[] {
-  if (e.kind === "scouts" && e.patrol) return patrolOptions(mem, e.place, e.patrol, patrolRules(rules.scouts));
-  if (e.kind === "crashedTrader") return crashChoices(mem, e, rules.crashedTrader);
+  if (e.kind === "scouts" && e.patrol) return patrolOptions(mem, e.place, e.patrol, patrolRules(rules.scouts), patrolAid(mem, rules));
+  if (e.kind === "crashedTrader") return crashChoices(mem, e);
   if (e.kind === "reverendMothers" && e.trial) {
     if (e.stage === "asked") return e.trial.answers.map((a, i) => ({ id: `answer${i}` as FindChoice["id"], action: a.toUpperCase(), blocked: null, info: "" }));
     const [lo, hi] = rules.reverendMothers.amount;
@@ -1280,7 +1369,7 @@ export function findChoices(mem: GameMemory, e: FindEncounter, rules: EventRules
 const powerText = (mem: GameMemory) => String(Math.min(mem.u16(0x1176), 999));
 
 /** The crashed trader's two offers: an ornithopter of the sietch you left, or its Fremen to mend his. */
-function crashChoices(mem: GameMemory, e: FindEncounter, r: CrashRules): FindChoice[] {
+function crashChoices(mem: GameMemory, e: FindEncounter): FindChoice[] {
   const l = e.place;
   const at = l && !(l.status & 0x80) ? l.name : "the sietch";
   const kgText = (n: number) => `${n.toLocaleString("en")} kg of spice`;
@@ -1293,7 +1382,7 @@ function crashChoices(mem: GameMemory, e: FindEncounter, r: CrashRules): FindCho
   else out.push({ id: "orni", action: FIND_INFO.crashedTrader.action, blocked: null, info: `one of the ${free} free at ${at} (${all} there); he pays ${kgText(e.amount)}` });
   const t = squadAt(mem, l);
   if (!t) out.push({ id: "repair", action: "SEND FREMEN TO REPAIR IT", blocked: `no troop of yours at ${at} to send`, info: "" });
-  else out.push({ id: "repair", action: "SEND FREMEN TO REPAIR IT", blocked: null, info: `the troop at ${at} (${t.population} Fremen) mends his ornithopter; he pays ${kgText(r.repair)}` });
+  else out.push({ id: "repair", action: "SEND FREMEN TO REPAIR IT", blocked: null, info: `the troop at ${at} (${t.population} Fremen) mends his ornithopter; he pays ${kgText(e.repair ?? 0)}` });
   return out;
 }
 
@@ -1314,31 +1403,32 @@ function addSpice(mem: GameMemory, kgs: number): number {
  */
 export function takeFind(mem: GameMemory, _map: WorldMap | undefined, e: FindEncounter, rules: EventRules, choice: FindChoice["id"] = "take", rng: { rand(): number } = random): string {
   if (e.stage === "done") return "";
-  if (e.kind === "reverendMothers") return trialStep(mem, e, rules.reverendMothers, choice, rng);
+  if (e.kind === "reverendMothers") return trialStep(mem, e, rules.reverendMothers, choice, rng, rules.charisma);
+  const deed = (d: Parameters<typeof doDeed>[2]) => doDeed(mem, rules.charisma, d);
   if (e.kind === "crashedTrader") {
-    const c = crashChoices(mem, e, rules.crashedTrader).find((x) => x.id === (choice === "take" ? "orni" : choice));
+    const c = crashChoices(mem, e).find((x) => x.id === (choice === "take" ? "orni" : choice));
     const t = rules.crashedTrader.text;
     const l = e.place;
     if (!c || c.blocked || !l) return fill(t.nothing, findVars(e));
     e.stage = "done";
     e.taken = true;
     if (c.id === "repair") {
-      const got = addSpice(mem, rules.crashedTrader.repair);
-      return fill(t.repaired, { ...findVars(e), repair: `${got.toLocaleString("en")} kg of spice` });
+      const got = addSpice(mem, e.repair ?? rules.crashedTrader.repair);
+      return plus(fill(t.repaired, { ...findVars(e), repair: `${got.toLocaleString("en")} kg of spice` }), deed("rescue"));
     }
     const before = mem.u8(l.ds + 0x15);
     mem.set8(l.ds + 0x15, before - 1);
     const got = addSpice(mem, e.amount);
-    return fill(t.done, { ...findVars(e), before, after: before - 1, spice: `${got.toLocaleString("en")} kg of spice` });
+    return plus(fill(t.done, { ...findVars(e), before, after: before - 1, spice: `${got.toLocaleString("en")} kg of spice` }), deed("rescue"));
   }
   if (e.kind === "scouts" && e.patrol) {
-    const r = choosePatrol(mem, e.place, e.patrol, (choice === "take" ? "fremen" : choice) as PatrolChoiceId, patrolRules(rules.scouts), rules.scouts.text, rng);
+    const r = choosePatrol(mem, e.place, e.patrol, (choice === "take" ? "fremen" : choice) as PatrolChoiceId, patrolRules(rules.scouts), rules.scouts.text, rng, patrolAid(mem, rules));
     if (r.done) {
       e.stage = "done";
       e.taken = true;
       refreshPopulations(mem);
     }
-    return r.text;
+    return r.broke ? plus(r.text, deed("patrol")) : r.text;
   }
   e.stage = "done";
   const t = rules[e.kind].text;
@@ -1352,7 +1442,7 @@ export function takeFind(mem: GameMemory, _map: WorldMap | undefined, e: FindEnc
   if (e.kind === "cistern") {
     if (!l || !hasWindtrap(mem, l) || mem.u8(l.ds + WATER) >= WATER_MAX) return t.nothing;
     const w = water(e.amount);
-    return fill(t.done, { place: l.name, n: w.after - w.before, before: w.before, after: w.after });
+    return plus(fill(t.done, { place: l.name, n: w.after - w.before, before: w.before, after: w.after }), deed("cistern"));
   }
   if (e.kind === "trader") {
     const o = e.offer;
@@ -1375,7 +1465,7 @@ export function takeFind(mem: GameMemory, _map: WorldMap | undefined, e: FindEnc
     else mem.set16(0xa0, Math.min(0xffff, mem.u16(0xa0) + c.spice / 10));
     e.taken = true;
     const done = fill(t.done, { ...findVars(e), before: w.before, after: w.after });
-    return c.stage < CAMP_STAGES && t.grown ? `${done} ${fill(t.grown, { camp: CAMP_LOOKS[c.stage] })}` : done;
+    return plus(c.stage < CAMP_STAGES && t.grown ? `${done} ${fill(t.grown, { camp: CAMP_LOOKS[c.stage] })}` : done, deed("botanists"));
   }
   if (e.kind === "spiceCache") {
     const before = mem.u16(0xa0);
@@ -1407,7 +1497,7 @@ export function takeFind(mem: GameMemory, _map: WorldMap | undefined, e: FindEnc
  * "decline" ends it, an answer changes Paul's power (DS:0x1176) by
  * `amount` either way, never below MIN_POWER (nor above 0xFFFF).
  */
-function trialStep(mem: GameMemory, e: FindEncounter, r: MothersRules, choice: FindChoice["id"], rng: { rand(): number }): string {
+function trialStep(mem: GameMemory, e: FindEncounter, r: MothersRules, choice: FindChoice["id"], rng: { rand(): number }, charisma: DeedRules = DEFAULT_DEEDS): string {
   const t = r.text;
   if (!e.trial) return t.nothing;
   if (e.stage === "met") {
@@ -1416,7 +1506,8 @@ function trialStep(mem: GameMemory, e: FindEncounter, r: MothersRules, choice: F
       return t.refused;
     }
     e.stage = "asked";
-    return fill(t.asked, findVars(e));
+    const asked = fill(t.asked, findVars(e));
+    return e.trial.struck ? `${asked} Chani leans close and whispers: "Not ${e.trial.struck.toLowerCase()}."` : asked;
   }
   const n = /^answer(\d)$/.exec(choice);
   if (!n || +n[1] >= e.trial.answers.length) return "";
@@ -1426,9 +1517,13 @@ function trialStep(mem: GameMemory, e: FindEncounter, r: MothersRules, choice: F
   const [lo, hi] = r.amount;
   const d = lo + (rng.rand() % (hi - lo + 1));
   const before = mem.u16(0x1176);
-  const after = right ? Math.min(0xffff, before + d) : Math.max(Math.min(before, MIN_POWER), before - d);
+  // Jessica speaks for him: a wrong answer costs half (rounded up)
+  const loss = e.trial.softened ? Math.ceil(d / 2) : d;
+  const after = right ? Math.min(0xffff, before + d) : Math.max(Math.min(before, MIN_POWER), before - loss);
   mem.set16(0x1176, after);
-  return fill(right ? t.done : t.wrong, { ...findVars(e), before, after });
+  const said = fill(right ? t.done : t.wrong, { ...findVars(e), before, after });
+  if (right) return plus(said, doDeed(mem, charisma, "test"));
+  return e.trial.softened ? `${said} Jessica speaks for him, and the old women soften: only half of it.` : said;
 }
 
 /** At a path's end (Q): its meeting, or null if it can't come now (tracks with nowhere left to lead). */
@@ -1583,7 +1678,8 @@ export function giveWater(mem: GameMemory, map: WorldMap, e: StrayEncounter, rul
   e.troop = pick?.troop ?? null;
   e.named = pick?.named ?? false;
   e.stage = pick ? "offer" : "done";
-  return pick ? fill(t.thanks, { place: e.named ? pick.troop.location!.name : "our sietch" }) : t.thanksAlone;
+  const said = pick ? fill(t.thanks, { place: e.named ? pick.troop.location!.name : "our sietch" }) : t.thanksAlone;
+  return plus(said, doDeed(mem, rules.charisma, "water"));
 }
 
 /** ACCEPT: they join the troop. */
@@ -1602,10 +1698,12 @@ export function refuseJoin(e: StrayEncounter, rules: EventRules): string {
   return rules.strayFremen.text.refused;
 }
 
-/** Walking on: without giving them water, or leaving the tracks. */
-export function walkOn(e: Encounter, rules: EventRules): string {
+/** Walking on: without giving them water (charisma "passBy", with `mem`), or leaving the tracks. */
+export function walkOn(e: Encounter, rules: EventRules, mem?: GameMemory): string {
+  const passed = e.kind === "strayFremen" && e.stage === "met";
   e.stage = "done";
-  return rules[e.kind].text.left;
+  const left = rules[e.kind].text.left;
+  return passed && mem ? plus(left, doDeed(mem, rules.charisma, "passBy")) : left;
 }
 
 /**

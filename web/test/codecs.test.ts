@@ -242,6 +242,7 @@ import {
   countHolders,
 } from "../src/engine/globe";
 import { CHARISMA_MAX, gameStatus, reachText, shownCharisma, WATER_OF_LIFE_CHARISMA } from "../src/engine/status";
+import { CHANI, DEFAULT_DEEDS, DUNCAN, GURNEY, HARAH, JESSICA, STILGAR, THUFIR } from "../src/engine/deeds";
 import { drawMapInfo, drawMapScreen, GlobeScreen, globePalette, printCodes, SheetArt } from "../src/game/globeScreen";
 import { drawDensityWindow, MapFigures, xorOutline } from "../src/game/globeScreen";
 import { densityRows, drawDensity, patternLine, ROWS_STRIDE } from "../src/game/globeRender";
@@ -3464,7 +3465,8 @@ console.log("\nMeetings in the desert:");
       map.mark(mem);
       return { sav, mem, map, ctx: makeCtx(cf, mem) };
     };
-    const ON = parseEventRules('{"strayFremen": {"on": true, "chance": 1, "after": 0}}').rules;
+    // charisma and companions are tested apart (deeds.ts)
+    const ON = parseEventRules('{"strayFremen": {"on": true, "chance": 1, "after": 0}, "charisma": {"water": 0, "passBy": 0}, "companions": false}').rules;
     /** a plain step out there */
     const plain = (steps: number) => ({ entered: null, sun: 0, rescued: null, steps, notes: [] });
 
@@ -4277,7 +4279,7 @@ console.log("\nMeetings in the desert:");
       {
         setSeed(5);
         const P = fresh(savs[0]);
-        const R2 = parseEventRules("{}").rules;
+        const R2 = parseEventRules('{"companions": false}').rules;
         const at = location(P.mem, place(P.mem).location)!;
         const g = nearestHarkonnenTroop(P.mem, P.map)!.troop;
         const meetP = (m = P) => pathEncounter(m.mem, "scouts", R2, newEventState(), m.map, undefined, undefined, at) as FindEncounter;
@@ -4598,6 +4600,169 @@ console.log("\nMeetings in the desert:");
             FIND_INFO.wreck.label(DEFAULT_EVENTS.wreck).includes("a laser gun 40%"),
           [...seen].map(([k, v]) => `${k} ${((v * 100) / n).toFixed(1)}%`).join(", "),
         );
+      }
+    }
+
+    // Deeds and companions (deeds.ts): charisma through the game's own routines, help from the characters following you.
+    {
+      const R = parseEventRules("{}").rules;
+      const follow = (mem: GameMemory, id: number) => {
+        for (const c of characters(mem)) if (c.id === id) mem.set8(c.ds + 0x0f, c.flags | 0x40);
+      };
+      const nobody = (mem: GameMemory) => {
+        for (const c of characters(mem)) mem.set8(c.ds + 0x0f, c.flags & ~0x40);
+      };
+      type Stray = Extract<Encounter, { kind: "strayFremen" }>;
+      // charisma: water +2, walking past −2, walking on after the water nothing; every 4 points move your troops' motivation
+      {
+        const { mem, map } = fresh(savs[0]);
+        mem.set8(0x29, 6);
+        const mine = allTroops(mem).filter((t) => !(mem.u8(t.ds + 3) & 0xa0));
+        const mot0 = mine.map((t) => mem.u8(t.ds + 0x15));
+        const e: Stray = { kind: "strayFremen", stage: "met", bonus: 30, figures: [], troop: null, named: false };
+        const said = giveWater(mem, map, e, R);
+        const c1 = mem.u8(0x29);
+        const mot1 = mine.map((t) => mem.u8(t.ds + 0x15));
+        const passed = walkOn({ ...e, stage: "met", troop: null }, R, mem);
+        const c2 = mem.u8(0x29);
+        const mot2 = mine.map((t) => mem.u8(t.ds + 0x15));
+        walkOn({ ...e, stage: "offer", troop: null }, R, mem);
+        const c3 = mem.u8(0x29);
+        mem.set8(0x29, 0xc8);
+        const top = giveWater(mem, map, { ...e, stage: "met", troop: null }, R);
+        ok(
+          `charisma: giving water +2 (6 → ${c1}: "${said.slice(-36)}"), walking past −2 (→ ${c2}: "${passed.slice(-36)}"), walking on after the water nothing; crossing 8 moves your ${mine.length} troops' motivation by 1; at the top (0xC8) no note`,
+          c1 === 8 && said.endsWith("charisma 3 → 4.") && mot1.every((m, i) => m === Math.min(100, mot0[i] + 1)) && c2 === 6 && passed.endsWith("charisma 4 → 3.") &&
+            mot2.every((m, i) => m === Math.max(4, mot1[i] - 1)) && c3 === 6 && mem.u8(0x29) === 0xc8 && !top.includes("charisma") && mine.length > 0,
+        );
+        const custom = parseEventRules('{"charisma": {"water": 5, "test": 0}, "companions": false}');
+        const back = parseEventRules(eventRulesJson(custom.rules));
+        const bad = parseEventRules('{"charisma": {"water": 50, "hugs": 1}, "companions": "yes"}');
+        ok(
+          "charisma amounts and the companions switch read from WORLD/EVENTS.JSON and written back; bad ones reported and left at the default",
+          custom.problems.length === 0 && custom.rules.charisma.water === 5 && custom.rules.charisma.test === 0 && custom.rules.charisma.passBy === DEFAULT_DEEDS.passBy && !custom.rules.companions &&
+            JSON.stringify(back.rules.charisma) === JSON.stringify(custom.rules.charisma) && back.rules.companions === false && bad.problems.length === 3 && bad.rules.charisma.water === 2 && bad.rules.companions,
+          bad.problems.join(" | "),
+        );
+      }
+      // Stilgar: half as many stray Fremen again; Harah: half as much cistern water again
+      {
+        const S = fresh(savs[0]);
+        nobody(S.mem);
+        setSeed(21);
+        const plain = pathEncounter(S.mem, "strayFremen", R, newEventState(), S.map, random) as Stray;
+        follow(S.mem, STILGAR);
+        setSeed(21);
+        const helped = pathEncounter(S.mem, "strayFremen", R, newEventState(), S.map, random) as Stray;
+        const home = location(S.mem, place(S.mem).location)!;
+        setSeed(22);
+        const c0 = pathEncounter(S.mem, "cistern", R, newEventState(), S.map, random, undefined, home) as FindEncounter;
+        follow(S.mem, HARAH);
+        setSeed(22);
+        const c1 = pathEncounter(S.mem, "cistern", R, newEventState(), S.map, random, undefined, home) as FindEncounter;
+        const off = parseEventRules('{"companions": false}').rules;
+        setSeed(22);
+        const c2 = pathEncounter(S.mem, "cistern", off, newEventState(), S.map, random, undefined, home) as FindEncounter;
+        ok(
+          `companions: Stilgar brings half as many stray Fremen again (${plain.bonus} → ${helped.bonus}), Harah half as much cistern water (${c0.amount} → ${c1.amount}); with companions off, nothing (${c2.amount})`,
+          helped.bonus === Math.round(plain.bonus * 1.5) && meetText(helped, R).includes("Stilgar is with you") && !meetText(plain, R).includes("Stilgar") &&
+            c1.amount === Math.round(c0.amount * 1.5) && meetText(c1, R).includes("Harah knows") && c2.amount === c0.amount && !c2.aid,
+          meetText(c1, R),
+        );
+      }
+      // Duncan: a quarter more from the traders
+      {
+        const D = fresh(savs[0]);
+        nobody(D.mem);
+        const RT = parseEventRules('{"trader": {"offers": [{"krys": 2, "water": 24}]}}').rules;
+        const tw = nearestWindtrap(D.mem, D.map, (l) => D.mem.u8(l.ds + WATER) < WATER_MAX)!;
+        D.mem.set8(tw.place.ds + 0x16, 3);
+        D.mem.set8(tw.place.ds + WATER, 100);
+        setSeed(23);
+        const t0 = pathEncounter(D.mem, "trader", RT, newEventState(), D.map, random) as FindEncounter;
+        const at = location(D.mem, place(D.mem).location)!;
+        D.mem.set8(0x2a, WORM_STAGE);
+        setSeed(24);
+        const k0 = pathEncounter(D.mem, "crashedTrader", R, newEventState(), D.map, undefined, undefined, at) as FindEncounter;
+        follow(D.mem, DUNCAN);
+        setSeed(23);
+        const t1 = pathEncounter(D.mem, "trader", RT, newEventState(), D.map, random) as FindEncounter;
+        setSeed(24);
+        const k1 = pathEncounter(D.mem, "crashedTrader", R, newEventState(), D.map, undefined, undefined, at) as FindEncounter;
+        const repair = findChoices(D.mem, k1, R).find((c) => c.id === "repair")!;
+        ok(
+          `companions: Duncan gets a quarter more water from the water trader (${t0.offer?.water} → ${t1.offer?.water}) and from the crashed trader (${k0.amount} → ${k1.amount} kg, the repair ${k0.repair} → ${k1.repair} kg)`,
+          t0.offer?.water === 24 && t1.offer?.water === 30 && t1.amount === 30 && meetText(t1, RT).includes("30 measures") && meetText(t1, RT).includes("Duncan haggles") &&
+            k0.repair === 500 && k1.repair === 630 && k1.amount >= Math.round(k0.amount * 1.24) && k1.amount % 10 === 0 && (repair.blocked !== null || repair.info.includes("630 kg")) && meetText(k1, R).includes("Duncan knows"),
+          meetText(k1, R),
+        );
+      }
+      // Chani strikes out a wrong answer; Jessica halves a wrong answer's cost
+      {
+        const M = fresh(savs[0]);
+        nobody(M.mem);
+        M.mem.set16(0x1176, 30);
+        const at = location(M.mem, place(M.mem).location)!;
+        follow(M.mem, CHANI);
+        setSeed(25);
+        const e = pathEncounter(M.mem, "reverendMothers", R, newEventState(), M.map, undefined, undefined, at) as FindEncounter;
+        const q = TRIAL_QUESTIONS.find((x) => x.q === e.trial!.q)!;
+        const asked = takeFind(M.mem, M.map, e, R, "test");
+        const answers = findChoices(M.mem, e, R);
+        const wrongAt = (x: FindEncounter) => (x.trial!.right + 1) % x.trial!.answers.length;
+        const lose = (withJessica: boolean) => {
+          const J = fresh(savs[0]);
+          nobody(J.mem);
+          if (withJessica) follow(J.mem, JESSICA);
+          J.mem.set16(0x1176, 30);
+          setSeed(26);
+          const ej = pathEncounter(J.mem, "reverendMothers", R, newEventState(), J.map, undefined, undefined, at) as FindEncounter;
+          takeFind(J.mem, J.map, ej, R, "test");
+          const said = takeFind(J.mem, J.map, ej, R, `answer${wrongAt(ej)}` as never);
+          return { lost: 30 - J.mem.u16(0x1176), said, aid: meetText(ej, R) };
+        };
+        const a = lose(false);
+        const b = lose(true);
+        ok(
+          `companions: with Chani the test shows ${answers.length} answers, "${e.trial!.struck}" struck out (${asked.slice(-40)}); with Jessica a wrong answer costs ${b.lost} instead of ${a.lost}`,
+          answers.length === 2 && e.trial!.answers[e.trial!.right] === q.right && q.wrong.includes(e.trial!.struck!) && !e.trial!.answers.includes(e.trial!.struck!) &&
+            asked.includes(`Not ${e.trial!.struck!.toLowerCase()}`) && b.lost === Math.ceil(a.lost / 2) && b.said.includes("Jessica speaks for him") && b.aid.includes("Jessica stands with him") && !a.said.includes("Jessica"),
+          `${a.said} | ${b.said}`,
+        );
+      }
+      // Gurney and Stilgar lead the patrol fight one level better each; Thufir halves the sentries' chance
+      {
+        const P = fresh(savs[0]);
+        nobody(P.mem);
+        const at = location(P.mem, place(P.mem).location)!;
+        setSeed(27);
+        const e = pathEncounter(P.mem, "scouts", R, newEventState(), P.map, random, undefined, at) as FindEncounter;
+        const info = () => findChoices(P.mem, e, R).map((c) => c.info);
+        const [f0, , s0] = info();
+        follow(P.mem, GURNEY);
+        const [f1] = info();
+        follow(P.mem, STILGAR);
+        follow(P.mem, THUFIR);
+        const [f2, , s2] = info();
+        const quiet = findChoices(P.mem, e, parseEventRules('{"companions": false}').rules);
+        ok(
+          `companions at a patrol: ${f1.split(" — ")[1]?.split(".")[0]} · ${f2.split(" — ")[1]?.split(".")[0]}; stealing: ${s2.split("; ")[1]}`,
+          !f0.includes("leads") && f1.includes("Gurney leads them: they fight as Novice") && f2.includes("Gurney and Stilgar lead them: they fight as Average") && f2.includes("no risk to them") &&
+            s0.includes("20 %") && s2.includes("10 %") && s2.includes("Thufir times") && !quiet[0].info.includes("lead") && quiet[2].info.includes("20 %"),
+          f2,
+        );
+        // breaking the patrol: +2 charisma
+        P.mem.set8(0x29, 20);
+        let broke = "";
+        for (let k = 0; k < 30 && !broke; k++) {
+          const m = fresh(savs[0]);
+          m.mem.set8(0x29, 20);
+          setSeed(40 + k);
+          const ee = pathEncounter(m.mem, "scouts", R, newEventState(), m.map, random, undefined, at) as FindEncounter;
+          const txt = takeFind(m.mem, m.map, ee, R, "fremen");
+          if (txt.includes("The patrol is broken")) broke = `${txt.slice(-34)} (${m.mem.u8(0x29)})`;
+        }
+        ok("charisma: breaking a patrol +2 (shown +1)", broke.includes("charisma 10 → 11.") && broke.endsWith("(22)"), broke);
       }
     }
 
