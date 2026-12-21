@@ -304,7 +304,7 @@ it stays hidden for good; everything else about it is a working sietch
 (look 3, spice field 0x35 at density 140, a harvester, an ornithopter,
 3 krys knives, no troop, no water). The Save editor's SIETCHES panel says
 so and, for any undiscovered place, has **Reveal on the map**: the engine's
-`revealPlace` (loc_0425B: +0x0A bit 0x80 off, +0x0B = 0, a sietch counts in
+`revealPlace` (`engine/story.ts`, next to `discover`; loc_0425B: +0x0A bit 0x80 off, +0x0B = 0, a sietch counts in
 DS:0x27) on the save's bytes; Tuono-Harg is left to the game, since finding
 it moves the story to chapter 0x10. Once revealed, the original and the
 Play tab fly there and walk into its cave like any other

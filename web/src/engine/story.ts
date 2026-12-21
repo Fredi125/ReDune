@@ -9,6 +9,8 @@
 import { locationName } from "../codecs/constants";
 import { DIRS, roomRecordPtr } from "../codecs/roomGraph";
 import { BOOK_ENTRY, type Ctx, entryPtr, NARRATOR, sayLine, scanLines } from "./lines";
+import type { GameMemory } from "./memory";
+import type { LocationRec } from "./world";
 
 const LOCATIONS = 0xe4;
 const LOCATION_SIZE = 28;
@@ -96,6 +98,24 @@ export function discover(ctx: Ctx, di: number): void {
   if (mem.u8(di + 8) >= 0x20) return;
   mem.set8(0x27, mem.u8(0x27) + 1);
   if (mem.u16(di) === 0x0603) setGamePhase(ctx, 0x10);
+}
+
+/** The sietch whose finding moves the story on (discover: chapter 0x10), which only the game's own story can do. */
+export const storyPlace = (mem: GameMemory, l: LocationRec) => mem.u16(l.ds) === 0x0603;
+
+/**
+ * A place goes on your map as loc_0425B writes it (discover: +0x0A bit
+ * 0x80 off, +0x0B = 0, one more sietch found in DS:0x27), without the
+ * story's side: false for a place already found and for storyPlace.
+ * Used by the Save editor's reveal.
+ */
+export function revealPlace(mem: GameMemory, l: LocationRec): boolean {
+  const di = l.ds;
+  if (!(mem.u8(di + 0x0a) & 0x80) || storyPlace(mem, l)) return false;
+  mem.set8(di + 0x0a, mem.u8(di + 0x0a) & 0x7f);
+  mem.set8(di + 0x0b, 0);
+  if (mem.u8(di + 8) < 0x20) mem.set8(0x27, (mem.u8(0x27) + 1) & 0xff);
+  return true;
 }
 
 function discoverAll(ctx: Ctx, list: number[]): void {
