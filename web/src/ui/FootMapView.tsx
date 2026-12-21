@@ -6,7 +6,8 @@
  *     XXBSXXX     S  the place you left
  *     X--XXXX     B  where a quest's path starts (shown once you're out)
  *     X----QX     -  the path, Q its end (a meeting)
- *                 F  the botanists' camp (stays once found)
+ *                 F  the botanists' camp, M the Reverend Mothers' cave,
+ *                 *  a spice blow's field, C a cistern (they stay once found)
  *
  * You're the white ring. The view keeps you, S and a quest's B in it while
  * they fit, then you and S, else follows you, with an arrow on the edge
@@ -26,9 +27,24 @@ export const SQUARE_COLOURS: Record<SquareKind, { fill: string; text: string }> 
   "-": { fill: "#c9a92a", text: "#2a2000" },
   Q: { fill: "#ff5fd2", text: "#2a0020" },
   F: { fill: "#5fd36b", text: "#052a0b" },
+  M: { fill: "#b48cff", text: "#1a0a33" },
+  "*": { fill: "#ff7a1a", text: "#2a0e00" },
+  C: { fill: "#4fb6ff", text: "#03192a" },
 };
 
-const LETTER: Record<SquareKind, string> = { S: "S", X: "X", B: "B", "-": "–", Q: "Q", F: "F" };
+const LETTER: Record<SquareKind, string> = { S: "S", X: "X", B: "B", "-": "–", Q: "Q", F: "F", M: "M", "*": "*", C: "C" };
+/** What each square is, for the legend. */
+const SQUARE_NAMES: Record<SquareKind, string> = {
+  S: "where you left",
+  X: "walked",
+  B: "a path starts",
+  "-": "the path",
+  Q: "its end: a meeting",
+  F: "the botanists' camp",
+  M: "the Reverend Mothers",
+  "*": "a spice blow",
+  C: "a cistern",
+};
 
 /** A quest that doesn't wait (FootMap.ends): its B, path and Q in orange. */
 export const TIMED_COLOURS: Partial<Record<SquareKind, { fill: string; text: string }>> = {
@@ -188,7 +204,7 @@ export function FootMapView(props: {
       data-you={`${fm.you.x},${fm.you.y}`}
       data-seen={fm.shown.size}
       data-trail={fm.lost ? "lost" : fm.followed}
-      data-camp={fm.camp ? `${fm.camp.s.x},${fm.camp.s.y}:${fm.camp.state.found ? "found" : fm.camp.seen ? "seen" : "hidden"}:${fm.camp.state.stage}` : ""}
+      data-spots={fm.spots.map((c) => `${c.kind}@${c.s.x},${c.s.y}:${c.state.found ? "found" : c.seen ? "seen" : "hidden"}:${c.state.stage}:${c.state.ready ? "ready" : "busy"}`).join(" ")}
       style={{ display: "block", width: "100%", height: "auto", imageRendering: "pixelated" }}
     />
   );
@@ -246,7 +262,7 @@ export function FootMapView(props: {
         </div>
       )}
       <div className="row muted" style={{ gap: 10, flexWrap: "wrap", marginTop: 4 }} data-testid="foot-map-legend">
-        {(["S", "X", "B", "-", "Q", "F"] as SquareKind[]).map((k) => (
+        {(["S", "X", "B", "-", "Q", ...new Set(knownSquares(fm).map((q) => q.k).filter((k) => k === "F" || k === "M" || k === "*" || k === "C"))] as SquareKind[]).map((k) => (
           <span key={k} className="row" style={{ gap: 4, alignItems: "center" }}>
             <span
               style={{
@@ -263,7 +279,7 @@ export function FootMapView(props: {
             >
               {LETTER[k]}
             </span>
-            {k === "S" ? "where you left" : k === "X" ? "walked" : k === "B" ? "a path starts" : k === "-" ? "the path" : k === "Q" ? "its end: a meeting" : "the botanists' camp"}
+            {SQUARE_NAMES[k]}
           </span>
         ))}
         <span className="row" style={{ gap: 4, alignItems: "center" }}>

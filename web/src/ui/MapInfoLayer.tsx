@@ -7,10 +7,10 @@
  * layer sits on a box the size of the game's picture.
  */
 import { useEffect, useId, useRef, useState } from "react";
-import { campSpot, type EventRules, pathKinds } from "../engine/encounters";
-import { campState, gameDay, type QuestLog } from "../engine/footMap";
+import { type EventRules, pathKinds, spotsNow } from "../engine/encounters";
+import { type QuestLog, type SpotKind } from "../engine/footMap";
 import { inHours, type MapInfo, type MapInfoOptions, type MovingTroop, noteIntel, type PlaceFacts } from "../engine/mapInfo";
-import { type CardArt, drawCamp, drawCard, drawTag, Layer, menText, type Rect } from "../game/mapCard";
+import { type CardArt, drawCard, drawSpotMarks, drawTag, Layer, menText, type Rect, SPOT_RGB, spotMarksRect } from "../game/mapCard";
 import type { GameMemory } from "../engine/memory";
 import type { WorldMap } from "../engine/travel";
 
@@ -73,18 +73,36 @@ export function useInfoSettings(): [InfoSettings, (s: InfoSettings) => void] {
 }
 
 /**
- * The quests, the botanists' camp and what's been learnt of the Harkonnens
+ * The quests, the permanent spots and what's been learnt of the Harkonnens
  * for the layer, from the meetings' rules (WORLD/EVENTS.JSON) and the quest
  * log (which also keeps what your spies have learnt: noteIntel).
  */
 export function infoOptions(mem: GameMemory, rules: EventRules, done: QuestLog, map?: WorldMap | null): MapInfoOptions {
-  const spot = campSpot(mem, rules.botanists);
   noteIntel(mem, done);
   return {
     quests: { rules: rules.quests, done, kinds: pathKinds(mem, rules, map ?? undefined) },
-    camp: spot ? { spot, state: campState(done, spot.key, gameDay(mem), spot.every) } : null,
+    spots: { spots: spotsNow(mem, rules, done), done },
     intel: done,
   };
+}
+
+/**
+ * The marks to draw: per sietch the kinds of spot found from it (each
+ * kind once, ready if any of it is), at the sietch's point (else the
+ * spot's own, for a home not on the map).
+ */
+export function spotMarksAt(info: MapInfo, pos: (lon: number, lat: number) => { x: number; y: number } | null): { home: string; at: { x: number; y: number }; spots: { kind: SpotKind; ready: boolean }[] }[] {
+  const by = new Map<string, { home: string; at: { x: number; y: number } | null; spots: { kind: SpotKind; ready: boolean }[] }>();
+  for (const c of info.spots) {
+    const p = c.homeDs != null ? info.places.find((x) => x.place.ds === c.homeDs) : undefined;
+    const key = p ? `ds:${p.place.ds}` : `at:${c.lon},${c.lat}`;
+    let g = by.get(key);
+    if (!g) by.set(key, (g = { home: c.home, at: p ? pos(p.lon, p.lat) : pos(c.lon, c.lat), spots: [] }));
+    const had = g.spots.find((x) => x.kind === c.kind);
+    if (had) had.ready ||= c.state.ready;
+    else g.spots.push({ kind: c.kind, ready: c.state.ready });
+  }
+  return [...by.values()].filter((g): g is { home: string; at: { x: number; y: number }; spots: { kind: SpotKind; ready: boolean }[] } => !!g.at);
 }
 
 const W = 320;
@@ -163,7 +181,10 @@ export function forecastLines(info: MapInfo): { key: string; text: string; warn?
     const n = info.places.filter((p) => p.inReach).length;
     bits.push(`🧠 Paul reaches ${info.reach} steps (${n} sietch${n === 1 ? "" : "es"})`);
   }
-  if (info.camp) bits.push(`🌿 the botanists' camp (${info.camp.state.ready ? "they'd trade now" : "busy for now"})`);
+  if (info.spots.length) {
+    const ready = info.spots.filter((c) => c.state.ready).length;
+    bits.push(`◼ ${info.spots.length} place${info.spots.length > 1 ? "s" : ""} found on foot (${ready} ready)`);
+  }
   if (bits.length) out.push({ key: "reach", text: bits.join(" · ") });
   const yours = info.moving.filter((m) => !m.harkonnen);
   const hark = info.moving.filter((m) => m.harkonnen);
@@ -375,7 +396,8 @@ export function MapInfoLayer(props: {
   const cardCanvas = useRef<HTMLCanvasElement>(null);
   const stripEl = useRef<HTMLDivElement>(null);
   const shown = props.shownBox ?? null;
-  const campAt = tags && info.camp ? pos(info.camp.lon, info.camp.lat) : null;
+  // the permanent spots found, as marks over the sietch each was found from
+  const marks = tags ? spotMarksAt(info, pos).filter((m) => inside(m.at)) : [];
   // the game's look: labels, the camp and the card in its pixels
   useEffect(() => {
     const c = canvas.current;
@@ -395,7 +417,7 @@ export function MapInfoLayer(props: {
         : null;
     const avoid: Rect[] = [...(shown ? [shown.rect] : []), ...(stripRect ? [stripRect] : [])];
     for (const { p, at } of placed) if (p.place.ds !== near?.p.place.ds) drawTag(layer, art, p, at, settings, avoid);
-    if (campAt && inside(campAt)) drawCamp(layer, art, campAt);
+    for (const m of marks) drawSpotMarks(layer, m.at, m.spots);
     const top = new Layer(W, H);
     if (near) {
       drawTag(layer, art, near.p, near.at, settings, avoid);
@@ -407,7 +429,7 @@ export function MapInfoLayer(props: {
     cardCanvas.current?.getContext("2d")?.putImageData(new ImageData(top.rgba(art.pal), W, H), 0, 0);
   });
   return (
-    <div className="map-info" data-testid={props.testid ?? "map-info"} data-tags={placed.length} data-on={settings.on ? "1" : "0"} data-art={art ? "1" : "0"} data-card={near?.p.place.name ?? ""}>
+    <div className="map-info" data-testid={props.testid ?? "map-info"} data-tags={placed.length} data-on={settings.on ? "1" : "0"} data-art={art ? "1" : "0"} data-card={near?.p.place.name ?? ""} data-marks={marks.map((m) => `${m.home}:${m.spots.map((c) => c.kind).join("+")}`).join(" ")}>
       <div className="map-info-in">
         {tags && (
           <svg className="map-info-lines" viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="none">
@@ -442,23 +464,21 @@ export function MapInfoLayer(props: {
           </div>
         ))}
         {!art &&
-          tags &&
-          info.camp &&
-          (() => {
-            const at = pos(info.camp.lon, info.camp.lat);
-            return inside(at) ? (
+          marks.map((m) => {
+            const r = spotMarksRect(m.at, m.spots.length);
+            return (
               <div
-                className="map-info-tag"
-                data-testid="map-info-camp"
-                style={{
-                  left: `${(at.x / W) * 100}%`,
-                  top: `${((at.y + 3) / H) * 100}%`,
-                }}
+                key={`${m.at.x},${m.at.y}`}
+                className="map-info-marks"
+                data-testid="map-info-marks"
+                style={{ left: `${(r.x0 / W) * 100}%`, top: `${(r.y0 / H) * 100}%` }}
               >
-                🌿
+                {m.spots.map((c) => (
+                  <span key={c.kind} style={{ background: `rgb(${SPOT_RGB[c.kind].join(",")})`, opacity: c.ready ? 1 : 0.5 }} />
+                ))}
               </div>
-            ) : null;
-          })()}
+            );
+          })}
         {near && !art && (
           <div
             className="map-info-card"

@@ -13,6 +13,7 @@
 import { drawGameText, type GameFont, gameCodes, textWidth } from "../codecs/font";
 import type { RGB } from "../codecs/sprite";
 import { GAME_BOX_W, gameBox, inHours, type MapInfo, type MovingTroop, type PlaceFacts, type TroopFacts } from "../engine/mapInfo";
+import { SPOT_NAMES, type SpotKind } from "../engine/footMap";
 import type { SheetArt } from "./globeScreen";
 import { blitSprite } from "./roomRender";
 
@@ -65,14 +66,33 @@ export const densityShade = (d: number) => 0x50 + Math.min(15, d >> 4);
 /** The man for a job: spice work (0–3), the army (4–7), ecology (8–11). */
 export const manIcon = (t: TroopFacts) => ICON.man + (t.harkonnen ? 1 : Math.min(2, t.jobCode >> 2));
 
+const inDays = (n: number) => (n <= 1 ? "tomorrow" : `in ${n} days`);
+
+/** A colour of our own in a Layer, not the game's palette: DIRECT | 0xRRGGBB. */
+export const DIRECT = 0x1000000;
+const rgbCode = ([r, g, b]: RGB) => DIRECT | (r << 16) | (g << 8) | b;
+
+/** The permanent spots' marks: the camp green, the Reverend Mothers violet, a spice blow orange, a cistern blue (the foot map's colours). */
+export const SPOT_RGB: Record<SpotKind, RGB> = {
+  botanists: [0x5f, 0xd3, 0x6b],
+  reverendMothers: [0xb4, 0x8c, 0xff],
+  spiceBlow: [0xff, 0x7a, 0x1a],
+  cistern: [0x4f, 0xb6, 0xff],
+};
+/** The order the marks go in over a sietch. */
+const SPOT_ORDER: SpotKind[] = ["botanists", "reverendMothers", "spiceBlow", "cistern"];
+/** A mark: 4 × 4 of the colour in a one-pixel dark frame; they share their frames side by side. */
+export const SPOT_MARK = 6;
+
 /** An indexed picture the size of the game's screen (−1 = nothing drawn). */
 export class Layer {
-  readonly px: Int16Array;
+  /** palette indices; −1 = nothing drawn; RGB | DIRECT = a colour of our own (the spots' marks) */
+  readonly px: Int32Array;
   constructor(
     readonly w: number,
     readonly h: number,
   ) {
-    this.px = new Int16Array(w * h).fill(-1);
+    this.px = new Int32Array(w * h).fill(-1);
   }
   put(x: number, y: number, c: number): void {
     if (x >= 0 && y >= 0 && x < this.w && y < this.h) this.px[y * this.w + x] = c;
@@ -111,7 +131,7 @@ export class Layer {
     for (let i = 0; i < this.px.length; i++) {
       const c = this.px[i];
       if (c < 0) continue;
-      const [r, g, b] = pal.get(c) ?? [255, 0, 255];
+      const [r, g, b] = c >= DIRECT ? [(c >> 16) & 0xff, (c >> 8) & 0xff, c & 0xff] : (pal.get(c) ?? [255, 0, 255]);
       out.set([r, g, b, 255], i * 4);
     }
     return out;
@@ -121,7 +141,7 @@ export class Layer {
 // ---------------------------------------------------------------- the card
 
 /** A piece of a card line. */
-export type Seg = { t: "text"; s: string; c: number } | { t: "icon"; i: number } | { t: "bar"; v: number; c: number; w: number } | { t: "gap"; w: number };
+export type Seg = { t: "text"; s: string; c: number } | { t: "icon"; i: number } | { t: "bar"; v: number; c: number; w: number } | { t: "gap"; w: number } | { t: "swatch"; rgb: RGB };
 export type Line = Seg[];
 
 const txt = (s: string, c: number = C.text): Seg => ({ t: "text", s, c });
@@ -211,6 +231,11 @@ export function cardLines(p: PlaceFacts, info: MapInfo, docked = false): Line[] 
     const when = q.daysLeft != null ? (q.daysLeft <= 1 ? ", gone tomorrow" : `, gone in ${q.daysLeft} days`) : ", waits for you";
     out.push([txt(`! A quest${when}. B ${q.start ? squareText(q.start) : `within ${q.near} squares`}.`, C.quest)]);
   }
+  for (const c of info.spots.filter((x) => x.homeDs === p.place.ds)) {
+    const n = SPOT_NAMES[c.kind];
+    const later = c.state.next != null ? inDays(c.state.next - info.day) : "";
+    out.push([{ t: "swatch", rgb: SPOT_RGB[c.kind] }, gap(3), txt(`${n.name[0].toUpperCase()}${n.name.slice(1)}: ${c.state.ready ? n.ready : `${n.busy} ${later}`}`, c.state.ready ? C.text : C.muted)]);
+  }
   if (p.underAttack) out.push([txt("Under attack!", C.warn)]);
   if (p.raidTarget && info.raid) out.push([txt(`The next raid would likely hit here, ${inHours(info.raid.hours)} (1 in 2).`, C.warn)]);
   if (p.raidFrom) out.push([txt("The next raid would likely come from here.", C.warn)]);
@@ -267,6 +292,11 @@ export function layoutLines(lines: Line[], art: CardArt, w: number): { items: Pl
       if (s.t === "bar") {
         cur.push({ x, y: 0, seg: s });
         x += s.w;
+        continue;
+      }
+      if (s.t === "swatch") {
+        cur.push({ x, y: 0, seg: s });
+        x += SPOT_MARK;
         continue;
       }
       if (indent < 0) indent = x;
@@ -367,7 +397,10 @@ export function drawCard(layer: Layer, art: CardArt, p: PlaceFacts, info: MapInf
     const s = it.seg;
     if (s.t === "icon") layer.icon(art, s.i, x + it.x, y + it.y);
     else if (s.t === "bar") layer.bar(x + it.x, y + it.y, s.w, 3, s.v, s.c);
-    else if (s.t === "text") layer.text(art.small, it.s ?? s.s, x + it.x, y + it.y, s.c);
+    else if (s.t === "swatch") {
+      layer.fill({ x0: x + it.x, y0: y + it.y, x1: x + it.x + SPOT_MARK, y1: y + it.y + SPOT_MARK }, rgbCode([0x10, 0x0c, 0x08]));
+      layer.fill({ x0: x + it.x + 1, y0: y + it.y + 1, x1: x + it.x + SPOT_MARK - 1, y1: y + it.y + SPOT_MARK - 1 }, rgbCode(s.rgb));
+    } else if (s.t === "text") layer.text(art.small, it.s ?? s.s, x + it.x, y + it.y, s.c);
   }
   return r;
 }
@@ -446,5 +479,31 @@ export function drawCamp(layer: Layer, art: CardArt, at: { x: number; y: number 
   const r: Rect = { x0: at.x - (sz.w >> 1) - 2, y0: at.y - (sz.h >> 1) - 2, x1: at.x - (sz.w >> 1) + sz.w + 2, y1: at.y - (sz.h >> 1) + sz.h + 2 };
   layer.plate(r);
   layer.icon(art, ICON.camp, r.x0 + 2, r.y0 + 2);
+  return r;
+}
+
+/** Where a sietch's marks go: in a row above it, from its right side (`at` = the place's point). */
+export function spotMarksRect(at: { x: number; y: number }, n: number): Rect {
+  const w = n * (SPOT_MARK - 1) + 1;
+  return { x0: at.x + 2, y0: at.y - 3 - SPOT_MARK, x1: at.x + 2 + w, y1: at.y - 3 };
+}
+
+/**
+ * The permanent spots found from a sietch, as small marks over it: one
+ * square of each kind's colour (SPOT_RGB) in a dark frame, side by side;
+ * one that's busy for now is drawn darker. Returns where, or null for none.
+ */
+export function drawSpotMarks(layer: Layer, at: { x: number; y: number }, spots: readonly { kind: SpotKind; ready: boolean }[]): Rect | null {
+  const kinds = SPOT_ORDER.filter((k) => spots.some((c) => c.kind === k));
+  if (!kinds.length) return null;
+  const r = spotMarksRect(at, kinds.length);
+  layer.fill(r, rgbCode([0x10, 0x0c, 0x08]));
+  kinds.forEach((k, i) => {
+    const x = r.x0 + 1 + i * (SPOT_MARK - 1);
+    const ready = spots.some((c) => c.kind === k && c.ready);
+    const [cr, cg, cb] = SPOT_RGB[k];
+    const rgb: RGB = ready ? [cr, cg, cb] : [cr >> 1, cg >> 1, cb >> 1];
+    layer.fill({ x0: x, y0: r.y0 + 1, x1: x + SPOT_MARK - 2, y1: r.y1 - 1 }, rgbCode(rgb));
+  });
   return r;
 }

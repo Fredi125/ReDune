@@ -135,6 +135,12 @@ import {
   DENSITY,
   DENSITY_MAX,
   TRAIN_MAX,
+  questMeeting,
+  spotMeeting,
+  spotsNow,
+  spotOpen,
+  DEFAULT_SPOTS,
+  DENSITY_LEVEL,
 } from "../src/engine/encounters";
 import { fightOdds, squadAt } from "../src/engine/patrol";
 import {
@@ -160,10 +166,13 @@ import {
   wayBack,
   MAX_QUESTS_DONE,
   QuestLog,
-  campState,
-  campShown,
-  onCamp,
+  spotState,
+  spotShown,
+  spotHere,
   leftPlace,
+  parseSpotKey,
+  spotKey as questSpotKey,
+  type Spot,
 } from "../src/engine/footMap";
 import { CAMP_SEED, campPieces } from "../src/game/campDraw";
 import { addPopulation, allTroops, troopsAt } from "../src/engine/troops";
@@ -320,7 +329,8 @@ import { closeMessage, emperorHour, gameDay as emperorDay, messageList, moodLeve
 import { clearEnd, endCommand, gameEnd } from "../src/engine/ending";
 import { raidHour, raidTarget } from "../src/engine/raids";
 import { emperorForecast, gameBox, gameBoxKind, harkonnenHeld, inHours, INTEL_HOURS, intelNow, intelOf, mapInfo, noteIntel, placeKind, raidForecast } from "../src/engine/mapInfo";
-import { cardLines, drawCard, drawTag, Layer, menText, placeCard } from "../src/game/mapCard";
+import { cardLines, DIRECT, drawCard, drawSpotMarks, drawTag, Layer, menText, placeCard, SPOT_RGB } from "../src/game/mapCard";
+import { spotMarksAt } from "../src/ui/MapInfoLayer";
 const s16v = (v: number) => ((v & 0xffff) ^ 0x8000) - 0x8000;
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -4541,8 +4551,8 @@ console.log("\nMeetings in the desert:");
       const walked = meet("wreck")!;
       const walkText = walkOn(walked, R);
       ok(
-        `finds: a spice cache (+${amount} kg: ${spice0 * 10} → ${spice1 * 10} kg), a wreck's weapons at ${home.name} (laser guns ${guns0} → ${guns1}, krys knives ${krys0} → ${krys1}), a patrol from the troop at ${target.troop.location?.name}; all three can come (tracks only with a place to lead to)`,
-        all.includes("strayFremen") && (["spiceCache", "wreck", "scouts"] as const).every((k) => all.includes(k)) && !all.includes("botanists") && isFind(cache) && amount >= 250 && amount <= 750 && amount % 10 === 0 && spice1 === spice0 + amount / 10 &&
+        `finds: a spice cache (+${amount} kg: ${spice0 * 10} → ${spice1 * 10} kg), a wreck's weapons at ${home.name} (laser guns ${guns0} → ${guns1}, krys knives ${krys0} → ${krys1}), a patrol from the troop at ${target.troop.location?.name}; all three can come, the botanists too (tracks only with a place to lead to)`,
+        all.includes("strayFremen") && (["spiceCache", "wreck", "scouts"] as const).every((k) => all.includes(k)) && all.includes("botanists") && isFind(cache) && amount >= 250 && amount <= 750 && amount % 10 === 0 && spice1 === spice0 + amount / 10 &&
           cacheText.includes(`${amount} kg`) && fullText === R.spiceCache.text.nothing && stillFull && isFind(wreck) && wreck.place?.n === home.n &&
           guns1 === guns0 + wreck.amount && krys1 === krys0 + (wreck.krys ?? 0) && wreck.amount + (wreck.krys ?? 0) >= 1 && wreck.amount <= 2 && (wreck.krys ?? 0) <= 2 &&
           wreckText.includes(home.name) && isFind(scouts) && scouts.patrol?.troop === target.troop.id && scouts.amount === scouts.patrol.men &&
@@ -5364,7 +5374,9 @@ console.log("\nMeetings in the desert:");
       stepOut(ctx, map, 0xff, w);
       let fm = footMapNow(maps, mem, R, map)!;
       footStepTo(fm, mem.u16(4), mem.u16(6));
-      const hiddenAtFirst = !!fm.camp && fm.camp.s.x === 2 && fm.camp.s.y === 1 && !campShown(fm) && squareAt(fm, fm.camp.s) !== "F" && !fm.path?.squares.some((q) => q.x === 2 && q.y === 1);
+      const campOf = (m: typeof fm) => m.spots.find((c) => c.kind === "botanists") ?? null;
+      const c0 = campOf(fm);
+      const hiddenAtFirst = !!c0 && c0.s.x === 2 && c0.s.y === 1 && !spotShown(c0) && squareAt(fm, c0.s) !== "F" && !fm.path?.squares.some((q) => q.x === 2 && q.y === 1);
       // walk there: east twice, south once (each a square)
       const dirTo = (dx: number, dy: number) => (SQUARE_DIRS.findIndex((d) => d.x === dx && d.y === dy) + 1) as 1 | 2 | 3 | 4;
       const startAt = { ...fm.you };
@@ -5378,8 +5390,8 @@ console.log("\nMeetings in the desert:");
       for (let y = startAt.y; y < 1; y++) moves.push([0, 1]);
       for (let y = startAt.y; y > 1; y--) moves.push([0, -1]);
       for (const [dx, dy] of moves) go(dx, dy);
-      const arrived = fm.atCamp && onCamp(fm);
-      maps.campFound(fm);
+      const arrived = fm.atSpot?.kind === "botanists" && spotHere(fm)?.key === fm.atSpot.key;
+      maps.spotArrived(fm);
       const e1 = campEncounter(mem, map, R, fm)!;
       const water = nearestWindtrap(mem, map, (l) => mem.u8(l.ds + WATER) >= 20);
       if (water) mem.set8(water.place.ds + WATER, 60);
@@ -5387,15 +5399,15 @@ console.log("\nMeetings in the desert:");
       const meet = meetText(e, R);
       const a0 = mem.u16(0xa0);
       const text = takeFind(mem, map, e, R);
-      maps.campTraded(fm);
-      const after = { stage: fm.camp!.state.stage, ready: fm.camp!.state.ready, next: fm.camp!.state.next };
+      maps.spotUsed(fm, e.spot!.key);
+      const after = { stage: campOf(fm)!.state.stage, ready: campOf(fm)!.state.ready, next: campOf(fm)!.state.next };
       const busy = campEncounter(mem, map, R, fm) === null && campBusyText(fm, R).includes("in 3 days");
       // the F square stays, the next day too, and after reloading the page (the store)
       const shiftDays = (n: number) => mem.set16(2, (mem.u16(2) + 16 * n) & 0xffff);
       shiftDays(1);
       const maps2 = new FootMaps<EventKind>({ load: () => [...store], save: () => {} });
       const later = footMapNow(maps2, mem, R, map)!;
-      const fShown = campShown(later) && knownSquares(later).some((k) => k.k === "F" && k.s.x === 2 && k.s.y === 1) && !later.camp!.state.ready;
+      const fShown = spotShown(campOf(later)!) && knownSquares(later).some((k) => k.k === "F" && k.s.x === 2 && k.s.y === 1) && !campOf(later)!.state.ready;
       shiftDays(2);
       const again = footMapNow(maps2, mem, R, map)!;
       const e2 = campEncounter(mem, map, R, again)!;
@@ -5407,13 +5419,13 @@ console.log("\nMeetings in the desert:");
         `the botanists' camp near ${home.name} at (2, 1): not on your map until you find it; there, they ask 20 water (from ${e.place?.name}) for 400 kg of spice (${a0 * 10} → ${mem.u16(0xa0) * 10} kg); then busy 3 days, F stays (also after a reload); next time look 2 asks 25 for 500; an older save forgets it`,
         !!spot && hiddenAtFirst && arrived && !!e1 && e.kind === "botanists" && e.camp?.stage === 1 && meet.includes(CAMP_LOOKS[0]) && e.amount === 20 &&
           (!water || (mem.u8(water.place.ds + WATER) === 40 && text.includes("60 → 40"))) && mem.u16(0xa0) === a0 + 40 && e.taken === true && text.includes(CAMP_LOOKS[1]) &&
-          after.stage === 2 && !after.ready && after.next === fm.day + 3 && busy && fShown && grown && !again.camp!.state.found === false && !older.camp?.state.found && older.camp?.state.stage === 1,
+          after.stage === 2 && !after.ready && after.next === fm.day + 3 && busy && fShown && grown && campOf(again)!.state.found && !campOf(older)?.state.found && campOf(older)?.state.stage === 1,
         `${meet} | ${text} | stage ${after.stage} next ${after.next} (day ${fm.day})`,
       );
       // Not enough water anywhere: they wait; no wind-trap: they say so. A harvester once the camp has grown.
       const dryRules = parseEventRules(`{"botanists": {"place": ${JSON.stringify(home.name)}, "square": [2, 1], "water": [200, 200], "harvester": 100}}`).rules;
-      const st = campState(new QuestLog(), "camp:x", 10, 3);
-      const fake = { ...fm, camp: { ...fm.camp!, state: { found: true, trades: 1, stage: 2, ready: true, next: null } } };
+      const st = spotState(new QuestLog(), "camp:x", 10, 3);
+      const fake = { ...fm, atSpot: null, spots: [{ ...campOf(fm)!, state: { found: true, trades: 1, stage: 2, ready: true, next: null } }] };
       for (const l of locations(mem)) if (l.kind < 0x20) mem.set8(l.ds + WATER, Math.min(mem.u8(l.ds + WATER), 100));
       const hv = campEncounter(mem, map, dryRules, fake)!;
       const tooLittle = takeFind(mem, map, { ...hv }, dryRules);
@@ -5437,6 +5449,145 @@ console.log("\nMeetings in the desert:");
           JSON.stringify(back.rules.botanists) === JSON.stringify(p.rules.botanists) && bad.problems.length === 5 &&
           campSpot(mem, parseEventRules('{"botanists": {"on": false}}').rules.botanists) === null,
         bad.problems.join(" | "),
+      );
+    }
+
+    // Permanent spots: a spice blow's quest end stays on the map (*), a harvester renews the field there two days later; caps, regions, the rules file.
+    {
+      type Sq = { x: number; y: number };
+      const sk = (q: Sq) => `${q.x},${q.y}`;
+      const routeTo = (from: Sq, to: Sq, blocked: (q: Sq) => boolean): Sq[] => {
+        const prev = new Map<string, Sq | null>([[sk(from), null]]);
+        const queue = [from];
+        while (queue.length) {
+          const a = queue.shift()!;
+          if (a.x === to.x && a.y === to.y) break;
+          for (const d of SQUARE_DIRS) {
+            const b = { x: a.x + d.x, y: a.y + d.y };
+            if (Math.abs(b.x) > 12 || Math.abs(b.y) > 12 || prev.has(sk(b)) || (blocked(b) && sk(b) !== sk(to))) continue;
+            prev.set(sk(b), a);
+            queue.push(b);
+          }
+        }
+        const out: Sq[] = [];
+        for (let q: Sq | null | undefined = to; q && sk(q) !== sk(from); q = prev.get(sk(q))) out.unshift(q);
+        return out;
+      };
+      const dirOf = (a: Sq, b: Sq) => (SQUARE_DIRS.findIndex((d) => d.x === b.x - a.x && d.y === b.y - a.y) + 1) as 1 | 2 | 3 | 4;
+      const { mem, map, ctx } = fresh(savs[0]);
+      mem.set8(0x2a, WORM_STAGE + 1);
+      const home = location(mem, place(mem).location)!;
+      const offs = EVENT_KINDS.filter((k) => k !== "spiceBlow").map((k) => `"${k}": {"on": false}`).join(", ");
+      const R = parseEventRules(`{${offs}, "quests": {"sietches": 1, "length": [5, 5], "timed": 0}}`).rules;
+      const store = new Map<string, number>();
+      const maps = new FootMaps<EventKind>({ load: () => [...store], save: (e) => (store.clear(), e.forEach(([k, v]) => store.set(k, v))) });
+      const w = newDesertWalk();
+      stepOut(ctx, map, 0xff, w);
+      const fm = footMapNow(maps, mem, R, map)!;
+      footStepTo(fm, mem.u16(4), mem.u16(6));
+      const sq = fm.path!.squares;
+      const q = sq[sq.length - 1];
+      const walk = (path: Sq[]) => {
+        let atQ = false;
+        let at: Sq = fm.you;
+        for (const s2 of path) {
+          walkDesert(ctx, map, dirOf(at, s2), w);
+          atQ = footStepTo(fm, mem.u16(4), mem.u16(6));
+          at = s2;
+        }
+        return atQ;
+      };
+      const atQ = walk([...routeTo(fm.you, sq[0], (s2) => (!s2.x && !s2.y) || sq.slice(1).some((x) => x.x === s2.x && x.y === s2.y)), ...sq.slice(1)]);
+      fm.met = true;
+      const e = questMeeting(maps, fm, mem, R, newEventState(), map) as FindEncounter;
+      const spot = fm.spots.find((c) => c.kind === "spiceBlow");
+      const logged = [...store.keys()].find((k) => k.startsWith("spot|spiceBlow|"));
+      const parsed = logged ? parseSpotKey(logged) : null;
+      const star = squareAt(fm, q) === "*" && knownSquares(fm).some((k) => k.k === "*");
+      // gather it (a use: busy 2 days)
+      const g = takeFind(mem, map, e, R, "gather", { rand: () => 99 });
+      if (e.taken && e.spot) maps.spotUsed(fm, e.spot.key);
+      const busyNow = spotMeeting(mem, map, R, fm, spot!).busy ?? "";
+      // two days later, from the same sietch: step back onto the spot
+      const shiftDays = (n: number) => mem.set16(2, (mem.u16(2) + 16 * n) & 0xffff);
+      shiftDays(2);
+      const fm2 = footMapNow(maps, mem, R, map)!;
+      footStepTo(fm2, mem.u16(4), mem.u16(6));
+      const sp2 = fm2.spots.find((c) => c.kind === "spiceBlow")!;
+      const route2 = routeTo(fm2.you, sp2.s, () => false);
+      let at2: Sq = fm2.you;
+      for (const s2 of route2) {
+        walkDesert(ctx, map, dirOf(at2, s2), w);
+        footStepTo(fm2, mem.u16(4), mem.u16(6));
+        at2 = s2;
+      }
+      const onIt = fm2.atSpot?.key === sp2.key;
+      mem.set8(home.ds + 0x14, 0);
+      const r0 = spotMeeting(mem, map, R, fm2, sp2);
+      const blocked = r0.e ? findChoices(mem, r0.e, R)[0].blocked ?? "" : "";
+      mem.set8(home.ds + 0x14, 2);
+      mem.set8(home.ds + DENSITY, 100);
+      const r = spotMeeting(mem, map, R, fm2, sp2);
+      const ch = r.e ? findChoices(mem, r.e, R) : [];
+      const renewText = r.e ? takeFind(mem, map, r.e, R, "harvest") : "";
+      const d1 = mem.u8(home.ds + DENSITY);
+      const h1 = mem.u8(home.ds + 0x14);
+      ok(
+        `permanent spots: a spice blow's quest end near ${home.name} becomes a spot (* at Q, kept in the quest log); gathered, busy 2 days; then a harvester renews ${home.name}'s field by ${r.e?.renew?.levels} levels (100 → ${d1}) and is worn out (2 → ${h1}); blocked without one`,
+        atQ && e?.kind === "spiceBlow" && !!e.blow && e.spot?.kind === "spiceBlow" && !!spot && star && parsed?.kind === "spiceBlow" && parsed.homeN === home.n && parsed.region === home.region &&
+          g.length > 0 && busyNow.includes("in 2 days") && onIt && r0.e?.renew != null && blocked.includes("no harvester") && r.e?.renew != null && ch[0].action === "SEND A HARVESTER" && !ch[0].blocked &&
+          meetText(r.e, R).includes("old spice blow") && [2, 3].includes(r.e.renew!.levels) && d1 === 100 + r.e.renew!.levels * DENSITY_LEVEL && h1 === 1 && renewText.includes("wears the harvester out") && r.e.taken === true,
+        `${g} | ${busyNow} | ${blocked} | ${renewText}`,
+      );
+      // caps: 4 spice blows a game, one per region; cisterns the same; the botanists 2, the Reverend Mothers 1
+      const mk = (kind: Spot["kind"], region: number, n: number): Spot => ({ key: `k${kind}${n}`, kind, home: "x", homeN: n, region, lon: n, latF: 0, every: 2 });
+      const blows = [mk("spiceBlow", 1, 1), mk("spiceBlow", 2, 2), mk("spiceBlow", 3, 3)];
+      const caps =
+        spotOpen("spiceBlow", blows, 4, R) && !spotOpen("spiceBlow", blows, 2, R) && !spotOpen("spiceBlow", [...blows, mk("spiceBlow", 4, 4)], 5, R) &&
+        spotOpen("cistern", blows, 2, R) && !spotOpen("cistern", [mk("cistern", 2, 9)], 2, R) && spotOpen("cistern", [mk("cistern", 2, 9)], 3, R) &&
+        spotOpen("botanists", [mk("botanists", 1, 5)], 1, R) && !spotOpen("botanists", [mk("botanists", 1, 5), mk("botanists", 2, 6)], 3, R) &&
+        !spotOpen("reverendMothers", [mk("reverendMothers", 1, 7)], 2, R) && spotOpen("spiceCache", blows, 1, R);
+      // a full game: no more spice blow quests (footMapNow leaves the kind out)
+      const full = parseEventRules(`{${offs}, "quests": {"sietches": 1, "length": [5, 5], "timed": 0}, "spots": {"spiceBlow": {"max": 1}}}`).rules;
+      const noMore = footMapNow(new FootMaps<EventKind>({ load: () => [...store], save: () => {} }), mem, full, map);
+      // spots read back from the log, and an old camp key (found before camps came from quests)
+      const log2 = new QuestLog();
+      log2.add(logged!, 1);
+      log2.add(`camp:${home.n}:found`, 1);
+      const back = spotsNow(mem, { ...R, botanists: { ...R.botanists, on: true } }, log2, 5);
+      const before = spotsNow(mem, R, log2, 0);
+      ok(
+        "permanent spots: at most 4 spice blows and 4 cisterns a game (one per region), 2 botanists' camps, 1 Reverend Mothers' cave; a game that has its share lays no more; the log's spots come back (an old camp too), not before their day",
+        caps && !noMore?.path && back.some((c) => c.kind === "spiceBlow" && c.homeN === home.n && c.every === DEFAULT_SPOTS.spiceBlow.every) && back.some((c) => c.kind === "botanists" && c.key === `camp:${home.n}`) && before.length === 0 &&
+          questSpotKey("cistern", 3, 2, -1, 5) === "spot|cistern|3|2|65535|5" && parseSpotKey("spot|nope|1|1|1|1") === null,
+        `${back.map((c) => c.key).join(" ")}`,
+      );
+      // the rules file: spots read, written back, bad values reported
+      const pr = parseEventRules('{"spots": {"spiceBlow": {"max": 2, "every": 4}, "botanists": {"max": 1}}}');
+      const prBack = parseEventRules(eventRulesJson(pr.rules));
+      const prBad = parseEventRules('{"spots": {"spiceBlow": {"max": 99, "when": 1}, "wreck": {"max": 1}, "botanists": {"every": 3}}}');
+      ok(
+        "WORLD/EVENTS.JSON spots: max and every read and written back; bad ones reported; the botanists met at quests' ends unless a pack pins their camp",
+        pr.problems.length === 0 && pr.rules.spots.spiceBlow.max === 2 && pr.rules.spots.spiceBlow.every === 4 && pr.rules.spots.botanists.max === 1 &&
+          JSON.stringify(prBack.rules.spots) === JSON.stringify(pr.rules.spots) && prBack.problems.length === 0 && prBad.problems.length === 4 && prBad.rules.spots.spiceBlow.max === DEFAULT_SPOTS.spiceBlow.max &&
+          parseEventRules("{}").rules.botanists.place === "" && campSpot(mem, parseEventRules("{}").rules.botanists) === null && pathKinds(mem, parseEventRules("{}").rules, map).includes("botanists"),
+        prBad.problems.join(" | "),
+      );
+      // the map: the spot shows over its sietch, its colour; its card line
+      const info = mapInfo(mem, map, { spots: { spots: spotsNow(mem, R, maps.done), done: maps.done } });
+      const hp = info.places.find((x) => x.place.ds === home.ds);
+      const marks = spotMarksAt(info, (lon, lat) => ({ x: (lon >> 2) & 0xff, y: (lat & 0x7f) + 10 }));
+      const layer = new Layer(320, 200);
+      const mr = marks[0] ? drawSpotMarks(layer, marks[0].at, marks[0].spots) : null;
+      const cols = new Set<number>();
+      layer.px.forEach((c) => c >= DIRECT && cols.add(c & 0xffffff));
+      const [cr, cg, cb] = SPOT_RGB.spiceBlow;
+      const lines = hp ? cardLines(hp, info).map((l) => l.map((x) => (x.t === "text" ? x.s : x.t === "swatch" ? "■" : "")).join("")) : [];
+      ok(
+        `map: ${home.name}'s spice blow as an orange mark over it, and on its card`,
+        info.spots.length === 1 && info.spots[0].homeDs === home.ds && marks.length === 1 && marks[0].home === home.name && marks[0].spots[0].kind === "spiceBlow" &&
+          !!mr && cols.has((cr << 16) | (cg << 8) | cb) && lines.some((l) => l.startsWith("■") && l.includes("A spice blow's field")),
+        lines.join(" | "),
       );
     }
   } else skip("meetings in the desert", "needs MAP.HSQ, TABLAT.BIN, CONDIT.HSQ and a save");

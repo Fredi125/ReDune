@@ -22,12 +22,18 @@
  *   the reserve its wind-trap fills (hourly.ts, up to 250); only a sietch
  *   with a wind-trap (+0x0A bit 0x20) takes it (without one +0x1B counts
  *   the wind-trap being built).
- * - **the botanists**: a few Fremen botanists camped at one square near a
- *   sietch (`place`, `square`; footMap.ts draws it F once found). They ask
- *   for water from the nearest wind-trap and give spice they've no use for,
- *   or now and then a spare harvester; then they're busy `every` days, and
- *   their camp grows with each trade (5 looks: CAMP_LOOKS). campEncounter /
- *   takeFind; what's been traded is kept with the quests done.
+ * - **the botanists**: a few Fremen botanists camped among the dunes, met
+ *   at a quest's end (or pinned near a sietch by a pack: `place`,
+ *   `square`). They ask for water from the nearest wind-trap and give spice
+ *   they've no use for, or now and then a spare harvester; then they're
+ *   busy `every` days, and their camp grows with each trade (5 looks:
+ *   CAMP_LOOKS). campEncounter / takeFind.
+ * - **permanent spots**: the botanists' camp (2 a game), the Reverend
+ *   Mothers' cave (1), a spice blow's field (4, one per region: a harvester
+ *   sent there later renews the home sietch's field by 2–3 density levels
+ *   and is worn out, every 2 days) and a cistern (4, one per region) stay
+ *   where their quest ended (`spots`: max, every; spotsNow, questMeeting,
+ *   spotMeeting). What's been found and used is kept with the quests done.
  * - **tracks**: fresh tracks in the sand lead to a place that isn't on your
  *   map yet (one whose chapter has come, the rule your companions use when
  *   they spot places from the air: loc_04101), within `range` map cells.
@@ -64,7 +70,7 @@
  * `{hours}` are filled in).
  */
 import type { DesertStep, DesertWalk } from "./desert";
-import { cellsTo, compass, hasStillsuits, passHours, position, telepathy } from "./desert";
+import { cellsTo, compass, hasStillsuits, onFoot, passHours, position, telepathy } from "./desert";
 import type { Ctx } from "./lines";
 import type { GameMemory } from "./memory";
 import { random } from "./random";
@@ -75,7 +81,28 @@ import { locations, type LocationRec } from "./world";
 import { kg } from "./smuggler";
 import { choosePatrol, copyPatrol, DEFAULT_PATROL, makePatrol, MAX_LEVEL, MAX_PATROL_SHARE, type Patrol, type PatrolAid, type PatrolChoiceId, PATROL_REWARDS, PATROL_TEXT, patrolOptions, type PatrolReward, type PatrolRules, type PatrolText, squadAt } from "./patrol";
 import { CHANI, companions, DEED_NAMES, type DeedRules, DEFAULT_DEEDS, doDeed, DUNCAN, GURNEY, HARAH, JESSICA, MAX_DEED, STILGAR, THUFIR } from "./deeds";
-import { type CampSpot, DEFAULT_QUESTS, type FollowUp, type FootMap, type FootMaps, leftPlace, MAX_EVERY, MAX_LASTS, MAX_NEAR, MAX_PATH_LENGTH, MAX_WEIGHT, type QuestRules, seeded } from "./footMap";
+import {
+  DEFAULT_QUESTS,
+  type FollowUp,
+  type FootMap,
+  type FootMaps,
+  gameDay,
+  isSpotKind,
+  leftPlace,
+  MAX_EVERY,
+  MAX_LASTS,
+  MAX_NEAR,
+  MAX_PATH_LENGTH,
+  MAX_WEIGHT,
+  parseSpotKey,
+  type QuestLog,
+  type QuestRules,
+  seeded,
+  type Spot,
+  SPOT_KINDS,
+  type SpotKind,
+  type SpotMark,
+} from "./footMap";
 
 export const EVENTS_PATH = "WORLD/EVENTS.JSON";
 
@@ -163,6 +190,8 @@ export interface FindText {
   busy?: string;
   /** the botanists: their camp after a trade */
   grown?: string;
+  /** a permanent spot met again (else `meet`) */
+  again?: string;
 }
 
 /** A find at a quest's end: how much, from..to (kg of spice, Harkonnen men; the wreck has `loot`). */
@@ -291,6 +320,10 @@ export interface SpiceBlowText extends FindText {
   lifted: string;
   gathered: string;
   fled: string;
+  /** the blow's field come back to: a harvester can renew the home sietch's field */
+  renew: string;
+  /** the harvester sent: the field renewed, the harvester worn out */
+  renewed: string;
 }
 /**
  * A spice blow (from GameStage 0x4F, when Paul can ride a worm):
@@ -517,7 +550,7 @@ export const FIND_INFO: Record<FindKind, { key: string; lo: number; hi: number; 
     action: "GIVE THEM WATER",
     label: (r) => {
       const b = r as BotanistRules;
-      return `the botanists' camp near ${b.place}: ${b.amount[0]}–${b.amount[1]} water from the nearest wind-trap for ${b.spice[0]}–${b.spice[1]} kg of spice (a harvester ${b.harvester}% of the time once it's grown), every ${b.every} days; the camp grows with each trade`;
+      return `the botanists' camp${b.place ? ` near ${b.place}` : ", met at a quest's end"}: ${b.amount[0]}–${b.amount[1]} water from the nearest wind-trap for ${b.spice[0]}–${b.spice[1]} kg of spice (a harvester ${b.harvester}% of the time once it's grown), every ${b.every} days; the camp grows with each trade and stays (F)`;
     },
   },
   crashedTrader: {
@@ -592,6 +625,8 @@ export const FIND_TEXT: Record<Exclude<FindKind, "scouts" | "crashedTrader" | "r
     done: "Your Fremen carry it to {place}: {n} measures of water for its wind-trap ({before} → {after}).",
     nothing: "There's no wind-trap near that could hold it: you leave the cistern to the plants.",
     left: "You leave the cistern to the plants.",
+    again: "You come back to the old cistern under the plants: their roots have filled it again, cool water in the dark.",
+    busy: "The old cistern is nearly dry: the plants' roots will fill it again {days}.",
   },
   trader: {
     meet: "A crawler grinds over the crest of a dune, a great water tank strapped on its back. Its driver, a wanderer who answers to no sietch, hails you: he'll fill the wind-trap at {place} with {water} measures of water, for {price}.",
@@ -623,6 +658,7 @@ export const FIND_TEXT: Record<Exclude<FindKind, "scouts" | "crashedTrader" | "r
     refused: "\"Go, then. The desert will test you in its own time.\"",
     nothing: "The cave is empty.",
     left: "You walk past the cave.",
+    busy: "The cave is empty: the Reverend Mother and her Sayyadinas are away among the sietches. They'll be back {days}.",
   },
   traderReturns: {
     meet: "An ornithopter circles low over the dunes and lands near you: the trader you helped. \"I don't forget a debt,\" he calls, and climbs down with a crate on his shoulder.",
@@ -640,6 +676,9 @@ export const FIND_TEXT: Record<Exclude<FindKind, "scouts" | "crashedTrader" | "r
     fled: "You've barely begun when the wormsign comes: you run for the rocks and leave the spice to the worm.",
     nothing: "{place} has no harvester to send: you leave the spice to the worm.",
     left: "You leave the spice to the worm.",
+    renew: "You come back to the old spice blow. The rust-red sand has faded, but there is spice under it still: a harvester from {place} could work it until it's spent and renew the field round {place}.",
+    renewed: "A harvester rolls out from {place} and works the old blow until the sand gives nothing more: the field round {place} is richer, spice density {before} → {after}. The sand wears the harvester out ({hBefore} → {hAfter} at {place}).",
+    busy: "The old blow's sand is still churned from the last harvester: it can be worked again {days}.",
   },
   deserters: {
     meet: "Over the crest of a dune come {n} men in torn Harkonnen uniforms, their hands raised and empty: deserters from the garrison at {from}. \"We've had enough of the Baron,\" says the eldest. \"Take us in, and we'll fight him at your side.\"",
@@ -672,11 +711,33 @@ export interface EventRules {
   traderReturns: ReturnRules;
   /** where the meetings wait with the original's steps: quests at some sietches */
   quests: QuestRules;
+  /** the meetings that stay where they were found: how many a game, how often they can be used */
+  spots: SpotRules;
   /** raw charisma (DS:0x29, shown halved) for each deed (deeds.ts); 0 = none */
   charisma: DeedRules;
   /** the characters following you change what happens (deeds.ts COMPANION_HELP) */
   companions: boolean;
 }
+
+/** A kind of permanent spot: at most `max` a game, busy `every` days after a use (the botanists: botanists.every). */
+export interface SpotRule {
+  max: number;
+  every: number;
+}
+export type SpotRules = Record<SpotKind, SpotRule>;
+export const DEFAULT_SPOTS: SpotRules = {
+  botanists: { max: 2, every: 3 },
+  reverendMothers: { max: 1, every: 5 },
+  spiceBlow: { max: 4, every: 2 },
+  cistern: { max: 4, every: 3 },
+};
+/** Kinds with at most one spot in each region (the home sietch's first name). */
+export const SPOT_PER_REGION: SpotKind[] = ["spiceBlow", "cistern"];
+export const MAX_SPOTS = 12;
+/** A harvester sent to a spice blow's field renews the home sietch's density by this many levels of SEE SPICE DENSITY (16 each: density.ts). */
+export const RENEW_LEVELS: [number, number] = [2, 3];
+export const DENSITY_LEVEL = 16;
+const copySpots = (r: SpotRules): SpotRules => Object.fromEntries(SPOT_KINDS.map((k) => [k, { ...r[k] }])) as SpotRules;
 
 export const STRAY_FREMEN_TEXT: StrayFremenText = {
   meet: "Among the dunes you come upon a band of Fremen, lost and close to death: their stillsuits are torn and their water is gone.",
@@ -705,13 +766,14 @@ export const DEFAULT_EVENTS: EventRules = {
   scouts: { on: true, amount: [...DEFAULT_PATROL.share], safeAt: DEFAULT_PATROL.safeAt, risk: [...DEFAULT_PATROL.risk], seen: DEFAULT_PATROL.seen, rewards: { ...DEFAULT_PATROL.rewards }, text: FIND_TEXT.scouts },
   cistern: { on: true, amount: [20, 50], text: FIND_TEXT.cistern },
   trader: { on: true, amount: [25, 50], offers: DEFAULT_TRADER_OFFERS, text: FIND_TEXT.trader },
-  botanists: { on: true, amount: [15, 25], place: "Tuono-Tabr", square: null, every: 3, spice: [300, 500], harvester: 25, text: FIND_TEXT.botanists },
+  botanists: { on: true, amount: [15, 25], place: "", square: null, every: 3, spice: [300, 500], harvester: 25, text: FIND_TEXT.botanists },
   crashedTrader: { on: true, amount: [2000, 2500], repair: 500, text: FIND_TEXT.crashedTrader },
   reverendMothers: { on: true, amount: [1, 10], questions: TRIAL_QUESTIONS, text: FIND_TEXT.reverendMothers },
   spiceBlow: { on: true, amount: [20, 60], spice: [100, 300], worm: 35, text: FIND_TEXT.spiceBlow },
   deserters: { on: true, amount: [5, 15], spies: 35, raid: [10, 25], train: [4, 12], text: FIND_TEXT.deserters },
   traderReturns: { on: true, amount: [3, 5], text: FIND_TEXT.traderReturns },
   quests: DEFAULT_QUESTS,
+  spots: DEFAULT_SPOTS,
   charisma: DEFAULT_DEEDS,
   companions: true,
 };
@@ -770,6 +832,7 @@ export function parseEventRules(text: string): { rules: EventRules; problems: st
       text: { ...FIND_TEXT.deserters },
     },
     quests: { ...DEFAULT_QUESTS, every: [...DEFAULT_QUESTS.every], length: [...DEFAULT_QUESTS.length], lasts: [...DEFAULT_QUESTS.lasts], weights: { ...DEFAULT_QUESTS.weights } },
+    spots: copySpots(DEFAULT_SPOTS),
     charisma: { ...DEFAULT_DEEDS },
     companions: true,
   });
@@ -783,8 +846,35 @@ export function parseEventRules(text: string): { rules: EventRules; problems: st
   if (!top) return { rules: fresh(), problems: [`${EVENTS_PATH} should be an object like { "strayFremen": { "on": true } }`] };
   const out = fresh();
   for (const k of Object.keys(top))
-    if (!["quests", "paths", "charisma", "companions"].includes(k) && !(EVENT_KINDS as string[]).includes(k))
-      problems.push(`${EVENTS_PATH}: unknown event "${k}" (known: ${EVENT_KINDS.join(", ")}, and "quests", "charisma", "companions")`);
+    if (!["quests", "paths", "spots", "charisma", "companions"].includes(k) && !(EVENT_KINDS as string[]).includes(k))
+      problems.push(`${EVENTS_PATH}: unknown event "${k}" (known: ${EVENT_KINDS.join(", ")}, and "quests", "spots", "charisma", "companions")`);
+  if (top.spots !== undefined) {
+    const o = top.spots as Record<string, unknown>;
+    if (!o || typeof o !== "object" || Array.isArray(o))
+      problems.push(`${EVENTS_PATH}: spots should be an object like { "spiceBlow": { "max": 4, "every": 2 } } (the meetings that stay where they were found)`);
+    else
+      for (const [k, v] of Object.entries(o)) {
+        if (!isSpotKind(k)) {
+          problems.push(`spots: unknown spot "${k}" (known: ${SPOT_KINDS.join(", ")})`);
+          continue;
+        }
+        const x = v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : null;
+        if (!x) {
+          problems.push(`spots.${k} should be an object like { "max": 2, "every": 3 }`);
+          continue;
+        }
+        for (const f of Object.keys(x)) if (f !== "max" && f !== "every") problems.push(`spots.${k}: unknown setting "${f}" (known: max, every)`);
+        if (x.max !== undefined) {
+          if (Number.isInteger(x.max) && (x.max as number) >= 0 && (x.max as number) <= MAX_SPOTS) out.spots[k].max = x.max as number;
+          else problems.push(`spots.${k}.max should be a whole number from 0 to ${MAX_SPOTS} (0: the meeting never stays)`);
+        }
+        if (x.every !== undefined) {
+          if (k === "botanists") problems.push("spots.botanists.every: the botanists' days are botanists.every");
+          else if (Number.isInteger(x.every) && (x.every as number) >= 1 && (x.every as number) <= MAX_EVERY) out.spots[k].every = x.every as number;
+          else problems.push(`spots.${k}.every should be a whole number of days from 1 to ${MAX_EVERY}`);
+        }
+      }
+  }
   if (top.companions !== undefined) {
     if (typeof top.companions === "boolean") out.companions = top.companions;
     else problems.push("companions should be true or false (whether the characters following you change what happens)");
@@ -1002,9 +1092,9 @@ export function parseEventRules(text: string): { rules: EventRules; problems: st
     if (kind === "botanists") {
       const b = r as BotanistRules;
       if (o.place !== undefined) {
-        if ((typeof o.place === "string" && o.place.trim()) || (Number.isInteger(o.place) && (o.place as number) >= 1 && (o.place as number) <= 255))
-          b.place = typeof o.place === "string" ? o.place.trim() : (o.place as number);
-        else problems.push("botanists.place should be a sietch's name, or its location number");
+        if (o.place === null || typeof o.place === "string" || (Number.isInteger(o.place) && (o.place as number) >= 1 && (o.place as number) <= 255))
+          b.place = o.place === null ? "" : typeof o.place === "string" ? o.place.trim() : (o.place as number);
+        else problems.push("botanists.place should be a sietch's name or its location number (a camp pinned near it), or \"\" (met at quests' ends)");
       }
       if (o.square !== undefined) {
         const q = o.square;
@@ -1157,6 +1247,7 @@ export function eventRulesJson(r: EventRules): string {
         tracks,
         ...finds,
         quests: { sietches: q.sietches, every: q.every, near: q.near, length: q.length, timed: q.timed, lasts: q.lasts, weights: q.weights },
+        spots: Object.fromEntries(SPOT_KINDS.map((k) => [k, k === "botanists" ? { max: r.spots[k].max } : { ...r.spots[k] }])),
         charisma: r.charisma,
         companions: r.companions,
       },
@@ -1257,6 +1348,12 @@ export interface FindEncounter {
   view?: string;
   /** ornithopters in the view (the crashed trader's), at draw_orni anchors */
   ornis?: { x: number; y: number }[];
+  /** at a permanent spot: its key (a use when something is taken: FootMaps.spotUsed) and kind */
+  spot?: { key: string; kind: SpotKind };
+  /** a spot met again (its `again` line, else `meet`) */
+  again?: boolean;
+  /** a spice blow's field come back to: the levels a harvester of `place` (its home) renews */
+  renew?: { levels: number };
 }
 
 /** A find's choices (each a menu line): one for most, three for the patrol (patrol.ts); `blocked` says why one can't be made. */
@@ -1296,7 +1393,7 @@ function findVars(e: FindEncounter): Record<string, string | number> {
 /** A meeting's first line, what you see. */
 export function meetText(e: Encounter, rules: EventRules): string {
   const first = isFind(e)
-    ? fill(rules[e.kind].text.meet, findVars(e))
+    ? fill(e.renew ? rules.spiceBlow.text.renew : e.again ? (rules[e.kind].text.again ?? rules[e.kind].text.meet) : rules[e.kind].text.meet, findVars(e))
     : e.kind === "strayFremen"
       ? rules.strayFremen.text.meet
       : fill(e.survivors ? rules.tracks.text.survivors : e.ruts ? rules.tracks.text.meetRuts : rules.tracks.text.meet, { direction: compass(e.heading) });
@@ -1376,8 +1473,8 @@ export const storyPlace = (mem: GameMemory, l: LocationRec) => mem.u16(l.ds) ===
  */
 export function pathKinds(mem: GameMemory, rules: EventRules, map?: WorldMap, skip?: (l: LocationRec) => boolean): EventKind[] {
   return EVENT_KINDS.filter((k) => {
-    // the botanists stay at their camp; the trader comes back only after you helped him
-    if (!rules[k].on || k === "botanists" || FOLLOW_ONLY.includes(k)) return false;
+    // the trader comes back only after you helped him
+    if (!rules[k].on || FOLLOW_ONLY.includes(k)) return false;
     if (k === "tracks") return !!map && !!tracksTarget(mem, map, rules.tracks.range, skip);
     if (k === "scouts") return !!map && !!nearestHarkonnenTroop(mem, map);
     if (k === "cistern") {
@@ -1645,6 +1742,7 @@ export function findChoices(mem: GameMemory, e: FindEncounter, rules: EventRules
     const what = e.returned === "repair" ? `${RETURN_GIFTS.repair.lasers} laser guns for ${at}` : `the ornithopter back for ${at}, and ${RETURN_GIFTS.orni.krys} krys knives`;
     return [{ id: "take", action: FIND_INFO.traderReturns.action, blocked: e.place ? null : "no sietch to take it to", info: what }];
   }
+  if (e.kind === "spiceBlow" && e.renew) return renewChoices(mem, e);
   if (e.kind === "spiceBlow" && e.blow) return blowChoices(mem, e);
   if (e.kind === "deserters" && e.deserters) return deserterChoices(mem, e, rules);
   if (e.kind === "reverendMothers" && e.trial) {
@@ -1699,6 +1797,34 @@ function blowChoices(mem: GameMemory, e: FindEncounter): FindChoice[] {
   }
   out.push({ id: "gather", action: "GATHER IT BY HAND", blocked: null, info: `${b.spice.toLocaleString("en")} kg of spice for your stock; a worm comes ${Math.round(b.worm / 2)}% of the time: you'd run with nothing` });
   return out;
+}
+
+/** A spice blow's field come back to: a harvester of its home sietch renews the field there, and is worn out. */
+function renewChoices(mem: GameMemory, e: FindEncounter): FindChoice[] {
+  const l = e.place;
+  const action = "SEND A HARVESTER";
+  if (!l || !mem.has(l.ds + 0x1b)) return [{ id: "harvest", action, blocked: "no sietch to send a harvester from", info: "" }];
+  const harv = mem.u8(l.ds + 0x14);
+  const d = mem.u8(l.ds + DENSITY);
+  const to = Math.min(DENSITY_MAX, d + (e.renew?.levels ?? 2) * DENSITY_LEVEL);
+  if (!harv) return [{ id: "harvest", action, blocked: `no harvester at ${l.name}`, info: "" }];
+  if (d >= DENSITY_MAX) return [{ id: "harvest", action, blocked: `the field round ${l.name} is as rich as it gets (${d})`, info: "" }];
+  return [{ id: "harvest", action, blocked: null, info: `a harvester of ${l.name} (${harv} there) works the old blow until it's spent: spice density ${d} → ${to} (${e.renew?.levels} levels); it's worn out after` }];
+}
+
+/** The harvester sent to a spice blow's field: +levels·16 density at its sietch (at most 250), one harvester fewer. */
+function renewStep(mem: GameMemory, e: FindEncounter, t: SpiceBlowText): string {
+  const c = renewChoices(mem, e)[0];
+  if (c.blocked) return fill(t.nothing, findVars(e));
+  const l = e.place!;
+  e.stage = "done";
+  e.taken = true;
+  const before = mem.u8(l.ds + DENSITY);
+  const after = Math.min(DENSITY_MAX, before + (e.renew?.levels ?? 2) * DENSITY_LEVEL);
+  mem.set8(l.ds + DENSITY, after);
+  const h = mem.u8(l.ds + 0x14);
+  mem.set8(l.ds + 0x14, h - 1);
+  return fill(t.renewed, { ...findVars(e), before, after, hBefore: h, hAfter: h - 1 });
 }
 
 /** Paul's powers woken, or Thufir with you: who can tell a deserter's lie (null: nobody). */
@@ -1795,6 +1921,7 @@ export function takeFind(mem: GameMemory, _map: WorldMap | undefined, e: FindEnc
   if (e.stage === "done") return "";
   if (e.kind === "reverendMothers") return trialStep(mem, e, rules.reverendMothers, choice, rng, rules.charisma);
   if (e.kind === "deserters" && e.deserters) return desertersStep(mem, e, rules, choice === "take" || choice === "fremen" ? "take" : choice);
+  if (e.kind === "spiceBlow" && e.renew) return renewStep(mem, e, rules.spiceBlow.text);
   if (e.kind === "spiceBlow" && e.blow) return blowStep(mem, e, rules.spiceBlow.text, choice === "take" ? "harvest" : choice, rng);
   const deed = (d: Parameters<typeof doDeed>[2]) => doDeed(mem, rules.charisma, d);
   if (e.kind === "crashedTrader") {
@@ -1842,6 +1969,7 @@ export function takeFind(mem: GameMemory, _map: WorldMap | undefined, e: FindEnc
   if (e.kind === "cistern") {
     if (!l || !hasWindtrap(mem, l) || mem.u8(l.ds + WATER) >= WATER_MAX) return t.nothing;
     const w = water(e.amount);
+    e.taken = true;
     return plus(fill(t.done, { place: l.name, n: w.after - w.before, before: w.before, after: w.after }), deed("cistern"));
   }
   if (e.kind === "trader") {
@@ -2238,44 +2366,161 @@ export function campSquare(place: number): [number, number] {
   }
 }
 
-/** The sietch the botanists camp by (by name or location number), null when it isn't a sietch of this game. */
+/** The sietch a pack pins the botanists' camp by (by name or location number), null when there's none or it isn't a sietch of this game. */
 export function campHome(mem: GameMemory, r: BotanistRules): LocationRec | null {
+  if (r.place === "" || r.place === 0) return null;
   const want = typeof r.place === "number" ? r.place : r.place.toLowerCase();
   const l = locations(mem).find((x) => (typeof want === "number" ? x.n === want : x.name.toLowerCase() === want));
   return l && l.kind < 0x20 ? l : null;
 }
 
-/** Where the botanists camp, for the maps on foot (footMap.ts): its square in the world's steps; null when they're off. */
-export function campSpot(mem: GameMemory, r: BotanistRules): CampSpot | null {
-  if (!r.on) return null;
-  const home = campHome(mem, r);
-  if (!home) return null;
-  const [x, y] = r.square ?? campSquare(home.n);
+/** A botanists' camp by a sietch (a pack's pinned one, or one found before camps came from quests): its square in the world's steps. */
+function campAt(mem: GameMemory, home: LocationRec, r: BotanistRules, square: [number, number] | null): Spot {
+  const [x, y] = square ?? campSquare(home.n);
   const lon0 = mem.u16(home.ds + 2);
   const lat0 = ((mem.u16(home.ds + 4) & 0xff) << 24) >> 24;
-  return { key: `camp:${home.n}`, home: home.name, homeN: home.n, lon: (lon0 + x) & 0xffff, latF: lat0 * 256 + y, every: r.every };
+  return { key: `camp:${home.n}`, kind: "botanists", home: home.name, homeN: home.n, region: home.region, lon: (lon0 + x) & 0xffff, latF: lat0 * 256 + y, every: r.every };
+}
+
+/** Where a pack pins the botanists' camp (botanists.place), for the maps on foot; null when it pins none or they're off. */
+export function campSpot(mem: GameMemory, r: BotanistRules): Spot | null {
+  if (!r.on) return null;
+  const home = campHome(mem, r);
+  return home ? campAt(mem, home, r, r.square) : null;
+}
+
+/** Days a spot is busy after a use. */
+export const spotEvery = (rules: EventRules, kind: SpotKind) => (kind === "botanists" ? rules.botanists.every : rules.spots[kind].every);
+
+/**
+ * The permanent spots of this game by `day` (default: the game's day now):
+ * those found at quests' ends (the quest log's "spot|…" keys), a camp
+ * found by a sietch before camps came from quests ("camp:<n>:found"), and
+ * the camp a pack pins (found or not). Only the kinds that are on, at
+ * sietches of this game.
+ */
+export function spotsNow(mem: GameMemory, rules: EventRules, done: QuestLog, day = gameDay(mem)): Spot[] {
+  const out: Spot[] = [];
+  const keys = new Set<string>();
+  const add = (c: Spot) => {
+    if (keys.has(c.key) || !rules[c.kind].on) return;
+    keys.add(c.key);
+    out.push(c);
+  };
+  const byN = new Map(locations(mem).map((l) => [l.n, l]));
+  const pinned = campSpot(mem, rules.botanists);
+  if (pinned) add(pinned);
+  for (const key of done.keys()) {
+    if (!done.has(key, day)) continue;
+    const p = parseSpotKey(key);
+    if (p) {
+      const home = byN.get(p.homeN);
+      if (home) add({ key, kind: p.kind, home: home.name, homeN: home.n, region: p.region, lon: p.lon, latF: p.latF, every: spotEvery(rules, p.kind) });
+      continue;
+    }
+    const old = /^camp:(\d+):found$/.exec(key);
+    const home = old ? byN.get(+old[1]) : undefined;
+    if (home && home.kind < 0x20) add(campAt(mem, home, rules.botanists, null));
+  }
+  return out;
+}
+
+/** Can a quest of `kind` from a sietch of `region` still end in a new spot? (Always, for kinds that don't stay.) */
+export function spotOpen(kind: string, spots: readonly Spot[], region: number, rules: EventRules): boolean {
+  if (!isSpotKind(kind)) return true;
+  const mine = spots.filter((c) => c.kind === kind);
+  if (mine.length >= rules.spots[kind].max) return false;
+  return !SPOT_PER_REGION.includes(kind) || !mine.some((c) => c.region === region);
 }
 
 /**
- * At the camp (FootMap.atCamp): the botanists' meeting, or null when they
- * traded lately (FootMap.camp.state.ready; footHint then says when) or
- * they're off. What they ask and give grows with the camp's look; it's
- * seeded by the camp and the trades so far, so it's the same deal until
- * it's made. The water comes from the nearest wind-trap with enough.
+ * At a spot's square (FootMap.atSpot), or `first` at the quest's end that
+ * made it: its meeting, or `busy` (the line saying when it's ready again)
+ * when it was used lately. The botanists trade (campEncounter), the
+ * Reverend Mothers test Paul, the cistern gives water again, and a spice
+ * blow's field takes a harvester of its home sietch (the first time: the
+ * blow itself). The meeting carries the spot, for FootMaps.spotUsed.
  */
-export function campEncounter(mem: GameMemory, map: WorldMap | undefined, rules: EventRules, fm: FootMap): FindEncounter | null {
-  const c = fm.camp;
+export function spotMeeting(
+  mem: GameMemory,
+  map: WorldMap | undefined,
+  rules: EventRules,
+  fm: FootMap,
+  c: SpotMark,
+  rng: { rand(): number } = random,
+  first = false,
+): { e: FindEncounter | null; busy: string | null } {
+  if (!rules[c.kind].on) return { e: null, busy: null };
+  if (!c.state.ready) return { e: null, busy: spotBusyText(fm, c, rules) };
+  const tag = (e: FindEncounter | null): FindEncounter | null => (e ? Object.assign(e, { spot: { key: c.key, kind: c.kind }, again: !first }) : null);
+  if (c.kind === "botanists") return { e: tag(campEncounter(mem, map, rules, fm, c)), busy: null };
+  const home = locations(mem).find((l) => l.n === c.homeN) ?? null;
+  if (c.kind === "spiceBlow" && !first) {
+    const r = seeded(Math.imul(c.homeN + 1, 0x2545f491) ^ Math.imul(c.state.trades + 1, 0x9e3779b9) ^ c.lon);
+    const [lo, hi] = RENEW_LEVELS;
+    const levels = lo + Math.floor(r() * (hi - lo + 1));
+    const e: FindEncounter = { kind: "spiceBlow", stage: "met", amount: levels * DENSITY_LEVEL, place: home, figures: [], renew: { levels } };
+    return { e: tag(e), busy: null };
+  }
+  // the Reverend Mothers, the cistern, the blow found: their meetings, from the sietch you left
+  const e = findMeeting(mem, map, c.kind, rules, rng, fm.place);
+  if (e && c.kind === "spiceBlow") e.place = home ?? e.place;
+  return { e: tag(e), busy: e ? null : spotBusyText(fm, c, rules) };
+}
+
+/** A spot's line when it was used lately (the botanists: busy in their beds). */
+export function spotBusyText(fm: FootMap, c: SpotMark, rules: EventRules): string {
+  const t = rules[c.kind].text.busy ?? FIND_TEXT[c.kind].busy ?? "";
+  return fill(t, { days: inDays((c.state.next ?? fm.day + 1) - fm.day), place: c.home });
+}
+
+/**
+ * At a quest's end (Q, footStepTo): its meeting. A meeting that stays (a
+ * spot kind) makes Q a permanent spot first, if this game has room for
+ * one more of its kind (and, for spice blows and cisterns, none yet in the
+ * region of the sietch you left): its meeting then comes from the spot.
+ */
+export function questMeeting(
+  maps: FootMaps<EventKind>,
+  fm: FootMap<EventKind>,
+  mem: GameMemory,
+  rules: EventRules,
+  state: EventState,
+  map?: WorldMap,
+  rng: { rand(): number } = random,
+  skip?: (l: LocationRec) => boolean,
+): Encounter | null {
+  const kind = fm.path?.kind;
+  if (!kind) return null;
+  if (isSpotKind(kind) && !fm.follow && spotOpen(kind, spotsNow(mem, rules, maps.done, fm.day), fm.place.region, rules)) {
+    const c = maps.spotFound(fm, kind, spotEvery(rules, kind));
+    if (c) return spotMeeting(mem, map, rules, fm, c, rng, true).e;
+  }
+  return pathEncounter(mem, kind, rules, state, map, rng, skip, fm.place, fm.follow?.data);
+}
+
+/** At the camp: the botanists' meeting, or null when they traded lately (spotBusyText says when) or they're off. */
+export function campEncounter(mem: GameMemory, map: WorldMap | undefined, rules: EventRules, fm: FootMap, spot?: SpotMark | null): FindEncounter | null {
+  const c = spot ?? fm.atSpot ?? fm.spots.find((x) => x.kind === "botanists") ?? null;
   const r = rules.botanists;
-  if (!c || !r.on || !c.state.ready) return null;
+  if (!c || c.kind !== "botanists" || !r.on || !c.state.ready) return null;
   const stage = c.state.stage;
-  const rnd = seeded(Math.imul(c.homeN + 1, 0x632be5ab) ^ Math.imul(c.state.trades + 1, 0x85ebca77));
+  const rnd = seeded(Math.imul(c.homeN + 1, 0x632be5ab) ^ Math.imul(c.state.trades + 1, 0x85ebca77) ^ (c.key.startsWith("spot|") ? c.lon * 31 + c.latF : 0));
   const grow = 1 + 0.25 * (stage - 1);
   const pick = (lo: number, hi: number) => lo + Math.floor(rnd() * (hi - lo + 1));
   const water = Math.min(WATER_MAX, Math.round(pick(r.amount[0], r.amount[1]) * grow));
   const spice = Math.max(10, Math.round((pick(r.spice[0], r.spice[1]) * grow) / 10) * 10);
   const harvester = stage >= 2 && rnd() * 100 < r.harvester;
   const w = map ? nearestWindtrap(mem, map, (l) => mem.u8(l.ds + WATER) >= water) ?? nearestWindtrap(mem, map) : null;
-  return { kind: "botanists", stage: "met", amount: water, place: w?.place ?? null, figures: botanistFigures(), camp: { key: c.key, stage, gift: harvester ? "harvester" : "spice", spice } };
+  return {
+    kind: "botanists",
+    stage: "met",
+    amount: water,
+    place: w?.place ?? null,
+    figures: botanistFigures(),
+    camp: { key: c.key, stage, gift: harvester ? "harvester" : "spice", spice },
+    spot: { key: c.key, kind: "botanists" },
+  };
 }
 
 /** "tomorrow", "in 3 days" */
@@ -2283,13 +2528,17 @@ export const inDays = (n: number) => (n <= 1 ? "tomorrow" : `in ${n} days`);
 
 /** The botanists' line when they've traded lately. */
 export function campBusyText(fm: FootMap, rules: EventRules): string {
-  const c = fm.camp;
+  const c = fm.atSpot?.kind === "botanists" ? fm.atSpot : fm.spots.find((x) => x.kind === "botanists");
   const t = rules.botanists.text.busy ?? FIND_TEXT.botanists.busy!;
   return fill(t, { days: inDays((c?.state.next ?? fm.day + 1) - fm.day) });
 }
 
-/** Your map on foot now: the path laid for the meetings that can come now, and the botanists' camp (footMap.ts FootMaps.at). */
+/** Your map on foot now: the path laid for the meetings that can come now, and the permanent spots near (footMap.ts FootMaps.at). */
 export function footMapNow(maps: FootMaps<EventKind>, mem: GameMemory, rules: EventRules, map?: WorldMap, skip?: (l: LocationRec) => boolean): FootMap<EventKind> | null {
   const follows = (["traderReturns", "tracks"] as EventKind[]).filter((k) => rules[k].on);
-  return maps.at(mem, pathKinds(mem, rules, map, skip), rules.quests, map, campSpot(mem, rules.botanists), follows);
+  const from = onFoot(mem) ? leftPlace(mem) : null;
+  const spots = from ? spotsNow(mem, rules, maps.done) : [];
+  // a meeting that stays comes no more once this game has its share of them (or one in this region)
+  const kinds = pathKinds(mem, rules, map, skip).filter((k) => !from || spotOpen(k, spots, from.region, rules));
+  return maps.at(mem, kinds, rules.quests, map, spots, follows);
 }

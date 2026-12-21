@@ -44,13 +44,17 @@
  * time you walk out). What you've walked is kept per place and day, and the
  * quests you've done, until the page closes.
  *
- * The botanists' camp (encounters.ts) is one square of the world, near a
- * sietch: F on the map of any place it's close to. It's found by standing
- * on it (with Paul's powers it shows when you're next to it, after the
- * Water of Life from afar, as B); once found it stays on the map. When you
- * step onto it, `atCamp` is set for the caller's meeting. That it's found,
- * and each trade made there (its look grows), are kept with the quests
- * done ("camp:<place>:found", "camp:<place>:trade:<k>" → the game day).
+ * Permanent spots (encounters.ts spotsNow): the botanists' camp (F), the
+ * Reverend Mothers' cave (M), a spice blow's field (*) and a cistern (C)
+ * stay where their quest ended once you've been there, one square of the
+ * world each: on the map of any place they're close to, from the day they
+ * were found ("spot|<kind>|<home>|<region>|<lon>|<latF>" → the game day,
+ * kept with the quests done). When you step onto one, `atSpot` is set for
+ * the caller's meeting; each use ("<key>:trade:<k>" → the day) keeps it
+ * busy for its `every` days (the botanists' camp grows with each). A
+ * botanists' camp a pack pins near a sietch ("camp:<place>") has to be
+ * found first: standing on it (with Paul's powers it shows when you're
+ * next to it, after the Water of Life from afar, as B).
  */
 import { cellsTo, drankWaterOfLife, hasStillsuits, onFoot, telepathy } from "./desert";
 import type { GameMemory } from "./memory";
@@ -175,12 +179,13 @@ export interface FootPath<K extends string = string> {
  * of `kinds` (questKind: by their weights, never the one the place's quest
  * before had), picked apart so the squares don't depend on which are on.
  */
-export function layPath<K extends string>(place: number, k: number, kinds: readonly K[], rules: QuestRules, avoid?: Square | null): FootPath<K> | null {
+export function layPath<K extends string>(place: number, k: number, kinds: readonly K[], rules: QuestRules, avoid?: Square | readonly Square[] | null): FootPath<K> | null {
   if (!kinds.length) return null;
-  // a path never runs over the botanists' camp: laid again (seeded the same way each time) until it doesn't
+  const not = !avoid ? [] : Array.isArray(avoid) ? (avoid as readonly Square[]) : [avoid as Square];
+  // a path never runs over a permanent spot: laid again (seeded the same way each time) until it doesn't
   for (let salt = 0; salt < 8; salt++) {
     const p = layOne(place, k, kinds, rules, salt);
-    if (!avoid || salt === 7 || !p.squares.some((q) => q.x === avoid.x && q.y === avoid.y)) return p;
+    if (!not.length || salt === 7 || !p.squares.some((q) => not.some((a) => q.x === a.x && q.y === a.y))) return p;
   }
   return null;
 }
@@ -257,38 +262,58 @@ function layOne<K extends string>(place: number, k: number, kinds: readonly K[],
   return { kind, squares };
 }
 
-/** The botanists' camp in the world (encounters.ts campSpot): its square in steps (longitude, latitude·256 + fraction). */
-export interface CampSpot {
+/** The meetings that stay where they were found (encounters.ts spotsNow). */
+export type SpotKind = "botanists" | "reverendMothers" | "spiceBlow" | "cistern";
+export const SPOT_KINDS: SpotKind[] = ["botanists", "reverendMothers", "spiceBlow", "cistern"];
+/** Each kind's square on your map on foot. */
+export const SPOT_LETTER: Record<SpotKind, SquareKind> = { botanists: "F", reverendMothers: "M", spiceBlow: "*", cistern: "C" };
+export const isSpotKind = (k: string): k is SpotKind => (SPOT_KINDS as string[]).includes(k);
+
+/** A permanent spot in the world: its square in steps (longitude, latitude·256 + fraction), the sietch it was found from. */
+export interface Spot {
   key: string;
+  kind: SpotKind;
   home: string;
   homeN: number;
+  /** the home sietch's region (its first name: +0x00) */
+  region: number;
   lon: number;
   latF: number;
-  /** days they're busy after a trade */
+  /** days it's busy after a use */
   every: number;
 }
 
-/** What's been done at the camp by a game day. */
-export interface CampState {
+/** What's been done at a spot by a game day. */
+export interface SpotState {
   found: boolean;
-  /** trades made */
+  /** uses (trades at the camp) */
   trades: number;
-  /** its look, 1..CAMP_STAGES (one more each trade) */
+  /** the camp's look, 1..CAMP_STAGES (one more each trade) */
   stage: number;
-  /** they'd trade now */
+  /** it can be used now */
   ready: boolean;
-  /** the day they trade again (null: they haven't traded yet) */
+  /** the day it can be used again (null: not used yet) */
   next: number | null;
 }
 /** The camp's looks (encounters.ts CAMP_LOOKS). */
 export const CAMP_STAGE_COUNT = 5;
 
-/** The camp on a map: where it is from S, and what's been done there. */
-export interface CampMark extends CampSpot {
+/** A spot on a map: where it is from S, and what's been done there. */
+export interface SpotMark extends Spot {
   s: Square;
-  state: CampState;
-  /** sensed on this map (Paul's powers, the Water of Life) though not found yet */
+  state: SpotState;
+  /** sensed on this map (Paul's powers, the Water of Life) though not found yet (a pinned camp) */
   seen: boolean;
+}
+/** A spot found at a quest's end: its key in the quest log (encounters.ts reads it back). */
+export const spotKey = (kind: SpotKind, homeN: number, region: number, lon: number, latF: number) => `spot|${kind}|${homeN}|${region}|${lon & 0xffff}|${latF}`;
+/** A spot's key read back (null: not a spot's). */
+export function parseSpotKey(key: string): { kind: SpotKind; homeN: number; region: number; lon: number; latF: number } | null {
+  const p = key.split("|");
+  if (p.length !== 6 || p[0] !== "spot" || !isSpotKind(p[1])) return null;
+  const [homeN, region, lon, latF] = p.slice(2).map(Number);
+  if (![homeN, region, lon, latF].every(Number.isInteger)) return null;
+  return { kind: p[1], homeN, region, lon, latF };
 }
 
 /** What you know of the desert around a place you walked out of. */
@@ -328,10 +353,10 @@ export interface FootMap<K extends string = string> {
   kinds: string;
   /** when the place has no quest now: the nearest sietch on your map that has one */
   nearest: string | null;
-  /** the botanists' camp when it's near (null: not on this map) */
-  camp: CampMark | null;
-  /** the last reading stepped onto the camp */
-  atCamp: boolean;
+  /** the permanent spots near enough to be on this map */
+  spots: SpotMark[];
+  /** the spot the last reading stepped onto (null: none) */
+  atSpot: SpotMark | null;
   /** a quest that doesn't wait: the day it's gone (null: it waits until the next) */
   ends: number | null;
   /** it didn't wait: gone before you came */
@@ -370,8 +395,8 @@ export function newFootMap<K extends string>(
     you: { x: 0, y: 0 },
     kinds: "",
     nearest: null,
-    camp: null,
-    atCamp: false,
+    spots: [],
+    atSpot: null,
     ends: null,
     gone: false,
     follow: null,
@@ -397,10 +422,9 @@ function trailAfter(p: FootPath, t: { followed: number; lost: boolean }, s: Squa
   return { followed: -1, lost: true, on: -1 };
 }
 
-/** What shows of the path where you are now (it stays shown), and of the camp. */
+/** What shows of the path where you are now (it stays shown), and of a pinned camp not found yet. */
 function reveal<K extends string>(fm: FootMap<K>): void {
-  const c = fm.camp;
-  if (c && (fm.far || dist(fm.you, c.s) <= (fm.sense ? 1 : 0))) c.seen = true;
+  for (const c of fm.spots) if (fm.far || dist(fm.you, c.s) <= (fm.sense ? 1 : 0)) c.seen = true;
   const p = fm.path;
   if (!p) return;
   const b = p.squares[0];
@@ -414,9 +438,10 @@ function reveal<K extends string>(fm: FootMap<K>): void {
 function stepOne<K extends string>(fm: FootMap<K>, s: Square): boolean {
   fm.you = s;
   fm.walked.add(squareKey(s));
-  if (fm.camp && s.x === fm.camp.s.x && s.y === fm.camp.s.y) {
-    fm.atCamp = true;
-    fm.camp.seen = true;
+  const spot = fm.spots.find((c) => s.x === c.s.x && s.y === c.s.y);
+  if (spot) {
+    fm.atSpot = spot;
+    spot.seen = true;
   }
   const p = fm.path;
   if (!p) return false;
@@ -512,7 +537,7 @@ export function leftPlace(mem: GameMemory): LocationRec | null {
  */
 export function footStepTo<K extends string>(fm: FootMap<K>, dx: number, bx: number, out = false): boolean {
   const you = stepSquare(dx, bx, fm.lon, fm.lat);
-  fm.atCamp = false;
+  fm.atSpot = null;
   if (out) {
     // out of the place: you're on S, next to whatever is next to it
     fm.you = { x: 0, y: 0 };
@@ -581,17 +606,18 @@ export function trailClue(fm: FootMap, green: boolean): TrailClue | null {
   return { phase, kind: kinds[at.k], index: i, seed: at.seed };
 }
 
-export type SquareKind = "S" | "X" | "B" | "-" | "Q" | "F";
+export type SquareKind = "S" | "X" | "B" | "-" | "Q" | "F" | "M" | "C" | "*";
 
-/** The camp shows on the map: found, or sensed. */
-export const campShown = (fm: FootMap) => !!fm.camp && (fm.camp.state.found || fm.camp.seen);
-/** You're standing on the camp. */
-export const onCamp = (fm: FootMap) => !!fm.camp && fm.you.x === fm.camp.s.x && fm.you.y === fm.camp.s.y;
+/** A spot shows on the map: found, or sensed. */
+export const spotShown = (c: SpotMark) => c.state.found || c.seen;
+/** The spot you're standing on, when it shows (null: none). */
+export const spotHere = (fm: FootMap): SpotMark | null => fm.spots.find((c) => fm.you.x === c.s.x && fm.you.y === c.s.y && spotShown(c)) ?? null;
 
-/** What a square shows: S, the botanists' camp, a path square you've seen, a square you've walked, or nothing yet. */
+/** What a square shows: S, a permanent spot, a path square you've seen, a square you've walked, or nothing yet. */
 export function squareAt(fm: FootMap, s: Square): SquareKind | null {
   if (s.x === 0 && s.y === 0) return "S";
-  if (fm.camp && campShown(fm) && s.x === fm.camp.s.x && s.y === fm.camp.s.y) return "F";
+  const spot = fm.spots.find((c) => spotShown(c) && s.x === c.s.x && s.y === c.s.y);
+  if (spot) return SPOT_LETTER[spot.kind];
   const p = fm.path;
   if (p) {
     const i = p.squares.findIndex((q) => q.x === s.x && q.y === s.y);
@@ -611,7 +637,7 @@ export function knownSquares(fm: FootMap): { s: Square; k: SquareKind }[] {
     const k = squareAt(fm, s);
     if (k) out.push({ s, k });
   };
-  if (fm.camp && campShown(fm)) add(fm.camp.s);
+  for (const c of fm.spots) if (spotShown(c)) add(c.s);
   fm.path?.squares.forEach((q, i) => fm.shown.has(i) && add(q));
   for (const key of fm.walked) {
     const [x, y] = key.split(",").map(Number);
@@ -622,21 +648,38 @@ export function knownSquares(fm: FootMap): { s: Square; k: SquareKind }[] {
 
 const days = (n: number) => (n <= 1 ? "tomorrow" : `in ${n} days`);
 
-/** What the map says of the botanists' camp ("" when it isn't near or there's nothing to say). */
-export function campHint(fm: FootMap): string {
-  const c = fm.camp;
-  if (!c || fm.waiting) return "";
+/** Each kind of spot as the map's line names it, ready and busy. */
+export const SPOT_NAMES: Record<SpotKind, { name: string; ready: string; busy: string }> = {
+  botanists: { name: "the botanists' camp", ready: "they'd trade now", busy: "more to trade" },
+  reverendMothers: { name: "the Reverend Mothers' cave", ready: "they'd test Paul now", busy: "back" },
+  spiceBlow: { name: "a spice blow's field", ready: "a harvester could renew it now", busy: "ready again" },
+  cistern: { name: "the old cistern", ready: "it has water now", busy: "full again" },
+};
+
+/** What the map says of one spot ("" when there's nothing to say). */
+function spotLine(fm: FootMap, c: SpotMark): string {
+  const n = SPOT_NAMES[c.kind];
+  const letter = SPOT_LETTER[c.kind];
   const later = c.state.next !== null ? days(c.state.next - fm.day) : "";
-  if (onCamp(fm)) return c.state.ready ? "The botanists' camp (F)." : `The botanists' camp (F): they'll have more to trade ${later}.`;
-  if (campShown(fm)) return c.state.ready ? "F: the botanists' camp, they'd trade now." : `F: the botanists' camp, more to trade ${later}.`;
-  return fm.place.n === c.homeN ? `Fremen at ${c.home} speak of botanists camped in the dunes nearby.` : "";
+  const name = n.name[0].toUpperCase() + n.name.slice(1);
+  if (fm.you.x === c.s.x && fm.you.y === c.s.y && spotShown(c)) return c.state.ready ? `${name} (${letter}).` : `${name} (${letter}): ${n.busy} ${later}.`;
+  if (spotShown(c)) return c.state.ready ? `${letter}: ${n.name}, ${n.ready}.` : `${letter}: ${n.name}, ${n.busy} ${later}.`;
+  return fm.place.n === c.homeN && c.kind === "botanists" ? `Fremen at ${c.home} speak of botanists camped in the dunes nearby.` : "";
 }
 
-/** The line under the map: what you know, and where to go (and the botanists' camp). */
+/** What the map says of the permanent spots near ("" when none, or nothing to say). */
+export function spotsHint(fm: FootMap): string {
+  if (fm.waiting) return "";
+  const here = spotHere(fm);
+  if (here) return spotLine(fm, here);
+  return fm.spots.map((c) => spotLine(fm, c)).filter(Boolean).join(" ");
+}
+
+/** The line under the map: what you know, and where to go (and the permanent spots). */
 export function footHint(fm: FootMap, meetingsOn: boolean): string {
   const main = questHint(fm, meetingsOn);
-  const camp = campHint(fm);
-  return camp ? `${main} ${camp}` : main;
+  const spots = spotsHint(fm);
+  return spots ? `${main} ${spots}` : main;
 }
 
 /** "It won't wait: it's gone after today." ("" for a quest that waits, or one done) */
@@ -765,13 +808,13 @@ export class QuestLog implements QuestsDone {
   }
 }
 
-/** What's been done at the camp by `day`: found, the trades before it (an older save brings fewer back). */
-export function campState(done: QuestLog, key: string, day: number, every: number): CampState {
+/** What's been done at a spot by `day`: found, the uses before it (an older save brings fewer back). */
+export function spotState(done: QuestLog, key: string, day: number, every: number): SpotState {
   let trades = 0;
   while (trades < 999 && done.has(`${key}:trade:${trades + 1}`, day)) trades++;
   const last = trades ? done.dayOf(`${key}:trade:${trades}`)! : null;
   return {
-    found: trades > 0 || done.has(`${key}:found`, day),
+    found: trades > 0 || done.has(`${key}:found`, day) || done.has(key, day),
     trades,
     stage: Math.min(CAMP_STAGE_COUNT, trades + 1),
     ready: last === null || day >= last + every,
@@ -779,8 +822,8 @@ export function campState(done: QuestLog, key: string, day: number, every: numbe
   };
 }
 
-/** How far from S the camp can be and still be on its map, in steps. */
-const CAMP_REACH = 64;
+/** How far from S a spot can be and still be on its map, in steps. */
+export const SPOT_REACH = 64;
 
 /**
  * The maps you've drawn, per place and day, and the quests you've done
@@ -808,7 +851,8 @@ export class FootMaps<K extends string = string> {
     kinds: readonly K[],
     rules: QuestRules,
     map?: WorldMap,
-    camp?: CampSpot | null,
+    /** the permanent spots (encounters.ts spotsNow): those near this place go on its map */
+    spots: readonly Spot[] | Spot | null = [],
     /** the follow-ups' meetings that are on (a follow-up of another kind waits) */
     follows: readonly K[] = [],
   ): FootMap<K> | null {
@@ -822,9 +866,15 @@ export class FootMaps<K extends string = string> {
     const k = kinds.join(",");
     const lon0 = mem.u16(l.ds + 2);
     const lat0 = s8(mem.u16(l.ds + 4));
-    // the camp from this place, if it's near (its state read again each time: a trade changes it)
-    const rel = camp && suits ? { x: s16(camp.lon - lon0), y: camp.latF - lat0 * 256 } : null;
-    const campSq = rel && (rel.x || rel.y) && Math.abs(rel.x) <= CAMP_REACH && Math.abs(rel.y) <= CAMP_REACH ? rel : null;
+    // the spots near this place (their states read again each time: a use changes them)
+    const all = !spots ? [] : Array.isArray(spots) ? (spots as readonly Spot[]) : [spots as Spot];
+    const near: { spot: Spot; s: Square }[] = [];
+    if (suits)
+      for (const c of all) {
+        const rel = { x: s16(c.lon - lon0), y: c.latF - lat0 * 256 };
+        if ((rel.x || rel.y) && Math.abs(rel.x) <= SPOT_REACH && Math.abs(rel.y) <= SPOT_REACH) near.push({ spot: c, s: rel });
+      }
+    const avoid = near.map((c) => c.s);
     let fm = this.maps.get(key);
     if (!fm) {
       const q = suits ? questTime(l, day, rules) : null;
@@ -832,7 +882,7 @@ export class FootMaps<K extends string = string> {
       // a follow-up due here takes the quest over (and waits); else a quest that doesn't wait may be gone
       const follow = q && !done ? this.followAt(l.n, day, follows) : null;
       const gone = !!q && !done && !follow && q.ends != null && day >= q.ends;
-      fm = newFootMap(l, lon0, lat0, day, q && !gone ? layPath(l.n, q.k, follow ? [follow.kind as K] : kinds, rules, campSq) : null, q, sense, far);
+      fm = newFootMap(l, lon0, lat0, day, q && !gone ? layPath(l.n, q.k, follow ? [follow.kind as K] : kinds, rules, avoid) : null, q, sense, far);
       fm.waiting = !suits;
       fm.near = rules.near;
       fm.kinds = k;
@@ -843,10 +893,11 @@ export class FootMaps<K extends string = string> {
       if (!q) fm.nearest = questsUp(mem, rules, this.done, map).find((o) => o.place.n !== l.n)?.place.name ?? null;
       this.maps.set(key, fm);
       if (this.maps.size > 64) this.maps.delete(this.maps.keys().next().value!);
-    } else if (fm.kinds !== k && fm.quest) {
+    } else if (fm.kinds !== k && fm.quest && !fm.met) {
       // the same squares (the meeting is picked apart): what you know of them stays, unless there was no path
+      // (not once you've been to Q: its square may be a spot now, which a path laid again would go round)
       const had = !!fm.path;
-      fm.path = fm.gone ? null : layPath(l.n, fm.quest.k, fm.follow ? [fm.follow.kind as K] : kinds, rules, campSq);
+      fm.path = fm.gone ? null : layPath(l.n, fm.quest.k, fm.follow ? [fm.follow.kind as K] : kinds, rules, avoid);
       fm.kinds = k;
       fm.sense = sense;
       fm.far = far;
@@ -864,11 +915,10 @@ export class FootMaps<K extends string = string> {
     }
     if (fm.met && fm.quest) this.done.add(questKey(l, fm.quest), day);
     if (fm.met && fm.follow) this.done.add(`${fm.follow.key}|met`, day);
-    if (camp && campSq) {
-      const seen = (fm.camp?.key === camp.key && fm.camp.seen) || far;
-      fm.camp = { ...camp, s: campSq, state: campState(this.done, camp.key, day, camp.every), seen };
-      if (!fm.walked.size) reveal(fm);
-    } else fm.camp = null;
+    const before = fm.spots;
+    fm.spots = near.map(({ spot, s }) => ({ ...spot, s, state: spotState(this.done, spot.key, day, spot.every), seen: !!before.find((c) => c.key === spot.key)?.seen || far }));
+    if (fm.atSpot) fm.atSpot = fm.spots.find((c) => c.key === fm.atSpot!.key) ?? null;
+    if (near.length && !fm.walked.size) reveal(fm);
     return fm;
   }
   /**
@@ -893,20 +943,38 @@ export class FootMaps<K extends string = string> {
     }
     return best;
   }
-  /** You've come to the camp: it's found from today on. */
-  campFound(fm: FootMap): void {
-    const c = fm.camp;
+  /** You've come to a spot (a pinned camp): it's found from today on. */
+  spotArrived(fm: FootMap, c: SpotMark | null = fm.atSpot): void {
     if (!c || c.state.found) return;
     this.done.add(`${c.key}:found`, fm.day);
-    c.state = campState(this.done, c.key, fm.day, c.every);
+    c.state = spotState(this.done, c.key, fm.day, c.every);
   }
-  /** A trade at the camp today: its look grows, and they're busy for `every` days. */
-  campTraded(fm: FootMap): void {
-    const c = fm.camp;
+  /**
+   * The quest's end (Q) becomes a permanent spot of `kind` today, found
+   * from `home` (the place of this map), unless it's one already. It goes
+   * on this map at once.
+   */
+  spotFound(fm: FootMap, kind: SpotKind, every: number): SpotMark | null {
+    const q = fm.path?.squares[fm.path.squares.length - 1];
+    if (!q) return null;
+    const lon = (fm.lon + q.x) & 0xffff;
+    const latF = fm.lat * 256 + q.y;
+    const key = spotKey(kind, fm.place.n, fm.place.region, lon, latF);
+    const had = fm.spots.find((c) => c.key === key);
+    if (had) return had;
+    this.done.add(key, fm.day);
+    const c: SpotMark = { key, kind, home: fm.place.name, homeN: fm.place.n, region: fm.place.region, lon, latF, every, s: { ...q }, state: spotState(this.done, key, fm.day, every), seen: true };
+    fm.spots.push(c);
+    if (fm.you.x === q.x && fm.you.y === q.y) fm.atSpot = c;
+    return c;
+  }
+  /** A use of a spot today (a trade at the camp: it grows): busy for its `every` days. */
+  spotUsed(fm: FootMap, key: string): void {
+    const c = fm.spots.find((x) => x.key === key);
     if (!c) return;
     this.done.add(`${c.key}:found`, fm.day);
     this.done.add(`${c.key}:trade:${c.state.trades + 1}`, fm.day);
-    c.state = campState(this.done, c.key, fm.day, c.every);
+    c.state = spotState(this.done, c.key, fm.day, c.every);
   }
   /** Forget the maps and the quests done. */
   clear(): void {

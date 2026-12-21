@@ -433,8 +433,8 @@ python3 tools/condit_decompiler.py samples/CONDIT.HSQ --chains
   below 2), a cistern under the
   plants (only where it's green: water +0x1B for the nearest wind-trap), a
   water trader (water for spice / krys / lasers / weirding from the
-  nearest wind-trap's sietch); and **the botanists' camp** (fixed square
-  near a sietch, F on your map once found, water for spice or a spare
+  nearest wind-trap's sietch); and **the botanists' camp** (met at a
+  quest's end, F on your map once found, water for spice or a spare
   harvester every 3 days, the camp grows over 5 looks: `game/campDraw.ts`,
   `HD/EVENT/BOTANISTS<n>.PNG`), a spice blow (from GameStage 0x4F:
   harvest it, density +20–60 at the sietch's field +0x12, a worm 35 %
@@ -579,6 +579,15 @@ python3 tools/condit_decompiler.py samples/CONDIT.HSQ --chains
   → men and equipment → stock), kept once learnt (`intelOf`). Quest
   meetings are weighted (`questKind`, EVENTS.JSON `quests.weights`: the
   spice cache 0.4) and never the same twice running at a sietch.
+  **Permanent spots** (`SpotKind`, `spotsNow`, `questMeeting`; docs/engine.md):
+  the botanists' camp (F, 2 a game), the Reverend Mothers' cave (M, 1), a
+  spice blow (`*`, 4, one per region: SEND A HARVESTER spends one of the
+  sietch's +0x14 and renews its field +0x12 by 2–3 levels of 16) and a
+  cistern (C, 4, one per region) stay on the square where a quest met them,
+  met again every 3 / 5 / 2 / 3 days (EVENTS.JSON `spots`), kept in the
+  quest log (`spot|kind|sietch|region|lon|latF`); a framed colour square
+  per kind over the sietch on the map screens (`drawSpotMarks`) and a line
+  on its card.
 - [ ] Stage 2: own emulator core with replacement gfx/music/sound drivers + a
   harness that diffs against the original. Stage 3: HD presentation. Stage 4:
   gradual logic port.

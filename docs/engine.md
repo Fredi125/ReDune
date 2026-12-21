@@ -511,9 +511,11 @@ editor: 👣 only on foot) is never spotted from the air, only found by its
 tracks or by walking onto it. When they last met you and the tracks you've
 seen aren't saved: reopening a save starts afresh.
 
-Nine **finds** at quests' ends (`QUEST_FINDS`, `takeFind`), the
-botanists' camp and the trader's return (a follow-up, below), each with its choices (`findChoices`) or WALK ON; the save
-(or the running game) keeps what they change:
+Ten **finds** at quests' ends (`QUEST_FINDS`, `takeFind`, the botanists
+among them) and the trader's return (a follow-up, below), each with its
+choices (`findChoices`) or WALK ON; four of them stay where they were met
+(**permanent spots**, below); the save (or the running game) keeps what
+they change:
 
 | Meeting | Choice | What it changes |
 |---|---|---|
@@ -526,7 +528,7 @@ botanists' camp and the trader's return (a follow-up, below), each with its choi
 | `reverendMothers`: a Fremen Reverend Mother and her Sayyadinas in a small cave (only once Paul's powers have woken, DS:0x1176 ≥ 2) | FACE THEIR TEST / REFUSE THE TEST, then the answers | in their own view (`MOTHERS_VIEW` = DS0, a rock with a cave; Harah's look 0x08 three times): one of `questions` (14 of Fremen lore, `TRIAL_QUESTIONS`), its answers shuffled as menu lines (at most `MAX_ANSWER` = 24 characters; the widest default is 109 px of the menu's 130); a right answer adds `power` (1–10) to DS:0x1176, a wrong one takes as much away (never below `MIN_POWER` 2, never above 0xFFFF) and she says its `why`; refusing changes nothing |
 | `spiceBlow`: a spice blow, the sand still settling (only from GameStage 0x4F, `WORM_STAGE`) | HARVEST IT / GATHER WHAT YOU CAN | HARVEST: the field of the sietch you left gets `density` (20–60) more (+0x12, at most `DENSITY_MAX` 250), but with a harvester there (+0x14, else dimmed); `worm` % (35) a worm comes and takes it (−1) unless an ornithopter its troops don't use lifts it away (`freeOrnis`); GATHER: `spice` (100–300 kg) to DS:0xA0, at half the worm's chance you run with nothing |
 | `deserters`: Harkonnen soldiers who've had enough (with a Harkonnen troop and a Fremen one) | TAKE THEM IN / READ THEIR MINDS or LET THUFIR QUESTION THEM / SEND THEM AWAY | `men` (5–15, never the whole garrison) leave the nearest Harkonnen troop for the nearest Fremen troop (+0x1A) and teach it their drill: army skill +`train` (4–12, +0x17, at most `TRAIN_MAX` 0x50 = Efficient); `spies` % (35) one is a spy: taken in unknown, the Harkonnens raid the troop (`raid` 10–25 % of it and the men taken in lost, no training, no charisma); probing first (Paul's powers, or Thufir with you; else dimmed) finds him: TAKE THE OTHERS IN |
-| `botanists`: Fremen botanists who answer to no sietch | GIVE THEM WATER | always on the same square near `place` (default Tuono-Tabr; `square` [x east, y south] in steps, else 5–7 squares out, seeded by the place), F on your map once found; they ask `water` (15–25) from the nearest wind-trap that has it and give `spice` (300–500 kg), or once the camp has grown a spare harvester `harvester` % of the time (+0x14); both grow a quarter with each look; then they're busy `every` (3) days |
+| `botanists`: Fremen botanists who answer to no sietch | GIVE THEM WATER | met at a quest's end and staying there (a permanent spot), or, when a pack gives `place`, always on the same square near it (`square` [x east, y south] in steps, else 5–7 squares out, seeded by the place); F on your map once found; they ask `water` (15–25) from the nearest wind-trap that has it and give `spice` (300–500 kg), or once the camp has grown a spare harvester `harvester` % of the time (+0x14); both grow a quarter with each look; then they're busy `every` (3) days |
 
 ```json
 { "spiceCache": { "on": true, "kg": [250, 750] },
@@ -538,7 +540,7 @@ botanists' camp and the trader's return (a follow-up, below), each with its choi
 { "cistern": { "on": true, "water": [20, 50] },
   "trader": { "on": true, "offers": [{ "spice": 300, "water": 30 }, { "krys": 2, "water": 25 },
                                      { "lasers": 1, "water": 30 }, { "weirding": 1, "water": 50 }] },
-  "botanists": { "on": true, "place": "Tuono-Tabr", "square": [2, 1], "every": 3, "water": [15, 25], "spice": [300, 500], "harvester": 25 } }
+  "botanists": { "on": true, "place": "", "square": null, "every": 3, "water": [15, 25], "spice": [300, 500], "harvester": 25 } }
 { "spiceBlow": { "on": true, "density": [20, 60], "spice": [100, 300], "worm": 35 },
   "deserters": { "on": true, "men": [5, 15], "spies": 35, "raid": [10, 25], "train": [4, 12] },
   "traderReturns": { "on": true, "after": [3, 5] } }
@@ -588,21 +590,49 @@ the lines (`meet`, `fremen`, `fremenHeld`, `lost`, `safe`, `powers`,
 `powersHeld`, `steal`, `seen`, `broke`, `lasers`, `spice`, `orni`,
 `fortress`, `none`, `left`).
 
-**The botanists' camp** (`campSpot`, `campEncounter`, footMap.ts
-`campState`): it isn't a quest, it stays. Fremen at its sietch speak of it
-when you walk out from there; you see F once you stand on it (or, with
-Paul's powers, next to it; from afar after the Water of Life), and from then
-on F stays on that sietch's maps. Each trade grows the camp, five looks
-(`CAMP_LOOKS`: tents and a shade over a few beds → beds and a dew collector
-→ palms and a third tent → a wall → stone houses and a wind-trap), drawn
-over the desert view by `game/campDraw.ts` (seeded pieces, sharp at
-320×152) or an HD picture per look, `HD/EVENT/BOTANISTS<n>.PNG` (the plain
-`BOTANISTS.PNG` for any look without one; Rooms tab → 🏜 Desert meetings
-has a card per look with a template showing the camp and a prompt that keeps
-the five looks one place). The save doesn't hold the camp: the browser
-remembers it with the quests (`QuestLog`: `camp:<place>:found`,
-`camp:<place>:trade:<n>` → the day), so an older save forgets the trades
-made after it.
+**Permanent spots** (`SpotKind`, footMap.ts `Spot` / `SpotMark`,
+encounters.ts `spotsNow`, `spotOpen`, `spotMeeting`, `questMeeting`): four
+meetings stay on the square where a quest ended and can be met again:
+
+| Spot | Letter | A game has | Again after | On a revisit |
+| --- | --- | --- | --- | --- |
+| the botanists' camp | F | 2 | `botanists.every` (3) days | the camp's next trade; it grows a look each time |
+| the Reverend Mothers' cave | M | 1 | 5 days | another question |
+| a spice blow | `*` | 4, one per region | 2 days | SEND A HARVESTER: a harvester of the sietch the quest started from (+0x14 − 1) renews its field by 2 or 3 levels (`RENEW_LEVELS`, a level = `DENSITY_LEVEL` 16 of +0x12, at most 250); dimmed without a harvester ("no harvester at X") or when the field is full |
+| a cistern | C | 4, one per region | 3 days | its water again for the nearest wind-trap |
+
+A region is the place's first name code (`LocationRec.region`, COMMAND
+string region − 1): the two spots of a kind that keeps one per region never
+share one. When a quest's meeting is a spot kind and the game hasn't its
+share (`spotOpen`), the quest's Q becomes the spot (`FootMaps.spotFound`);
+once the share is reached the kind isn't laid for new paths there, and
+paths are laid round every spot's square (`layPath`'s `avoid`). From then
+on the letter is on that sietch's maps once you've stood on it (or with
+Paul's powers next to it; from afar after the Water of Life), the meeting
+comes when you step on it, and a busy spot says when it can be met again
+("in 2 days"). The save doesn't hold the spots: the browser keeps them in
+the quest log (`QuestLog`), a spot as `spot|<kind>|<sietch>|<region>|<lon>|<latF>`
+→ the day found, each use `<key>:trade:<n>` → the day, so an older save
+forgets the spots found and the uses made after it. Caps and days per kind
+are `spots` in WORLD/EVENTS.JSON (`max` 0–12, 0 = the meeting never stays;
+`every` 1–60; the botanists' days stay `botanists.every`):
+
+```json
+{ "spots": { "botanists": { "max": 2 }, "reverendMothers": { "max": 1, "every": 5 },
+             "spiceBlow": { "max": 4, "every": 2 }, "cistern": { "max": 4, "every": 3 } } }
+```
+
+**The botanists' camp** (`campEncounter`): each trade grows the camp, five
+looks (`CAMP_LOOKS`: tents and a shade over a few beds → beds and a dew
+collector → palms and a third tent → a wall → stone houses and a
+wind-trap), drawn over the desert view by `game/campDraw.ts` (seeded
+pieces, sharp at 320×152) or an HD picture per look,
+`HD/EVENT/BOTANISTS<n>.PNG` (the plain `BOTANISTS.PNG` for any look
+without one; Rooms tab → 🏜 Desert meetings has a card per look with a
+template showing the camp and a prompt that keeps the five looks one
+place). A pack that sets `botanists.place` pins one camp near that
+sietch instead (logged `camp:<place>:found` / `camp:<place>:trade:<n>`, as
+before; such entries in an older log come back as a spot).
 
 **Charisma for deeds** (`engine/deeds.ts`, `doDeed`; `"charisma"` in
 WORLD/EVENTS.JSON, raw amounts, 0 = none): the Fremen hear what you do in
@@ -740,7 +770,12 @@ for the place under the pointer in the box's colours (navy 0xF0, edges
 under or over the place; with the game's box up the card docks under,
 over or beside it and drops what the box already shows. Spice (spice icon
 0x70, density bar, number), water (0x75, of 250), spice kept, equipment
-icons, troops by job, troops coming, quests, attacks, raids. The outline
+icons, troops by job, troops coming, quests, attacks, raids, and a line
+per permanent spot found from that place (its colour, ready or in n days).
+**Spot marks**: a framed 4×4 square per kind found from a place, drawn just
+above-right of it on the map (`drawSpotMarks`, `spotMarksAt`): green the
+botanists, violet the Reverend Mothers, orange a spice blow, blue a
+cistern; dimmed while busy. The outline
 and routes are clipped to the map's view (MAP_VIEW), and a strip at the
 bottom gives the Emperor, the raid, quests up and Paul's reach, troops on
 the move; buttons for off, the spice and troops lenses (both on, each on

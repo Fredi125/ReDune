@@ -23,8 +23,6 @@ import {
   acceptJoin,
   anyMeetingOn,
   botanistFigures,
-  campBusyText,
-  campEncounter,
   findChoices,
   type FindChoice,
   footMapNow,
@@ -42,14 +40,15 @@ import {
   meetText,
   newEventState,
   parseEventRules,
-  pathEncounter,
+  questMeeting,
   refuseJoin,
   revealPlace,
   seenText,
+  spotMeeting,
   storyPlace,
   walkOn,
 } from "../engine/encounters";
-import { campShown, type FootMap, FootMaps, footStepTo, onCamp, trailClue, type TrailClue } from "../engine/footMap";
+import { type FootMap, FootMaps, footStepTo, spotHere, trailClue, type TrailClue } from "../engine/footMap";
 import { type CampLook, campLook, drawCamp } from "../game/campDraw";
 import type { GameMemory } from "../engine/memory";
 import { WorldMap } from "../engine/travel";
@@ -267,6 +266,8 @@ export function GameLive(props: {
     campKeyRef.current = key;
     setCamp(c ? { look: campLook(c.stage), view: c.view, note: c.note, key } : null);
   };
+  /** at another permanent spot (the Reverend Mothers', a spice blow's field, a cistern) used lately: when it's ready again */
+  const [spotNote, setSpotNote] = useState<string | null>(null);
   // the game has been on a while (then the screen says if the link isn't there)
   const lateRef = useRef(false);
   const [, setLate] = useState(false);
@@ -553,6 +554,7 @@ export function GameLive(props: {
       wasInside.current = true;
       showTrail(null, 0);
       showCamp(null, 0);
+      setSpotNote(null);
       return;
     }
     const out = wasInside.current === true;
@@ -564,29 +566,33 @@ export function GameLive(props: {
     const fm = footMapNow(footMaps.current, mem, rules, map, skip);
     foot.current = fm;
     const atQ = !!fm && footStepTo(fm, mem.u16(4), mem.u16(6), out);
-    // the botanists' camp: found from today on; they trade unless they did lately
+    // a permanent spot (the botanists' camp, the Reverend Mothers, a spice blow, a cistern): its meeting unless it was used lately
     let busy: string | null = null;
-    if (fm?.atCamp && !meetingRef.current) {
-      footMaps.current.campFound(fm);
-      const e = campEncounter(mem, map, rules, fm);
-      if (e) {
+    if (fm?.atSpot && !meetingRef.current) {
+      footMaps.current.spotArrived(fm);
+      const r = spotMeeting(mem, map, rules, fm, fm.atSpot);
+      if (r.e) {
         props.pause();
-        setMeeting({ e, lines: [meetText(e, rules)], choices: findChoices(mem, e, rules) });
+        setMeeting({ e: r.e, lines: [meetText(r.e, rules)], choices: findChoices(mem, r.e, rules) });
         props.onMeeting(true);
-      } else busy = campBusyText(fm, rules);
+      } else busy = r.busy;
     }
     const hour = mem.u16(2) & 15;
     // the clue where you stand on the trail (the view the game shows there: loc_0380C)
     const dv = fm && map ? desertView(mem, map) : null;
-    const here = fm?.camp && dv && onCamp(fm) && campShown(fm) ? fm.camp : null;
+    const at = fm && dv ? spotHere(fm) : null;
+    const here = at?.kind === "botanists" ? at : null;
     if (here) showCamp({ stage: here.state.stage, view: dv!.file, note: busy ?? camp?.note ?? null }, hour);
     else showCamp(null, hour);
+    // kept while you stand there (a reading that didn't step keeps the line)
+    setSpotNote((was) => (at && !here ? (busy ?? was) : null));
     const c = dv && !meetingRef.current && !here ? trailClue(fm!, dv.green) : null;
     showTrail(c ? { clue: c, open: !dv!.place, view: dv!.file } : null, hour);
     if (!fm || !atQ || meetingRef.current || !fm.path) return;
     fm.met = true;
     if (map) map.mark(mem);
-    const e = pathEncounter(mem, fm.path.kind, rules, eventState.current, map, undefined, skip, fm.place, fm.follow?.data);
+    // a meeting that stays (the botanists, the Reverend Mothers, a spice blow, a cistern) makes Q a spot first
+    const e = questMeeting(footMaps.current, fm, mem, rules, eventState.current, map, undefined, skip);
     if (!e) return;
     props.pause();
     setMeeting({ e, lines: [meetText(e, rules)], choices: isFind(e) ? findChoices(mem, e, rules) : undefined, orni: e.kind === "strayFremen" ? strayOrniChoice(mem, e) : undefined });
@@ -643,8 +649,8 @@ export function GameLive(props: {
         const text = takeFind(mem, map, e, rules, choice.id);
         const n = await link.writeChanges(before, mem);
         lines.push(n < 0 ? "The game's memory couldn't be written: nothing was changed." : text);
-        // a trade at the camp: it grows, and they're busy for a few days
-        if (n >= 0 && e.kind === "botanists" && e.taken && foot.current) footMaps.current.campTraded(foot.current);
+        // a use of a permanent spot (a trade at the camp: it grows): busy for a few days
+        if (n >= 0 && e.spot && e.taken && foot.current) footMaps.current.spotUsed(foot.current, e.spot.key);
         // a meeting this one brings back later (the trader, the patrol's survivors)
         if (n >= 0 && e.followUp && foot.current) footMaps.current.followUp(foot.current, e.followUp);
       } else lines.push(walkOn(e, rules, mem));
@@ -864,6 +870,18 @@ export function GameLive(props: {
         )
       : null;
 
+  // at another spot used lately: when it's ready again, over the game's view
+  const sv = spotNote && !camp && !meeting ? props.view?.() ?? null : null;
+  const spotBox =
+    sv && props.overlayHost
+      ? createPortal(
+          <div className="game-camp-note" data-testid="game-spot-note" style={{ left: sv.x + 8, top: sv.y + 8 }}>
+            {spotNote}
+          </div>,
+          props.overlayHost,
+        )
+      : null;
+
   // Over the game: on foot the map and the status (tabs), elsewhere the status alone (📊).
   const hudTabs = (
     <span className="game-hud-tabs">
@@ -975,6 +993,7 @@ export function GameLive(props: {
       {infoBox}
       {trailBox}
       {campBox}
+      {spotBox}
       {hudBox}
       {linkChip}
       <div className="row" style={{ gap: 8, flexWrap: "wrap", alignItems: "baseline" }}>

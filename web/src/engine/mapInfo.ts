@@ -32,7 +32,7 @@
 import { EQUIPMENT_FLAGS, TROOP_JOBS } from "../codecs/constants";
 import { drankWaterOfLife, hasStillsuits } from "./desert";
 import { gameDay as emperorDay, moodLevel } from "./emperor";
-import { type CampSpot, type CampState, layPath, questTime, type QuestRules, type QuestsDone, type Square } from "./footMap";
+import { layPath, type Spot, type SpotState, spotState, type QuestLog as SpotLog, type SpotKind, questTime, type QuestRules, type QuestsDone, type Square } from "./footMap";
 import { contactDistance } from "./globe";
 import type { GameMemory } from "./memory";
 import { raidTarget } from "./raids";
@@ -165,12 +165,14 @@ export interface MapInfo {
   /** after the Water of Life Paul reaches all of Dune */
   everywhere: boolean;
   you: { lon: number; lat: number };
+  /** the game's day now */
+  day: number;
   emperor: EmperorForecast | null;
   raid: RaidForecast | null;
   /** quests up (sietches with one) */
   quests: number;
-  /** the botanists' camp, once found */
-  camp: { home: string; lon: number; lat: number; state: CampState } | null;
+  /** the permanent spots found (the botanists' camps, the Reverend Mothers' cave, spice blows' fields, cisterns) */
+  spots: { kind: SpotKind; home: string; homeDs: number | null; lon: number; lat: number; state: SpotState }[];
   /** Paul's reach round you as an outline (reachOutline), null without the map or when it's all of Dune */
   reachOutline: { lon: number; lat: number }[] | null;
 }
@@ -483,10 +485,10 @@ export function raidForecast(mem: GameMemory): RaidForecast | null {
   return null;
 }
 
-/** What the info layer shows besides memory: the quests (none without), the botanists' camp (shown once found). */
+/** What the info layer shows besides memory: the quests (none without), the permanent spots (shown once found). */
 export interface MapInfoOptions {
   quests?: QuestView | null;
-  camp?: { spot: CampSpot; state: CampState } | null;
+  spots?: { spots: readonly Spot[]; done: SpotLog } | null;
   /** what's been learnt of the Harkonnens' places (noteIntel's log); without it only what memory shows now */
   intel?: IntelLog | null;
 }
@@ -586,7 +588,11 @@ export function mapInfo(mem: GameMemory, map: WorldMap | null, opts: MapInfoOpti
       incoming: incoming.get(l.ds) ?? [],
     });
   }
-  const c = opts.camp;
+  const homes = new Map(locations(mem).map((l) => [l.n, l.ds]));
+  const found = (opts.spots?.spots ?? [])
+    .map((c) => ({ c, state: spotState(opts.spots!.done, c.key, day, c.every) }))
+    .filter((x) => x.state.found)
+    .map(({ c, state }) => ({ kind: c.kind, home: c.home, homeDs: homes.get(c.homeN) ?? null, lon: c.lon, lat: Math.floor(c.latF / 256), state }));
   const info: MapInfo = {
     places,
     moving,
@@ -596,15 +602,8 @@ export function mapInfo(mem: GameMemory, map: WorldMap | null, opts: MapInfoOpti
     emperor: emperorForecast(mem),
     raid,
     quests,
-    camp:
-      c && c.state.found
-        ? {
-            home: c.spot.home,
-            lon: c.spot.lon,
-            lat: Math.floor(c.spot.latF / 256),
-            state: c.state,
-          }
-        : null,
+    spots: found,
+    day,
     reachOutline: null,
   };
   info.reachOutline = map ? reachOutline(info, map) : null;

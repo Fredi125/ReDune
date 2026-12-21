@@ -322,6 +322,8 @@ tr.clickable:hover { background: #ffffff08; cursor: pointer; }
 .map-info-route.hark { stroke: #ff5a4a; }
 .map-info-tag { position: absolute; transform: translateY(-50%); display: flex; gap: 0.3em; align-items: center; padding: 0 0.3em; border-radius: 0.35em; background: #0b0805c8; border: 1px solid #ffffff26; white-space: nowrap; font-size: 0.85em; }
 .map-info-tag.far { opacity: 0.72; }
+.map-info-marks { position: absolute; display: flex; gap: 1px; padding: 1px; background: #100c08; pointer-events: none; }
+.map-info-marks > span { display: block; width: 0.5em; height: 0.5em; }
 .map-info-hark { color: #ff7a6a; }
 .map-info-badge { color: #ffd36a; }
 .map-info-quest { color: #ffd36a; }

@@ -62,8 +62,6 @@ import { DesertPanel } from "./PlayDesert";
 import {
   acceptJoin,
   botanistFigures,
-  campBusyText,
-  campEncounter,
   findChoices,
   type FindChoice,
   footMapNow,
@@ -81,13 +79,14 @@ import {
   meetText,
   newEventState,
   parseEventRules,
-  pathEncounter,
+  questMeeting,
+  spotMeeting,
   refuseJoin,
   rollEncounter,
   type EventKind,
   walkOn,
 } from "../engine/encounters";
-import { campShown, FootMaps, footStepTo, onCamp, trailClue, type TrailClue } from "../engine/footMap";
+import { FootMaps, footStepTo, spotHere, trailClue, type TrailClue } from "../engine/footMap";
 import { type CampLook, campLook, drawCamp, drawCampScene } from "../game/campDraw";
 import { drawTrailClue, hdTrailPath, trailFiles, trailInfo, trailKey } from "../game/trailClues";
 import { formatString } from "../engine/text";
@@ -482,7 +481,8 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
     const out = !place(mem).inside && onFoot(mem) && travel;
     const dv = out ? desertView(mem, travel.map, rules) : null;
     const fm = dv && isOriginalDesert(rules) ? footMapOf(mem) : null;
-    const here = fm?.camp && onCamp(fm) && campShown(fm) ? fm.camp : null;
+    const at = fm ? spotHere(fm) : null;
+    const here = at?.kind === "botanists" ? at : null;
     const c = fm && !meeting && !here ? trailClue(fm, dv!.green) : null;
     const harvester = dv && !meeting && !here ? harvesterShown(mem, dv, isOriginalDesert(rules)) : null;
     // a meeting can bring its own view (the Reverend Mothers' rock) and ornithopters (the crashed trader's)
@@ -792,14 +792,17 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
       const fm = isOriginalDesert(rules) ? footMapOf(mem) : null;
       if (fm) {
         const atQ = footStepTo(fm, mem.u16(4), mem.u16(6), out);
-        if (fm.atCamp && !e) {
-          // the botanists' camp: found from today on; they trade unless they did lately
-          footMaps.current.campFound(fm);
-          m = campEncounter(mem, travel.map, events.rules, fm);
-          if (!m) lines.push({ who: MEETING_WHO.botanists!, text: campBusyText(fm, events.rules), note: "(the botanists' camp, from your profile)" });
+        if (fm.atSpot && !e) {
+          // a permanent spot (the botanists' camp, the Reverend Mothers, a spice blow, a cistern): its meeting unless it was used lately
+          const kind = fm.atSpot.kind;
+          footMaps.current.spotArrived(fm);
+          const got = spotMeeting(mem, travel.map, events.rules, fm, fm.atSpot);
+          m = got.e;
+          if (!m && got.busy) lines.push({ who: MEETING_WHO[kind] ?? "In the dunes", text: got.busy, note: "(a place you found, from your profile)" });
         } else if (atQ && fm.path && !e) {
           fm.met = true;
-          m = pathEncounter(mem, fm.path.kind, events.rules, eventRef.current, travel.map, undefined, undefined, fm.place, fm.follow?.data);
+          // a meeting that stays (the botanists, the Reverend Mothers, a spice blow, a cistern) makes Q a spot first
+          m = questMeeting(footMaps.current, fm, mem, events.rules, eventRef.current, travel.map);
         }
       } else if (!e) m = rollEncounter(mem, r, events.rules, eventRef.current, travel.map);
     }
@@ -987,9 +990,9 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
         return;
       }
       const result = takeFind(mem, travel.map, meeting, ev, choice.id);
-      // a trade at the camp: it grows, and they're busy for a few days (kept in the browser, like the quests done)
-      const fm = meeting.kind === "botanists" && meeting.taken ? footMapOf(mem) : null;
-      if (fm) footMaps.current.campTraded(fm);
+      // a use of a permanent spot (a trade at the camp: it grows): busy for a few days (kept in the browser, like the quests done)
+      const fm = meeting.spot && meeting.taken ? footMapOf(mem) : null;
+      if (fm && meeting.spot) footMaps.current.spotUsed(fm, meeting.spot.key);
       // a meeting this one brings back later (the trader, the patrol's survivors): kept in the browser like the quests done
       const back = meeting.followUp ? footMapOf(mem) : null;
       if (back && meeting.followUp) footMaps.current.followUp(back, meeting.followUp);
