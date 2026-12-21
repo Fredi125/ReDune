@@ -102,6 +102,8 @@ export interface CharAtlas {
 
 export interface HdRoom {
   id: string;
+  /** the renderer's key, when it isn't the id (a second set beside the profile's) */
+  key?: string;
   path: string;
   plate: Plate;
   /** The picture (for a sky-lit room, its first keyframe's). */
@@ -125,7 +127,7 @@ export const skyKeyOf = (id: string, sky: number) => `${id}@${sky.toString(16).t
 
 /** The pictures to upload to the GPU ahead of time (every keyframe). */
 export function hdPictures(rooms: readonly HdRoom[]): { key: string; image: ImageBitmap }[] {
-  return rooms.flatMap((r) => (r.sky ? r.sky.keys.map((k) => ({ key: k.key, image: k.image })) : [{ key: r.id, image: r.image }]));
+  return rooms.flatMap((r) => (r.sky ? r.sky.keys.map((k) => ({ key: k.key, image: k.image })) : [{ key: r.key ?? r.id, image: r.image }]));
 }
 
 const EMPTY_SECTION: SalSection = { index: 0, offset: 0, size: 0, spriteSlots: 0, commands: [] } as unknown as SalSection;
@@ -145,10 +147,20 @@ function spritesOf(sf: SpriteFile): (Sprite | null)[] {
 
 const decodeImage = (f: { path: string; blob: Blob }) => createImageBitmap(new Blob([f.blob], { type: hdMime(f.path) }));
 
-export async function loadHdRooms(files: { path: string; blob: Blob }[], source: AssetSource): Promise<HdRoomsLoaded> {
+/** How a set of pictures is loaded; the old station's (game/hdStation.ts) goes beside the profile's. */
+export interface HdSetOptions {
+  /** put before the renderer's keys, so both sets can be on the GPU at once */
+  prefix?: string;
+  /** the rooms aren't the ones the game draws under them: its furniture hides none of our figures */
+  ownRooms?: boolean;
+  /** the characters' pictures, already packed (the profile's set has the same ones) */
+  charAtlas?: CharAtlas | null;
+}
+
+export async function loadHdRooms(files: { path: string; blob: Blob; band?: boolean }[], source: AssetSource, set: HdSetOptions = {}): Promise<HdRoomsLoaded> {
   const rooms: HdRoom[] = [];
   const problems: HdRoomsLoaded["problems"] = [];
-  const groups = new Map<string, { ref: HdRef; file: { path: string; blob: Blob } }[]>();
+  const groups = new Map<string, { ref: HdRef; file: { path: string; blob: Blob; band?: boolean } }[]>();
   const spotFiles = new Map<string, { path: string; blob: Blob }>();
   const charFiles = new Map<number, { path: string; blob: Blob }>();
   const vehicleKeys = new Set<number>();
@@ -204,7 +216,7 @@ export async function loadHdRooms(files: { path: string; blob: Blob }[], source:
 
   const loadSky = async (
     id: string,
-    group: { ref: HdRef; file: { path: string; blob: Blob } }[],
+    group: { ref: HdRef; file: { path: string; blob: Blob; band?: boolean } }[],
     section: SalSection,
     sprites: (Sprite | null)[] | null,
     sheetPalette: Map<number, RGB> | null,
@@ -234,7 +246,7 @@ export async function loadHdRooms(files: { path: string; blob: Blob }[], source:
         continue;
       }
       const view = refImage(plate, pal);
-      keys.push({ sky, key: skyKeyOf(id, sky), path: file.path, image: await decodeImage(file), ref: view, pal, stats: refStats(view) });
+      keys.push({ sky, key: (set.prefix ?? "") + skyKeyOf(id, sky), path: file.path, image: await decodeImage(file), ref: view, pal, stats: refStats(view), band: file.band });
     }
     if (!keys.length) return;
     keys.sort((a, b) => a.sky - b.sky);
@@ -269,7 +281,8 @@ export async function loadHdRooms(files: { path: string; blob: Blob }[], source:
     // The game's colours: the characters', then the room's own over them.
     const palette = new Map<number, RGB>([[0, [0, 0, 0]], ...pers.palette, ...(sheetPalette ?? [])]);
     const spots = file ? parseSpots(await file.blob.text()) : {};
-    return { stamps: makeStamps(pers.looks, palette, slots, plate.owner), spots, path: file?.path ?? "", cover: slotCovers(plate.owner, slots) };
+    const cover = slotCovers(plate.owner, slots);
+    return { stamps: makeStamps(pers.looks, palette, slots, plate.owner), spots, path: file?.path ?? "", cover: set.ownRooms ? cover.fill(0) : cover };
   };
 
   // The vehicles' pixels (from the sheets the game will use), for their pictures' fit and for finding them.
@@ -295,7 +308,7 @@ export async function loadHdRooms(files: { path: string; blob: Blob }[], source:
       outlines.set(key, vehicleOutline(art));
       fits.set(key, fitVehiclePicture);
     }
-    charAtlas = await buildCharAtlas(charFiles, outlines, problems, fits);
+    charAtlas = set.charAtlas ?? (await buildCharAtlas(charFiles, outlines, problems, fits));
   }
   // Characters' pictures (not only the vehicles'): the rooms find their figures.
   const charPics = !!charAtlas && charFiles.size > vehicleKeys.size;
@@ -399,6 +412,7 @@ export async function loadHdRooms(files: { path: string; blob: Blob }[], source:
             ? "the ornithopter is only drawn over a place's first view that has an HD picture (HD/VIEW/DS0, DP1, DF1, DH0, VIL1–6)"
             : "the harvester is only drawn over a place's views that have an HD picture (HD/VIEW/DS0–4 …)",
       });
+  if (set.prefix) for (const r of rooms) r.key = set.prefix + r.id;
   return { rooms, charAtlas, problems };
 }
 

@@ -82,6 +82,12 @@ export class GameMemory {
     return this.data.subarray(SAV_HEADER + IMG_DS, SAV_HEADER + IMG_DS + DS_SAVED);
   }
 
+  /** `size` bytes at DS:`off` (a view: what the live link compares and writes back); empty when they aren't saved. */
+  liveBytes(off: number, size: number): Uint8Array {
+    const i = this.at(off);
+    return i < 0 || this.at(off + size - 1) !== i + size - 1 ? new Uint8Array(0) : this.data.subarray(i, i + size);
+  }
+
   /** A copy to change without touching this one (the pack places too). */
   clone(): GameMemory {
     const m = new GameMemory(this.data.slice());

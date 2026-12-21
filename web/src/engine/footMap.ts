@@ -58,6 +58,7 @@
  */
 import { cellsTo, drankWaterOfLife, hasStillsuits, onFoot, telepathy } from "./desert";
 import type { GameMemory } from "./memory";
+import { STATION_KIND } from "./stationLayout";
 import type { WorldMap } from "./travel";
 import type { VillageTile } from "./villages";
 import { location, locations, type LocationRec } from "./world";
@@ -122,7 +123,7 @@ export const MAX_NEAR = 12;
 export const MAX_EVERY = 60;
 
 /** Only sietches have quests (appearance below 0x20: SIET.SAL rooms). */
-export const isSietch = (l: { kind: number }) => l.kind < 0x20;
+export const isSietch = (l: { kind: number }) => l.kind < 0x20 && l.kind !== STATION_KIND;
 
 /** Which of a sietch's quests is up on a day: its number, and the day the next one comes; when it came, and the day it's gone if it doesn't wait (null: it waits until the next). */
 export interface QuestTime {

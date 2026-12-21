@@ -78,6 +78,8 @@ export interface SlotPlace {
   onFoot: boolean;
   /** the record the first time it's hosted */
   initial: Uint8Array;
+  /** changes a kept record as it comes back (Celimyn-Tuek as the old testing station: station.ts) */
+  adapt?: (rec: Uint8Array) => Uint8Array;
 }
 
 /** How far apart two positions are, in map cells (rows; columns at their mean latitude). */
@@ -118,6 +120,7 @@ export function slotPlaces(
   map: WorldMap,
   map2: Uint8Array | null,
   places: PackPlace[],
+  adaptHome: (rec: Uint8Array) => Uint8Array = (r) => r,
 ): { list: SlotPlace[]; problems: string[] } {
   const problems: string[] = [];
   const real = locations(mem).filter((l) => l.n !== SLOT && l.n < 160);
@@ -135,7 +138,8 @@ export function slotPlaces(
     lat: s16(HOME_RECORD[4] | (HOME_RECORD[5] << 8)),
     cell: HOME_RECORD[6] | (HOME_RECORD[7] << 8),
     onFoot: false,
-    initial: HOME_RECORD.slice(),
+    initial: adaptHome(HOME_RECORD.slice()),
+    adapt: adaptHome,
   };
   taken.set(home.cell, home.name);
   const list: SlotPlace[] = [home];
@@ -282,7 +286,7 @@ export function memoryStash(load?: () => string | null, save?: (s: string) => vo
 export function recordOf(p: SlotPlace, stash: SpareStash, t: number): Uint8Array {
   const rec = (stash.get(p.key, t) ?? p.initial).slice();
   rec.set(p.initial.subarray(0, 8), 0);
-  return rec;
+  return p.adapt ? p.adapt(rec) : rec;
 }
 
 /** Whether the place is on your map (found). */
@@ -291,7 +295,8 @@ export const isFound = (rec: Uint8Array) => !(rec[0x0a] & 0x80);
 /** Whether a place can be hosted now: found, or the game could spot it (its chapter has come, not on foot only). */
 export function available(mem: GameMemory, p: SlotPlace, rec: Uint8Array): boolean {
   if (isFound(rec)) return true;
-  if (p.key === HOME_KEY || p.onFoot) return false;
+  // (Celimyn-Tuek's own gate is 0xFF: never, unless it's the old testing station)
+  if (p.onFoot || rec[0x0b] === 0xff) return false;
   return rec[0x0b] <= mem.u8(0x2a);
 }
 

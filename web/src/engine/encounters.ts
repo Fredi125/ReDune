@@ -65,6 +65,8 @@ import { addPopulation, allTroops, isFremen, MAX_POPULATION, type Troop, TROOP_B
 import { freeEquipment, isPackPlace, type WorldMap } from "./travel";
 import { locations, type LocationRec } from "./world";
 import { kg, smugglers } from "./smuggler";
+import { STATION_KIND } from "./stationLayout";
+import { copyStation, DEFAULT_STATION, readStation, type StationRules } from "./stationRules";
 import { choosePatrol, copyPatrol, DEFAULT_PATROL, makePatrol, MAX_LEVEL, MAX_PATROL_SHARE, type Patrol, type PatrolAid, type PatrolChoiceId, PATROL_REWARDS, PATROL_TEXT, patrolOptions, type PatrolReward, type PatrolRules, type PatrolText, squadAt } from "./patrol";
 import {
   type AfterWaterRules,
@@ -777,6 +779,8 @@ export interface EventRules {
   charisma: DeedRules;
   /** the characters following you change what happens (deeds.ts COMPANION_HELP) */
   companions: boolean;
+  /** the old testing station at Celimyn-Tuek (station.ts) */
+  station: StationRules;
 }
 
 /** A kind of permanent spot: at most `max` a game, busy `every` days after a use (the botanists: botanists.every). */
@@ -827,6 +831,7 @@ export const DEFAULT_EVENTS: EventRules = {
   spots: DEFAULT_SPOTS,
   charisma: DEFAULT_DEEDS,
   companions: true,
+  station: DEFAULT_STATION,
 };
 
 /** Any meeting is on (else there are no quests). */
@@ -890,6 +895,7 @@ export function parseEventRules(text: string): { rules: EventRules; problems: st
     spots: copySpots(DEFAULT_SPOTS),
     charisma: { ...DEFAULT_DEEDS },
     companions: true,
+    station: copyStation(DEFAULT_STATION),
   });
   let json: unknown;
   try {
@@ -901,8 +907,9 @@ export function parseEventRules(text: string): { rules: EventRules; problems: st
   if (!top) return { rules: fresh(), problems: [`${EVENTS_PATH} should be an object like { "strayFremen": { "on": true } }`] };
   const out = fresh();
   for (const k of Object.keys(top))
-    if (!["quests", "paths", "spots", "charisma", "companions", ...RETIRED_KINDS].includes(k) && !(EVENT_KINDS as string[]).includes(k))
-      problems.push(`${EVENTS_PATH}: unknown event "${k}" (known: ${EVENT_KINDS.join(", ")}, and "quests", "spots", "charisma", "companions")`);
+    if (!["quests", "paths", "spots", "charisma", "companions", "station", ...RETIRED_KINDS].includes(k) && !(EVENT_KINDS as string[]).includes(k))
+      problems.push(`${EVENTS_PATH}: unknown event "${k}" (known: ${EVENT_KINDS.join(", ")}, and "quests", "spots", "charisma", "companions", "station")`);
+  out.station = readStation(top.station, problems);
   if (top.spots !== undefined) {
     const o = top.spots as Record<string, unknown>;
     if (!o || typeof o !== "object" || Array.isArray(o))
@@ -1379,6 +1386,7 @@ export function eventRulesJson(r: EventRules): string {
         spots: Object.fromEntries(SPOT_KINDS.map((k) => [k, k === "botanists" ? { max: r.spots[k].max } : { ...r.spots[k] }])),
         charisma: r.charisma,
         companions: r.companions,
+        station: r.station,
       },
       null,
       2,
@@ -1620,7 +1628,7 @@ export function nearestSietch(mem: GameMemory, map: WorldMap, ok: (l: LocationRe
   const { lon, lat } = position(mem);
   let best: { place: LocationRec; cells: number } | null = null;
   for (const l of locations(mem)) {
-    if (l.kind >= 0x20 || isPackPlace(l) || l.status & 0x80 || !ok(l)) continue;
+    if (l.kind >= 0x20 || l.kind === STATION_KIND || isPackPlace(l) || l.status & 0x80 || !ok(l)) continue;
     const cells = cellsTo(mem, map, l, lon, lat);
     if (!best || cells < best.cells || (cells === best.cells && l.n < best.place.n)) best = { place: l, cells };
   }

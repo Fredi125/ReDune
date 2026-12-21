@@ -5,6 +5,8 @@
  * put them, talk to them with the game's own dialogue table, conditions and
  * phrases, and save back in the game's own format.
  */
+import { ensureStation, ROOM_NAMES, stationDo, stationFound, stationInView, stationRumour, stationSeen, stationVisit, TALKERS, type StationChoice, type StationVisit } from "../engine/station";
+import { useStationHd } from "./useStationHd";
 import { bindWorld, reportText } from "../engine/hourly";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { loadCondit, conditionExpr, type ConditFile } from "../codecs/condit";
@@ -162,6 +164,8 @@ type MenuMode =
   | { kind: "walk" }
   | { kind: "talk"; id: number }
   | { kind: "mixer" }
+  /** a room of the old testing station (engine/station.ts): what can be done there */
+  | { kind: "station" }
   /** the comm room's list (VIEW NEW MESSAGES / Messages already seen) */
   | { kind: "messages"; seen: boolean }
   /** a message read: " Viewed" / " WHAT ? " */
@@ -477,6 +481,10 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
     bindWorld(mem, map);
     return { map, problems };
   }, [mem, world, placesText]);
+  // Celimyn-Tuek is the old testing station (engine/station.ts; WORLD/EVENTS.JSON `station` turns it off).
+  useEffect(() => {
+    if (mem && ensureStation(mem, events.rules.station)) setRev((r) => r + 1);
+  }, [mem, events.rules.station]);
 
   // The room, or out in the desert the picture you see there (loc_0380C),
   // with a quest path's clue when you're on its trail (not in the original).
@@ -587,7 +595,7 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
     }
   };
   const hdIndex = useMemo(() => indexPlayHd(profiles.active?.files ?? []), [profiles.active?.files]);
-  const [hd, setHd] = useState<PlayHd | null>(null);
+  const [profileHd, setHd] = useState<PlayHd | null>(null);
   useEffect(() => {
     // (pictures of a village's people alone are enough: they're drawn over the game's view)
     if (!hdIndex.pictures.size && !hdIndex.chars.size) {
@@ -602,6 +610,11 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
       live = false;
     };
   }, [hdIndex, files]);
+  // At the old testing station its own pictures go over the caves and views the game has there (game/hdStation.ts).
+  const stationFiles = useMemo(() => profiles.active?.files ?? [], [profiles.active?.files]);
+  const stationSet = useStationHd(!!mem && hdOn && stationFound(mem), stationFiles, files);
+  const atStation = !!mem && stationInView(mem);
+  const hd = atStation ? stationSet : profileHd;
   const showing = cut ? null : sun && sunScene && !sunScene.missing.includes(SUN_PICTURE) ? sunScene : scene;
   const [hdFrame, setHdFrame] = useState<{ frame: HdFrame; scene: Scene } | null>(null);
   const [hdBusy, setHdBusy] = useState(false);
@@ -858,6 +871,31 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
     setMenu({ kind: "walk" });
     bump();
   };
+  const roomTitle = (room: number) => (ROOM_NAMES[room] ?? "The old station").replace(/^./, (c) => c.toUpperCase());
+  /** What the old station's room holds, as a line of the log (its page won't open by itself again). */
+  const looked = (v: StationVisit): Said => {
+    if (mem) stationSeen(mem, v.room);
+    return { who: roomTitle(v.room), text: v.text, note: v.first ? "(the old station, from your profile: not in the original)" : undefined };
+  };
+  const lookRound = () => {
+    const v = mem && stationVisit(mem, events.rules.station);
+    if (!v) return;
+    setTalk(null);
+    setLog([looked(v)]);
+    setMenu({ kind: "station" });
+    setMenuPageNo(0);
+    bump();
+  };
+  const stationChoice = (c: StationChoice) => {
+    if (!mem) return;
+    const text = stationDo(mem, events.rules.station, c.id, events.rules.charisma);
+    setLog((g) => [...g, { who: "Paul", text: "", you: true, note: c.blocked ? `${c.action.toLowerCase()}: ${c.blocked}` : c.action.toLowerCase() }, ...(c.blocked ? [] : [{ who: roomTitle(place(mem).room), text }])]);
+    if (!c.blocked) {
+      setMenuPageNo(0);
+      if (c.id === "crates" || c.id === "seeds" || c.id === "pump") audio.sound(SFX.scene);
+    }
+    bump();
+  };
   const go = (d: Dir) => {
     if (!mem || !texts?.cf || busy) return;
     if (bookOpen) {
@@ -894,7 +932,10 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
     }
     const speaker = r.moved ? r.arrive : r.leave;
     if (speaker) setScript(speaker.id);
-    setMenu(speaker ? { kind: "talk", id: speaker.id } : { kind: "walk" });
+    // a room of the old station: what's there, by itself the first time (LOOK ROUND after that)
+    const visit = speaker ? null : stationVisit(mem, events.rules.station);
+    if (visit?.first) out.push(looked(visit));
+    setMenu(speaker ? { kind: "talk", id: speaker.id } : visit?.first ? { kind: "station" } : { kind: "walk" });
     setMenuPageNo(0);
     setLog(out);
     bump();
@@ -1071,6 +1112,11 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
           ],
         });
     } else if (c === "refuse") add.push({ who: "Paul", text: cmd(0xef, "REFUSE"), you: true }, { who: "Fremen", text: "", note: refuseJoin(meeting, ev) });
+    // people met out there may have heard of the old station (engine/station.ts)
+    if (meeting.stage === "done" && c !== "walk" && c !== "refuse" && TALKERS.has(meeting.kind)) {
+      const heard = stationRumour(mem, events.rules.station);
+      if (heard) add.push({ who: MEETING_WHO[meeting.kind] ?? "In the sand", text: heard });
+    }
     setLog((g) => [...g, ...add]);
     if (meeting.stage === "done") setMeeting(null);
     else setMeeting({ ...meeting });
@@ -1321,6 +1367,8 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
   };
   const stopTalking = () => {
     setTalk(null);
+    // someone spoke as you walked into a room of the old station: now what's there
+    if (mem && stationVisit(mem, events.rules.station)?.first) return lookRound();
     setMenu({ kind: "walk" });
     setMenuPageNo(0);
   };
@@ -1479,6 +1527,8 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
     const p = menuPageNo % Math.ceil(items.length / per);
     return [...items.slice(p * per, p * per + per), strItem({ str: STR_OTHERS, cmd: "others" }, () => setMenuPageNo((n) => n + 1))];
   };
+  /** the old station's room you're in (null: elsewhere, or at its door) */
+  const station = mem ? stationVisit(mem, events.rules.station) : null;
   const menuItems: MenuItem[] = !mem
     ? []
     : menu.kind === "ended"
@@ -1498,9 +1548,13 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
         ? ([1, 2, 3] as const).map((n) => strItem({ str: 0xee + n, cmd: "talk" }, () => answer(talk, n)))
         : menu.kind === "talk"
           ? talkMenu(mem, menu.id).map((e) => strItem(e, () => runEntry(e)))
+          : menu.kind === "station" && station
+            ? pageItems([...station.choices.map((c) => textItem(c.action, () => stationChoice(c), !!c.blocked)), textItem("LEAVE IT", () => setMenu({ kind: "walk" }))])
           : menu.kind === "mixer"
             ? MIXER_MENU.map((e) => strItem(e, () => runEntry(e)))
-            : menuPage(walkMenu(mem, { freeOrnithopters: can?.ok ? 1 : 0 }), menuPageNo).lines.map((e) => strItem(e, () => runEntry(e)));
+            : station
+              ? pageItems([textItem("LOOK ROUND", lookRound), ...walkMenu(mem, { freeOrnithopters: can?.ok ? 1 : 0 }).map((e) => strItem(e, () => runEntry(e)))])
+              : menuPage(walkMenu(mem, { freeOrnithopters: can?.ok ? 1 : 0 }), menuPageNo).lines.map((e) => strItem(e, () => runEntry(e)));
   const panelView =
     mem && p
       ? {
@@ -1601,7 +1655,7 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
               {p.inside ? (
                 <>
                   <b>{loc?.name ?? `location ${p.location}`}</b>
-                  <span className="muted">room {p.room}</span>
+                  <span className="muted">{atStation && ROOM_NAMES[p.room] ? ROOM_NAMES[p.room] : `room ${p.room}`}</span>
                 </>
               ) : (
                 <b>{flyingTo ? `On the way to ${flyingTo.name}` : "In the desert"}</b>
@@ -1821,6 +1875,20 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
                     ))}
                   </div>
                 ))
+              )}
+              {menu.kind === "station" && station && (
+                <div className="small muted" data-testid="station">
+                  {station.choices.length ? "The choices are in the menu under the picture." : "Nothing more to do here."}
+                  {station.choices.some((c) => c.info || c.blocked) && (
+                    <ul style={{ margin: "4px 0 0", paddingLeft: 18 }} data-testid="station-choices">
+                      {station.choices.map((c) => (
+                        <li key={c.id} className={c.blocked ? "choice-blocked" : undefined} data-blocked={c.blocked ? "1" : undefined}>
+                          <b>{c.action}</b>{c.blocked ? <>: can't — {c.blocked}.</> : c.info ? `: ${c.info}` : ""}
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
               )}
               {meeting && meeting.stage !== "done" && (
                 <div className="small muted" data-testid="meeting">

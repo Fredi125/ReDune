@@ -47,7 +47,8 @@ import { bandTransfer, colourTransfer, packPalette, pickKey, refStats, tintPictu
 import { parseQuestCharPath, parseVillagePath } from "./hdVillage";
 import { questCharKey, questCharOfKey, villageTileId } from "../engine/villages";
 
-type HdFile = { path: string; blob: Blob };
+/** `band`: recoloured to the hour by height only (the old station's views: hdStation.ts). */
+type HdFile = { path: string; blob: Blob; band?: boolean };
 const N = ROOM_W * ROOM_H;
 
 /**
@@ -316,6 +317,8 @@ export class PlayHd {
     private pers: SpriteFile | null,
     /** The vehicles' sheets (ORNY.HSQ, MOIS.HSQ), for fitting their pictures. */
     private vehicleSheets: ReadonlyMap<string, SpriteFile | null> = new Map(),
+    /** The pictures aren't of the rooms the game draws (the old station): its furniture hides nobody. */
+    private ownRooms = false,
   ) {}
 
   /** Is there a picture for this scene (`folder`: a new place's own pictures)? A village's square: or a picture of one of its people. */
@@ -373,7 +376,7 @@ export class PlayHd {
   }
 
   private coverOf(scene: Scene): Uint8Array | null {
-    if (!scene.cmdOwner || !scene.slots.length) return null;
+    if (this.ownRooms || !scene.cmdOwner || !scene.slots.length) return null;
     let c = this.covers.get(scene);
     if (!c) {
       c = slotCovers(scene.cmdOwner, scene.slots);
@@ -417,7 +420,7 @@ export class PlayHd {
     ctx.imageSmoothingQuality = "high";
     const flip = !!found.flip;
     if (tintFrom !== null && lit) {
-      ctx.drawImage(await this.tint(scene, found.id, pick.file.path, bmp, width, height, lit, flip), 0, 0);
+      ctx.drawImage(await this.tint(scene, found.id, pick.file.path, bmp, width, height, lit, flip, pick.file.band), 0, 0);
     } else drawFlipped(ctx, bmp, width, height, flip);
     under?.(ctx, width, height);
 
@@ -473,13 +476,13 @@ export class PlayHd {
   }
 
   /** A sky-lit picture recoloured from the light it was painted for to the scene's (kept per light). */
-  private async tint(scene: Scene, id: string, path: string, bmp: ImageBitmap, w: number, h: number, lit: NonNullable<ReturnType<typeof chooseLight>>, flip = false): Promise<Canvas2D> {
+  private async tint(scene: Scene, id: string, path: string, bmp: ImageBitmap, w: number, h: number, lit: NonNullable<ReturnType<typeof chooseLight>>, flip = false, band = false): Promise<Canvas2D> {
     const key = `${path}|${w}|${scene.sky}|${hashPal(lit.now)}|${flip ? 1 : 0}`;
     const hit = this.tinted.get(key);
     if (hit) return hit;
     const ref = roomImage(scene, lit.pal);
     let coeffs: Float32Array;
-    if (id.startsWith("place/") || id.startsWith("village/")) {
+    if (band || id.startsWith("place/") || id.startsWith("village/")) {
       // A new place's own picture (a village's square too) isn't painted over the borrowed view pixel
       // for pixel: recoloured by height only, so the original's shapes don't show through.
       coeffs = bandTransfer(ref, roomImage(scene, lit.now));

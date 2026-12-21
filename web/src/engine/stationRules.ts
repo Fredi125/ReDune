@@ -1,0 +1,110 @@
+/**
+ * WORLD/EVENTS.JSON `station`: the old testing station's settings (station.ts),
+ * apart from it so that the event rules (encounters.ts) can hold them.
+ */
+export interface StationRules {
+  on: boolean;
+  /** the GameStage from which it can be spotted from the air or heard of (1–0xFE) */
+  from: number;
+  /** a desert meeting's people tell you of it once that chapter has come */
+  rumour: boolean;
+  /** the smugglers' crates: laser guns and krys knives, from..to */
+  lasers: [number, number];
+  krys: [number, number];
+  /** kg of spice to mend the old ornithopter */
+  repair: number;
+  /** water the pump sends to each of the two closest wind-traps, and days between two pumpings */
+  water: [number, number];
+  pump: number;
+  /** days the vault's dial jams after a wrong sign */
+  jam: number;
+  /** what the vault holds: one of the three can be taken */
+  vault: { atomics: number; weirding: number; bulbs: number };
+  /** a storm: how many of a fortress's men it buries (%), and days between two uses of the weather room */
+  storm: [number, number];
+  weather: number;
+  /** the garden: waterings until it blooms, then bulbs from..to every so many days */
+  waterings: number;
+  bulbs: [number, number];
+  seeds: number;
+}
+export const DEFAULT_STATION: StationRules = {
+  on: true,
+  from: 0x48,
+  rumour: true,
+  lasers: [2, 3],
+  krys: [2, 3],
+  repair: 500,
+  water: [20, 35],
+  pump: 3,
+  jam: 2,
+  vault: { atomics: 1, weirding: 3, bulbs: 10 },
+  storm: [15, 30],
+  weather: 4,
+  waterings: 3,
+  bulbs: [4, 6],
+  seeds: 4,
+};
+export const copyStation = (r: StationRules): StationRules => ({
+  ...r,
+  lasers: [...r.lasers],
+  krys: [...r.krys],
+  water: [...r.water],
+  vault: { ...r.vault },
+  storm: [...r.storm],
+  bulbs: [...r.bulbs],
+});
+
+/** WORLD/EVENTS.JSON `station`: the settings that are right; the wrong ones are reported and keep their default. */
+export function readStation(v: unknown, problems: string[]): StationRules {
+  const r = copyStation(DEFAULT_STATION);
+  if (v === undefined) return r;
+  if (!v || typeof v !== "object" || Array.isArray(v)) {
+    problems.push("station should be an object");
+    return r;
+  }
+  const o = v as Record<string, unknown>;
+  const int = (x: unknown, lo: number, hi: number): x is number => typeof x === "number" && Number.isInteger(x) && x >= lo && x <= hi;
+  const flag = (k: "on" | "rumour") => {
+    if (o[k] === undefined) return;
+    if (typeof o[k] === "boolean") r[k] = o[k] as boolean;
+    else problems.push(`station.${k} should be true or false`);
+  };
+  const num = (k: "from" | "repair" | "pump" | "jam" | "weather" | "waterings" | "seeds", lo: number, hi: number) => {
+    if (o[k] === undefined) return;
+    if (int(o[k], lo, hi)) r[k] = o[k] as number;
+    else problems.push(`station.${k} should be a whole number from ${lo} to ${hi}`);
+  };
+  const range = (k: "lasers" | "krys" | "water" | "storm" | "bulbs", hi: number) => {
+    const x = o[k];
+    if (x === undefined) return;
+    if (Array.isArray(x) && x.length === 2 && int(x[0], 0, hi) && int(x[1], 0, hi) && x[0] <= x[1]) r[k] = [x[0], x[1]];
+    else problems.push(`station.${k} should be [from, to], whole numbers from 0 to ${hi}`);
+  };
+  flag("on");
+  flag("rumour");
+  num("from", 1, 0xfe);
+  num("repair", 0, 100000);
+  num("pump", 1, 1000);
+  num("jam", 0, 1000);
+  num("weather", 1, 1000);
+  num("waterings", 1, 200);
+  num("seeds", 1, 1000);
+  range("lasers", 50);
+  range("krys", 50);
+  range("water", 250);
+  range("storm", 100);
+  range("bulbs", 50);
+  if (o.vault !== undefined) {
+    const x = o.vault as Record<string, unknown> | null;
+    if (!x || typeof x !== "object" || Array.isArray(x)) problems.push("station.vault should be an object");
+    else
+      for (const k of Object.keys(x)) {
+        if (k !== "atomics" && k !== "weirding" && k !== "bulbs") problems.push(`station.vault: unknown setting "${k}"`);
+        else if (int(x[k], 0, 50)) r.vault[k] = x[k] as number;
+        else problems.push(`station.vault.${k} should be a whole number from 0 to 50`);
+      }
+  }
+  for (const k of Object.keys(o)) if (!(k in DEFAULT_STATION)) problems.push(`station: unknown setting "${k}"`);
+  return r;
+}

@@ -241,6 +241,8 @@ Offset  Size  Field
               (loc_04101); 0 once found (loc_0425B). 0xFF = never by stage: only a
               chapter's list can find it (palaces, fortresses, Celimyn-Harg at 0x48);
               Celimyn-Tuek (record 69) is in no list, so the game never finds it
+              (ours makes it the old testing station: +0x09 = 0x1F, its rooms and
+              state in the 0x68 spare bytes DS:0xBC06, docs/engine.md)
 +0x0D   1     Reserved (always 0)
 +0x0E   1     Reserved (always 0)
 +0x0F   1     Reserved (always 0)

@@ -37,6 +37,7 @@ import { contactDistance } from "./globe";
 import type { GameMemory } from "./memory";
 import { raidTarget } from "./raids";
 import { mapPosition, type WorldMap } from "./travel";
+import { STATION_KIND } from "./stationLayout";
 import { TROOP_BASE, TROOP_COUNT, TROOP_SIZE } from "./troops";
 import { troopStep } from "./troopWork";
 import { gameTime, locations, place, type LocationRec } from "./world";
@@ -114,6 +115,8 @@ export interface PlaceFacts {
   /** loc_07C8F's distance from you */
   distance: number;
   quest: QuestFacts | null;
+  /** the old testing station (engine/station.ts): what's ready there; null for every other place */
+  station: string | null;
   /** the next raid would likely hit this sietch (forecast) */
   raidTarget: boolean;
   /** the next raid would likely come from this fortress */
@@ -496,6 +499,8 @@ export interface MapInfoOptions {
   spots?: { spots: readonly Spot[]; done: SpotLog } | null;
   /** what's been learnt of the Harkonnens' places (noteIntel's log); without it only what memory shows now */
   intel?: IntelLog | null;
+  /** what the old testing station has ready (station.ts stationStatus), for its own card */
+  station?: string | null;
 }
 
 /** Everything the info layer shows. `map` places the troops on their way and Paul's reach. */
@@ -591,6 +596,7 @@ export function mapInfo(mem: GameMemory, map: WorldMap | null, opts: MapInfoOpti
       inReach: kind === "sietch" && woken && map ? everywhere || distance <= power : null,
       distance,
       quest,
+      station: l.kind === STATION_KIND ? (opts.station ?? "") : null,
       raidTarget: !!raid?.sietch && raid.sietch.ds === l.ds,
       raidFrom: !!raid?.fortress && raid.fortress.ds === l.ds,
       incoming: incoming.get(l.ds) ?? [],

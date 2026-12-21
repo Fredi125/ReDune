@@ -117,15 +117,27 @@ export async function importProfileZip(zip: Blob, fallbackName: string, now = Da
 export const WORLD_FILES = ["WORLD/PLACES.JSON", "WORLD/DESERT.JSON", "WORLD/EVENTS.JSON"];
 export const isWorldFile = (path: string) => WORLD_FILES.includes(keyOf(path));
 
-/** An HD file the Game tab uses: a room or view picture, a room's character spots, a character picture. */
-/** A desert meeting's picture (HD/EVENT/<KIND>.PNG, game/hdEvents.ts). */
-const isEventPicture = (path: string) => /^HD\/EVENT\/[A-Z]+\.(PNG|JPG|JPEG|WEBP)$/.test(keyOf(path));
-/** A quest trail's picture (HD/TRAIL/<PHASE>_<KIND>.PNG, game/trailClues.ts). */
-const isTrailPicture = (path: string) => /^HD\/TRAIL\/[A-Z]+_[A-Z]+\.(PNG|JPG|JPEG|WEBP)$/.test(keyOf(path));
-/** The vehicles' pictures (hdVehicles.ts): HD/VEHICLE/ORNY.PNG, HARVESTER.PNG. */
-const isVehiclePicture = (path: string) => /^HD\/VEHICLE\/(ORNY|HARVESTER)\.(PNG|JPG|JPEG|WEBP)$/.test(keyOf(path));
+/**
+ * The other HD folders' files, by the names their own modules read:
+ * EVENT (a desert meeting, `BOTANISTS3` for a camp's look: hdEvents.ts),
+ * TRAIL (trailClues.ts), VEHICLE (hdVehicles.ts), VILLAGE (a square's picture
+ * and its people's spots) and QUEST (the people: hdVillage.ts), PLACE (a new
+ * place's rooms: playHd.ts), STATION (the old testing station: hdStation.ts).
+ * A kind missing here is lost when a pack is loaded or shared: the test
+ * "Packs keep every HD file" builds one of each.
+ */
+const HD_FOLDER_FILES: RegExp[] = [
+  /^HD\/EVENT\/[A-Z]+\d*\.(PNG|JPE?G|WEBP)$/,
+  /^HD\/TRAIL\/[A-Z]+_[A-Z]+\.(PNG|JPE?G|WEBP)$/,
+  /^HD\/VEHICLE\/(ORNY|HARVESTER)\.(PNG|JPE?G|WEBP)$/,
+  /^HD\/VILLAGE\/[A-Z]+\d+\.(PNG|JPE?G|WEBP|JSON)$/,
+  /^HD\/QUEST\/[A-Z0-9_]+\.(PNG|JPE?G|WEBP)$/,
+  /^HD\/PLACE\/[A-Z0-9_]+\/ROOM\d{1,2}(@[0-9A-F]{1,2})?\.(PNG|JPE?G|WEBP|JSON)$/,
+  /^HD\/STATION\/[A-Z]+(@[0-9A-F]{1,2})?\.(PNG|JPE?G|WEBP|JSON)$/,
+];
+/** An HD file the studio uses: a room or view picture, a room's character spots, a character picture, or one of the folders above. */
 export const isHdFile = (path: string) =>
-  parseHdPath(path) !== null || parseSpotsPath(path) !== null || parseCharPath(path) !== null || isEventPicture(path) || isTrailPicture(path) || isVehiclePicture(path);
+  parseHdPath(path) !== null || parseSpotsPath(path) !== null || parseCharPath(path) !== null || HD_FOLDER_FILES.some((re) => re.test(keyOf(path)));
 
 /** The same for files already unpacked (a pack folder picked in the browser, or the repo's packs/). */
 export async function importProfileEntries(entries: { path: string; blob: Blob }[], fallbackName: string, now = Date.now()): Promise<ImportedProfile> {
@@ -145,7 +157,7 @@ export async function importProfileEntries(entries: { path: string; blob: Blob }
     if (e === man || e.path.endsWith("/")) continue;
     const parts = e.path.replace(/\\/g, "/").split("/").filter(Boolean);
     const last2 = parts.slice(-2).join("/");
-    // HD files keep their HD/ROOM/<SAL>/, HD/VIEW/, HD/CHAR/, HD/PLACE/, HD/EVENT/ or HD/TRAIL/ folders.
+    // HD files keep their HD/<FOLDER>/ (ROOM/<SAL>, VIEW, CHAR, PLACE/<NAME>, EVENT, …).
     const hdAt = parts.findIndex((p, i) => p.toUpperCase() === "HD" && isHdFile(parts.slice(i).join("/")));
     // ... and the rebuilt game's files their WORLD/ folder.
     const worldAt = parts.length >= 2 && isWorldFile(last2) ? parts.length - 2 : -1;

@@ -28,6 +28,7 @@ import {
   type SlotPlace,
   type SpareStash,
 } from "../engine/spareSlot";
+import { DEFAULT_STATION, stationRecord, type StationRules } from "../engine/station";
 import { mapPosition, type WorldMap } from "../engine/travel";
 import type { MemLink } from "./memLink";
 
@@ -77,6 +78,8 @@ export class SpareLive {
   private places: PackPlace[] = [];
   private map: WorldMap | null = null;
   private map2: Uint8Array | null = null;
+  /** Celimyn-Tuek comes home as the old station (engine/station.ts) */
+  private station: StationRules = DEFAULT_STATION;
   private list: SlotPlace[] | null = null;
   private problems: string[] = [];
   private bitsAt = 0;
@@ -85,8 +88,9 @@ export class SpareLive {
   constructor(readonly stash: SpareStash = browserStash()) {}
 
   /** The profile's places and the map files (a change makes the list again at the next reading). */
-  configure(places: PackPlace[], map: WorldMap | null, map2: Uint8Array | null): void {
-    if (places === this.places && map === this.map && map2 === this.map2) return;
+  configure(places: PackPlace[], map: WorldMap | null, map2: Uint8Array | null, station: StationRules = DEFAULT_STATION): void {
+    if (places === this.places && map === this.map && map2 === this.map2 && station === this.station) return;
+    this.station = station;
     this.places = places;
     this.map = map;
     this.map2 = map2;
@@ -103,7 +107,7 @@ export class SpareLive {
     const map = this.map;
     if (!this.places.length || !map || link.ds === null) return null;
     if (!this.list) {
-      const r = slotPlaces(mem, map, this.map2, this.places);
+      const r = slotPlaces(mem, map, this.map2, this.places, (rec) => stationRecord(rec, this.station));
       this.list = r.list;
       this.problems = r.problems;
     }

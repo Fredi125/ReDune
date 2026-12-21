@@ -50,9 +50,10 @@ import { isVoicePath } from "../game/resources";
 import { FILTERS, GameRenderer, type FilterId, type FrameOverlay } from "../game/renderer";
 import { buildMask, drawnTest, isHdPath, mosaicMask, mosaicMatch, ROOM_H, ROOM_W, SCREEN_H, type Plate } from "../game/hdOverlay";
 import { hdPictures, loadHdRooms, type CharAtlas, type HdRoomsLoaded } from "../game/hdRooms";
+import { stationHdFiles } from "../game/hdStation";
 import { findCharacters, placeCharacters, type CharLayer } from "../game/hdChars";
 import { colourStamps, findVehicles, placeVehicles, vehicleColourMap } from "../game/hdVehicles";
-import { colourTransfer, coloursImage, frameVotes, lightOf, pickKey, REF_SKY, findRoomLit, relightAll, skyName } from "../game/hdSky";
+import { bandTransfer, colourTransfer, coloursImage, frameVotes, lightOf, pickKey, REF_SKY, findRoomLit, relightAll, skyName } from "../game/hdSky";
 import { assetSourceOver } from "../game/assetSource";
 import { DosAudio } from "../game/audio";
 import { clearGameFiles, deleteGameFile, loadGameFiles, putGameFiles, saveGameFiles } from "../game/store";
@@ -339,8 +340,31 @@ export function GameStudio(props: { active?: boolean }) {
       live = false;
     };
   }, [hdFiles, overrides, baseSig]); // eslint-disable-line react-hooks/exhaustive-deps
+  // The old testing station (engine/station.ts) has a set of its own, over the
+  // caves and views the game draws there: loaded once it's on your map, used
+  // instead of the profile's while the live link says it's what you see.
+  const [stationNow, setStationNow] = useState({ found: false, inView: false });
+  const [stationRooms, setStationRooms] = useState<HdRoomsLoaded | null>(null);
+  const profileAtlas = hdRooms?.charAtlas ?? null;
+  useEffect(() => {
+    if (!stationNow.found || !hdFiles.length || !hdRooms) {
+      setStationRooms(null);
+      return;
+    }
+    let live = true;
+    const source = assetSourceOver(() => ({ profile: overrides, profileName: profile?.name || "", base: filesRef.current }));
+    stationHdFiles(hdFiles)
+      .then((set) => loadHdRooms(set, source, { prefix: "station/", ownRooms: true, charAtlas: profileAtlas }))
+      .then(
+        (r) => live && setStationRooms(r),
+        () => live && setStationRooms(null),
+      );
+    return () => {
+      live = false;
+    };
+  }, [stationNow.found, hdRooms]); // eslint-disable-line react-hooks/exhaustive-deps
   hdRef.current.on = settings.hd;
-  const hdList = hdRooms?.rooms || NO_ROOMS;
+  const hdList = (stationNow.inView ? stationRooms : hdRooms)?.rooms || NO_ROOMS;
   if (hdRef.current.rooms !== hdList) {
     hdRef.current.rooms = hdList;
     hdRef.current.plates = hdList.map((x) => x.plate);
@@ -702,7 +726,7 @@ export function GameStudio(props: { active?: boolean }) {
       if (hits.length) {
         chars = placeCharacters(mask, hd.raw, hits, room.chars.spots, hd.chars, hd.charAtlas?.rects);
         chars.cover = room.chars.cover;
-        chars.coverKey = room.id;
+        chars.coverKey = room.key ?? room.id;
       }
     }
     // A plain frame of the room: kept for the game's mosaics of it.
@@ -721,7 +745,7 @@ export function GameStudio(props: { active?: boolean }) {
       hd.clean = c;
       return out;
     };
-    if (!room.sky) return plain({ key: room.id, image: room.image, rect, mask, gain: found.match.gain, chars });
+    if (!room.sky) return plain({ key: room.key ?? room.id, image: room.image, rect, mask, gain: found.match.gain, chars });
 
     // Lit by the sky: recolour the picture to the colours the game shows now.
     // Mid-dissolve the undrawn pixels aren't the view, so its colours are the
@@ -768,7 +792,8 @@ export function GameStudio(props: { active?: boolean }) {
     if (changed || key.key !== hd.tintKey) {
       hd.lastVotes.set(votes);
       coloursImage(found.plate, votes, hd.cur);
-      colourTransfer(key.stats, key.ref, hd.cur, hd.coeffs);
+      if (key.band) bandTransfer(key.ref, hd.cur, undefined, hd.coeffs);
+      else colourTransfer(key.stats, key.ref, hd.cur, hd.coeffs);
       hd.tintKey = key.key;
       hd.curVersion++;
     }
@@ -777,10 +802,10 @@ export function GameStudio(props: { active?: boolean }) {
 
   // Upload the pictures to the GPU as soon as they're loaded, not on first sight.
   useEffect(() => {
-    rendererRef.current?.preloadOverlays(hdPictures(hdRooms?.rooms || []));
+    rendererRef.current?.preloadOverlays([...hdPictures(hdRooms?.rooms || []), ...hdPictures(stationRooms?.rooms || [])]);
     rendererRef.current?.setCharAtlas(hdRooms?.charAtlas ?? null);
     hdRef.current.charAtlas = hdRooms?.charAtlas ?? null;
-  }, [hdRooms]);
+  }, [hdRooms, stationRooms]);
 
   // A picture added, or the box ticked, shows at once: the game only sends a
   // frame when its screen changes, so redo the last one.
@@ -789,7 +814,7 @@ export function GameStudio(props: { active?: boolean }) {
     const r = rendererRef.current;
     if (!f || !r || runRef.current === "idle") return;
     r.pushFrame(f.w, f.h, f.rgb, f.rgba, hdOverlayFor(f.rgba ?? f.rgb, f.rgba ? 4 : 3, f.w, f.h));
-  }, [hdRooms, settings.hd]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [hdRooms, stationRooms, stationNow.inView, settings.hd]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const start = async () => {
     if (!check.ready || run !== "idle" || argsError) return;
@@ -1222,6 +1247,7 @@ export function GameStudio(props: { active?: boolean }) {
           resume={resumeGame}
           overlayHost={stageRef.current}
           onMeeting={setMeetingOpen}
+          onStation={setStationNow}
           hdOn={settings.hd}
           view={() => {
             const r = rendererRef.current;

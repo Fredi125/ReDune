@@ -8,6 +8,7 @@
  */
 import { useEffect, useId, useRef, useState } from "react";
 import { type EventRules, pathKinds, spotsNow } from "../engine/encounters";
+import { stationStatus } from "../engine/station";
 import { type QuestLog, type SpotKind } from "../engine/footMap";
 import { inHours, type MapInfo, type MapInfoOptions, type MovingTroop, noteIntel, type PlaceFacts } from "../engine/mapInfo";
 import { type CardArt, drawCard, drawSpotMarks, drawTag, Layer, menText, type Rect, SPOT_RGB, spotMarksRect } from "../game/mapCard";
@@ -83,6 +84,7 @@ export function infoOptions(mem: GameMemory, rules: EventRules, done: QuestLog, 
     quests: { rules: rules.quests, done, kinds: pathKinds(mem, rules, map ?? undefined) },
     spots: { spots: spotsNow(mem, rules, done), done },
     intel: done,
+    station: stationStatus(mem, rules.station),
   };
 }
 
@@ -228,7 +230,7 @@ function PlaceCard({ p, info }: { p: PlaceFacts; info: MapInfo }) {
   return (
     <>
       <div className="map-info-card-title">
-        {p.place.name} <span className="muted">{p.kind === "other" ? "Harkonnen palace" : p.kind}</span>
+        {p.place.name} <span className="muted">{p.station != null ? "old station" : p.kind === "other" ? "Harkonnen palace" : p.kind}</span>
       </div>
       {p.kind === "sietch" && (
         <div>
@@ -267,6 +269,7 @@ function PlaceCard({ p, info }: { p: PlaceFacts; info: MapInfo }) {
           {p.quest.start ? squareText(p.quest.start) : `within ${p.quest.near} squares on foot`}
         </div>
       )}
+      {p.station && <div>⚙ {p.station}</div>}
       {p.underAttack && <div className="map-info-hark">🔥 under attack</div>}
       {p.raidTarget && info.raid && <div className="map-info-hark">⚠ the next raid would likely hit here ({inHours(info.raid.hours)}, 1 in 2)</div>}
       {p.raidFrom && <div className="map-info-hark">⚔ the next raid would likely come from here</div>}

@@ -19,8 +19,8 @@ import type { GameMemory } from "./memory";
 import { charismaDown, charismaUp } from "./troopWork";
 import { characters } from "./world";
 
-export type Deed = "water" | "passBy" | "rescue" | "patrol" | "test" | "cistern" | "botanists" | "deserters" | "child" | "childRefused";
-export const DEED_NAMES: Deed[] = ["water", "passBy", "rescue", "patrol", "test", "cistern", "botanists", "deserters", "child", "childRefused"];
+export type Deed = "water" | "passBy" | "rescue" | "patrol" | "test" | "cistern" | "botanists" | "deserters" | "child" | "childRefused" | "seeker" | "garden";
+export const DEED_NAMES: Deed[] = ["water", "passBy", "rescue", "patrol", "test", "cistern", "botanists", "deserters", "child", "childRefused", "seeker", "garden"];
 
 /** What each deed is, and its raw charisma by default (the game shows half). */
 export const DEEDS: Record<Deed, { label: string; def: number }> = {
@@ -34,6 +34,8 @@ export const DEEDS: Record<Deed, { label: string; def: number }> = {
   deserters: { label: "taking in Harkonnen deserters who were telling the truth", def: 2 },
   child: { label: "giving water to a sick child in a village", def: 2 },
   childRefused: { label: "turning a sick child's mother away", def: -2 },
+  seeker: { label: "catching the hunter-seeker in the old station by hand", def: 2 },
+  garden: { label: "bringing the old station's garden into flower", def: 4 },
 };
 export const MAX_DEED = 20;
 

@@ -413,6 +413,30 @@ The square's prompt asks to keep the village's buildings and camera, make
 it a lived-in place, and leave the sand in front clear: that's where the
 people stand.
 
+## The old testing station (Celimyn-Tuek)
+
+Rooms tab → place cards → **🏚 Old station**: a card per picture with the
+same buttons as the meetings (⤓ template, 📋 prompt, 🖼 add…, ⤓, ✕), and the
+station's on/off switch. The prompt says what the room shows and where its
+ways on are, so the compass matches the picture. Attach the ⤓ template (for
+the size and the camera) and, for a room, your picture of the door too: the
+inside is built of the same rusted iron.
+
+| Picture | File | What to paint |
+|---|---|---|
+| At the door | `HD/STATION/DOOR@09.PNG` | the foot of the rusted walls, a great dark doorway in the middle |
+| Close by | `HD/STATION/NEAR@09.PNG` | the station across a hundred paces of sand |
+| From afar | `HD/STATION/FAR@09.PNG` | the whole station small under the sky |
+| Gate hall | `HD/STATION/GATE.PNG` | iron plates and drifts of sand; a steel door ahead, doorways left and right |
+| Quarters | `HD/STATION/QUARTERS.PNG` | stripped bunks, a logbook, smugglers' crates; stairs down in the back wall, a doorway on the right |
+| Cistern | `HD/STATION/CISTERN.PNG` | a black lake under an iron ceiling, an old pump, two pipes |
+| Hangar | `HD/STATION/HANGAR.PNG` | a fallen roof, an ancient ornithopter under a tarpaulin, a generator; a doorway on the left |
+| Long gallery | `HD/STATION/GALLERY.PNG` | iron arches and weak lamps; a door at the far end, a round vault door with four signs on the right |
+| Weather room | `HD/STATION/CONTROL.PNG` | brass dials and levers under dust; an iron shutter on the right |
+| Seed vault | `HD/STATION/VAULT.PNG` | three crates on a plinth, wires to the blades over the door; the round door on the left |
+| Garden, dead | `HD/STATION/GARDEN.PNG` | a buried greenhouse, grey beds, one green shoot; the shutter on the left |
+| Garden, in flower | `HD/STATION/BLOOM.PNG` | the same greenhouse, green and full of water |
+
 ## Quest trails (the squares of a path)
 
 B and the "-" squares of a quest's path show the plain desert view with one
