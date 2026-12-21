@@ -143,8 +143,13 @@ positions, which a few pixels' move doesn't change much.
 
 **HD pictures of the characters** (`HD/CHAR/0X<look>.PNG`, also JPG/WEBP;
 Rooms tab 👥 → 🖼 HD pictures of the characters). One picture per **look**,
-the sprite pair a character is drawn with: looks 0x00–0x0F are the 16
-characters standing (the look is the character id), 0x11 is Gurney lying down
+the sprite pair a character is drawn with: looks 0x00–0x0D are characters
+0–13 standing (the look is the character id); the Fremen chief (14) and the
+troop leaders (15, and the 2nd, 3rd… seated: the game's ids 0x10…) are
+drawn by their troop, look 0x0E + troop id % 3 (loc_09123): 0x0E blue,
+0x0F brown, **0x10 green** (PERS 0x20/0x21; his robe is drawn in
+0xD7–0xDF, which only the sietch caves' SIET1.HSQ sets, so its template and
+thumbnail take those colours, `LOOK_SHEET`); 0x11 is Gurney lying down
 (stages 0x15–0x1F) and 0x12 the Harkonnen captain in chains. The picture
 covers the look's whole sprite box, facing the way the sprite faces; the
 game's mirrored slots mirror it, its shrink levels scale it. The ⤓ template
@@ -167,7 +172,7 @@ screen), sharp, on transparency, e.g. `CHAR_02_Thufir_Hawat_162x540.png`.
   below the spot's cut line. Looks without a picture still show the game's
   pixels. Without a spots file a room uses the game's own spots, so pictures
   show in every room that has an HD picture.
-- **Rooms tab:** the panel lists the 18 looks (thumbnail, ⤓ template, 🖼 add /
+- **Rooms tab:** the panel lists the 19 looks (thumbnail, ⤓ template, 🖼 add /
   replace, ⤓ download, ✕ remove); the spot preview draws the pictures the
   same way, plus ⤓ close-up (the character's talking close-up at rest,
   LETO.HSQ…, composed from its animation block, `codecs/portrait.ts`) and

@@ -75,7 +75,7 @@ import {
   scrollDensity,
 } from "../engine/density";
 import { MAP_TASK_TICKS, troopMarkers } from "../engine/mapTroops";
-import type { LocationRec } from "../engine/world";
+import { troopLook, type LocationRec } from "../engine/world";
 import { clampMapView, MAP_SCROLL, mapScreenPos } from "../engine/globe";
 import { GameTablat, GlobeView, MAP_VIEW } from "../game/globeRender";
 import {
@@ -238,8 +238,12 @@ export interface PlayGlobeProps {
    * number the game rewrote for the line.
    */
   talk?: (numbers: ReadonlyMap<number, number>) => Ctx | null;
-  /** the troop leader's close-up at rest (his face goes in the box's square) */
-  leaderFace?: CloseUpImage | null;
+  /**
+   * the troop leaders' close-ups at rest, by look (0x0E–0x10: FRM1–FRM3; his
+   * face goes in the box's square): the contacted troop's, as the game picks
+   * it (loc_07A96 seats him as leader 0, loc_09123: 0x0E + troop id % 3)
+   */
+  leaderFaces?: Partial<Record<number, CloseUpImage>>;
   active: boolean;
   disabled?: boolean;
   /** ours: what the info layer shows besides the save (the quests up, the botanists' camp) */
@@ -532,10 +536,11 @@ export function PlayGlobe(props: PlayGlobeProps) {
     }
     shown.current = fb;
     const rgba = viewRgba(fb, pal);
-    if (screen === "map" && talkView && props.leaderFace) {
+    const leaderFace = contact ? props.leaderFaces?.[mem.u8(0x2a) === 0xc8 ? 0x0f : troopLook(contact.id)] : null;
+    if (screen === "map" && talkView && leaderFace) {
       // under the window, the face shows where the window leaves it
       const under = density && !boxOver ? { x0: density.x, y0: density.y, x1: density.x + DENSITY_SIZE.w, y1: density.y + DENSITY_SIZE.h } : null;
-      drawFace(rgba, props.leaderFace, talkView.box.face, under);
+      drawFace(rgba, leaderFace, talkView.box.face, under);
     }
     c.getContext("2d")!.putImageData(new ImageData(rgba, VIEW_W, VIEW_H), 0, 0);
   };

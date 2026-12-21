@@ -41,15 +41,16 @@ import {
   slotsOf,
   spotKey,
   lookName,
+  LOOK_SHEET,
 } from "../src/game/hdChars";
 import { loadTextTable, encodeTextTable, exportTextHsq, bytesToEditable, editableToBytes } from "../src/codecs/text";
 import { loadDialogue, encodeDialogue, conditEntry, phrasePart, phraseRef, phraseSibling } from "../src/codecs/dialogue";
 import { GameMemory } from "../src/engine/memory";
 import { parsePortrait, portraitImage } from "../src/codecs/portrait";
-import { CHAR_INFO, charPrompt, desertViewPrompt, portraitOf } from "../src/game/hdPrompts";
+import { charBackground, CHAR_INFO, charPrompt, desertViewPrompt, portraitOf } from "../src/game/hdPrompts";
 import { EVENT_PICTURES, EVENT_TINT, softenTint, eventFiles, eventKey, eventPictureFor, eventPrompt, eventScene, eventSlots, eventTint, hdEventPath, memoryAt, parseEventFile, parseEventPath } from "../src/game/hdEvents";
 import { MemLink } from "../src/game/memLink";
-import { characters, inRoom, location, locations, markPresent, place, roomRecord, walk } from "../src/engine/world";
+import { characters, fremenLook, inRoom, location, locations, markPresent, place, roomRecord, roomSeating, troopLook, walk } from "../src/engine/world";
 import {
   cellsTo,
   compass,
@@ -189,7 +190,7 @@ import { NEWS_ENTRY, newsDue, newsList, tellNews } from "../src/engine/news";
 import { tryWalk } from "../src/engine/events";
 import { GameRandom, random, setSeed } from "../src/engine/random";
 import { emperorOptions, smugglers } from "../src/engine/smuggler";
-import { emptyRoomAt, renderScene, renderView, SceneFiles, OWNER_FIGURE } from "../src/engine/scene";
+import { characterLook, characterSlots, emptyRoomAt, figureRecord, renderScene, renderView, SceneFiles, OWNER_FIGURE } from "../src/engine/scene";
 import { chooseLight, hdOwnerMap, hdPicturesFor, hdTargetOf, indexPlayHd, parsePlacePath, placeFigures, placePicturePath, roomImage } from "../src/game/playHd";
 import { formatString } from "../src/engine/text";
 import { decodeDnchar, encodeDnchar } from "../src/codecs/font";
@@ -2925,8 +2926,32 @@ console.log("\nHD views from outside (lit by the sky):");
     ok("HD chars: a picture with the template's shape is used as it is", tplFit === null && out.w <= out.boxW && out.h <= out.boxH && out.h > out.boxH * 0.8);
     ok(
       "HD chars: picture paths",
-      hdCharPath(5) === "HD/CHAR/0X05.PNG" && hdCharPath(0x11, "jpeg") === "HD/CHAR/0X11.JPG" && parseCharPath("hd/char/0x05.webp") === 5 && parseCharPath("HD/CHAR/0X13.PNG") === null && parseCharPath("HD/CHAR/0X05.JSON") === null,
+      hdCharPath(5) === "HD/CHAR/0X05.PNG" && hdCharPath(0x11, "jpeg") === "HD/CHAR/0X11.JPG" && parseCharPath("hd/char/0x05.webp") === 5 && parseCharPath("HD/CHAR/0X10.PNG") === 0x10 && parseCharPath("HD/CHAR/0X13.PNG") === null && parseCharPath("HD/CHAR/0X05.JSON") === null,
     );
+    // The green Fremen (look 0x10): PERS 0x20 + 0x21, his robe in 0xD7–0xDF, which only SIET1.HSQ sets.
+    const green = lookSprites(persF, 0x10);
+    const siet1 = existsSync(join(GD, "SIET1.HSQ")) ? load("SIET1.HSQ") : null;
+    if (siet1) {
+      const own = lookImage(green, new Map([[0, [0, 0, 0] as RGB], ...persF.palette]));
+      const lit = (im: typeof own) => {
+        let n = 0;
+        let g = 0;
+        for (let i = 0; i < (im?.data.length ?? 0); i += 4)
+          if (im!.data[i + 3]) {
+            n++;
+            if (im!.data[i + 1] > im!.data[i] + 40 && im!.data[i + 1] > im!.data[i + 2] + 40) g++;
+          }
+        return { n, g };
+      };
+      const withSiet = lookImage(green, new Map([[0, [0, 0, 0] as RGB], ...persF.palette, ...siet1.palette]));
+      const a = lit(own);
+      const b = lit(withSiet);
+      ok(
+        "HD chars: look 0x10 is PERS sprites 0x20/0x21 (33×76); PERS alone leaves his robe uncoloured, SIET1.HSQ's colours (LOOK_SHEET) make it green",
+        CHAR_LOOKS.some((l) => l.look === 0x10) && LOOK_SHEET[0x10] === "SIET1.HSQ" && green.length === 2 && green[0].width === 33 && (green[0].height & 0xff) === 76 && green[0].paletteOffset === 0xd7 && b.n > a.n * 2 && b.g > b.n * 0.5,
+        `lit ${a.n} → ${b.n}, green ${b.g}`,
+      );
+    }
   } else skip("HD characters", "needs gamedata");
 }
 {
@@ -3271,6 +3296,66 @@ console.log("\nWalk & talk engine:");
       let total = 0;
       for (let i = 0; i < 320 * 152; i++) if (sc.owner[i] !== 0) (total++, sc.index[i] === room.index[i] && same++);
       ok("scene: everything but Leto is the room as before", same === total, `${same}/${total}`);
+    }
+
+    // The Fremen in a sietch (loc_03127's seating, loc_09123's looks).
+    const ms = new GameMemory(new DuneSave(read(stil)).data);
+    const seat1 = roomSeating(ms);
+    ok(
+      "seating: Stilgar.SAV's room seats troop 7 as its troop leader (7 % 3 = 1: brown, 0x0F), no chief, no captain",
+      seat1.chief === null && seat1.captain === null && seat1.leaders.length === 1 && ms.u8(seat1.leaders[0]) === 7 && fremenLook(ms, 0x0f, seat1) === 0x0f && characterLook(ms, 0x0f).look === 0x0f,
+      JSON.stringify(seat1),
+    );
+    ok("Fremen looks: 0x0E + troop id % 3 (3 blue, 1 brown, 2 green)", troopLook(3) === 0x0e && troopLook(1) === 0x0f && troopLook(2) === 0x10 && troopLook(26) === 0x10 && troopLook(30) === 0x0e);
+    // A second troop of yours there: troop 11 (Oxtyn-Timin's, not yours yet) put to work and linked after troop 7.
+    const m3 = ms.clone();
+    const t11 = 0x8aa + 27 * 10;
+    m3.set8(t11 + 3, 0x02);
+    m3.set8(t11 + 1, 0);
+    m3.set8(seat1.leaders[0] + 1, 11);
+    const s3 = roomSeating(m3);
+    const slots3 = characterSlots(m3, 6);
+    ok(
+      "seating: a second troop leader (troop 11, green 0x10) is the game's id 0x10, given a slot after the characters (sal_read_position_markers @0x3DD4)",
+      s3.leaders.length === 2 && m3.u8(s3.leaders[1]) === 11 && fremenLook(m3, 0x10, s3) === 0x10 && characterLook(m3, 0x10).look === 0x10 && slots3.includes(0x10) && slots3.includes(15) && figureRecord(0x10) === 15,
+      `${slots3.join(",")}`,
+    );
+    const m4 = m3.clone();
+    m4.set8(0x2a, 0xc8);
+    ok("Fremen looks: at the end (GameStage 0xC8) the troop leaders keep 0x0F, the chief his own", fremenLook(m4, 0x10) === 0x0f && fremenLook(m4, 0x0f) === 0x0f);
+    // A chief: troop 11 at its own sietch, not yours yet.
+    const m5 = ms.clone();
+    const oxtyn = locations(ms).find((l) => l.name === "Oxtyn-Timin")!;
+    m5.set16(4, (oxtyn.kind << 8) | 2);
+    m5.set16(6, (oxtyn.n << 8) | 0x80);
+    m5.set16(0x114e, oxtyn.ds);
+    const s5 = roomSeating(m5);
+    ok("seating: a troop not yours yet (+3 ≥ 0x80) is the Fremen chief, drawn by its troop (11: green)", s5.chief === t11 && !s5.leaders.length && fremenLook(m5, 0x0e, s5) === 0x10 && characterLook(m5, 0x0e).look === 0x10);
+    // Entering the room seats them (characters 12–15), the way loc_03093 does before DS:0x12.
+    m5.set16(0x10b8 + 2, 0);
+    m5.set16(0x10c8 + 2, 0x1234);
+    markPresent(m5);
+    ok(
+      "seating: entering puts the chief (14) in your room, the others out of the way (+2 = 0x7F80); DS:0x12 has him",
+      m5.u16(0x10b8) === m5.u16(4) && m5.u16(0x10ba) === m5.u16(6) && m5.u16(0x10ca) === 0x7f80 && m5.u16(0x109a) === 0x7f80 && !!(m5.u16(0x12) & (1 << 14)),
+      `${m5.u16(0x10b8).toString(16)} ${m5.u16(0x10ba).toString(16)} DS:0x12 ${m5.u16(0x12).toString(16)}`,
+    );
+    if (existsSync(join(GD, "SIET.SAL")) && existsSync(join(GD, "SIET1.HSQ")) && existsSync(join(GD, "PERS.HSQ"))) {
+      const files = new SceneFiles(async (n) => (existsSync(join(GD, n)) ? read(join(GD, n)) : null));
+      markPresent(m3);
+      const sc = (await renderScene(m3, files))!;
+      const looks = sc.figures.map((f) => f.look).sort((a, b) => a - b);
+      const green = sc.figures.find((f) => f.look === 0x10);
+      let greens = 0;
+      for (const i of green?.pix ?? []) {
+        const c = sc.palette.get(sc.index[i]) ?? [0, 0, 0];
+        if (c[1] > c[0] + 40 && c[1] > c[2] + 40) greens++;
+      }
+      ok(
+        "scene: both troop leaders stand in the sietch room, the second in green (PERS 0x20/0x21 in SIET1.HSQ's greens)",
+        looks.join() === "15,16" && !!green && green.owner === 0x10 && greens > (green?.pix.length ?? 0) * 0.5,
+        `looks ${looks.join()} green pixels ${greens}/${green?.pix.length}`,
+      );
     }
   } else skip("walk & talk", "needs Stilgar.SAV and gamedata");
 
@@ -5805,8 +5890,12 @@ console.log("\nClose-ups, character prompts, meeting pictures, quests remembered
   const prompts = looks.map((l) => charPrompt(l));
   ok(
     "character prompts: every look has its close-up and a prompt naming the character, its quirks, the pose kept and a plain background",
-    looks.every((l, i) => !!portraitOf(l) && prompts[i].includes(CHAR_INFO[l].quirks) && prompts[i].includes(CHAR_INFO[l].pose) && prompts[i].includes("#00FF00") && prompts[i].includes(lookName(l).replace(/,.*$/, ""))),
+    looks.every((l, i) => !!portraitOf(l) && prompts[i].includes(CHAR_INFO[l].quirks) && prompts[i].includes(CHAR_INFO[l].pose) && prompts[i].includes(charBackground(l)) && prompts[i].includes(lookName(l).replace(/,.*$/, ""))),
     `${looks.length} looks`,
+  );
+  ok(
+    "character prompts: the three Fremen looks have their own close-ups (FRM1–FRM3), the green one asks for magenta, not green, behind him",
+    portraitOf(0x0e) === "FRM1.HSQ" && portraitOf(0x0f) === "FRM2.HSQ" && portraitOf(0x10) === "FRM3.HSQ" && charBackground(0x10).includes("#FF00FF") && !charPrompt(0x10).includes("#00FF00") && charPrompt(0x0e).includes("#00FF00"),
   );
   ok("character prompts: Thufir keeps his sapho-stained lips, Duncan his horns of hair, the captain the figure's colours", /sapho/.test(charPrompt(2)) && /horn/.test(charPrompt(3)) && /lit purple/.test(charPrompt(0x0c)) && /Landscape/.test(charPrompt(0x11)));
 

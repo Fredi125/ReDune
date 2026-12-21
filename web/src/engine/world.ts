@@ -127,8 +127,115 @@ export function inRoom(mem: GameMemory): { list: Character[]; present: number; d
   return { list, present, drawn: (present ^ mem.u16(0x10)) & 0xffff };
 }
 
-/** Record the room's characters the way entering it does (DS:0x12). */
+/**
+ * The troops seated in the room you're in (loc_03127 @0x3127: loc_06603
+ * walks the place's troop chain, +9 then each troop's +1, and loc_0316E
+ * seats each one). A troop sits in room 2; one not counted (+3 bit 0x20) in
+ * room 3 of a fortress (place kind ≥ 0x28); a Fremen troop in room 1 while
+ * there's a battle (DS:0x2B); a Harkonnen troop that is counted nowhere.
+ * Harkonnens give the captain (character 12, DS:0x4768), a troop not yet
+ * yours (+3 ≥ 0x80) the Fremen chief (14, DS:0x4756), yours the troop
+ * leaders (15, DS:0x4758 + 2n, n = a count & 7: the game keeps eight; troop
+ * 3, DS:0x8E0, also sets DS:0x476B = n + 1). Those DS words aren't saved, so
+ * this is worked out again from the place whenever it's needed.
+ */
+export interface Seating {
+  /** the troops' records (DS) */
+  captain: number | null;
+  chief: number | null;
+  leaders: number[];
+}
+const TROOP_DS = (id: number) => 0x8aa + 27 * (id - 1);
+export function roomSeating(mem: GameMemory): Seating {
+  const out: Seating = { captain: null, chief: null, leaders: [] };
+  const p = place(mem);
+  const di = mem.u16(0x114e);
+  if (!p.inside || !mem.has(di, 10)) return out;
+  const slots: number[] = [];
+  let count = 0;
+  let id = mem.u8(di + 9);
+  for (let guard = 0; id && guard < 68; guard++) {
+    const si = TROOP_DS(id);
+    if (!mem.has(si, 27)) break;
+    const al = mem.u8(si + 3);
+    const hark = (mem.u8(si + 0x10) & 0x80) !== 0;
+    let ah = 2;
+    let seat = true;
+    if (al & 0x20) {
+      if (mem.u8(di + 8) >= 0x28) ah = 3;
+    } else if (hark) seat = false;
+    else if (mem.u8(0x2b)) ah = 1;
+    if (seat && ah === p.room) {
+      if (hark) out.captain = si;
+      else if (al >= 0x80) out.chief = si;
+      else {
+        const n = count & 7;
+        count = n + 1;
+        slots[n] = si;
+      }
+    }
+    id = mem.u8(si + 1);
+  }
+  out.leaders = slots.slice(0, count);
+  return out;
+}
+
+/**
+ * Seat them (the writes of loc_03127): characters 12–15 out of the way
+ * (+2 = 0x7F80), then at your room: the captain (his +0x0F bit 0x10 from
+ * the troop's +3, DS:0xEE = 0, DS:0xED = 0xFF or the troop's +0x15), the
+ * chief, the leader (where the last one seated stands), and in a smuggler's
+ * village (kind 0x21) the smuggler. The game then meets the smuggler
+ * (loc_02318: smuggler.ts `meetSmuggler`, which talking to him runs) and
+ * fills the place's talk variables (loc_0331E: troopTalk.ts, run on talking).
+ */
+export function seatCharacters(mem: GameMemory): Seating {
+  for (const rec of [0x1098, 0x10a8, 0x10b8, 0x10c8]) mem.set16(rec + 2, 0x7f80);
+  const s = roomSeating(mem);
+  const p = place(mem);
+  const di = mem.u16(0x114e);
+  if (!p.inside || !mem.has(di, 10)) return s;
+  const dx = mem.u16(4);
+  const bx = mem.u16(6);
+  const sit = (rec: number) => {
+    mem.set16(rec, dx);
+    mem.set16(rec + 2, bx);
+  };
+  if (s.captain !== null) {
+    const al = mem.u8(s.captain + 3) & 0x10;
+    mem.set8(0x1098 + 0x0f, (mem.u8(0x1098 + 0x0f) & 0xef) | al);
+    mem.set16(0xee, 0);
+    mem.set8(0xed, al ? 0xff : mem.u8(s.captain + 0x15));
+    sit(0x1098);
+  }
+  if (s.chief !== null) sit(0x10b8);
+  if (s.leaders.length) sit(0x10c8);
+  if (mem.u8(di + 8) === 0x21) sit(0x10a8);
+  return s;
+}
+
+/**
+ * The look a Fremen is drawn with (loc_09123 @0x9123): the chief (14) by his
+ * troop, a leader (15, the n-th seated) by his, as 0x0E + troop id % 3
+ * (0x0E blue: troops 3, 6, 9…; 0x0F brown: 1, 4, 7…; 0x10 green: 2, 5, 8…;
+ * FRM1/FRM2/FRM3 for the close-ups). At the end (GameStage 0xC8) the
+ * leaders keep 0x0F. Null: no troop seated for him here.
+ */
+export function fremenLook(mem: GameMemory, id: number, s: Seating = roomSeating(mem)): number | null {
+  if (id === 0x0e) return s.chief !== null ? troopLook(mem.u8(s.chief)) : null;
+  if (mem.u8(0x2a) === 0xc8) return 0x0f;
+  const si = s.leaders[id - 0x0f];
+  return si !== undefined ? troopLook(mem.u8(si)) : null;
+}
+/** 0x0E + troop id % 3 (loc_09123). */
+export const troopLook = (troopId: number) => 0x0e + (troopId % 3);
+
+/**
+ * Record the room's characters the way entering it does (loc_03093: the
+ * seating of loc_03127, then DS:0x12).
+ */
 export function markPresent(mem: GameMemory): void {
+  seatCharacters(mem);
   mem.set16(0x12, inRoom(mem).present);
 }
 

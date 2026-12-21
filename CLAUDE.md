@@ -659,8 +659,11 @@ python3 tools/condit_decompiler.py samples/CONDIT.HSQ --chains
   slot, stamped with only what the furniture in front leaves visible) and the
   shader draws them at their spots under the cursor. Verified in headless
   Chromium (4 figures found, one moved). **HD pictures of the figures**:
-  `HD/CHAR/0X<look>.PNG` (18 looks: the 16 characters, 0x11 Gurney lying,
-  0x12 the captain in chains), Rooms tab 👥 → 🖼 HD pictures of the
+  `HD/CHAR/0X<look>.PNG` (19 looks: characters 0–13 by id, the Fremen
+  chief / troop leaders by their troop, 0x0E + troop id % 3 = blue / brown /
+  green 0x10, whose robe takes SIET1.HSQ's greens (loc_09123; the room's
+  seating loc_03127 is ported, `roomSeating`, 2nd leaders = ids 0x10…),
+  0x11 Gurney lying, 0x12 the captain in chains), Rooms tab 👥 → 🖼 HD pictures of the
   characters (template 6 × 7.2, plain background keyed out, other shapes
   fitted head to feet by outline); the Game tab draws them from one atlas,
   mirrored/shrunk like the sprite, hidden by the furniture in front (per-slot

@@ -20,6 +20,7 @@ import { keyOf } from "../game/files";
 import {
   belowCut,
   CHAR_LOOKS,
+  LOOK_SHEET,
   charTemplate,
   charTemplateSize,
   encodeSpots,
@@ -57,7 +58,7 @@ import { useProfiles } from "./ProfileContext";
 import { downloadBytes } from "./shared";
 
 /** The figures shown at the spots when "everyone" is picked: one each, in turn. */
-const MIX = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 13, 14, 15];
+const MIX = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 13, 14, 15, 16];
 const PREVIEW_LOOKS = CHAR_LOOKS.map((l) => l.look);
 
 /** Changes closer together than this are one undo step (a drag, a slide, a held key). */
@@ -113,6 +114,11 @@ export interface SpotsEditor {
   /** Where the game files are found (the close-ups, LETO.HSQ …). */
   source: AssetSource;
   palette: Map<number, RGB> | null;
+  /**
+   * A look's own colours for its template and thumbnail: the room's, with the
+   * sheet it needs on top (the green Fremen's robe: SIET1.HSQ, `LOOK_SHEET`).
+   */
+  lookPalette(look: number): Map<number, RGB> | null;
   /** The characters' HD pictures in the active profile, by look. */
   pics: Map<number, CharPicture>;
   /** What's shown and edited: the draft, or what's saved. */
@@ -177,6 +183,33 @@ export function useSpotsEditor(opts: {
       .then((f) => setPers(f ? loadSpriteFile(f.bytes) : null))
       .catch(() => setPers(null));
   }, [enabled, pers, source]);
+
+  // The sheets some looks take colours from (LOOK_SHEET), loaded once.
+  const [lookSheets, setLookSheets] = useState<Map<string, Map<number, RGB>>>(new Map());
+  useEffect(() => {
+    if (!enabled) return;
+    let live = true;
+    for (const name of new Set(Object.values(LOOK_SHEET))) {
+      if (!name || lookSheets.has(name)) continue;
+      source
+        .find(name)
+        .then((f) => f && live && setLookSheets((m) => new Map(m).set(name, loadSpriteFile(f.bytes).palette)))
+        .catch(() => undefined);
+    }
+    return () => {
+      live = false;
+    };
+  }, [enabled, source, lookSheets]);
+  const lookPalette = useCallback(
+    (look: number) => {
+      const extra = LOOK_SHEET[look] ? lookSheets.get(LOOK_SHEET[look]!) : null;
+      if (!extra) return palette;
+      const m = new Map(palette ?? pers?.palette ?? []);
+      extra.forEach((v, k) => m.set(k, v));
+      return m;
+    },
+    [palette, pers, lookSheets],
+  );
 
   const slots = useMemo(() => (section ? slotsOf(section) : []), [section]);
   const owner = useMemo(() => (enabled && section ? renderRoomIndexed(section, sprites).owner : null), [enabled, section, sprites]);
@@ -318,6 +351,7 @@ export function useSpotsEditor(opts: {
     pers,
     source,
     palette,
+    lookPalette,
     pics,
     spots,
     saved: savedSpots,
@@ -904,9 +938,10 @@ export function CharPictures(props: { ed: SpotsEditor; onPreview: (look: number)
   const done = CHAR_LOOKS.filter((l) => ed.pics.has(l.look)).length;
 
   const template = async (look: number) => {
-    if (!ed.palette) return;
+    const pal = ed.lookPalette(look);
+    if (!pal) return;
     const sprites = lookSprites(ed.pers, look);
-    const t = charTemplate(sprites, ed.palette);
+    const t = charTemplate(sprites, pal);
     if (!t) return;
     await saveBlob(`${fileStem(look)}_${t.width}x${t.height}.png`, await toPng(t));
   };
@@ -1018,7 +1053,7 @@ export function CharPictures(props: { ed: SpotsEditor; onPreview: (look: number)
           return (
             <div key={l.look} className="row" style={{ gap: 6, alignItems: "center", flexWrap: "wrap" }} data-testid={`char-look-${l.look}`}>
               <button className="btn" style={{ padding: 2, lineHeight: 0 }} title="Preview this character at every spot (only here)" onClick={() => props.onPreview(l.look)}>
-                <LookThumb pers={ed.pers} palette={ed.palette} look={l.look} pic={pic} height={36} />
+                <LookThumb pers={ed.pers} palette={ed.lookPalette(l.look)} look={l.look} pic={pic} height={36} />
               </button>
               <span style={{ minWidth: 0, flex: "1 1 120px" }}>
                 {l.name}

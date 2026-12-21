@@ -29,7 +29,7 @@ import { tryWalk, type RoomEvent } from "../engine/events";
 import { closeMessage, messageList, readMessage, shipmentsCanStart, startShipments, type Message, type ReadMessage } from "../engine/emperor";
 import { clearEnd, endCommand, END_MENU, END_REASONS, gameEnd } from "../engine/ending";
 import { newsDue, tellNews } from "../engine/news";
-import { characterLook, OWNER_FIGURE, renderScene, renderView, sceneRgba, SceneFiles, type Scene } from "../engine/scene";
+import { characterLook, figureRecord, OWNER_FIGURE, renderScene, renderView, sceneRgba, SceneFiles, type Scene } from "../engine/scene";
 import { harvesterShown } from "../engine/vehicles";
 import { hdTargetOf, indexPlayHd, placePicturePath, PlayHd, type HdFrame } from "../game/playHd";
 import { drawEventPicture, EVENT_MAX_W, eventFiles, eventHeight, eventPictureFor, eventTint } from "../game/hdEvents";
@@ -906,7 +906,7 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
   const atXY = (x: number, y: number) => {
     if (bookOpen) return null;
     const o = (hdShown && hdFrame && !eventFrame ? hdFrame.frame.owner : scene?.owner)?.[y * 320 + x] ?? -1;
-    return o >= 0 && mem ? characters(mem)[o] : null;
+    return o >= 0 && mem ? characters(mem)[figureRecord(o)] : null;
   };
   const at = (e: React.MouseEvent<HTMLCanvasElement>) => {
     const r = e.currentTarget.getBoundingClientRect();
@@ -1046,14 +1046,15 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
     else setMeeting({ ...meeting });
     bump();
   };
-  // The troop leader's close-up (character 15) for the box on the map screen.
-  const [leaderFace, setLeaderFace] = useState<CloseUpImage | null>(null);
+  // The troop leaders' close-ups (FRM1–FRM3, by look) for the box on the map screen.
+  const [leaderFaces, setLeaderFaces] = useState<Partial<Record<number, CloseUpImage>>>({});
   useEffect(() => {
     if (screen !== "map" || !mem) return;
-    const name = portraitOf(characterLook(mem, 0x0f).look);
-    if (!name) return;
     let live = true;
-    closeUps.get(name).then((c) => live && setLeaderFace(c ? closeUpImage(c, null) : null));
+    for (const look of [0x0e, 0x0f, 0x10]) {
+      const name = portraitOf(look);
+      if (name) closeUps.get(name).then((c) => live && c && setLeaderFaces((f) => (f[look] ? f : { ...f, [look]: closeUpImage(c, null) })));
+    }
     return () => {
       live = false;
     };
@@ -1611,7 +1612,7 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
                 onCommand={onGlobeCommand}
                 onChange={bump}
                 talk={(numbers) => (texts?.cf ? makeCtx(texts.cf, mem, (l) => phraseText(l, numbers)) : null)}
-                leaderFace={leaderFace}
+                leaderFaces={leaderFaces}
                 infoBox={screen === "map"}
                 info={mapInfoOpts}
                 active={active}

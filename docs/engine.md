@@ -14,6 +14,7 @@ would have saved, and loads in it.
 | The game's memory (DS:0..0x1260, DS:0xAA76 dialogue table, the book at CS:0xAA) | `engine/memory.ts` | `create_save_in_memory` @0xB427 |
 | Where you are, locations, characters | `engine/world.ts` | DS:4 / DS:6, DS:0xE4 + 28n, DS:0xFD8 |
 | Who is in the room (DS:0x12), who is drawn (DS:0x12 xor DS:0x10) | `inRoom` | loc_03093 @0x3093, `sal_read_position_markers` @0x3D83 |
+| The troops' captain, chief and leaders seated in your room; the Fremen's looks by troop | `roomSeating`, `seatCharacters`, `fremenLook` | loc_03127 @0x3127, loc_0316E, loc_06603, loc_09123 @0x9123 |
 | Rooms and their exits | `roomInfo` | the room graph, DS:0x1225 / DS:0x13C4 |
 | Walking between rooms (visited flag, sietch count, followers come along) | `walk`, `beginWalk` / `finishWalk` | `ui_click_move_room` @0x3F27, loc_04057, loc_040C3 @0x40C3 |
 | Someone stops you as you leave, or speaks as you walk in | `engine/events.ts` `tryWalk`, `roomEvent` | loc_036D3 @0x36D3, loc_036EE, loc_03520 @0x3520, loc_035AD @0x35AD |
@@ -74,10 +75,35 @@ A section's first byte is its number of character slots. Each character
 drawn takes slot (id + DS:0xC5 & 15) mod slots, or the first free one; the
 section's placements of sprite 0 then draw slot slots−1, slots−2, … in
 order: PERS.HSQ sprites 2·id and 2·id+1 at that position, with the
-placement's flags. Ids from 15 share look 15; Gurney looks different from
-stage 0x15 to 0x1F (sprite 0x11, 0x35 lower), the captain once handcuffed
-(sprite 0x12, DS:0x10A7 bit 0x10). Checked against an in-game frame: Leto
-in the throne room matches pixel for pixel.
+placement's flags. Gurney looks different from stage 0x15 to 0x1F (sprite
+0x11, 0x35 lower), the captain once handcuffed (sprite 0x12, DS:0x10A7 bit
+0x10). Checked against an in-game frame: Leto in the throne room matches
+pixel for pixel.
+
+**The troops' men in the room** (`roomSeating`, `seatCharacters`; run by
+`markPresent` as loc_03093 runs loc_03127 before DS:0x12). Characters 12–15
+are first put out of the way (+2 = 0x7F80); then the place's troop chain
+(+9, each troop's +1: loc_06603) is walked and each troop seated
+(loc_0316E): in room 2; a troop not counted (+3 bit 0x20) in room 3 of a
+fortress (kind ≥ 0x28); a Fremen troop in room 1 during a battle (DS:0x2B);
+an uncounted Harkonnen troop nowhere. A Harkonnen troop gives the captain
+(12; its +0x0F bit 0x10 from the troop's +3, DS:0xED/0xEE), a troop not
+yours yet (+3 ≥ 0x80) the Fremen chief (14, DS:0x4756), yours the troop
+leaders (15, DS:0x4758 + 2n, at most eight; troop 3 also DS:0x476B). In a
+smuggler's village (kind 0x21) the smuggler stands in your room too. The
+leaders after the first get the slot ids 0x10, 0x11… after the 16
+characters (sal_read_position_markers @0x3DD4); the Play tab draws them as
+figures 16, 17… and a click on one talks to character 15. Those DS words
+lie past the saved data, so the seating is worked out from the place each
+time.
+
+**The Fremen's looks** (`fremenLook`, loc_09123 via loc_03D2F): the chief
+and each leader are drawn by their troop, look 0x0E + troop id % 3
+(0x0E blue, 0x0F brown, 0x10 green; FRM1/FRM2/FRM3 for the close-ups, also
+the leader's face in the box on the map screen, whom loc_07A96 seats as
+leader 0); at GameStage 0xC8 the leaders keep 0x0F. Look 0x10 (PERS
+0x20/0x21) is drawn in 0xD7–0xDF, which only SIET1.HSQ sets: green in a
+sietch cave.
 
 Shrunk sprites (flags & 7) are mirrored **after** shrinking (the driver
 starts at the far edge and steps back), so destination column i takes
