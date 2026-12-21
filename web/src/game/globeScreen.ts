@@ -49,6 +49,7 @@ import {
 import type { Frame, TroopMarker } from "../engine/mapTroops";
 import type { TalkBox } from "../engine/troopTalk";
 import type { EquipmentPanels } from "../engine/troopOrders";
+import { PLACE_BOX_EDGE, PLACE_BOX_FILL, type PlaceBoxView, threeDigits, WATER_DROP } from "../engine/placeBox";
 import {
   GLOBE_RECT,
   globeCursor,
@@ -487,6 +488,49 @@ export function drawMapInfo(fb: Uint8Array, tall: GameFont, codes: number[]): vo
   fill(fb, { x0: b.x0, y0: b.y0, x1: b.x1, y1: b.y1 }, b.fill);
   outline(fb, b.x0, b.y0, b.x1 - 1, b.y1 - 1, b.edge);
   drawText(fb, tall, codes, b.textX, b.textY, b.ink, null, TALL_STEP);
+}
+
+/** The strings a place's box draws (COMMAND codes). */
+export interface PlaceBoxText {
+  type: number[];
+  name: number[];
+  water: number[];
+  noWindtrap: number[];
+  battle: number[];
+  equipment: number[];
+  none: number[];
+}
+
+/**
+ * loc_0600E: a place's box (engine/placeBox.ts `placeBoxView`): filled and
+ * edged (loc_07B1B), its type and name in the tall font (0x9A, 0x96), the
+ * water in the small one (0x90), "Battle:" / "Equipment:" (0x9A) and their
+ * pictures from ONMAP; the strings on the box's colour (ch = DS:0x1671).
+ */
+export function drawPlaceBox(fb: Uint8Array, onmap: SheetArt, tall: GameFont, smallFont: GameFont | null, v: PlaceBoxView, t: PlaceBoxText): void {
+  const small = smallFont ?? tall;
+  const r = v.rect;
+  fill(fb, r, PLACE_BOX_FILL);
+  outline(fb, r.x0, r.y0, r.x1 - 1, r.y1 - 1, PLACE_BOX_EDGE);
+  const bg = PLACE_BOX_FILL;
+  drawText(fb, tall, t.type, v.type.x, v.type.y, 0x9a, bg, TALL_STEP);
+  drawText(fb, tall, t.name, v.name.x, v.name.y, 0x96, bg, TALL_STEP);
+  const w = v.water;
+  if (w) {
+    drawText(fb, small, w.amount === null ? t.water : [...t.water, ...threeDigits(w.amount)], w.x, w.y, 0x90, bg, SMALL_STEP);
+    for (const d of w.drops) blit(fb, onmap.sprite(WATER_DROP), d.x, d.y);
+    if (w.noWindtrap) drawText(fb, small, t.noWindtrap, w.noWindtrap.x, w.noWindtrap.y, 0x90, bg, SMALL_STEP);
+  }
+  if (v.battle) {
+    drawText(fb, tall, t.battle, v.battle.x, v.battle.y, 0x9a, bg, TALL_STEP);
+    blit(fb, onmap.sprite(v.battle.sprite), v.battle.at.x, v.battle.at.y);
+  }
+  const e = v.equipment;
+  if (e) {
+    drawText(fb, tall, t.equipment, e.x, e.y, 0x9a, bg, TALL_STEP);
+    if (e.items) for (const p of e.items) blit(fb, onmap.sprite(p.sprite), p.x, p.y);
+    else drawText(fb, tall, t.none, e.none.x, e.none.y, 0x9a, bg, TALL_STEP);
+  }
 }
 
 /** What a troop leader's box shows (engine/troopTalk.ts `talkBox`). */

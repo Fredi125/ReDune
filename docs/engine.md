@@ -915,7 +915,7 @@ the record, x, y | DS:0x46EB << 8) and then every troop on the move
   hidden ones skipped, +3 < 0x80) it's picked (loc_0872C: without the
   powers only one at your place; the one picked already talks on,
   loc_07C02). Elsewhere with a troop picked: loc_08763 as above. A click
-  on a place opens its box (loc_05FB0), not rebuilt: nothing happens.
+  on a place opens its box (loc_05FB0): see A place's box below.
 * **Ours**: the face is the top of the leader's close-up (FRM*, by his look)
   scaled into the square: how the game makes it isn't decoded. Lines are cut
   to the width by our word wrap (the game's own paging isn't), the spaces
@@ -926,8 +926,65 @@ the record, x, y | DS:0x46EB << 8) and then every troop on the move
   ModMe's out of reach and, with more power, in reach (the report with
   the ornithopter and the knife); in the browser, all of it on the map.
 * **Not done**: the troop box while hovering a figure (loc_078BC: ours is
-  a line of text), a place's box on a click (loc_05FB0). The leader's
-  voice: see Voices. The orders are below.
+  a line of text). The leader's voice: see Voices. The orders are below.
+
+### A place's box
+
+`engine/placeBox.ts`, drawn by `game/globeScreen.ts` (`drawPlaceBox`), on
+the map in `ui/PlayGlobe.tsx`.
+
+* **Which click** (loc_05C76, in this order): inside the open box, nothing
+  (loc_07E97); on one of your troops' figures, that troop (above); else the
+  nearest place marker of the list DS:0xA5C0 (loc_05E6D: Manhattan
+  distance, the first of equals) if it's under 0x14 pixels and not the
+  place whose box is open already (DS:0x46F8); else the box is closed
+  (loc_05F79), the leader's box cleared (loc_079DE), the density window
+  closed (loc_058FA) and a troop in contact let go (loc_08763). On the
+  wider map the markers are at their wide places and the distance is in
+  the game's pixels.
+* **Opening it** (loc_05FB0): the density window closed, a troop in
+  contact let go (loc_07B36 → loc_08770) and its leader's box cleared;
+  the menu: none at your own place (DS:0x114E); not at a place (DS:8 =
+  0xFF): DS:0x20E6 (GO THERE RIDING A WORM, Cancel) once the worms are
+  yours (DS:0x0A & 0x40), else none; none from past the second room
+  (DS:0x0B > 2) of a palace, village or fortress (DS:8 ≥ 0x20); else DS:0x20DA (GO THERE FLYING AN ORNI,
+  Cancel), dimmed with no free ornithopter (loc_07F27, DS:0x46FF). The
+  menu goes up through loc_0D323 with 0x5F91 as its clean-up, which closes
+  the box.
+* **Size and place** (DS:0x1668, edge 0xF8, inside 0x10): 0x6A wide, high
+  by its level DS:0x11D0 = 0x58 / 0x3C / 0x1E; x = the marker + 0x0F, or
+  0x82 to the left of that from 0xD2; y = the marker − half the height,
+  kept within 4 … 0x94 − height.
+* **Level** (loc_06252): a battle there (loc_0627E: status & 2, or a place
+  not yours or held with fighting, `battleCount`) 1; a place not yours or
+  held 2; one never visited (no status 0x10) 2; else a sietch or fortress
+  0, a village 1, a palace (0x20, from 0x30) 2.
+* **What's in it** (loc_0600E): the kind (string 0x44 + kind, tall font,
+  0x9A) at x + 0x0C, y + 4, the name (0x96) at x + 4, y + 13; at level 0
+  with the ecology begun (DS:0x0A & 0x20) "water: " (0x6C, small font,
+  0x90) and, with a wind-trap (status 0x20), the water kept (+0x1B, three
+  digits loc_0E295) and as many drops ONMAP 0x75 in a row (loc_0617A) at
+  y + 30, else "No wind-trap" (0x6D); then, 12 lower, "Battle:" (0x4C)
+  and the balance ONMAP 0x8E + ((balance + 15) >> 5) at + 0x2F, + 6, or
+  "Equipment:" (0x6E) and the place's equipment (+0x14 … +0x1A) laid out
+  like a troop's down to the box's bottom, or "none" (0x69).
+* **The balance** (loc_060F8 / loc_06155, the troops there): the
+  Harkonnens' men (+0x10 & 0x80, population) against your attacking
+  troops' (+3 = 6), each weighed by the other side's arms (+0x0C, +0x0E):
+  r1 = yours·256 / (yours + their weapons), r2 = theirs·256 / (theirs +
+  your weapons), (r1 − r2)·256 / max with idiv, halved + 0x80 (one byte:
+  256 wraps to 0).
+* **GO THERE FLYING AN ORNI** (0x50DB): leaves the map and takes off for
+  the place (our flat flying map, already rebuilt). **Cancel / Esc**: the
+  box closed.
+* **Ours / not done**: the box appears at once (the game grows it out,
+  loc_0C0E8 → DN386 0x392D); GO THERE RIDING A WORM (0x50EA) only says
+  worms aren't rebuilt.
+* **Checked**: tests on Stilgar.SAV (the levels of all its places, the
+  layout, water, palaces, battles, the menus, drawing with ONMAP and
+  DNCHAR); in the browser at 2× and at the game's size: opening, a click
+  inside, the same place again closing it, Cancel, a troop let go, and
+  flying there.
 
 ### Troop orders
 
@@ -1397,8 +1454,9 @@ and meetings there not checked yet.
 * The vision after the Water of Life (3 hours, then an arrival event with
   DS:0x23 = 0x11) and the game over.
 * On the map screen: clicking places and troops (loc_05C76), the box on
-  hovering a troop (loc_078BC); on the globe, EXIT GAME. (A click on a
-  troop's figure is rebuilt now; a place's box, loc_05FB0, isn't.)
+  hovering a troop (loc_078BC); on the globe, EXIT GAME. (Clicks on
+  places and troops are rebuilt now, but not riding a worm to a place,
+  0x50EA, nor the place's box growing out.)
 * Autosaves; worms (CALL A WORM, from stage 0x4F), the palace
   plan; the music on collapsing (WORMSUIT); dangers on the way (loc_04182:
   cells with bits 0x30), what happens on arriving (loc_02170 characters

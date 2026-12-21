@@ -69,6 +69,10 @@ export type Command =
   | "nextTroop" // NEXT TROOP 0x51 → 0x86FA
   | "noMoreOrders" // CUT CONTACT 0x53 / NO MORE ORDERS 0x52 → 0x8763 / 0x8770
   | "cancelTroop" // "  Cancel" 0xA3 → 0xD2E2
+  // a place's box on the map (DS:0x20DA / 0x20E6, loc_05FB0; engine/placeBox.ts)
+  | "flyThere" // GO THERE FLYING AN ORNI 0x59 → 0x50DB
+  | "wormThere" // GO THERE RIDING A WORM 0x5A → 0x50EA
+  | "cancelPlace" // "  Cancel" 0xA3 → 0xD2E2 (the box closes, loc_05F91)
   // the orders' menus (engine/troopOrders.ts)
   | "jobSpice" // SPECIALIZE IN SPICE 0x75 → 0x6A71
   | "jobArmy" // ARMY 0x76 → 0x6A83
@@ -101,6 +105,8 @@ export interface MenuEntry {
   who?: number;
   /** "person" for a Fremen chief: his troop's slot (DS:0x476C, engine/roomTroops.ts) */
   slot?: number;
+  /** "flyThere" / "wormThere": the place's record (DS:0x46F8) */
+  place?: number;
 }
 
 export const MENU_LINES = 5;

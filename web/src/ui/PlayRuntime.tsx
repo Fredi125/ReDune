@@ -222,6 +222,8 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
   const [world, setWorld] = useState<{ map: Uint8Array; tablat: Uint8Array } | null | "missing">(null);
   const [placesText, setPlacesText] = useState<string | null>(null);
   const [showMap, setShowMap] = useState(false);
+  /** a place's box on the map: GO THERE FLYING AN ORNI (@0x50DB), the flight map takes off for it */
+  const [flyTo, setFlyTo] = useState<number | null>(null);
   /** the game's map screen (SEE DUNE MAP) or its globe over the room, and whether the map's box shows (opened from the menu) */
   const [screen, setScreen] = useState<GameScreen>("room");
   const [desertText, setDesertText] = useState<string | null>(null);
@@ -1205,6 +1207,11 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
     if (e.cmd === "orni") {
       setScreen("room");
       setShowMap(true);
+    } else if (e.cmd === "flyThere" && e.place) {
+      // loc_0186B out of the map, then off from the first room (loc_04703)
+      setScreen("room");
+      setShowMap(true);
+      setFlyTo(e.place);
     } else if (e.cmd === "save" && save) {
       downloadBytes(save.name, save.sav.serialize());
       note(`save game: ${save.name} downloaded (the original game loads it)`);
@@ -1427,6 +1434,8 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
                     onChange={bump}
                     onLanded={onLanded}
                     onTakeOff={() => audio.sound(SFX.takeOff)}
+                    takeOffTo={flyTo}
+                    onTakeOffTo={() => setFlyTo(null)}
                     onClose={p.inside ? () => setShowMap(false) : undefined}
                     places={packPlaces}
                     savePlaces={savePlaces}

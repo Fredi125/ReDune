@@ -492,7 +492,12 @@ python3 tools/condit_decompiler.py samples/CONDIT.HSQ --chains
   loc_031F6 / loc_0331E, "for 12 days" rewritten like the game) in his box
   over the map with his face and, for a report, the troop's equipment;
   the troop menus DS:0x210A / 0x2122 / 0x214A (what can't be done dimmed),
-  ASK FOR MORE INFORMATION, CUT CONTACT. **Troop orders** (Dec 2026,
+  ASK FOR MORE INFORMATION, CUT CONTACT. **A place's box** (Dec 2026,
+  `engine/placeBox.ts`; docs/engine.md "A place's box"): a click near a
+  place (loc_05C76 / loc_05E6D) opens its box (loc_05FB0: size by level
+  loc_06252, kind, name, water and drops, the battle's balance or the
+  equipment) with GO THERE FLYING AN ORNI (flies there) / Cancel; riding
+  a worm there not rebuilt. **Troop orders** (Dec 2026,
   `engine/troopOrders.ts`; docs/engine.md "Troop orders"): the
   occupation menus DS:0x215A…0x21A6 and the job set (loc_06A89, the
   leader's answer from DIALOGUE 124 by DS:0x23, a no puts the job back),

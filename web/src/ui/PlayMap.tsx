@@ -60,6 +60,10 @@ export interface TravelProps {
   onLanded: (flight: Flight) => void;
   /** the ornithopter takes off (the Play tab plays its sound) */
   onTakeOff?: () => void;
+  /** take off for this place at once (a place's box on the map screen: GO THERE FLYING AN ORNI) */
+  takeOffTo?: number | null;
+  /** …taken (or not possible from here) */
+  onTakeOffTo?: () => void;
   onClose?: () => void;
   /** the profile's places (WORLD/PLACES.JSON) and how to change them */
   places: PackPlace[];
@@ -208,6 +212,13 @@ export function TravelMap(props: TravelProps) {
     props.onTakeOff?.();
     props.onChange();
   };
+  // GO THERE FLYING AN ORNI from a place's box on the map screen
+  useEffect(() => {
+    if (props.takeOffTo == null) return;
+    const to = all.find((l) => l.ds === props.takeOffTo) ?? null;
+    props.onTakeOffTo?.();
+    if (to && !flight && can.ok && choices.has(to.n)) start(to);
+  }, [props.takeOffTo]); // eslint-disable-line react-hooks/exhaustive-deps
   const goOn = () => {
     ctxRef.current = props.ctx();
     setFlight({ steps: 0, path: [mapPosition(mem)], notes: [], arrived: false, from: mem.u16(0x1150), spotted: [] });
