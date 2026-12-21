@@ -400,6 +400,18 @@ page closes (`FootMaps`, not saved).
 An older file's `"paths"` (Dec 2026: a chance a day at every place) still
 gives the length.
 
+**Which meeting** (`questKind`): drawn from the meetings that can happen
+there and then, by `"weights"` (1 for any not listed, 0 = never; the
+spice cache is 0.4, so it comes up about half as often as each other one:
+7 % of early quests instead of 14 %), and never the one the sietch's
+quest before had, worked out from its first quest on so it's the same each
+time it's asked (0.03 ms at quest 200). Changing the weights changes which
+meeting a quest has, not where its path runs.
+
+```json
+{ "quests": { "weights": { "spiceCache": 0.4, "tracks": 2 } } }
+```
+
 **When they come, and the hints** (`desert.ts`). No meetings at all, by
 chance or at a quest's end, before you have stillsuits: `hasStillsuits` =
 GameStage ≥ 0x04 (`STILLSUITS_STAGE`). The stillsuit maker's line after
@@ -682,19 +694,57 @@ in the Game tab. `mapInfo(mem, map, opts)` reads memory and never changes it
   skipped when DS:0x11BC is set), a 1 in 2 coin, the sietch and fortress
   ui_comm picks (on a copy: it writes the place's variables).
 
-The layer: tags by each place (troops lens: your men and their job, the
-Harkonnens', quests ❗ with days left; spice lens: spice kept, density,
-harvesters), a card for the place under the pointer, the outline and routes
-clipped to the map's view (MAP_VIEW), and a strip at the bottom: the
-Emperor, the raid, quests up and Paul's reach, troops on the move; buttons
-for off, the lenses and folding (kept per browser, `redune.mapInfo`). Tags
-hide while the density window, a troop contact or an order is up. The
-strip's clicks don't reach the game.
+**What you know of the Harkonnens** (`intelOf`, `noteIntel`): a place
+they hold (`harkonnenHeld`: +8 ≥ 0x28 and not +0x0A bit 3, the game's own
+test loc_05D36) shows their men and equipment only once you've spied on it
+or fought there. The stages follow espionage (troopWork.ts, loc_072B0):
+the hours since your spy got there bx = DS:2 − its +0x0A, against
+bp = ((0x50 − its skill +0x17) as a signed byte) >> 1 and ax = bp >> 1:
+
+| stage | when | shown |
+| --- | --- | --- |
+| 0 | nothing yet | the place, "no troop seen" |
+| 1 | a troop of yours there, or a spy 1 hour in | men rounded to 50, "200?" |
+| 2 | ax < bx (the game finds hidden troops) or 3 hours | exact men and their equipment |
+| 3 | bp < bx (the game measures strength), 6 hours, done (+0x10 bit 0x40), an attack there (job 6) or a battle (+0x0A bit 1) | the place's stock too |
+
+What's learnt is kept (`intel|<place>|<stage>` in the quest log with the
+day, so an older save hides it again). Hidden troops (+0x10 & 0x90) are
+never shown, as the game draws no figure for them, and Harkonnens on their
+way to a held place show only from stage 2.
+
+**The game's own box** (loc_05F25 / loc_0600E): a click on a place opens a
+106-wide box (`gameBox`: 15 right of it, back 0x82 when that passes 0xD2,
+centred on it within rows 4..0x94) of height 0x58 / 0x3C / 0x1E by kind
+(loc_06252, `gameBoxKind`: 1 for a battle or a village, 2 for a held or
+unvisited place, the palace or a pack place, else 0); DS:0x46F8 is the
+place whose box is up, DS:0x1668 its rect. The tall font puts the type at
+(12, 4) in 0x9A and the name at (4, 13) in 0x96; water only when DS:0x0A
+bit 5.
+
+**The layer** (`game/mapCard.ts` with the game's ONMAP icons and DNCHAR
+fonts, drawn into a 320-wide canvas over the screen): a label by each place
+(the density bar in its SEE SPICE DENSITY shade with the water bar under
+it; your men and the Harkonnens' with the ONMAP figures 0x82/0x83/0x84 by
+job; "+n", ">" for troops coming, "!" for a quest or an attack), and a card
+for the place under the pointer in the box's colours (navy 0xF0, edges
+0xF8/0xF5, text 0xFB): where the game's box would go, else its other side,
+under or over the place; with the game's box up the card docks under,
+over or beside it and drops what the box already shows. Spice (spice icon
+0x70, density bar, number), water (0x75, of 250), spice kept, equipment
+icons, troops by job, troops coming, quests, attacks, raids. The outline
+and routes are clipped to the map's view (MAP_VIEW), and a strip at the
+bottom gives the Emperor, the raid, quests up and Paul's reach, troops on
+the move; buttons for off, the spice and troops lenses (both on, each on
+its own) and folding (kept per browser, `redune.mapInfo2`). Labels hide
+while the density window, a troop contact or an order is up. The strip's
+clicks don't reach the game.
 
 **In the Game tab** the live link adds four reads that aren't in a save:
 DS:0x46EB (0x80 on the map screen, set at loc_05A7E and cleared by
 loc_05ADF; 0xC0 while SEE SPICE DENSITY is open), the view's centre
-DS:0x197C / 0x197E, and DS:0x1954 (the troop whose leader is talking).
+DS:0x197C / 0x197E, DS:0x1954 (the troop whose leader is talking) and
+the game's box DS:0x46F8 / DS:0x1668 (the card docks to it).
 Places are put where the game draws them (`mapScreenPos`), the layer is
 shown only while DS:0x46EB has bit 7 and hides its tags with the density
 window or a leader's box. Checked with the stand-in program showing the map

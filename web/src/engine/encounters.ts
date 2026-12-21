@@ -75,7 +75,7 @@ import { locations, type LocationRec } from "./world";
 import { kg } from "./smuggler";
 import { choosePatrol, copyPatrol, DEFAULT_PATROL, makePatrol, MAX_LEVEL, MAX_PATROL_SHARE, type Patrol, type PatrolAid, type PatrolChoiceId, PATROL_REWARDS, PATROL_TEXT, patrolOptions, type PatrolReward, type PatrolRules, type PatrolText, squadAt } from "./patrol";
 import { CHANI, companions, DEED_NAMES, type DeedRules, DEFAULT_DEEDS, doDeed, DUNCAN, GURNEY, HARAH, JESSICA, MAX_DEED, STILGAR, THUFIR } from "./deeds";
-import { type CampSpot, DEFAULT_QUESTS, type FollowUp, type FootMap, type FootMaps, MAX_EVERY, MAX_LASTS, MAX_NEAR, MAX_PATH_LENGTH, type QuestRules, seeded } from "./footMap";
+import { type CampSpot, DEFAULT_QUESTS, type FollowUp, type FootMap, type FootMaps, MAX_EVERY, MAX_LASTS, MAX_NEAR, MAX_PATH_LENGTH, MAX_WEIGHT, type QuestRules, seeded } from "./footMap";
 
 export const EVENTS_PATH = "WORLD/EVENTS.JSON";
 
@@ -766,7 +766,7 @@ export function parseEventRules(text: string): { rules: EventRules; problems: st
       train: [...DEFAULT_EVENTS.deserters.train],
       text: { ...FIND_TEXT.deserters },
     },
-    quests: { ...DEFAULT_QUESTS, every: [...DEFAULT_QUESTS.every], length: [...DEFAULT_QUESTS.length], lasts: [...DEFAULT_QUESTS.lasts] },
+    quests: { ...DEFAULT_QUESTS, every: [...DEFAULT_QUESTS.every], length: [...DEFAULT_QUESTS.length], lasts: [...DEFAULT_QUESTS.lasts], weights: { ...DEFAULT_QUESTS.weights } },
     charisma: { ...DEFAULT_DEEDS },
     companions: true,
   });
@@ -812,7 +812,17 @@ export function parseEventRules(text: string): { rules: EventRules; problems: st
       problems.push(`${EVENTS_PATH}: quests should be an object like { "sietches": 0.5, "every": [2, 4], "near": 4, "length": [6, 12], "timed": 0.25, "lasts": [1, 2] }`);
     else {
       for (const k of Object.keys(o))
-        if (!["sietches", "every", "near", "length", "timed", "lasts"].includes(k)) problems.push(`quests: unknown setting "${k}" (known: sietches, every, near, length, timed, lasts)`);
+        if (!["sietches", "every", "near", "length", "timed", "lasts", "weights"].includes(k)) problems.push(`quests: unknown setting "${k}" (known: sietches, every, near, length, timed, lasts, weights)`);
+      if (o.weights !== undefined) {
+        const w = o.weights as Record<string, unknown>;
+        if (!w || typeof w !== "object" || Array.isArray(w)) problems.push(`quests.weights should be an object like { "spiceCache": 0.4 } (how often each meeting comes up, against 1)`);
+        else
+          for (const [k, v] of Object.entries(w)) {
+            if (!(EVENT_KINDS as string[]).includes(k)) problems.push(`quests.weights: unknown meeting "${k}" (known: ${EVENT_KINDS.join(", ")})`);
+            else if (typeof v !== "number" || !(v >= 0 && v <= MAX_WEIGHT)) problems.push(`quests.weights.${k} should be a number from 0 to ${MAX_WEIGHT}`);
+            else out.quests.weights = { ...out.quests.weights, [k]: v };
+          }
+      }
       if (o.timed !== undefined) {
         if (typeof o.timed === "number" && o.timed >= 0 && o.timed <= 1) out.quests.timed = o.timed;
         else problems.push("quests.timed should be a number from 0 to 1 (the share of quests that don't wait)");
@@ -1143,7 +1153,7 @@ export function eventRulesJson(r: EventRules): string {
         strayFremen: stray,
         tracks,
         ...finds,
-        quests: { sietches: q.sietches, every: q.every, near: q.near, length: q.length, timed: q.timed, lasts: q.lasts },
+        quests: { sietches: q.sietches, every: q.every, near: q.near, length: q.length, timed: q.timed, lasts: q.lasts, weights: q.weights },
         charisma: r.charisma,
         companions: r.companions,
       },

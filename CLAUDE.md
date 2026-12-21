@@ -567,9 +567,17 @@ python3 tools/condit_decompiler.py samples/CONDIT.HSQ --chains
   reach as an outline (contactDistance's exact edge), troops on the move
   with routes and arrival (exact for the next hour, "about" further:
   the coin DS:0 is shared), the Emperor's next demand (day, range) or
-  days left on a late one, the next raid's hour and target; troops /
-  spice lens, card on hover, strip with on / off / fold; never changes
-  memory.
+  days left on a late one, the next raid's hour and target; troops +
+  spice lenses (both on by default), strip with on / off / fold; never
+  changes memory. Labels and cards are drawn in the game's style
+  (`game/mapCard.ts`: ONMAP icons, DNCHAR fonts, the place box's colours,
+  a water bar under the density bar), the card where the game's box
+  would go (loc_05F25) or docked to it when it's up (DS:0x46F8 /
+  DS:0x1668). Harkonnen men and equipment show only after espionage or
+  a fight there, in stages (loc_072B0's thresholds: present → rough men
+  → men and equipment → stock), kept once learnt (`intelOf`). Quest
+  meetings are weighted (`questKind`, EVENTS.JSON `quests.weights`: the
+  spice cache 0.4) and never the same twice running at a sietch.
 - [ ] Stage 2: own emulator core with replacement gfx/music/sound drivers + a
   harness that diffs against the original. Stage 3: HD presentation. Stage 4:
   gradual logic port.

@@ -64,7 +64,11 @@ import { type MemLink, whyNoLink } from "../game/memLink";
 import { FootMapView, QuestsNow } from "./FootMapView";
 import { StatusPanel } from "./StatusPanel";
 import { infoOptions, MapInfoLayer, useInfoSettings } from "./MapInfoLayer";
-import { mapInfo } from "../engine/mapInfo";
+import { mapInfo, noteIntel } from "../engine/mapInfo";
+import type { CardArt } from "../game/mapCard";
+import { dncharFonts } from "../codecs/font";
+import { loadSpriteFile } from "../codecs/sprite";
+import { globePalette, SheetArt } from "../game/globeScreen";
 import { mapScreenPos } from "../engine/globe";
 import { MAP_VIEW } from "../game/globeRender";
 import { gameStatus } from "../engine/status";
@@ -87,11 +91,17 @@ const FIND_MS = 1500;
 const MAP_FLAG_DS = 0x46eb;
 const MAP_VIEW_DS = 0x197c;
 const PICKED_DS = 0x1954;
+/** The place whose box is up (loc_0600E keeps it, loc_05F79 clears it) and where the box is (DS:0x1668: x0, y0, x1, y1, loc_05F25). */
+const BOX_PLACE_DS = 0x46f8;
+const BOX_RECT_DS = 0x1668;
 interface MapScreen {
   flag: number;
   lon: number;
   lat: number;
   picked: number;
+  /** the place whose box is up (0: none) and the box */
+  box: number;
+  boxRect: { x0: number; y0: number; x1: number; y1: number };
 }
 const s16 = (v: number) => ((v & 0xffff) << 16) >> 16;
 const HUD_KEY = "redune.game.hudMap";
@@ -341,6 +351,26 @@ export function GameLive(props: {
   const mapRef = useRef(map);
   mapRef.current = map;
 
+  // the game's fonts, icons and colours, for the info layer's labels and card
+  const [cardArt, setCardArt] = useState<CardArt | null>(null);
+  useEffect(() => {
+    let live = true;
+    (async () => {
+      const [om, ch, por] = await Promise.all(["ONMAP.HSQ", "DNCHAR.BIN", "POR.HSQ"].map((n) => source.find(n)));
+      if (!live || !om || !ch) return;
+      try {
+        const onmap = loadSpriteFile(om.bytes);
+        const fonts = dncharFonts(ch.bytes);
+        setCardArt({ onmap: new SheetArt(onmap), small: fonts.small, tall: fonts.tall, pal: globePalette({ por: por ? loadSpriteFile(por.bytes).palette : null, onmap: onmap.palette }) });
+      } catch {
+        /* the plain labels then */
+      }
+    })();
+    return () => {
+      live = false;
+    };
+  }, [source]);
+
   // A meeting's own picture (HD/EVENT/, game/hdEvents.ts) over the game's
   // screen while the game is paused for it, recoloured to the game's hour.
   const sceneFiles = useMemo(() => new SceneFiles((n) => source.find(n).then((f) => f?.bytes ?? null)), [source]);
@@ -473,7 +503,7 @@ export function GameLive(props: {
         }
         setStatus({ kind: "linked", ds: link.ds! });
       }
-      const got = await link.snapshot([[STEPS_DS, 1], [MAP_FLAG_DS, 1], [MAP_VIEW_DS, 4], [PICKED_DS, 2]]);
+      const got = await link.snapshot([[STEPS_DS, 1], [MAP_FLAG_DS, 1], [MAP_VIEW_DS, 4], [PICKED_DS, 2], [BOX_PLACE_DS, 2], [BOX_RECT_DS, 8]]);
       if (stop) return;
       if (!got) {
         timer = window.setTimeout(tick, POLL_MS);
@@ -481,12 +511,22 @@ export function GameLive(props: {
       }
       const mem = got.mem;
       const steps = got.extra[0][0];
-      const [, fl, vw, pk] = got.extra;
-      const screen: MapScreen = { flag: fl[0], lon: vw[0] | (vw[1] << 8), lat: s16(vw[2] | (vw[3] << 8)), picked: pk[0] | (pk[1] << 8) };
+      const [, fl, vw, pk, bp, br] = got.extra;
+      const w = (a: Uint8Array, i: number) => s16(a[i] | (a[i + 1] << 8));
+      const screen: MapScreen = {
+        flag: fl[0],
+        lon: vw[0] | (vw[1] << 8),
+        lat: s16(vw[2] | (vw[3] << 8)),
+        picked: pk[0] | (pk[1] << 8),
+        box: bp[0] | (bp[1] << 8),
+        boxRect: { x0: w(br, 0), y0: w(br, 2), x1: w(br, 4), y1: w(br, 6) },
+      };
       observeRef.current(mem, steps);
+      // what your spies learn, kept as it comes (the map's info layer)
+      noteIntel(mem, footMaps.current.done);
       const walking = onFoot(mem);
       const onMap = !!(screen.flag & 0x80);
-      const key = `${mem.u16(4)}:${mem.u16(6)}:${steps}:${screen.flag}:${screen.lon}:${screen.lat}:${screen.picked}`;
+      const key = `${mem.u16(4)}:${mem.u16(6)}:${steps}:${screen.flag}:${screen.lon}:${screen.lat}:${screen.picked}:${screen.box}`;
       const now = performance.now();
       if (key !== shownKey || now - shownAt >= POLL_MS) {
         shownKey = key;
@@ -892,6 +932,8 @@ export function GameLive(props: {
               tags={!(snap.screen.flag & 0x40) && !snap.screen.picked}
               frameH={iv.frameH || 200}
               testid="game-map-info"
+              art={cardArt}
+              shownBox={snap.screen.box ? { ds: snap.screen.box, rect: snap.screen.boxRect } : null}
             />
           </div>,
           props.overlayHost!,

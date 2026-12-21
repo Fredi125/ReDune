@@ -16,6 +16,14 @@
  *     Harkonnen), +0x19 equipment (0x40 an ornithopter: 8 steps an hour),
  *     +0x1A population
  *
+ * What a Harkonnen-held place holds is ours to know only as far as you've
+ * spied on it or fought there (`intelNow`, kept by `noteIntel`): its troops'
+ * men roughly after an hour of espionage, exactly after INTEL_HOURS[1] (or
+ * the game's own find, loc_072B0), their equipment and the place's stock
+ * after INTEL_HOURS[2] (or the game's measure); a fight there shows all.
+ * Troops the game hides (+0x10 bit 0x10: no figure on its map either) are
+ * never listed.
+ *
  * Paul's reach is DS:0x1176 (loc_07C8F's distance: the longitude gap in
  * steps of your row or the rows between, whichever is more); the Emperor's
  * next demand comes at hour 3 of day DS:0x118D (loc_020A4), a raid can come
@@ -61,6 +69,8 @@ export interface TroopFacts {
   moving: boolean;
   /** what it carries (+0x19), by name */
   equipment: string[];
+  /** what you know of it (a Harkonnen troop): 0 that it's there, 1 its men roughly, 2 its men and equipment; 3 for every other troop */
+  known: number;
 }
 
 export interface QuestFacts {
@@ -90,7 +100,12 @@ export interface PlaceFacts {
   underAttack: boolean;
   /** the counts of +0x14..0x1A that aren't 0 */
   equipment: { name: string; n: number }[];
+  /** the troops there (the ones the game hides left out) */
   troops: TroopFacts[];
+  /** a Harkonnen-held place: what you know of it (0–3, intelOf); null for the others (all of it) */
+  intel: number | null;
+  /** loc_06252: the game's box for it (0 tall with water and equipment, 1 a battle or a village, 2 the name only) */
+  box: 0 | 1 | 2;
   /** the men of your troops there, and of the Harkonnens' */
   fremenMen: number;
   harkonnenMen: number;
@@ -173,7 +188,7 @@ export interface QuestView {
   kinds?: readonly string[];
 }
 
-function troopFacts(mem: GameMemory, t: number): TroopFacts {
+function troopFacts(mem: GameMemory, t: number, intel: number | null = null): TroopFacts {
   const occ = mem.u8(t + 3);
   const flags = mem.u16(t + 0x10);
   const harkonnen = !!(flags & 0x80);
@@ -188,7 +203,129 @@ function troopFacts(mem: GameMemory, t: number): TroopFacts {
     harkonnen,
     moving,
     equipment: EQUIPMENT_FLAGS.filter(([bit]) => eq & bit).map(([, n]) => n),
+    known: harkonnen && intel != null ? Math.min(2, intel) : 3,
   };
+}
+
+/** A Harkonnen troop the game keeps hidden until a spy finds it (+0x10 bit 0x10, loc_072B0; loc_06770 draws no figure for it). */
+const hiddenTroop = (mem: GameMemory, t: number) => (mem.u8(t + 0x10) & 0x90) === 0x90;
+
+/** loc_05D36 (carry clear): a fortress (+8 ≥ 0x28) still the Harkonnens' (+0x0A bit 3 clear). */
+export function harkonnenHeld(mem: GameMemory, l: LocationRec): boolean {
+  return mem.u8(l.ds + 8) >= 0x28 && !(mem.u8(l.ds + 0x0a) & 8);
+}
+
+/** Your troops attacking there (loc_05098's count: job 6 with +3 bit 5 clear). */
+function attackers(mem: GameMemory, l: LocationRec): number {
+  let n = 0;
+  for (const t of chainAt(mem, l.ds)) {
+    const occ = mem.u8(t + 3);
+    if (!(mem.u8(t + 0x10) & 0x80) && !(occ & 0x80) && (occ & 0x2f) === 6) n++;
+  }
+  return n;
+}
+
+/**
+ * loc_06252, the game's box for a place: 1 for a battle (loc_0627E: +0x0A
+ * bit 1, or your troops attacking a Harkonnen-held place), 2 for a
+ * Harkonnen-held place or one you haven't been to (+0x0A bit 4), else by its
+ * type (get_location_type_string_offset @0x6231): a sietch or a fortress
+ * of yours 0, a village 1, the palace 2.
+ */
+export function gameBoxKind(mem: GameMemory, l: LocationRec): 0 | 1 | 2 {
+  const st = mem.u8(l.ds + 0x0a);
+  const held = harkonnenHeld(mem, l);
+  if (st & 2 || (held && attackers(mem, l))) return 1;
+  if (held || !(st & 0x10)) return 2;
+  const k = mem.u8(l.ds + 8);
+  if (k < 0x20 || (k >= 0x28 && k < 0x30)) return 0;
+  return k > 0x20 && k < 0x28 ? 1 : 2;
+}
+
+/** DS:0x11D0: the box's height by kind. */
+export const GAME_BOX_HEIGHT = [0x58, 0x3c, 0x1e] as const;
+/** The box's width (loc_05F25). */
+export const GAME_BOX_W = 0x6a;
+
+/**
+ * loc_05F25: where the game puts a place's box (DS:0x1668) on its map
+ * screen, from the place's point (px, py): 15 to its right, or 0x82 back
+ * to the left from x 0xD2 on; centred on it up and down, kept within rows
+ * 4..0x94.
+ */
+export function gameBox(px: number, py: number, kind: 0 | 1 | 2): { x0: number; y0: number; x1: number; y1: number } {
+  const h = GAME_BOX_HEIGHT[kind];
+  let y = py - (h >> 1);
+  if (y < 4) y = 4;
+  if (y >= 0x94 - h) y = 0x94 - h;
+  let x = px + 15;
+  if (x >= 0xd2) x -= 0x82;
+  return { x0: x, y0: y, x1: x + GAME_BOX_W, y1: y + h };
+}
+
+/** The hours of espionage after which you know a Harkonnen place's troops roughly (1), their men and equipment (2), the place's stock (3). */
+export const INTEL_HOURS = [1, 3, 6] as const;
+
+/**
+ * What you know of a Harkonnen-held place from memory alone (0–3): a fight
+ * there (+0x0A bit 1, your troops attacking) shows all; a troop of yours
+ * spying there (job 5) gets to INTEL_HOURS or the game's own steps
+ * (loc_072B0: the hidden troops found after (0x50 − skill) / 4 hours, the
+ * strength after twice that, +0x10 bit 6 when done), whichever comes
+ * first; any other troop of yours there sees who's there (1). null for a
+ * place that isn't Harkonnen-held.
+ */
+export function intelNow(mem: GameMemory, l: LocationRec): number | null {
+  if (!harkonnenHeld(mem, l)) return null;
+  if (mem.u8(l.ds + 0x0a) & 2 || attackers(mem, l)) return 3;
+  let best = 0;
+  for (const t of chainAt(mem, l.ds)) {
+    const occ = mem.u8(t + 3);
+    if (mem.u8(t + 0x10) & 0x80 || occ & 0x80 || occ & 0x40) continue;
+    if ((occ & 0x0f) !== 5) {
+      best = Math.max(best, 1);
+      continue;
+    }
+    const bx = s16(mem.u16(2) - mem.u16(t + 0x0a));
+    const al = (0x50 - mem.u8(t + 0x17)) & 0xff;
+    const bp = ((al << 24) >> 24) >> 1;
+    const ax = bp >> 1;
+    const s = mem.u8(t + 0x10) & 0x40 || bp < bx || bx >= INTEL_HOURS[2] ? 3 : ax < bx || bx >= INTEL_HOURS[1] ? 2 : bx >= INTEL_HOURS[0] ? 1 : 0;
+    best = Math.max(best, s);
+  }
+  return best;
+}
+
+/** What's been learnt, kept from one look to the next (the quest log: `intel|<place>|<stage>` → the day it was learnt). */
+export interface IntelLog {
+  has(key: string, day: number): boolean;
+  add?(key: string, day: number): void;
+}
+const intelKey = (n: number, stage: number) => `intel|${n}|${stage}`;
+
+/** Keep what you know now of every Harkonnen-held place (from today on: an older save doesn't know it yet). */
+export function noteIntel(mem: GameMemory, log: IntelLog): void {
+  if (!log.add) return;
+  const day = (mem.u16(2) + 3) >> 4;
+  for (const l of locations(mem)) {
+    if (l.status & 0x80) continue;
+    const s = intelNow(mem, l);
+    for (let k = 1; s != null && k <= s; k++) if (!log.has(intelKey(l.n, k), day)) log.add(intelKey(l.n, k), day);
+  }
+}
+
+/** What you know of a place: now, or learnt before (the log). null: not Harkonnen-held. */
+export function intelOf(mem: GameMemory, l: LocationRec, log?: IntelLog | null): number | null {
+  const now = intelNow(mem, l);
+  if (now == null || !log) return now;
+  const day = (mem.u16(2) + 3) >> 4;
+  let s = now;
+  for (let k = 3; k > s; k--)
+    if (log.has(intelKey(l.n, k), day)) {
+      s = k;
+      break;
+    }
+  return s;
 }
 
 /** The troop records in use (id at +0 matches). */
@@ -350,6 +487,8 @@ export function raidForecast(mem: GameMemory): RaidForecast | null {
 export interface MapInfoOptions {
   quests?: QuestView | null;
   camp?: { spot: CampSpot; state: CampState } | null;
+  /** what's been learnt of the Harkonnens' places (noteIntel's log); without it only what memory shows now */
+  intel?: IntelLog | null;
 }
 
 /** Everything the info layer shows. `map` places the troops on their way and Paul's reach. */
@@ -363,12 +502,16 @@ export function mapInfo(mem: GameMemory, map: WorldMap | null, opts: MapInfoOpti
   const incoming = new Map<number, number[]>();
   const all = locations(mem);
   const byDs = new Map(all.map((l) => [l.ds, l]));
+  const intel = new Map<number, number | null>(all.map((l) => [l.ds, intelOf(mem, l, opts.intel)]));
   for (const t of records) {
     const occ = mem.u8(t + 3);
-    if (!(occ & 0x40)) continue;
-    const f = troopFacts(mem, t);
+    if (!(occ & 0x40) || hiddenTroop(mem, t)) continue;
     const di = mem.u16(t + 4);
     const to = byDs.get(di) ?? null;
+    // Harkonnens on their way to one of theirs: only once you know that place well
+    const known = to ? (intel.get(to.ds) ?? null) : null;
+    if (mem.u8(t + 0x10) & 0x80 && known != null && known < 2) continue;
+    const f = troopFacts(mem, t, known);
     const a =
       map && to
         ? troopArrival(mem, map, t)
@@ -393,7 +536,10 @@ export function mapInfo(mem: GameMemory, map: WorldMap | null, opts: MapInfoOpti
   for (const l of all) {
     if (l.status & 0x80) continue;
     const kind = placeKind(l.kind);
-    const troops = chainAt(mem, l.ds).map((t) => troopFacts(mem, t));
+    const known = intel.get(l.ds) ?? null;
+    const troops = chainAt(mem, l.ds)
+      .filter((t) => !hiddenTroop(mem, t))
+      .map((t) => troopFacts(mem, t, known));
     const equipment: { name: string; n: number }[] = [];
     PLACE_EQUIPMENT.forEach((name, i) => {
       const n = mem.u8(l.ds + 0x14 + i);
@@ -428,6 +574,8 @@ export function mapInfo(mem: GameMemory, map: WorldMap | null, opts: MapInfoOpti
       underAttack: !!(l.status & 0x02),
       equipment,
       troops,
+      intel: known,
+      box: gameBoxKind(mem, l),
       fremenMen: troops.filter((t) => t.yours).reduce((n, t) => n + t.men, 0),
       harkonnenMen: troops.filter((t) => t.harkonnen).reduce((n, t) => n + t.men, 0),
       inReach: kind === "sietch" && woken && map ? everywhere || distance <= power : null,

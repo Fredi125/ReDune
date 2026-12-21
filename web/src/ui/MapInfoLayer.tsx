@@ -6,25 +6,30 @@
  * Game tab. Everything is placed in the game's 320×200 pixels, so the
  * layer sits on a box the size of the game's picture.
  */
-import { useEffect, useId, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { campSpot, type EventRules, pathKinds } from "../engine/encounters";
 import { campState, gameDay, type QuestLog } from "../engine/footMap";
-import { inHours, type MapInfo, type MapInfoOptions, type MovingTroop, type PlaceFacts } from "../engine/mapInfo";
+import { inHours, type MapInfo, type MapInfoOptions, type MovingTroop, noteIntel, type PlaceFacts } from "../engine/mapInfo";
+import { type CardArt, drawCamp, drawCard, drawTag, Layer, menText, type Rect } from "../game/mapCard";
 import type { GameMemory } from "../engine/memory";
 import type { WorldMap } from "../engine/travel";
 
-export type InfoLens = "spice" | "troops";
 export interface InfoSettings {
   on: boolean;
-  lens: InfoLens;
+  /** the labels' density and water bars */
+  spice: boolean;
+  /** the labels' troops, and the routes */
+  troops: boolean;
   /** the forecast strip folded */
   folded: boolean;
 }
 
-const KEY = "redune.mapInfo";
+// a new key: everything on by default again (the old one kept one lens)
+const KEY = "redune.mapInfo2";
 const DEFAULT_SETTINGS: InfoSettings = {
   on: true,
-  lens: "troops",
+  spice: true,
+  troops: true,
   folded: false,
 };
 
@@ -34,7 +39,8 @@ function loadSettings(): InfoSettings {
     if (v && typeof v === "object")
       return {
         on: v.on !== false,
-        lens: v.lens === "spice" ? "spice" : "troops",
+        spice: v.spice !== false,
+        troops: v.troops !== false,
         folded: !!v.folded,
       };
   } catch {
@@ -66,12 +72,18 @@ export function useInfoSettings(): [InfoSettings, (s: InfoSettings) => void] {
   ];
 }
 
-/** The quests and the botanists' camp for the layer, from the meetings' rules (WORLD/EVENTS.JSON) and the quests done. */
+/**
+ * The quests, the botanists' camp and what's been learnt of the Harkonnens
+ * for the layer, from the meetings' rules (WORLD/EVENTS.JSON) and the quest
+ * log (which also keeps what your spies have learnt: noteIntel).
+ */
 export function infoOptions(mem: GameMemory, rules: EventRules, done: QuestLog, map?: WorldMap | null): MapInfoOptions {
   const spot = campSpot(mem, rules.botanists);
+  noteIntel(mem, done);
   return {
     quests: { rules: rules.quests, done, kinds: pathKinds(mem, rules, map ?? undefined) },
     camp: spot ? { spot, state: campState(done, spot.key, gameDay(mem), spot.every) } : null,
+    intel: done,
   };
 }
 
@@ -184,28 +196,29 @@ function PlaceCard({ p, info }: { p: PlaceFacts; info: MapInfo }) {
           {p.prospected ? "" : " (not prospected: the game shows it grey)"}
         </div>
       )}
-      {(p.windtrap || p.water > 0) && (
+      {(p.kind === "sietch" || p.windtrap || p.water > 0) && (
         <div>
           💧 {p.windtrap ? "wind-trap built" : "no wind-trap"}
-          {p.water ? ` · water ${p.water}` : ""}
+          {p.water ? ` · water ${p.water} of 250` : ""}
         </div>
       )}
-      {p.equipment.length > 0 && <div>🧰 {p.equipment.map((e) => `${e.n} ${e.name}`).join(", ")}</div>}
+      {p.equipment.length > 0 && (p.intel == null || p.intel >= 3) && <div>🧰 {p.equipment.map((e) => `${e.n} ${e.name}`).join(", ")}</div>}
       {p.troops.length ? (
         p.troops.map((t) => (
           <div key={t.id} className={t.harkonnen ? "map-info-hark" : undefined}>
-            {t.harkonnen ? "⚔" : jobSign(t.jobCode)} troop {t.id}: {t.harkonnen ? "Harkonnens" : t.yours ? t.job : `${t.job} (not yours yet)`}, {t.men} men
-            {t.equipment.length ? <span className="muted"> · {t.equipment.join(", ")}</span> : null}
+            {t.harkonnen ? "⚔" : jobSign(t.jobCode)} troop {t.id}: {t.harkonnen ? "Harkonnens" : t.yours ? t.job : `${t.job} (not yours yet)`}, {t.harkonnen ? menText(t) : t.men} men
+            {t.equipment.length && t.known >= 2 ? <span className="muted"> · {t.equipment.join(", ")}</span> : null}
           </div>
         ))
       ) : (
-        <div className="muted">no troop</div>
+        <div className="muted">{p.intel != null ? "no troop seen" : "no troop"}</div>
       )}
       {inbound.map((m) => (
         <div key={"in" + m.id} className={m.harkonnen ? "map-info-hark" : undefined}>
-          ➜ troop {m.id} ({m.harkonnen ? "Harkonnens" : jobOf(m)}, {m.men} men) comes {m.hours != null ? inHours(m.hours, true) : "later"}
+          ➜ troop {m.id} ({m.harkonnen ? "Harkonnens" : jobOf(m)}, {m.harkonnen ? menText(m) : m.men} men) comes {m.hours != null ? inHours(m.hours, true) : "later"}
         </div>
       ))}
+      {p.intel != null && p.intel < 3 && <div className="muted">{["🕵 spy on it or attack it to learn more", "🕵 spied on: their men roughly", "🕵 spied on: their men, not its stock yet"][p.intel]}</div>}
       {p.inReach != null && <div>🧠 {p.inReach ? "in Paul's reach" : `out of Paul's reach (${p.distance} steps, he reaches ${info.reach})`}</div>}
       {p.quest && (
         <div className="map-info-quest">
@@ -231,25 +244,30 @@ function squareText(s: { x: number; y: number }): string {
   return parts.length ? `${parts.join(", ")} of it` : "at the sietch";
 }
 
-/** A place's label for a lens. */
-function Tag({ p, lens }: { p: PlaceFacts; lens: InfoLens }) {
+/** A place's label (the HTML one, without the game's art). */
+function Tag({ p, settings }: { p: PlaceFacts; settings: InfoSettings }) {
   const badges: string[] = [];
   if (p.quest) badges.push(p.quest.daysLeft != null ? `❗${p.quest.daysLeft}d` : "❗");
   if (p.underAttack) badges.push("🔥");
   if (p.raidTarget) badges.push("⚠");
   const body: React.ReactNode[] = [];
-  if (lens === "spice") {
+  if (settings.spice) {
     if (p.kind === "sietch") {
       body.push(
-        p.prospected ? (
-          <span key="d" className="map-info-bar" title={`density ${p.density} of 250`}>
-            <span style={{ width: `${Math.min(100, (p.density / 250) * 100)}%` }} />
-          </span>
-        ) : (
-          <span key="d" title="not prospected">
-            ?
-          </span>
-        ),
+        <span key="d" className="map-info-bars">
+          {p.prospected ? (
+            <span className="map-info-bar" title={`density ${p.density} of 250`}>
+              <span style={{ width: `${Math.min(100, (p.density / 250) * 100)}%` }} />
+            </span>
+          ) : (
+            <span title="not prospected">?</span>
+          )}
+          {(p.windtrap || p.water > 0) && (
+            <span className="map-info-bar water" title={`water ${p.water} of 250`}>
+              <span style={{ width: `${Math.min(100, (p.water / 250) * 100)}%` }} />
+            </span>
+          )}
+        </span>,
       );
       body.push(<span key="s">{p.spice}</span>);
       const h = p.equipment.find((e) => e.name === "Harvesters");
@@ -259,19 +277,14 @@ function Tag({ p, lens }: { p: PlaceFacts; lens: InfoLens }) {
             🚜{h.n > 1 ? h.n : ""}
           </span>,
         );
-      if (p.windtrap)
-        body.push(
-          <span key="w" title="wind-trap">
-            💧
-          </span>,
-        );
     }
-  } else {
+  }
+  if (settings.troops) {
     for (const t of p.troops) {
       if (t.harkonnen)
         body.push(
           <span key={t.id} className="map-info-hark">
-            ⚔{t.men}
+            ⚔{menText(t)}
           </span>,
         );
       else if (t.yours) body.push(<span key={t.id}>{jobSign(t.jobCode) + t.men}</span>);
@@ -320,6 +333,10 @@ export function MapInfoLayer(props: {
   testid?: string;
   /** the picture's height in the game's pixels: 200 with the panel, 152 without */
   frameH?: number;
+  /** the game's fonts, icons and colours: the labels and card drawn like its boxes (else plain HTML ones) */
+  art?: CardArt | null;
+  /** the game's own box when it's up (the Game tab: DS:0x46F8 its place, DS:0x1668 where): the card docks to it */
+  shownBox?: { ds: number; rect: Rect } | null;
 }) {
   const { info, pos, settings } = props;
   const H = props.frameH ?? FRAME_H;
@@ -352,8 +369,45 @@ export function MapInfoLayer(props: {
   };
   const strip = props.strip ?? { x: 6, bottom: 146, w: 308 };
   const reach = tags && info.reachOutline ? pts(info.reachOutline) : "";
+  const art = props.art ?? null;
+  const canvas = useRef<HTMLCanvasElement>(null);
+  // the card: a canvas of its own over the strip, so a tall card is never under it
+  const cardCanvas = useRef<HTMLCanvasElement>(null);
+  const stripEl = useRef<HTMLDivElement>(null);
+  const shown = props.shownBox ?? null;
+  const campAt = tags && info.camp ? pos(info.camp.lon, info.camp.lat) : null;
+  // the game's look: labels, the camp and the card in its pixels
+  useEffect(() => {
+    const c = canvas.current;
+    if (!c || !art) return;
+    const layer = new Layer(W, H);
+    // the strip at the bottom is HTML over the canvas: cards keep clear of it, labels under it aren't drawn
+    const cr = c.getBoundingClientRect();
+    const sr = stripEl.current?.getBoundingClientRect();
+    const stripRect: Rect | null =
+      sr && sr.width && cr.width && cr.height
+        ? {
+            x0: Math.floor(((sr.left - cr.left) / cr.width) * W),
+            y0: Math.floor(((sr.top - cr.top) / cr.height) * H),
+            x1: Math.ceil(((sr.right - cr.left) / cr.width) * W),
+            y1: Math.ceil(((sr.bottom - cr.top) / cr.height) * H),
+          }
+        : null;
+    const avoid: Rect[] = [...(shown ? [shown.rect] : []), ...(stripRect ? [stripRect] : [])];
+    for (const { p, at } of placed) if (p.place.ds !== near?.p.place.ds) drawTag(layer, art, p, at, settings, avoid);
+    if (campAt && inside(campAt)) drawCamp(layer, art, campAt);
+    const top = new Layer(W, H);
+    if (near) {
+      drawTag(layer, art, near.p, near.at, settings, avoid);
+      const cursor = hover ? [{ x0: hover.x - 1, y0: hover.y - 1, x1: hover.x + 14, y1: hover.y + 16 }] : [];
+      const mine = shown && shown.ds === near.p.place.ds ? shown.rect : null;
+      drawCard(top, art, near.p, info, near.at, { view: clip, shown: mine, avoid: [...(mine ? (stripRect ? [stripRect] : []) : avoid), ...cursor] });
+    }
+    c.getContext("2d")?.putImageData(new ImageData(layer.rgba(art.pal), W, H), 0, 0);
+    cardCanvas.current?.getContext("2d")?.putImageData(new ImageData(top.rgba(art.pal), W, H), 0, 0);
+  });
   return (
-    <div className="map-info" data-testid={props.testid ?? "map-info"} data-tags={placed.length} data-lens={settings.lens} data-on={settings.on ? "1" : "0"}>
+    <div className="map-info" data-testid={props.testid ?? "map-info"} data-tags={placed.length} data-on={settings.on ? "1" : "0"} data-art={art ? "1" : "0"} data-card={near?.p.place.name ?? ""}>
       <div className="map-info-in">
         {tags && (
           <svg className="map-info-lines" viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="none">
@@ -364,7 +418,7 @@ export function MapInfoLayer(props: {
             </defs>
             <g clipPath={`url(#${clipId})`}>
               {reach && <polygon points={reach} className="map-info-reach" data-testid="map-info-reach-area" />}
-              {settings.lens === "troops" &&
+              {settings.troops &&
                 info.moving.map((m) => {
                   const p = pts(m.path);
                   return p ? <polyline key={m.id} points={p} className={m.harkonnen ? "map-info-route hark" : "map-info-route"} data-testid="map-info-route" /> : null;
@@ -372,7 +426,8 @@ export function MapInfoLayer(props: {
             </g>
           </svg>
         )}
-        {placed.map(({ p, at }) => (
+        {art && <canvas ref={canvas} className="map-info-canvas" width={W} height={H} data-testid="map-info-canvas" />}
+        {!art && placed.map(({ p, at }) => (
           <div
             key={p.place.ds}
             className={"map-info-tag" + (p.inReach === false ? " far" : "")}
@@ -383,10 +438,11 @@ export function MapInfoLayer(props: {
               top: `${((at.y - 3) / H) * 100}%`,
             }}
           >
-            <Tag p={p} lens={settings.lens} />
+            <Tag p={p} settings={settings} />
           </div>
         ))}
-        {tags &&
+        {!art &&
+          tags &&
           info.camp &&
           (() => {
             const at = pos(info.camp.lon, info.camp.lat);
@@ -403,7 +459,7 @@ export function MapInfoLayer(props: {
               </div>
             ) : null;
           })()}
-        {near && (
+        {near && !art && (
           <div
             className="map-info-card"
             data-testid="map-info-card"
@@ -418,6 +474,7 @@ export function MapInfoLayer(props: {
           </div>
         )}
         <div
+          ref={stripEl}
           className="map-info-strip"
           data-testid="map-info-strip"
           style={{
@@ -442,18 +499,20 @@ export function MapInfoLayer(props: {
             {settings.on && (
               <>
                 <button
-                  className={"map-info-btn" + (settings.lens === "troops" ? " on" : "")}
+                  className={"map-info-btn" + (settings.troops ? " on" : "")}
                   data-testid="map-info-lens-troops"
-                  title="Troops and their work, Harkonnen soldiers, routes"
-                  onClick={() => props.onSettings({ ...settings, lens: "troops" })}
+                  title="Troops and their men on the labels, routes"
+                  aria-pressed={settings.troops}
+                  onClick={() => props.onSettings({ ...settings, troops: !settings.troops })}
                 >
                   👥 troops
                 </button>
                 <button
-                  className={"map-info-btn" + (settings.lens === "spice" ? " on" : "")}
+                  className={"map-info-btn" + (settings.spice ? " on" : "")}
                   data-testid="map-info-lens-spice"
-                  title="Spice density, spice kept, harvesters, wind-traps"
-                  onClick={() => props.onSettings({ ...settings, lens: "spice" })}
+                  title="Spice density and water bars on the labels"
+                  aria-pressed={settings.spice}
+                  onClick={() => props.onSettings({ ...settings, spice: !settings.spice })}
                 >
                   🌶 spice
                 </button>
@@ -476,6 +535,7 @@ export function MapInfoLayer(props: {
               </div>
             ))}
         </div>
+        {art && <canvas ref={cardCanvas} className="map-info-canvas" width={W} height={H} data-testid="map-info-card-canvas" />}
       </div>
     </div>
   );

@@ -312,6 +312,8 @@ export function PlayGlobe(props: PlayGlobeProps) {
   const globeRef = useRef<GlobeScreen | null>(null);
 
   const mapPal = useMemo(() => globePalette({ por: props.porPal, pers: assets.pers, scene: props.scenePal, onmap: assets.onmap.file.palette }), [props.porPal, props.scenePal, assets]);
+  // the info layer's labels and card in the game's fonts, icons and colours
+  const cardArt = useMemo(() => (assets.small ? { onmap: assets.onmap, small: assets.small, tall: assets.tall, pal: mapPal } : null), [assets, mapPal]);
   const globePal = useMemo(() => globePalette({ por: props.porPal, pers: assets.pers, scene: props.scenePal, onmap: assets.onmap.file.palette, fresk: assets.fresk.file.palette }), [props.porPal, props.scenePal, assets]);
 
   // the map screen's picture (fb1) for this view; the box goes on the screen over it
@@ -1077,6 +1079,7 @@ export function PlayGlobe(props: PlayGlobeProps) {
             tags={screen === "map" && !density && !contact && !order}
             testid="play-map-info"
             frameH={VIEW_H}
+            art={cardArt}
           />
         )}
         {orderNote && screen === "map" && (

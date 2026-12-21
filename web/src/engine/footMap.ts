@@ -104,8 +104,13 @@ export interface QuestRules {
   timed: number;
   /** how many days such a quest waits: from, to (only when that's less than the time to the next one) */
   lasts: [number, number];
+  /** how often each meeting comes up at a quest, against 1 for the ones not listed (0 = never; the spice cache is the rarer one) */
+  weights?: Record<string, number>;
 }
-export const DEFAULT_QUESTS: QuestRules = { sietches: 0.5, every: [2, 4], near: 4, length: [6, 12], timed: 0.25, lasts: [1, 2] };
+/** The meetings' weights at quests: the spice cache comes up less often than the others (it was a third of early quests). */
+export const DEFAULT_WEIGHTS: Readonly<Record<string, number>> = { spiceCache: 0.4 };
+export const MAX_WEIGHT = 10;
+export const DEFAULT_QUESTS: QuestRules = { sietches: 0.5, every: [2, 4], near: 4, length: [6, 12], timed: 0.25, lasts: [1, 2], weights: { ...DEFAULT_WEIGHTS } };
 export const MAX_LASTS = 30;
 export const MAX_PATH_LENGTH = 40;
 export const MAX_NEAR = 12;
@@ -167,7 +172,8 @@ export interface FootPath<K extends string = string> {
  * Lay quest `k`'s path from a place: B at most `near` squares from S, then
  * on away from S, forward or sideways (never straight back the way it just
  * went), so it never crosses itself or comes back to S. The meeting is one
- * of `kinds`, picked apart so the squares don't depend on which are on.
+ * of `kinds` (questKind: by their weights, never the one the place's quest
+ * before had), picked apart so the squares don't depend on which are on.
  */
 export function layPath<K extends string>(place: number, k: number, kinds: readonly K[], rules: QuestRules, avoid?: Square | null): FootPath<K> | null {
   if (!kinds.length) return null;
@@ -179,10 +185,48 @@ export function layPath<K extends string>(place: number, k: number, kinds: reado
   return null;
 }
 
+const questSeed = (place: number, k: number, salt: number) => (Math.imul(place + 1, 0x9e3779b1) ^ Math.imul(k + 7, 0x85ebca6b)) + Math.imul(salt, 0x27d4eb2f);
+
+/** Quests looked back over for "not the same as the last one" (a quest every 2 days: two years). */
+const KIND_CHAIN = 400;
+
+/**
+ * The meeting at a place's quest `k`: drawn from `kinds` by their weights
+ * (rules.weights, 1 when not listed), leaving out the kind its quest k − 1
+ * had (worked out the same way from the place's first quest on, so it's
+ * the same every time it's asked), unless that's the only one there is.
+ */
+export function questKind<K extends string>(place: number, k: number, kinds: readonly K[], rules: Pick<QuestRules, "weights">): K | null {
+  const w = (x: K) => {
+    const v = rules.weights?.[x];
+    return typeof v === "number" && v >= 0 ? v : 1;
+  };
+  const on = kinds.filter((x) => w(x) > 0);
+  const pool = on.length ? on : kinds.slice();
+  if (!pool.length) return null;
+  let prev: K | null = null;
+  for (let j = Math.max(0, k - KIND_CHAIN); j <= k; j++) {
+    const last: K | null = prev;
+    const from: K[] = pool.length > 1 && last !== null ? pool.filter((x) => x !== last) : pool;
+    const total = from.reduce((a: number, x: K) => a + (on.length ? w(x) : 1), 0);
+    let r = seeded(questSeed(place, j, 0) ^ 0x6a09e667)() * total;
+    let pick: K = from[from.length - 1];
+    for (const x of from) {
+      r -= on.length ? w(x) : 1;
+      if (r < 0) {
+        pick = x;
+        break;
+      }
+    }
+    prev = pick;
+  }
+  return prev;
+}
+
 function layOne<K extends string>(place: number, k: number, kinds: readonly K[], rules: QuestRules, salt: number): FootPath<K> {
-  const seed = (Math.imul(place + 1, 0x9e3779b1) ^ Math.imul(k + 7, 0x85ebca6b)) + Math.imul(salt, 0x27d4eb2f);
+  const seed = questSeed(place, k, salt);
   const rnd = seeded(seed);
-  const kind = kinds[Math.floor(seeded(seed ^ 0x6a09e667)() * kinds.length)];
+  const kind = questKind(place, k, kinds, rules) ?? kinds[0];
   const [lo, hi] = rules.length;
   const len = Math.max(1, lo + Math.floor(rnd() * (hi - lo + 1)));
   const n = Math.max(1, rules.near);

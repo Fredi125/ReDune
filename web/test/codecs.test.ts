@@ -146,6 +146,7 @@ import {
   knownSquares,
   layPath,
   newFootMap,
+  questKind,
   questsUp,
   questTime,
   squareAt,
@@ -315,7 +316,8 @@ import { bindWorld, harkonnensGrow, passHours, reportText, roomsStillThere } fro
 import { closeMessage, emperorHour, gameDay as emperorDay, messageList, moodLevel, readMessage, sendShipment, shipmentDue, shipmentsCanStart, startShipments } from "../src/engine/emperor";
 import { clearEnd, endCommand, gameEnd } from "../src/engine/ending";
 import { raidHour, raidTarget } from "../src/engine/raids";
-import { emperorForecast, inHours, mapInfo, placeKind, raidForecast } from "../src/engine/mapInfo";
+import { emperorForecast, gameBox, gameBoxKind, harkonnenHeld, inHours, INTEL_HOURS, intelNow, intelOf, mapInfo, noteIntel, placeKind, raidForecast } from "../src/engine/mapInfo";
+import { cardLines, drawCard, drawTag, Layer, menText, placeCard } from "../src/game/mapCard";
 const s16v = (v: number) => ((v & 0xffff) ^ 0x8000) - 0x8000;
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -4094,6 +4096,34 @@ console.log("\nMeetings in the desert:");
         bad === 0 && lengths.size === 7 && starts.size === 80 && far > 0 && none === null && close?.squares.length === 3 && Math.max(Math.abs(close.squares[0].x), Math.abs(close.squares[0].y)) === 1 && close.kind === "tracks",
         `${starts.size} starting squares, lengths ${[...lengths].sort((a, b) => a - b)}`,
       );
+      // which meeting: by weight (the spice cache rarer), never the one before at the same sietch, the same every time it's asked
+      {
+        const early = ["strayFremen", "tracks", "spiceCache", "wreck", "scouts", "trader", "deserters"] as const;
+        const n: Record<string, number> = {};
+        let repeats = 0;
+        let tot = 0;
+        let same = true;
+        for (let place = 0; place < 70; place++) {
+          let prev = "";
+          for (let k = 0; k < 40; k++) {
+            const kind = questKind(place, k, early, DEFAULT_QUESTS)!;
+            if (kind === prev) repeats++;
+            if (questKind(place, k, early, DEFAULT_QUESTS) !== kind || layPath(place, k, early, DEFAULT_QUESTS)?.kind !== kind) same = false;
+            n[kind] = (n[kind] ?? 0) + 1;
+            tot++;
+            prev = kind;
+          }
+        }
+        const share = (k: string) => (n[k] ?? 0) / tot;
+        const others = early.filter((k) => k !== "spiceCache").map(share);
+        const off = questKind(3, 5, ["spiceCache", "tracks"], { weights: { spiceCache: 0 } });
+        const only = questKind(3, 5, ["spiceCache"], DEFAULT_QUESTS);
+        ok(
+          "quests: the meeting by weight (the spice cache 0.4, about half as often as each other one), never the same twice running at a sietch, the same each time; weight 0 = never",
+          repeats === 0 && same && share("spiceCache") > 0.04 && share("spiceCache") < 0.1 && others.every((x) => x > 0.12 && x < 0.2) && off === "tracks" && only === "spiceCache",
+          `${Object.entries(n).map(([k, v]) => `${k} ${((100 * v) / tot).toFixed(1)}%`).join(", ")} repeats ${repeats}`,
+        );
+      }
 
       // The three levels: no powers (only the squares you stand on), powers (B and the next square when next to them), the Water of Life (B from afar).
       {
@@ -4284,7 +4314,9 @@ console.log("\nMeetings in the desert:");
       const dirOf = (a: Sq, b: Sq) => (SQUARE_DIRS.findIndex((d) => d.x === b.x - a.x && d.y === b.y - a.y) + 1) as 1 | 2 | 3 | 4;
       const { mem, map, ctx } = fresh(savs[0]);
       const home = location(mem, place(mem).location)!;
-      const R = parseEventRules('{"tracks": {"on": false}, "spiceCache": {"on": false}, "wreck": {"on": false}, "scouts": {"on": false}, "quests": {"sietches": 1, "length": [5, 5], "timed": 0}}').rules;
+      // only the stray Fremen on (which meeting a quest has is questKind's: tested above)
+      const offs = EVENT_KINDS.filter((k) => k !== "strayFremen").map((k) => `"${k}": {"on": false}`).join(", ");
+      const R = parseEventRules(`{${offs}, "quests": {"sietches": 1, "length": [5, 5], "timed": 0}}`).rules;
       const st = newEventState();
       const maps = new FootMaps<EventKind>();
       const kinds = pathKinds(mem, R, map);
@@ -4416,6 +4448,15 @@ console.log("\nMeetings in the desert:");
           JSON.stringify(bad.rules.quests) === JSON.stringify(DEFAULT_QUESTS) && legacy.problems.length === 0 && legacy.rules.quests.length.join() === "4,9" &&
           plain.strayFremen.on && plain.tracks.on && !parseEventRules('{"tracks": {"on": false}}').rules.tracks.on,
         bad.problems.join(" | "),
+      );
+      const w = parseEventRules('{"quests": {"weights": {"spiceCache": 0, "tracks": 2.5}}}');
+      const wBad = parseEventRules('{"quests": {"weights": {"spiceCache": -1, "dragons": 1}}}');
+      const wBack = parseEventRules(eventRulesJson(w.rules));
+      ok(
+        "WORLD/EVENTS.JSON quests.weights: read (others kept at their defaults), written back, bad ones reported (a negative weight, an unknown meeting)",
+        w.problems.length === 0 && w.rules.quests.weights?.spiceCache === 0 && w.rules.quests.weights?.tracks === 2.5 && wBad.problems.length === 2 && wBad.rules.quests.weights?.spiceCache === 0.4 &&
+          JSON.stringify(wBack.rules.quests.weights) === JSON.stringify(w.rules.quests.weights) && plain.quests.weights?.spiceCache === 0.4,
+        wBad.problems.join(" | "),
       );
     }
 
@@ -7620,6 +7661,14 @@ console.log("\nMap tab views (MAP.HSQ by TABLAT rows):");
       return { mem, map, ctx: makeCtx(cf, mem) };
     };
     const quests = { rules: DEFAULT_QUESTS, done: new QuestLog(), kinds: ["strayFremen"] };
+    const chainAtTest = (mem: GameMemory, di: number) => {
+      const out: number[] = [];
+      for (let n = mem.u8(di + 9), g = 0; n && g < 80; g++) {
+        out.push(troopDs(n));
+        n = mem.u8(troopDs(n) + 1);
+      }
+      return out;
+    };
     for (const f of savs) {
       const name = basename(f);
       const { mem, map } = fresh(f);
@@ -7636,9 +7685,20 @@ console.log("\nMap tab views (MAP.HSQ by TABLAT rows):");
         }
         return out;
       };
+      // the troops the game hides (+0x10 bits 7 and 4: no figure on its map) aren't listed
+      const seen = (di: number) => chain(di).filter((n) => (mem.u8(troopDs(n) + 0x10) & 0x90) !== 0x90);
       ok(
-        `map info (${name}): troops are each place's list (+9, then +1), men at +0x1A, Harkonnens by +0x10 bit 7`,
-        info.places.every((p) => JSON.stringify(p.troops.map((t) => t.id)) === JSON.stringify(chain(p.place.ds)) && p.harkonnenMen === p.troops.filter((t) => mem.u8(troopDs(t.id) + 0x10) & 0x80).reduce((n, t) => n + mem.u8(troopDs(t.id) + 0x1a), 0)),
+        `map info (${name}): troops are each place's list (+9, then +1) less the hidden ones, men at +0x1A, Harkonnens by +0x10 bit 7`,
+        info.places.every((p) => JSON.stringify(p.troops.map((t) => t.id)) === JSON.stringify(seen(p.place.ds)) && p.harkonnenMen === p.troops.filter((t) => mem.u8(troopDs(t.id) + 0x10) & 0x80).reduce((n, t) => n + mem.u8(troopDs(t.id) + 0x1a), 0)),
+      );
+      ok(
+        `map info (${name}): the game's box for each place (loc_06252): battles 1, Harkonnen-held or not visited 2, sietches 0, villages 1, the palace 2`,
+        info.places.every((p) => {
+          const st = mem.u8(p.place.ds + 0x0a);
+          const k = mem.u8(p.place.ds + 8);
+          const want = st & 2 ? 1 : harkonnenHeld(mem, p.place) || !(st & 0x10) ? 2 : k < 0x20 || (k >= 0x28 && k < 0x30) ? 0 : k > 0x20 && k < 0x28 ? 1 : 2;
+          return p.box === want || (want === 2 && p.box === 1 && harkonnenHeld(mem, p.place));
+        }),
       );
       ok(`map info (${name}): spice kept +0x11, density +0x12, wind-trap +0x0A bit 5`, info.places.every((p) => p.spice === mem.u8(p.place.ds + 0x11) && p.density === mem.u8(p.place.ds + 0x12) && p.windtrap === !!(mem.u8(p.place.ds + 0x0a) & 0x20)));
       ok(`map info (${name}): kinds like calc_SAL_index (<0x20 sietch, 0x20 palace, villages, 0x28–0x2F fortresses)`, info.places.every((p) => p.kind === placeKind(p.place.kind)) && placeKind(0x1f) === "sietch" && placeKind(0x20) === "palace" && placeKind(0x27) === "village" && placeKind(0x28) === "fortress" && placeKind(0x30) === "other");
@@ -7765,6 +7825,113 @@ console.log("\nMap tab views (MAP.HSQ by TABLAT rows):");
       mem.set8(0x0a, mem.u8(0x0a) & ~2);
       const asleep = mapInfo(mem, map, { quests });
       ok("map info: Paul's powers asleep (DS:0x1176 under 2): no reach, no outline", asleep.reach === null && asleep.reachOutline === null && asleep.places.every((p) => p.inReach === null));
+    }
+    // the game's box and our card next to it
+    {
+      ok("the game's box (loc_05F25): 15 right of the place, back 0x82 from x 0xD2, centred, rows 4..0x94", JSON.stringify(gameBox(100, 76, 0)) === JSON.stringify({ x0: 115, y0: 32, x1: 221, y1: 120 }) && gameBox(200, 76, 2).x0 === 85 && gameBox(50, 6, 1).y0 === 4 && gameBox(50, 140, 1).y1 === 0x94 - 1 + 1 && gameBox(50, 140, 2).y0 === 0x94 - 0x1e);
+      const view = { x0: 4, y0: 4, x1: 316, y1: 148 };
+      const bad: string[] = [];
+      const hit = (a: { x0: number; y0: number; x1: number; y1: number }, b: { x0: number; y0: number; x1: number; y1: number }) => a.x0 < b.x1 && b.x0 < a.x1 && a.y0 < b.y1 && b.y0 < a.y1;
+      for (let x = 10; x < 316; x += 11)
+        for (let y = 8; y < 146; y += 9)
+          for (const kind of [0, 1, 2] as const)
+            for (const h of [30, 50, 70]) {
+              const at = { x, y };
+              const r = placeCard(at, kind, 106, h, { view });
+              const inView = r.x0 >= view.x0 && r.y0 >= view.y0 && r.x1 <= view.x1 && r.y1 <= view.y1;
+              if (!inView) bad.push(`free ${x},${y}`);
+              const shown = gameBox(x, y, kind);
+              const placeR = { x0: x - 12, y0: y - 10, x1: x + 12, y1: y + 10 };
+              const d = placeCard(at, kind, 106, h, { view, shown, avoid: [shown, placeR] });
+              if (!(d.x0 >= view.x0 && d.y0 >= view.y0 && d.x1 <= view.x1 && d.y1 <= view.y1)) bad.push(`docked out ${x},${y},${h}`);
+              else if (hit(d, shown) && h <= 50) bad.push(`docked over the box ${x},${y},${kind},${h}`);
+            }
+      ok("our card: always inside the map view; docked, never over the game's box (cards up to 50 rows)", bad.length === 0, bad.slice(0, 6).join("; "));
+    }
+
+    // what you know of the Harkonnens: spies, fights, kept from day to day
+    {
+      const { mem, map } = fresh(join(ROOT, "Stilgar.SAV"));
+      const forts = locations(mem).filter((l) => mem.u8(l.ds + 8) >= 0x28 && mem.u8(l.ds + 8) < 0x30 && harkonnenHeld(mem, l) && chainAtTest(mem, l.ds).some((t) => mem.u8(t + 0x10) & 0x80));
+      const f = forts[0];
+      mem.set8(f.ds + 0x0a, mem.u8(f.ds + 0x0a) & 0x7f); // found
+      const hk = chainAtTest(mem, f.ds).filter((t) => mem.u8(t + 0x10) & 0x80);
+      hk.forEach((t) => mem.set8(t + 0x10, mem.u8(t + 0x10) & ~0x10)); // none hidden
+      mem.set8(hk[0] + 0x10, mem.u8(hk[0] + 0x10) | 0x10); // but the first
+      const card = (m: GameMemory, log?: QuestLog) => mapInfo(m, map, { intel: log }).places.find((p) => p.place.ds === f.ds)!;
+      const p0 = card(mem);
+      ok(`intel: ${f.name}, nothing known (0): troops seen but not their men, its stock hidden, the hidden troop not listed`, p0.intel === 0 && p0.troops.every((t) => !t.harkonnen || (t.known === 0 && menText(t) === "?")) && !p0.troops.some((t) => t.id === mem.u8(hk[0])) && !cardLines(p0, mapInfo(mem, map)).some((l) => l.some((s) => s.t === "icon" && s.i === 0x72 && p0.equipment.length > 0)));
+      // a troop of yours spies there (job 5 since n hours)
+      const spy = troopDs(1);
+      mem.set16(spy + 4, f.ds);
+      mem.set8(spy + 1, mem.u8(f.ds + 9));
+      mem.set8(f.ds + 9, 1);
+      mem.set8(spy + 3, 5);
+      mem.set8(spy + 0x10, mem.u8(spy + 0x10) & ~0xd0);
+      mem.set8(spy + 0x17, 0); // untrained: the game's own steps after 20 / 40 hours
+      const at = (h: number) => {
+        mem.set16(spy + 0x0a, (mem.u16(2) - h) & 0xffff);
+        return intelNow(mem, f);
+      };
+      ok("intel: spying 0 / 1 / 3 / 6 hours (INTEL_HOURS) gives 0 / 1 / 2 / 3", at(0) === 0 && at(INTEL_HOURS[0]) === 1 && at(INTEL_HOURS[1]) === 2 && at(INTEL_HOURS[2]) === 3, [0, 1, 3, 6].map(at).join());
+      mem.set8(spy + 0x17, 0x50);
+      ok("intel: a skilled spy (army skill 0x50) knows all at once (the game's steps, (0x50 − skill) / 4 hours)", at(1) === 3);
+      mem.set8(spy + 0x17, 0);
+      at(1);
+      const p1 = card(mem);
+      ok("intel 1: their men to 50 with a ?", p1.intel === 1 && p1.troops.filter((t) => t.harkonnen).every((t) => t.known === 1 && /^\d+\?$/.test(menText(t))));
+      at(3);
+      const p2 = card(mem);
+      ok("intel 2: their men exactly, the place's stock not yet", p2.intel === 2 && p2.troops.filter((t) => t.harkonnen).every((t) => menText(t) === String(t.men)) && cardLines(p2, mapInfo(mem, map)).every((l) => !l.some((s) => s.t === "icon" && [0x63, 0x68, 0x71, 0x72, 0x73, 0x74, 0x77].includes(s.i))));
+      // kept: the log remembers, an older day doesn't know it yet
+      const log = new QuestLog();
+      at(6);
+      noteIntel(mem, log);
+      mem.set8(spy + 3, 0); // the spy turns to mining
+      ok("intel: what was learnt stays (the log), memory alone forgets", intelNow(mem, f) === 1 && intelOf(mem, f, log) === 3);
+      const t2 = mem.u16(2);
+      mem.set16(2, (t2 - 32) & 0xffff);
+      ok("intel: a save from before it was learnt doesn't know it", intelOf(mem, f, log) === 1);
+      mem.set16(2, t2);
+      mem.set8(spy + 3, 6);
+      ok("intel: your troops attacking there see all (3)", intelNow(mem, f) === 3);
+      mem.set8(spy + 3, 0);
+      mem.set8(f.ds + 0x0a, mem.u8(f.ds + 0x0a) | 2);
+      ok("intel: a battle there (+0x0A bit 1) shows all", intelNow(mem, f) === 3 && gameBoxKind(mem, f) === 1);
+    }
+    // our card drawn in the game's pixels
+    if (["ONMAP.HSQ", "DNCHAR.BIN", "POR.HSQ"].every((x) => existsSync(join(GD, x)))) {
+      const { mem, map } = fresh(join(ROOT, "Stilgar.SAV"));
+      const onmap = new SheetArt(loadSpriteFile(read(join(GD, "ONMAP.HSQ"))));
+      const fonts = dncharFonts(read(join(GD, "DNCHAR.BIN")));
+      const art = { onmap, small: fonts.small, tall: fonts.tall, pal: globePalette({ por: loadSpriteFile(read(join(GD, "POR.HSQ"))).palette, onmap: onmap.file.palette }) };
+      const info = mapInfo(mem, map);
+      const p = info.places.find((x) => x.kind === "sietch" && x.prospected && x.troops.length)!;
+      const layer = new Layer(320, 152);
+      const view = { x0: 4, y0: 4, x1: 316, y1: 148 };
+      const r = drawCard(layer, art, p, info, { x: 160, y: 76 }, { view });
+      let outside = 0;
+      const used = new Set<number>();
+      layer.px.forEach((c, i) => {
+        if (c < 0) return;
+        used.add(c);
+        const x = i % 320,
+          y = Math.floor(i / 320);
+        if (x < r.x0 || x >= r.x1 || y < r.y0 || y >= r.y1) outside++;
+      });
+      ok(
+        `our card (${p.place.name}): at the game's box's spot (x 175), in its colours: the navy fill, the edges, the type in 0x9A, the name in 0x96, the spice and water icons`,
+        r.x0 === 175 && outside === 0 && [0xf0, 0xf8, 0xf5, 0x9a, 0x96, 0x90].every((c) => used.has(c)) && r.x1 - r.x0 === 106,
+        `${JSON.stringify(r)} outside ${outside} ${[...used].map((c) => c.toString(16)).join(" ")}`,
+      );
+      const docked = cardLines(p, info, true);
+      ok("our card under the game's box: without the equipment it already shows", cardLines(p, info).length > docked.length || !p.equipment.length);
+      const tl = new Layer(320, 152);
+      const tr = drawTag(tl, art, p, { x: 100, y: 60 }, { spice: true, troops: true });
+      const tagCols = new Set<number>();
+      tl.px.forEach((c) => c >= 0 && tagCols.add(c));
+      ok("a place's label: the density bar (its SEE SPICE DENSITY shade) and the men (ONMAP 0x82…)", !!tr && tagCols.has(0x50 + Math.min(15, p.density >> 4)) && [...tagCols].some((c) => c === 0x99 || c === 0x0c || c === 0xa1));
+      ok("a place's label: with both lenses off only the warnings (quest, attack, raid) are drawn", drawTag(new Layer(320, 152), art, p, { x: 100, y: 60 }, { spice: false, troops: false }) === null || p.quest !== null || p.underAttack || p.raidTarget);
     }
     ok("map info: inHours counts 16-hour days", inHours(1) === "in 1 hour" && inHours(16) === "in 1 day" && inHours(37) === "in 2 days and 5 hours" && inHours(0) === "now" && inHours(26, true) === "in about 1 day and 10 hours" && inHours(1, true) === "in 1 hour");
   } else skip("the map's info layer", "needs the saves, MAP.HSQ, TABLAT.BIN and CONDIT.HSQ");
