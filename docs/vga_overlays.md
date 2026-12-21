@@ -252,7 +252,21 @@ table @0x2468** (code offsets there are file offset + 0x100, like every
 |-------------|---------|--------------|
 | 0x10 | 0x2CB4 | **room change**: the dissolve below, over the room's 152 rows |
 | 0x34 | 0x2CB1 | the same dissolve over all 200 rows |
-| 0x02, 0x04, 0x06, 0x08, 0x0E, 0x18, 0x22, 0x36, 0x38, 0x3A, 0x3C, 0x3E8 | 0x294A, 0x3025, 0x2E44, 0x28F7, 0x29B3, 0x2BAA, 0x2C35, 0x24E7, 0x256F, 0x25ED, 0x28F2, 0x2E62 | not decoded yet (0x02 is `ui_transition_to_map_interface`) |
+| 0x28 | 0x2E90 | **mosaic** 2×2, 2×2, 2×2, palette, 2×2 (Paul's visions, below) |
+| 0x26 | 0x2E78 | mosaic 2×2, 4×4, palette, 4×4, 2×2 (Paul's visions) |
+| 0x06 | 0x2E44 | mosaic 2×2, 4×4, 8×8, palette, 8×8, 4×4, 2×2 |
+| 0x2E | 0x2E62 | mosaic 8×8, 8×8, 8×8, 4×4, 4×4, 2×2, 2×2 (no palette step) |
+| 0x08, 0x3C | 0x28F7, 0x28F2 | pixel-by-pixel fizzle in an LFSR order (0x08: the comm room's messages; 0x3C: after the collapse video, `loc_00E77`) |
+| 0x36, 0x38 | 0x24E7, 0x256F | palette fades (the Water of Life, DNCDPRG @0x2CFF / @0x2D10) |
+| 0x3A | 0x25ED | palette swap, then the whole picture copied (after `loc_015A8`) |
+| 0x22 | 0x2C35 | page-flip scroll wipe (DNCDPRG @0x1527) |
+| 0x18 | 0x2BAA | vertical scroll with a band of colour 7 |
+| 0x02 | 0x294A | block reveal (`ui_transition_to_map_interface`, DNCDPRG @0x5A50) |
+| 0x04, 0x0E | 0x3025, 0x29B3 | not decoded yet |
+
+When `transition` returns, the game copies the back buffer to the screen
+whole (`gfx_copy_whole_framebuf_to_screen` @0xC12A), so every effect ends on
+the clean picture.
 
 **The dissolve (@0x2CB1).** 16 passes write colour 0 to one pixel of every
 4×4 square (every 4th byte of every 4th row, `add di,3` / `add di,0x500`),
@@ -264,6 +278,43 @@ changed since the last write) and runs the same 16 passes copying from the
 back buffer. A variant @0x2D1D copies straight over the old picture and
 applies the palette after pass 8. The HD overlay recognises a room part-way
 through these (`transitionMatch`, `web/src/game/hdOverlay.ts`).
+
+The game only dissolves when the kind of palette changes (DNCDPRG
+`loc_02DFB` @0x2E29: DS:0x46DF against DS:0x46E0, swapped). Indoors to
+indoors is an instant copy; going between a room and a view lit by the sky
+(outside, the desert on foot, the balcony, the garden) dissolves, with the
+sky's light set in the middle. That light is the hour's
+(`skyPaletteId`), so after hours indoors a view comes back in a light the
+overlay hasn't seen it in. `revealedLight` / `findRoomLit`
+(`web/src/game/hdSky.ts`) find it from the pixels drawn so far (voted per
+palette index, black left out), relight the sky plates and follow the
+dissolve from its first pass. The match also says which of the 16 phases
+(or which wipe blocks) are drawn, and the figures and parked vehicles are
+looked for on those pixels only, so their HD versions dissolve with the
+room (`drawnTest`, `findCharacters` / `findVehicles` with a drawn test).
+
+**The mosaics** (stages @0x2EB2 2×2, @0x2EEA 4×4, @0x2F22 8×8; drawers
+@0x2FBA, @0x2F82, @0x2F38). A pass fills the room's 152 rows with N×N
+blocks, each the colour of one back-buffer pixel at the same offset in
+every block (`lods`, `add si,N−1`), block row by block row, top to bottom.
+A stage runs passes for 36 ticks of the game's clock (DS:0xCE7A, passed in
+BP; `cmp ax,0x24` @0x2F7D), the offset moving on each pass through its
+table, cyclically: 2×2 @0x2EA8 `[0, 0x141, 1, 0x140]`, 4×4 @0x2EC8 (the
+dissolve's table), 8×8 @0x2F00 `[0x3C3, 0x640, 0x505, 0x284, 0x3C0, 0x644,
+0x280, 0x503, 0x285, 0x643, 0x3C4, 0x645, 0x504, 0x283, 0x3C5, 0x502]`
+(`y·320 + x`). "palette" in the table is the pending-palette write @0xA00.
+
+The visions: `loc_02B2A` (DNCDPRG) runs on the walking menu (BP 0x1F0E)
+while news waits to be told from afar (DS:0x1190), from chapter 0x14 on.
+Ticks since DS:0xDC5A: 0x32–0x95 → effect 0x28, 0xFA–0x15D → 0x26, from
+0x1C2 the news is told (`loc_02BD2`). Each time it first copies the back
+buffer to the screen and calls `transition` with BP = 0x0F66 (draws
+nothing), so the room is the same before and after. The HD overlay
+(`mosaicMatch`, `web/src/game/hdOverlay.ts`) finds the pass in each 8-row
+band of the frame against the last plain frame of the room (a frame can
+catch the driver part-way down), and the renderer reads the HD picture, the
+figures and the mask at each block's pixel, so the picture blurs block for
+block with the game.
 - **Looping scroll @0x3408** (counter `cs:0x3501`): increments and wraps at a
   caller-supplied limit; runs a short RET-terminated row micro-program — a cyclic
   background-scroll effect.

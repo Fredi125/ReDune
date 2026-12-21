@@ -6,16 +6,18 @@
  *     XXBSXXX     S  the place you left
  *     X--XXXX     B  where a quest's path starts (shown once you're out)
  *     X----QX     -  the path, Q its end (a meeting)
+ *                 F  the botanists' camp, M the Reverend Mothers' cave,
+ *                 *  a spice blow's field, C a cistern (they stay once found)
  *
  * You're the white ring. The view keeps you, S and a quest's B in it while
  * they fit, then you and S, else follows you, with an arrow on the edge
  * towards S.
  */
-import { useEffect, useRef } from "react";
+import { type ReactNode, useEffect, useRef } from "react";
 import type { GameMemory } from "../engine/memory";
 import { hasStillsuits } from "../engine/desert";
 import type { WorldMap } from "../engine/travel";
-import { footHint, knownSquares, type FootMap, type QuestRules, type QuestsDone, questsUp, type Square, type SquareKind, wayBack } from "../engine/footMap";
+import { footHint, gameDay as gameDayOf, knownSquares, type FootMap, type QuestRules, type QuestsDone, questsUp, type Square, type SquareKind, wayBack } from "../engine/footMap";
 
 /** The squares' colours (the letters are drawn on them). */
 export const SQUARE_COLOURS: Record<SquareKind, { fill: string; text: string }> = {
@@ -24,9 +26,34 @@ export const SQUARE_COLOURS: Record<SquareKind, { fill: string; text: string }> 
   B: { fill: "#ffe14d", text: "#2a2000" },
   "-": { fill: "#c9a92a", text: "#2a2000" },
   Q: { fill: "#ff5fd2", text: "#2a0020" },
+  F: { fill: "#5fd36b", text: "#052a0b" },
+  M: { fill: "#b48cff", text: "#1a0a33" },
+  "*": { fill: "#ff7a1a", text: "#2a0e00" },
+  C: { fill: "#4fb6ff", text: "#03192a" },
 };
 
-const LETTER: Record<SquareKind, string> = { S: "S", X: "X", B: "B", "-": "–", Q: "Q" };
+const LETTER: Record<SquareKind, string> = { S: "S", X: "X", B: "B", "-": "–", Q: "Q", F: "F", M: "M", "*": "*", C: "C" };
+/** What each square is, for the legend. */
+const SQUARE_NAMES: Record<SquareKind, string> = {
+  S: "where you left",
+  X: "walked",
+  B: "a path starts",
+  "-": "the path",
+  Q: "its end: a meeting",
+  F: "the botanists' camp",
+  M: "the Reverend Mothers",
+  "*": "a spice blow",
+  C: "a cistern",
+};
+
+/** A quest that doesn't wait (FootMap.ends): its B, path and Q in orange. */
+export const TIMED_COLOURS: Partial<Record<SquareKind, { fill: string; text: string }>> = {
+  B: { fill: "#ff9a3c", text: "#2a1000" },
+  "-": { fill: "#d9772a", text: "#2a1000" },
+  Q: { fill: "#ff5a2a", text: "#2a0800" },
+};
+/** A square's colours on this map. */
+export const squareColours = (fm: FootMap, k: SquareKind) => (fm.ends !== null && !fm.met ? TIMED_COLOURS[k] : undefined) ?? SQUARE_COLOURS[k];
 
 /** Where the view starts (its top-left square) for a view w×h squares wide. */
 export function footView(fm: FootMap, w: number, h: number): { x0: number; y0: number } {
@@ -67,6 +94,7 @@ export function QuestsNow(props: {
               {i ? ", " : ""}
               <b style={{ color: "var(--fg)" }}>{o.place.name}</b>
               {o.cells === 0 ? " (here)" : o.cells !== null ? ` (${o.cells} cell${o.cells === 1 ? "" : "s"})` : ""}
+              {o.ends !== null && <span style={{ color: TIMED_COLOURS.Q!.fill }}>{gameDayOf(props.mem) >= o.ends - 1 ? " gone after today" : ` gone in ${o.ends - gameDayOf(props.mem)} days`}</span>}
             </span>
           ))}
           {up.length > max ? `, and ${up.length - max} more` : ""}. Walk out of one to find its path.
@@ -103,8 +131,8 @@ export function FootMapView(props: {
   h?: number;
   /** pixels a square */
   px?: number;
-  /** over the game screen (smaller, no legend); `onHide` puts it away */
-  compact?: { onHide: () => void };
+  /** over the game screen (smaller, no legend); `onHide` puts it away, `tabs` go in its header */
+  compact?: { onHide: () => void; tabs?: ReactNode };
 }) {
   const { fm, rev } = props;
   const w = props.w ?? (props.compact ? 13 : 21);
@@ -129,7 +157,7 @@ export function FootMapView(props: {
       const i = s.x - x0;
       const j = s.y - y0;
       if (i < 0 || j < 0 || i >= w || j >= h) continue;
-      const col = SQUARE_COLOURS[k];
+      const col = squareColours(fm, k);
       g.fillStyle = col.fill;
       g.fillRect(i * px + 1, j * px + 1, px - 2, px - 2);
       g.fillStyle = col.text;
@@ -176,6 +204,7 @@ export function FootMapView(props: {
       data-you={`${fm.you.x},${fm.you.y}`}
       data-seen={fm.shown.size}
       data-trail={fm.lost ? "lost" : fm.followed}
+      data-spots={fm.spots.map((c) => `${c.kind}@${c.s.x},${c.s.y}:${c.state.found ? "found" : c.seen ? "seen" : "hidden"}:${c.state.stage}:${c.state.ready ? "ready" : "busy"}`).join(" ")}
       style={{ display: "block", width: "100%", height: "auto", imageRendering: "pixelated" }}
     />
   );
@@ -191,7 +220,8 @@ export function FootMapView(props: {
         onClick={(e) => e.stopPropagation()}
       >
         <div className="row" style={{ gap: 4, alignItems: "center", marginBottom: 2 }}>
-          <span style={{ flex: 1, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }} title={fm.place.name}>
+          {props.compact.tabs}
+          <span style={{ flex: props.compact.tabs ? "0 1 auto" : 1, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }} title={fm.place.name}>
             S = {fm.place.name}
           </span>
           <button className="btn tiny" title="Hide the map (it stays under the game)" data-testid="game-hud-hide" onClick={props.compact.onHide}>
@@ -232,7 +262,7 @@ export function FootMapView(props: {
         </div>
       )}
       <div className="row muted" style={{ gap: 10, flexWrap: "wrap", marginTop: 4 }} data-testid="foot-map-legend">
-        {(["S", "X", "B", "-", "Q"] as SquareKind[]).map((k) => (
+        {(["S", "X", "B", "-", "Q", ...new Set(knownSquares(fm).map((q) => q.k).filter((k) => k === "F" || k === "M" || k === "*" || k === "C"))] as SquareKind[]).map((k) => (
           <span key={k} className="row" style={{ gap: 4, alignItems: "center" }}>
             <span
               style={{
@@ -249,9 +279,14 @@ export function FootMapView(props: {
             >
               {LETTER[k]}
             </span>
-            {k === "S" ? "where you left" : k === "X" ? "walked" : k === "B" ? "a path starts" : k === "-" ? "the path" : "its end: a meeting"}
+            {SQUARE_NAMES[k]}
           </span>
         ))}
+        <span className="row" style={{ gap: 4, alignItems: "center" }}>
+          <span style={{ display: "inline-block", width: 14, height: 14, background: TIMED_COLOURS.B!.fill }} />
+          <span style={{ display: "inline-block", width: 14, height: 14, background: TIMED_COLOURS.Q!.fill, marginLeft: -2 }} />
+          a quest that won't wait
+        </span>
         <span className="row" style={{ gap: 4, alignItems: "center" }}>
           <span style={{ display: "inline-block", width: 12, height: 12, borderRadius: "50%", border: "2px solid #fff" }} />
           you

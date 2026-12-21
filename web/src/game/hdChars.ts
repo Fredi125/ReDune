@@ -6,9 +6,12 @@
  * 2·look + 1, at one of the room's character slots: the SAL section's
  * sprite-0 placements, with the placement's shrink (flags & 7, by distance)
  * and mirror (0x10) flags (loc_03D12 @0x3D12, draw_sprite @0xC22F; see
- * engine/scene.ts). Look = the character's id (ids from 15 share 15), 0x11 is
- * Gurney lying down (stages 0x15–0x1F, 0x35 lower), 0x12 the Harkonnen
- * captain in chains.
+ * engine/scene.ts). Look = the character's id, except the Fremen: the chief
+ * (14) and the troop leaders (15, and 0x10… for the 2nd, 3rd seated) get
+ * 0x0E + their troop's id % 3 (loc_09123): 0x0E blue, 0x0F brown, 0x10 green,
+ * whose robe takes the sietch's own greens (SIET1.HSQ's 0xD8–0xDF, PERS has
+ * none there). 0x11 is Gurney lying down (stages 0x15–0x1F, 0x35 lower),
+ * 0x12 the Harkonnen captain in chains.
  *
  * - **ID**: `char/0x05` (Stilgar), stored as `HD/CHAR/0X05.PNG`: one picture
  *   per look, painted over the look's whole sprite box at full size, facing
@@ -33,7 +36,10 @@ import { ROOM_H, ROOM_W } from "./hdOverlay";
 
 /** The looks a character can be drawn with. */
 export const CHAR_LOOKS: { look: number; name: string; dy: number }[] = [
-  ...Array.from({ length: 16 }, (_, i) => ({ look: i, name: CHARACTER_NAMES[i] ?? `character ${i}`, dy: 0 })),
+  ...Array.from({ length: 14 }, (_, i) => ({ look: i, name: CHARACTER_NAMES[i] ?? `character ${i}`, dy: 0 })),
+  { look: 0x0e, name: "Fremen chief or troop leader in blue, troops 3, 6, 9…", dy: 0 },
+  { look: 0x0f, name: "Fremen chief or troop leader in brown, troops 1, 4, 7…", dy: 0 },
+  { look: 0x10, name: "Fremen chief or troop leader in green, troops 2, 5, 8…", dy: 0 },
   { look: 0x11, name: "Gurney Halleck, lying down (stages 0x15–0x1F)", dy: 0x35 },
   { look: 0x12, name: "Harkonnen captain, in chains", dy: 0 },
 ];
@@ -50,6 +56,12 @@ export function parseCharPath(path: string): number | null {
   const look = parseInt(m[1], 16);
   return CHAR_LOOKS.some((l) => l.look === look) ? look : null;
 }
+/**
+ * A sheet whose colours a look needs besides PERS.HSQ's: the green Fremen's
+ * robe is drawn in 0xD7–0xDF, which only the sietch caves' sheet sets.
+ */
+export const LOOK_SHEET: Partial<Record<number, string>> = { 0x10: "SIET1.HSQ" };
+
 export const lookName = (look: number) => CHAR_LOOKS.find((l) => l.look === look)?.name ?? `look ${look}`;
 const dyOf = (look: number) => CHAR_LOOKS.find((l) => l.look === look)?.dy ?? 0;
 
@@ -200,6 +212,8 @@ export interface CharHit {
 
 /** A look shows if the frame has at least this share of its pixels (others in front and the cursor cover the rest). */
 export const CHAR_SHOWN = 0.6;
+/** Mid-dissolve a figure is looked for once this many of its pixels are drawn (a pass draws one of every 16). */
+export const MIN_DRAWN = 8;
 
 /** Does the frame pixel at `o` show the 6-bit colour `c` (dimmed by `gain` while the room fades)? */
 export function showsColour(frame: Uint8Array, o: number, c: number, gain: number): boolean {
@@ -216,18 +230,28 @@ export function showsColour(frame: Uint8Array, o: number, c: number, gain: numbe
  * stamps of its room: at most one per look and one per slot, best first,
  * returned in the game's drawing order (later slots on top).
  */
-export function findCharacters(frame: Uint8Array, stride: number, stamps: CharStamp[], gain = 1): CharHit[] {
+export function findCharacters(frame: Uint8Array, stride: number, stamps: CharStamp[], gain = 1, drawn?: (i: number) => boolean): CharHit[] {
   const cands: { stamp: CharStamp; score: number }[] = [];
   for (const st of stamps) {
+    // Mid-dissolve only the pixels drawn so far count (hdOverlay drawnTest).
     let p = 0;
+    let probes = 0;
     for (let k = 0; k < st.probe.length; k++) {
       const j = st.probe[k];
+      if (drawn && !drawn(st.pix[j])) continue;
+      probes++;
       if (showsColour(frame, st.pix[j] * stride, st.col[j], gain)) p++;
     }
-    if (p < st.probe.length * 0.4) continue;
+    if (probes >= 3 && p < probes * 0.4) continue;
     let n = 0;
-    for (let j = 0; j < st.pix.length; j++) if (showsColour(frame, st.pix[j] * stride, st.col[j], gain)) n++;
-    const score = n / st.pix.length;
+    let total = 0;
+    for (let j = 0; j < st.pix.length; j++) {
+      if (drawn && !drawn(st.pix[j])) continue;
+      total++;
+      if (showsColour(frame, st.pix[j] * stride, st.col[j], gain)) n++;
+    }
+    if (total < (drawn ? MIN_DRAWN : 1)) continue;
+    const score = n / total;
     if (score >= CHAR_SHOWN) cands.push({ stamp: st, score });
   }
   cands.sort((a, b) => b.score - a.score || b.stamp.pix.length - a.stamp.pix.length);
@@ -240,7 +264,7 @@ export function findCharacters(frame: Uint8Array, stride: number, stamps: CharSt
     looks.add(c.stamp.look);
     slots.add(sk);
     const seen = new Uint8Array(c.stamp.pix.length);
-    for (let j = 0; j < seen.length; j++) seen[j] = showsColour(frame, c.stamp.pix[j] * stride, c.stamp.col[j], gain) ? 1 : 0;
+    for (let j = 0; j < seen.length; j++) seen[j] = (!drawn || drawn(c.stamp.pix[j])) && showsColour(frame, c.stamp.pix[j] * stride, c.stamp.col[j], gain) ? 1 : 0;
     hits.push({ stamp: c.stamp, score: c.score, seen });
   }
   // The game draws the slots in their order in the section; views mix

@@ -19,7 +19,7 @@
  *            (loc_01D10)
  *            then the talk variables of the place you were at (loc_0331E)
  *
- * Not rebuilt: hours 3 and 4, the battle where you are (DS:0x2B,
+ * Hour 3 is engine/emperor.ts, hour 4 engine/raids.ts. Not rebuilt: the battle where you are (DS:0x2B,
  * loc_0503C), the chapter-0x5C / 0x5D scenes (loc_01E43, loc_01D9F) and
  * what's only drawn (the map's figures redrawn, loc_01C18).
  *
@@ -34,6 +34,9 @@ import { placeVars } from "./troopTalk";
 import { countHolders } from "./globe";
 import { fortressesLeft, greenDrift, newLog, troopsHour, type WorkEvent, type WorkLog } from "./troopWork";
 import { random } from "./random";
+import { emperorHour } from "./emperor";
+import { raidHour } from "./raids";
+import { gameEnd } from "./ending";
 import { LOCATION_BASE, LOCATION_SIZE } from "./world";
 
 export interface HourReport {
@@ -46,6 +49,8 @@ export interface HourReport {
   notRebuilt: string[];
   /** true when the hours only moved the clock (live memory, the original runs them) */
   clockOnly: boolean;
+  /** the game ended in these hours (DS:0x46D9's reason, engine/ending.ts), else 0 */
+  ended: number;
 }
 
 // The map the troops' hour paints on (the Play tab's), one per memory.
@@ -179,14 +184,17 @@ function hour(ctx: Ctx, map: WorldMap | null, log: WorkLog): boolean {
   troopsHour(ctx, map, isNewDay, log);
   if (isNewDay) windtrapsAndDrift(mem, map);
   switch (t & 15) {
-    case 3:
-      log.notRebuilt.add("the Emperor's spice shipments (hour 3, loc_020A4)");
+    case 3: {
+      const e = emperorHour(ctx);
+      if (e) log.events.push({ kind: "emperor", troop: 0, place: 0, text: e.text });
       break;
+    }
     case 4:
-      log.notRebuilt.add("the Harkonnens' raids on sietches (hour 4, loc_01F64)");
+      raidHour(ctx, map, log);
       break;
     case 8:
-      // loc_01DDA: troops waiting for orders (DS:0xBF bit 0x10), Paul not riding (DS:0x10 bit 8), not in a fortress room
+      // loc_01DDA: the Emperor's demand waits (DS:0xBF bit 0x10), Duncan isn't with you (DS:0x10 bit 3), you're not
+      // in the communication room (DS:0x0B = 8): Duncan's news "don't forget the spice shipments" (kind 0x0B, id 3)
       if (mem.u8(0xbf) & 0x10 && !(mem.u16(0x10) & 8) && mem.u8(0x0b) !== 8 && !mem.u8(0xc2)) addNews(ctx, 0x30b, 0);
       break;
     case 15:
@@ -207,17 +215,20 @@ export function passHours(ctx: Ctx, n: number, map: WorldMap | null = worldOf(ct
   const { mem } = ctx;
   const log = newLog();
   let days = 0;
-  if (n <= 0) return { hours: 0, days, spice: 0, events: [], notRebuilt: [], clockOnly: false };
+  if (n <= 0) return { hours: 0, days, spice: 0, events: [], notRebuilt: [], clockOnly: false, ended: gameEnd(mem) };
   if (mem.live) {
     mem.set16(2, (mem.u16(2) + n) & 0xffff);
-    return { hours: n, days, spice: 0, events: [], notRebuilt: [], clockOnly: true };
+    return { hours: n, days, spice: 0, events: [], notRebuilt: [], clockOnly: true, ended: 0 };
   }
   if (!map) log.notRebuilt.add("the map's cells (no map loaded): green, troops on the move");
-  for (let k = 0; k < n; k++) {
+  let k = 0;
+  // once the game is over (DS:0x46D9) the main loop shows the end next: the rest of the hours don't matter
+  while (k < n && !gameEnd(mem)) {
     mem.set16(2, (mem.u16(2) + 1) & 0xffff);
+    k++;
     if (hour(ctx, map, log)) days++;
   }
-  return { hours: n, days, spice: log.spice, events: log.events, notRebuilt: [...log.notRebuilt], clockOnly: false };
+  return { hours: k, days, spice: log.spice, events: log.events, notRebuilt: [...log.notRebuilt], clockOnly: false, ended: gameEnd(mem) };
 }
 
 /** One line for a report ("3 hours pass: 41 kg of spice mined, troop 7 arrives at Tabr"). */

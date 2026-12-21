@@ -9,19 +9,35 @@
  */
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import type { EventKind } from "../engine/encounters";
+import { type EventKind, withEvent } from "../engine/encounters";
 import type { TrailClue, TrailClueKind, TrailPhase } from "../engine/footMap";
 import { renderView, sceneRgba, SceneFiles, type Scene } from "../engine/scene";
 import type { AssetSource } from "../game/assetSource";
 import { keyOf } from "../game/files";
 import { lookName } from "../game/hdChars";
-import { drawEventPicture, drawEventTemplate, EVENT_PICTURES, eventFiles, eventInfo, eventPrompt, eventScene, eventTint, hdEventPath, memoryAt } from "../game/hdEvents";
+import { campLook } from "../game/campDraw";
+import {
+  drawEventPicture,
+  drawEventTemplate,
+  EVENT_PICTURES,
+  eventFiles,
+  eventInfo,
+  type EventPictureInfo,
+  eventKey,
+  eventPrompt,
+  eventScene,
+  eventSlots,
+  eventTint,
+  hdEventPath,
+  memoryAt,
+} from "../game/hdEvents";
 import { indexPlayHd, PlayHd } from "../game/playHd";
 import { ROOM_H, ROOM_W } from "../game/hdOverlay";
 import { drawTrailClue, hdTrailPath, TRAIL_PICTURES, trailFiles, trailInfo, trailKey, trailPrompt } from "../game/trailClues";
 import { HD_TEMPLATE } from "./HdPicture";
 import { useProfiles } from "./ProfileContext";
 import { downloadBytes } from "./shared";
+import { useEventRules } from "./useEventRules";
 
 /** The hours to preview at (day 1): their sky lights are daylight, the evening, the night and the morning. */
 export const HOURS: { hour: number; name: string }[] = [
@@ -37,16 +53,49 @@ function toBlob(c: HTMLCanvasElement): Promise<Blob | null> {
   return new Promise((res) => c.toBlob(res, "image/png"));
 }
 
+/** A card: a meeting, or one look of a place that grows (the botanists' camp). */
+interface Slot {
+  info: EventPictureInfo;
+  stage: number | null;
+}
+const SLOTS: Slot[] = EVENT_PICTURES.flatMap((info): Slot[] => (info.stages ? info.stages.map((_, i) => ({ info, stage: i + 1 })) : [{ info, stage: null }]));
+const slotName = (s: Slot) => (s.stage ? `${s.info.name}, look ${s.stage}` : s.info.name);
+const slotId = (kind: EventKind, stage: number | null) => (stage ? `${kind}${stage}` : kind);
+
 export function EventPictures(props: { source: AssetSource }) {
   const { source } = props;
   const pf = useProfiles();
   const files = useMemo(() => new SceneFiles((n) => source.find(n).then((f) => f?.bytes ?? null)), [source]);
   const pics = useMemo(() => eventFiles(pf.active?.files ?? []), [pf.active?.files]);
   const [hour, setHour] = useState(6);
+  // the meetings' on/off switches (the profile's WORLD/EVENTS.JSON, as in the Play and Game tabs)
+  const events = useEventRules("rooms");
+  // shown at once, while the profile saves
+  const [pending, setPending] = useState<Partial<Record<EventKind, boolean>>>({});
+  const isOn = (kind: EventKind) => pending[kind] ?? events.rules[kind].on;
+  // a switch shown early is dropped once the profile's file says the same
+  useEffect(() => {
+    setPending((p) => {
+      const left = Object.fromEntries(Object.entries(p).filter(([k, v]) => v !== undefined && events.rules[k as EventKind].on !== v));
+      return Object.keys(left).length === Object.keys(p).length ? p : left;
+    });
+  }, [events.rules]);
+  const toggle = async (kind: EventKind, on: boolean) => {
+    setPending((p) => ({ ...p, [kind]: on }));
+    const saved = await events.save(withEvent(events.rules, kind, on));
+    if (!saved) setPending((p) => ({ ...p, [kind]: undefined }));
+    setMsg(
+      saved
+        ? `${eventInfo(kind).name}: ${on ? "on" : "off"} in “${saved.profile.name}” (WORLD/EVENTS.JSON). The Play and Game tabs use it from their next meeting.`
+        : "Couldn't save the switch.",
+    );
+  };
   const [msg, setMsg] = useState("");
-  const [busy, setBusy] = useState<EventKind | null>(null);
+  const [busy, setBusy] = useState<string | null>(null);
   const input = useRef<HTMLInputElement>(null);
-  const forKind = useRef<EventKind>("strayFremen");
+  const forKind = useRef<{ kind: EventKind; stage: number | null }>({ kind: "strayFremen", stage: null });
+  /** a card's picture: its own (look 1 of a place that grows also shows a plain HD/EVENT/<KIND>.PNG) */
+  const picOf = (kind: EventKind, stage: number | null) => pics.get(eventKey(kind, stage)) ?? (stage === 1 ? pics.get(kind) : undefined);
   // The profile's HD character pictures, to draw the meetings' people in the templates and previews.
   const hdIndex = useMemo(() => indexPlayHd(pf.active?.files ?? []), [pf.active?.files]);
   const [hd, setHd] = useState<PlayHd | null>(null);
@@ -62,35 +111,35 @@ export function EventPictures(props: { source: AssetSource }) {
   const hdPeople = (kind: EventKind): number[] =>
     hd ? (eventInfo(kind).people?.looks ?? []).map((l) => l.look).filter((l) => hdIndex.chars.has(l)) : [];
 
-  const template = async (kind: EventKind) => {
+  const template = async (kind: EventKind, stage: number | null) => {
     const scene = await eventScene(memoryAt(6), files, kind, true);
     if (scene.missing.length) {
       setMsg(`Not in your game files: ${scene.missing.join(", ")}. Add them in the 🕹 Game tab.`);
       return;
     }
     const looks = hdPeople(kind);
-    const { canvas, hdFigures } = await drawEventTemplate(scene, HD_TEMPLATE.w, HD_TEMPLATE.h, looks.length ? hd : null);
+    const { canvas, hdFigures } = await drawEventTemplate(scene, HD_TEMPLATE.w, HD_TEMPLATE.h, looks.length ? hd : null, stage ? campLook(stage) : null);
     const b = await toBlob(canvas);
-    if (b) downloadBytes(`EVENT_${kind.toUpperCase()}_${HD_TEMPLATE.w}x${HD_TEMPLATE.h}.png`, new Uint8Array(await b.arrayBuffer()));
+    if (b) downloadBytes(`EVENT_${slotId(kind, stage).toUpperCase()}_${HD_TEMPLATE.w}x${HD_TEMPLATE.h}.png`, new Uint8Array(await b.arrayBuffer()));
     if (hdFigures)
       setMsg(
         `Template with your HD ${looks.map(lookName).join(" and ")} picture${looks.length === 1 ? "" : "s"} (${hdFigures} figure${hdFigures === 1 ? "" : "s"}): 📋 prompt asks to keep ${looks.length === 1 ? "that look" : "each look"}.`,
       );
   };
-  const prompt = (kind: EventKind) => {
-    const text = eventPrompt(kind, HD_TEMPLATE, hdPeople(kind).length > 0);
+  const prompt = (kind: EventKind, stage: number | null) => {
+    const text = eventPrompt(kind, HD_TEMPLATE, hdPeople(kind).length > 0, stage);
     navigator.clipboard?.writeText(text).then(
-      () => setMsg(`Prompt for “${eventInfo(kind).name}” copied: attach the ⤓ template with it.`),
+      () => setMsg(`Prompt for “${slotName({ info: eventInfo(kind), stage })}” copied: attach the ⤓ template with it.`),
       () => setMsg(text),
     );
   };
-  const add = async (kind: EventKind, file: File) => {
-    setBusy(kind);
+  const add = async (kind: EventKind, stage: number | null, file: File) => {
+    setBusy(slotId(kind, stage));
     setMsg("");
     try {
       const ext = /\.(jpe?g|webp)$/i.exec(file.name)?.[1] ?? "png";
-      const old = pics.get(kind);
-      const path = hdEventPath(kind, ext);
+      const old = pics.get(eventKey(kind, stage));
+      const path = hdEventPath(kind, ext, stage);
       const saved = await pf.addFiles([{ path, blob: file }], "rooms");
       if (!saved) throw new Error("no profile to add it to");
       if (old && keyOf(old.path) !== keyOf(path)) await pf.revert(keyOf(old.path));
@@ -99,7 +148,7 @@ export function EventPictures(props: { source: AssetSource }) {
       bmp.close?.();
       const want = HD_TEMPLATE.w / HD_TEMPLATE.h;
       setMsg(
-        `Added to “${saved.profile.name}” as ${path}. The Play tab shows it during that meeting, and the Game tab over the paused game, recoloured for the hour.${
+        `Added to “${saved.profile.name}” as ${path}. The Play tab shows it ${stage ? `at the camp while it has look ${stage}` : "during that meeting"}, and the Game tab over the paused game, recoloured for the hour.${
           Math.abs(shape / want - 1) > 0.03 ? ` Note: it's ${shape.toFixed(2)}:1, the screen is ${want.toFixed(2)}:1, so it's stretched to fit.` : ""
         }`,
       );
@@ -109,11 +158,11 @@ export function EventPictures(props: { source: AssetSource }) {
       setBusy(null);
     }
   };
-  const remove = async (kind: EventKind) => {
-    const f = pics.get(kind);
+  const remove = async (kind: EventKind, stage: number | null) => {
+    const f = picOf(kind, stage);
     if (!f) return;
     await pf.revert(keyOf(f.path));
-    setMsg(`Removed ${f.path}: that meeting shows the game's desert again.`);
+    setMsg(`Removed ${f.path}: ${stage ? "that look shows the game's desert with the camp drawn in again (or an earlier look's picture)" : "that meeting shows the game's desert again"}.`);
   };
 
   // The trails' clues: the same, one picture per clue.
@@ -170,7 +219,7 @@ export function EventPictures(props: { source: AssetSource }) {
       <div className="row" style={{ alignItems: "baseline", flexWrap: "wrap", gap: 8 }}>
         <b>🏜 Desert meetings</b>
         <span className="muted small">
-          {pics.size} of {EVENT_PICTURES.length} painted
+          {Math.min(pics.size, eventSlots())} of {eventSlots()} painted
         </span>
         <span className="grow" />
         <span className="small muted">preview at</span>
@@ -184,7 +233,8 @@ export function EventPictures(props: { source: AssetSource }) {
         One picture per meeting on foot in the desert, the people in it included: the Play tab shows it in place of the desert view while
         the meeting is on, the Game tab over the paused game. Paint it in daylight: it's recoloured for every other hour. Get a picture
         from an image generator with <b>📋 prompt</b> and the <b>⤓ template</b> attached (the game's desert there, with the figures the Play
-        tab shows, painted from your HD character pictures when the profile has them).
+        tab shows, painted from your HD character pictures when the profile has them). The botanists' camp grows each time you trade
+        with them: one picture per look (the template draws the camp at that look); a look without its own picture uses the one before.
       </div>
       <input
         ref={input}
@@ -195,36 +245,55 @@ export function EventPictures(props: { source: AssetSource }) {
         onChange={(e) => {
           const f = e.target.files?.[0];
           e.target.value = "";
-          if (f) void add(forKind.current, f);
+          if (f) void add(forKind.current.kind, forKind.current.stage, f);
         }}
       />
       <div style={{ display: "grid", gridTemplateColumns: `repeat(auto-fill, minmax(${Math.min(PREVIEW_W, 300)}px, 1fr))`, gap: 10, marginTop: 10 }}>
-        {EVENT_PICTURES.map((e) => {
-          const pic = pics.get(e.kind);
+        {SLOTS.map((sl) => {
+          const e = sl.info;
+          const id = slotId(e.kind, sl.stage);
+          const pic = picOf(e.kind, sl.stage);
           return (
-            <div key={e.kind} className="col" style={{ gap: 4 }} data-testid={`event-${e.kind}`}>
-              <EventPreview files={files} kind={e.kind} hour={hour} pic={pic?.blob ?? null} hd={hdPeople(e.kind).length ? hd : null} />
+            <div key={id} className="col" style={{ gap: 4 }} data-testid={`event-${id}`}>
+              <EventPreview files={files} kind={e.kind} stage={sl.stage} hour={hour} pic={pic?.blob ?? null} hd={hdPeople(e.kind).length ? hd : null} />
+              {sl.stage && e.stages && <div className="small muted">{e.stages[sl.stage - 1]}</div>}
+              {(sl.stage ?? 1) === 1 && (
+                <label className="row small" style={{ gap: 6, alignItems: "center" }} title="Whether this meeting happens at all (the Play and Game tabs; saved in the profile's WORLD/EVENTS.JSON)">
+                  <input
+                    type="checkbox"
+                    checked={isOn(e.kind)}
+                    data-testid={`event-on-${e.kind}`}
+                    onChange={(ev) => void toggle(e.kind, ev.currentTarget.checked)}
+                  />
+                  {isOn(e.kind) ? "on in the game" : <span className="muted">off: never met</span>}
+                </label>
+              )}
               <div className="row" style={{ gap: 6, alignItems: "center", flexWrap: "wrap" }}>
                 <span style={{ flex: "1 1 120px" }}>
-                  {e.name}
+                  {slotName(sl)}
                   {pic ? <span style={{ color: "var(--green, #7c7)" }}> ✓</span> : null}
                 </span>
-                <button className="btn tiny" data-testid={`event-template-${e.kind}`} onClick={() => void template(e.kind)} title="The game's desert at this meeting, blown up (with the figures the Play tab shows)">
+                <button
+                  className="btn tiny"
+                  data-testid={`event-template-${id}`}
+                  onClick={() => void template(e.kind, sl.stage)}
+                  title={sl.stage ? "The game's desert there with the camp drawn in at this look and the figures the Play tab shows, blown up" : "The game's desert at this meeting, blown up (with the figures the Play tab shows)"}
+                >
                   ⤓ template
                 </button>
-                <button className="btn tiny" data-testid={`event-prompt-${e.kind}`} onClick={() => prompt(e.kind)} title="Copy a prompt for an image generator (attach the template with it)">
+                <button className="btn tiny" data-testid={`event-prompt-${id}`} onClick={() => prompt(e.kind, sl.stage)} title="Copy a prompt for an image generator (attach the template with it)">
                   📋 prompt
                 </button>
                 <button
                   className={"btn tiny" + (pic ? "" : " primary")}
                   disabled={busy !== null}
-                  data-testid={`event-add-${e.kind}`}
+                  data-testid={`event-add-${id}`}
                   onClick={() => {
-                    forKind.current = e.kind;
+                    forKind.current = { kind: e.kind, stage: sl.stage };
                     input.current?.click();
                   }}
                 >
-                  {busy === e.kind ? "adding…" : pic ? "🖼 replace…" : "🖼 add…"}
+                  {busy === id ? "adding…" : pic ? "🖼 replace…" : "🖼 add…"}
                 </button>
                 {pic && (
                   <>
@@ -235,7 +304,7 @@ export function EventPictures(props: { source: AssetSource }) {
                     >
                       ⤓
                     </button>
-                    <button className="btn tiny" title="Remove it: the game's desert again" onClick={() => void remove(e.kind)}>
+                    <button className="btn tiny" title="Remove it: the game's desert again" onClick={() => void remove(e.kind, sl.stage)}>
                       ✕
                     </button>
                   </>
@@ -313,8 +382,8 @@ export function EventPictures(props: { source: AssetSource }) {
 }
 
 /** The meeting's picture recoloured for the hour, or the game's own desert there (with the figures). */
-function EventPreview(props: { files: SceneFiles; kind: EventKind; hour: number; pic: Blob | null; hd: PlayHd | null }) {
-  const { files, kind, hour, pic, hd } = props;
+function EventPreview(props: { files: SceneFiles; kind: EventKind; stage: number | null; hour: number; pic: Blob | null; hd: PlayHd | null }) {
+  const { files, kind, stage, hour, pic, hd } = props;
   const ref = useRef<HTMLCanvasElement>(null);
   const [note, setNote] = useState("");
   useEffect(() => {
@@ -339,19 +408,20 @@ function EventPreview(props: { files: SceneFiles; kind: EventKind; hour: number;
         ctx.fillRect(0, 0, w, h);
         setNote(`missing ${scene.missing.join(", ")}`);
       } else {
-        const t = await drawEventTemplate(scene, w, h, hd);
+        const t = await drawEventTemplate(scene, w, h, hd, stage ? campLook(stage) : null);
         if (!live) return;
         ctx.drawImage(t.canvas, 0, 0);
-        setNote(t.hdFigures ? "the game's desert, your HD characters (no picture yet)" : "the game's desert (no picture yet)");
+        const what = stage ? "the game's desert, the camp drawn in" : "the game's desert";
+        setNote(t.hdFigures ? `${what}, your HD characters (no picture yet)` : `${what} (no picture yet)`);
       }
     })().catch(() => live && setNote("couldn't draw it"));
     return () => {
       live = false;
     };
-  }, [files, kind, hour, pic, hd]);
+  }, [files, kind, stage, hour, pic, hd]);
   return (
     <div style={{ position: "relative" }}>
-      <canvas ref={ref} style={{ width: "100%", display: "block", borderRadius: 4, background: "#000" }} data-testid={`event-preview-${kind}`} />
+      <canvas ref={ref} style={{ width: "100%", display: "block", borderRadius: 4, background: "#000" }} data-testid={`event-preview-${slotId(kind, stage)}`} />
       {note && (
         <span className="small" style={{ position: "absolute", left: 6, bottom: 4, color: "#fff", textShadow: "0 1px 2px #000", opacity: 0.8 }}>
           {note}

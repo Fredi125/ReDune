@@ -9,7 +9,6 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import type { GameAudio, VoiceTrack } from "../audio/gameAudio";
 import type { Line } from "../engine/lines";
 import type { GameMemory } from "../engine/memory";
-import { characterLook } from "../engine/scene";
 import { lineVoice, promptVoice, TROOP_LEADER_SPEAKER, voiceBases, type LineVoice } from "../engine/voice";
 import { portraitOf } from "../game/hdPrompts";
 import { type CloseUpImage, closeUpImage, type CloseUps, talkingFrames } from "./PlayScreen";
@@ -72,12 +71,12 @@ export function useMapVoice(audio: GameAudio | undefined, mem: GameMemory, on: b
   return on ? track : null;
 }
 
-/** The troop leader's close-up (character 15): at rest and its talking frames, for his box. */
-export function useLeaderFrames(closeUps: CloseUps | undefined, mem: GameMemory, on: boolean): CloseUpImage[] | null {
+/** The contacted troop leader's close-up talking frames (his look, 0x0E–0x10), for his box. */
+export function useLeaderFrames(closeUps: CloseUps | undefined, look: number | null, on: boolean): CloseUpImage[] | null {
   const [frames, setFrames] = useState<CloseUpImage[] | null>(null);
   useEffect(() => {
-    if (!on || !closeUps) return;
-    const name = portraitOf(characterLook(mem, TROOP_LEADER_SPEAKER).look);
+    if (!on || !closeUps || look === null) return;
+    const name = portraitOf(look);
     if (!name) return;
     let live = true;
     closeUps.get(name).then((c) => {
@@ -86,7 +85,7 @@ export function useLeaderFrames(closeUps: CloseUps | undefined, mem: GameMemory,
     return () => {
       live = false;
     };
-  }, [closeUps, mem, on]);
+  }, [closeUps, look, on]);
   return frames;
 }
 

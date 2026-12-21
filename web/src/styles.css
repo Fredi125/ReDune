@@ -200,13 +200,28 @@ tr.clickable:hover { background: #ffffff08; cursor: pointer; }
 .game-overlay { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; background: #000000b0; font-size: 13px; }
 .game-meeting { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); width: min(460px, calc(100% - 32px)); max-height: calc(100% - 24px); overflow: auto; padding: 14px 16px; border-radius: 8px; background: #120c06ee; border: 1px solid var(--amber); box-shadow: 0 6px 30px #000a; font-size: 13px; line-height: 1.45; z-index: 5; cursor: default; }
 .game-meeting p { margin: 0 0 8px; }
+.game-meeting-choices { margin: 0 0 10px; padding-left: 18px; font-size: 12px; }
+.game-meeting-choices li { margin-bottom: 3px; }
+.game-meeting-choices li.blocked { color: var(--dim); }
 .game-meeting.with-picture { top: auto; bottom: 8px; transform: translateX(-50%); max-height: 46%; background: #120c06e0; }
 .game-hud-map { position: absolute; top: 36px; right: 8px; width: min(30%, 300px); padding: 4px; border-radius: 6px; background: #0b0805d9; border: 1px solid var(--border-hi); font-size: 11px; z-index: 4; cursor: default; }
 .game-hud-line { min-height: 1.3em; margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .game-hud-line.wrap { white-space: normal; }
 .game-hud-show { position: absolute; top: 36px; right: 8px; z-index: 4; opacity: 0.85; }
+.game-hud-tabs { flex: 1; display: flex; gap: 3px; min-width: 0; }
+.game-hud-tabs .btn.tiny { padding: 0 6px; }
+.status-panel .status-row { display: flex; gap: 6px; align-items: baseline; margin-top: 3px; line-height: 1.35; }
+.status-panel .status-label { flex: 0 0 74px; color: var(--muted); }
+.status-panel.compact .status-label { flex-basis: 64px; }
+.status-panel .status-value { flex: 1; min-width: 0; }
+.status-panel .status-sub { font-size: 0.92em; }
+.status-panel.compact { font-size: 11px; }
+.status-bar { position: relative; display: inline-block; width: 64px; height: 6px; vertical-align: middle; background: #2a2116; border-radius: 3px; overflow: hidden; }
+.status-bar > span { position: absolute; left: 0; top: 0; bottom: 0; }
+.status-bar > i { position: absolute; top: -1px; bottom: -1px; width: 2px; background: #fff; opacity: 0.85; }
 .game-link-chip { position: absolute; top: 8px; left: 8px; max-width: calc(100% - 120px); display: flex; gap: 6px; align-items: center; padding: 3px 6px; border-radius: 6px; background: #2a0f08e0; border: 1px solid var(--red); font-size: 11px; z-index: 4; cursor: default; }
 .btn.tiny { font-size: 11px; padding: 1px 6px; line-height: 1.4; }
+.game-camp-note { position: absolute; max-width: 60%; padding: 4px 8px; border-radius: 6px; background: #0b1f0ee0; border: 1px solid #5fd36b; color: #d8f5dc; font-size: 11px; z-index: 4; pointer-events: none; }
 .game-hint { position: absolute; left: 50%; bottom: 10px; transform: translateX(-50%); padding: 4px 12px; border-radius: 999px; background: #000000cc; border: 1px solid var(--border-hi); font-size: 11px; color: var(--amber); pointer-events: none; }
 .btn.big { font-size: 15px; padding: 10px 22px; }
 .meter { display: inline-block; width: 70px; height: 6px; border-radius: 3px; background: var(--panel-hi); border: 1px solid var(--border); overflow: hidden; }
@@ -252,13 +267,16 @@ tr.clickable:hover { background: #ffffff08; cursor: pointer; }
 /* profile bar (app header) */
 .profile-bar { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin-right: 8px; }
 .profile-bar select { max-width: 260px; }
-.profile-bar-menu { position: relative; }
-.profile-bar-pop {
+.profile-bar-menu, .menu-wrap { position: relative; }
+.profile-bar-pop, .menu-pop {
   position: absolute; right: 0; top: calc(100% + 4px); z-index: 20; min-width: 220px;
   display: flex; flex-direction: column; gap: 4px; padding: 8px;
   background: var(--panel, #15120d); border: 1px solid var(--border); border-radius: 6px; box-shadow: 0 6px 20px #0008;
 }
-.profile-bar-pop .btn { text-align: left; }
+.profile-bar-pop .btn, .menu-pop .btn { text-align: left; }
+.menu-pop { min-width: 0; white-space: nowrap; }
+.btn .icon { vertical-align: -2px; }
+.game-fullscreen { display: inline-flex; align-items: center; gap: 6px; }
 .save-pack { display: flex; flex-direction: column; gap: 4px; min-width: 300px; }
 .profile-bar-pop hr { border: 0; border-top: 1px solid var(--border); margin: 4px 0; width: 100%; }
 
@@ -293,3 +311,33 @@ tr.clickable:hover { background: #ffffff08; cursor: pointer; }
 .hd-key { display: flex; gap: 6px; align-items: flex-start; padding: 4px 6px; border: 1px solid var(--border); border-radius: 6px; }
 .hd-key img { width: 72px; height: 34px; object-fit: cover; border: 1px solid var(--border); }
 .hd-key.used { border-color: #5fbf6a; box-shadow: inset 0 0 0 1px #5fbf6a55; }
+
+/* The map's info layer (ours, MapInfoLayer.tsx): over the map screen, in the game picture's box */
+/* the mouse goes through to the game (its cursor, its map); only the strip's buttons take it */
+.map-info { position: absolute; inset: 0; pointer-events: none; user-select: none; container-type: size; z-index: 3; }
+.map-info-in { position: absolute; inset: 0; font-size: clamp(9px, 1.3cqw, 15px); line-height: 1.2; color: #f0e0c0; }
+.map-info-lines { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
+.map-info-reach { fill: #4fc3f70f; stroke: #4fc3f7b0; stroke-width: 1.5; stroke-dasharray: 5 4; vector-effect: non-scaling-stroke; }
+.map-info-route { fill: none; stroke: #e8a838; stroke-width: 2; stroke-dasharray: 4 3; vector-effect: non-scaling-stroke; }
+.map-info-route.hark { stroke: #ff5a4a; }
+.map-info-tag { position: absolute; transform: translateY(-50%); display: flex; gap: 0.3em; align-items: center; padding: 0 0.3em; border-radius: 0.35em; background: #0b0805c8; border: 1px solid #ffffff26; white-space: nowrap; font-size: 0.85em; }
+.map-info-tag.far { opacity: 0.72; }
+.map-info-marks { position: absolute; display: flex; gap: 1px; padding: 1px; background: #100c08; pointer-events: none; }
+.map-info-marks > span { display: block; width: 0.5em; height: 0.5em; }
+.map-info-hark { color: #ff7a6a; }
+.map-info-badge { color: #ffd36a; }
+.map-info-quest { color: #ffd36a; }
+.map-info-bar { display: inline-block; width: 1.8em; height: 0.45em; background: #ffffff26; border-radius: 0.2em; overflow: hidden; }
+.map-info-bar > span { display: block; height: 100%; background: var(--amber); }
+.map-info-bar.water > span { background: #59aaff; }
+.map-info-bars { display: inline-flex; flex-direction: column; gap: 0.12em; }
+.map-info-canvas { position: absolute; inset: 0; width: 100%; height: 100%; image-rendering: pixelated; }
+.map-info-card { position: absolute; max-width: 52%; padding: 0.4em 0.6em; border-radius: 0.4em; background: #120c06f0; border: 1px solid var(--amber); font-size: 0.95em; line-height: 1.35; box-shadow: 0 4px 18px #000a; }
+.map-info-card-title { font-weight: 600; color: var(--amber); margin-bottom: 0.15em; }
+.map-info-strip { position: absolute; pointer-events: auto; padding: 0.25em 0.45em; border-radius: 0.4em; background: #0b0805d0; border: 1px solid #ffffff1f; font-size: 0.9em; cursor: default; }
+.map-info-strip-head { display: flex; gap: 0.3em; flex-wrap: wrap; }
+.map-info-btn { font: inherit; font-size: 0.92em; padding: 0.05em 0.45em; border-radius: 0.3em; border: 1px solid #ffffff38; background: transparent; color: inherit; cursor: pointer; }
+.map-info-btn:hover { border-color: var(--amber); }
+.map-info-btn.on { border-color: var(--amber); color: var(--amber); }
+.map-info-line { margin-top: 0.15em; }
+.map-info-line.warn { color: #ffb36a; }

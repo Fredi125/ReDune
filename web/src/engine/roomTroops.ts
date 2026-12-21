@@ -24,7 +24,10 @@
  * The menu (loc_030CA): character 15's line "Fremen Chief" (0x87) is the
  * first slot's, then one more line per slot, 0x88 "2nd Fremen Chief" …
  * 0x8E "8th Fremen Chief"; from GameStage 5 the prospectors' slot says
- * 0x8F "Prospector Chief". All of them are the one figure. Picking a line
+ * 0x8F "Prospector Chief". Each has a figure of his own: character 15 for
+ * the first, the others seated as ids 0x10, 0x11… after the room's
+ * characters (sal_read_position_markers @0x3DD4, [476Ah] − 1 of them) and
+ * drawn as leader id − 0x0F (loc_03D2F, DS:0x476C). Picking a line
  * (loc_0937E): the slot's troop goes to DS:0x476C, Chani's news is checked
  * (loc_01EBE) and the talk's variables come from the troop (loc_031F6);
  * then character 15 talks. The Fremen (14) talk with DS:0x4756's troop

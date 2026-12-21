@@ -46,11 +46,11 @@ import { bootDos, findFiles } from "../game/emulator";
 import { catchWorkers, type MemLink } from "../game/memLink";
 import { isVoicePath } from "../game/resources";
 import { FILTERS, GameRenderer, type FilterId, type FrameOverlay } from "../game/renderer";
-import { buildMask, findRoom, isHdPath, ROOM_H, ROOM_W, SCREEN_H, type Plate } from "../game/hdOverlay";
+import { buildMask, drawnTest, isHdPath, mosaicMask, mosaicMatch, ROOM_H, ROOM_W, SCREEN_H, type Plate } from "../game/hdOverlay";
 import { hdPictures, loadHdRooms, type CharAtlas, type HdRoomsLoaded } from "../game/hdRooms";
 import { findCharacters, placeCharacters, type CharLayer } from "../game/hdChars";
 import { colourStamps, findVehicles, placeVehicles, vehicleColourMap } from "../game/hdVehicles";
-import { colourTransfer, coloursImage, frameVotes, lightOf, pickKey, REF_SKY, relightPlate, skyName } from "../game/hdSky";
+import { colourTransfer, coloursImage, frameVotes, lightOf, pickKey, REF_SKY, findRoomLit, relightAll, skyName } from "../game/hdSky";
 import { assetSourceOver } from "../game/assetSource";
 import { DosAudio } from "../game/audio";
 import { clearGameFiles, deleteGameFile, loadGameFiles, putGameFiles, saveGameFiles } from "../game/store";
@@ -113,6 +113,50 @@ const HD_KEY = "Backquote";
 const HD_KEY_LABEL = "`";
 const isSave = (p: string) => /\.SAV$/i.test(p) && !p.includes("/");
 const baseName = (p: string) => p.replace(/\\/g, "/").split("/").pop() || p;
+
+/** Screenshots: as shown, or the game's own 320×200 pixels (a reference for an HD repaint). */
+function ScreenshotMenu(props: { disabled: boolean; onShot: (original: boolean) => void }) {
+  const [open, setOpen] = useState(false);
+  const box = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const close = (e: MouseEvent) => {
+      if (box.current && !box.current.contains(e.target as Node)) setOpen(false);
+    };
+    document.addEventListener("mousedown", close);
+    return () => document.removeEventListener("mousedown", close);
+  }, [open]);
+  const shot = (original: boolean) => {
+    setOpen(false);
+    props.onShot(original);
+  };
+  return (
+    <div className="menu-wrap" ref={box}>
+      <button className="btn" data-testid="game-shot" disabled={props.disabled} onClick={() => setOpen((o) => !o)} title={props.disabled ? "Start the game to take a screenshot" : "Take a screenshot"}>
+        📷 ▾
+      </button>
+      {open && !props.disabled && (
+        <div className="menu-pop">
+          <button className="btn" data-testid="game-shot-shown" onClick={() => shot(false)} title="What you see, with the upscaling filter and HD pictures">
+            📷 as shown
+          </button>
+          <button className="btn" data-testid="game-shot-original" onClick={() => shot(true)} title="The game's own frame, pixel for pixel: send it as a reference for an HD repaint">
+            🖼 the game's 320×200 pixels
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** Four corners pointing out. */
+function FullscreenIcon() {
+  return (
+    <svg className="icon" viewBox="0 0 16 16" width="14" height="14" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M1.5 5.5v-4h4M10.5 1.5h4v4M14.5 10.5v4h-4M5.5 14.5h-4v-4" />
+    </svg>
+  );
+}
 
 export function GameStudio(props: { active?: boolean }) {
   const active = props.active ?? true;
@@ -177,6 +221,11 @@ export function GameStudio(props: { active?: boolean }) {
     chars: CharLayer;
     /** The characters' HD pictures (hdRooms.ts buildCharAtlas). */
     charAtlas: CharAtlas | null;
+    /**
+     * The last frame of a room drawn plainly (not mid-transition): its room
+     * rows, mask and overlay, for the game's mosaics of it (hdOverlay.ts mosaicMatch).
+     */
+    clean: { plate: Plate; stride: number; frame: Uint8Array; mask: Uint8Array; out: FrameOverlay } | null;
   }>({
     on: true,
     rooms: [],
@@ -195,6 +244,7 @@ export function GameStudio(props: { active?: boolean }) {
     raw: new Uint8Array(ROOM_W * ROOM_H),
     chars: { idx: new Uint8Array(ROOM_W * ROOM_H), list: [] },
     charAtlas: null,
+    clean: null,
   });
   const lastFrame = useRef<{ w: number; h: number; rgb: Uint8Array | null; rgba: Uint8Array | null } | null>(null);
   const folderInput = useRef<HTMLInputElement>(null);
@@ -249,6 +299,7 @@ export function GameStudio(props: { active?: boolean }) {
     hdRef.current.rooms = hdList;
     hdRef.current.plates = hdList.map((x) => x.plate);
     hdRef.current.last = null;
+    hdRef.current.clean = null;
     hdRef.current.light = REF_SKY; // the loader colours sky-lit plates for daytime
     hdRef.current.lastVotes.fill(-2);
     hdRef.current.tintKey = "";
@@ -557,16 +608,37 @@ export function GameStudio(props: { active?: boolean }) {
     const hd = hdRef.current;
     if (!hd.on || !hd.rooms.length || !frame || w !== ROOM_W || h !== SCREEN_H) {
       hd.prev = null;
+      hd.clean = null;
       return null;
     }
     const prev = hd.prev && hd.prevStride === stride && hd.prev.length === frame.length ? hd.prev : null;
-    const found = findRoom(frame, stride, w, h, hd.plates, hd.last, { prev });
-    // Keep a copy: the emulator may reuse its frame buffer.
-    if (!hd.prev || hd.prev.length !== frame.length) hd.prev = new Uint8Array(frame.length);
-    hd.prev.set(frame);
-    hd.prevStride = stride;
+    const keepPrev = () => {
+      // Keep a copy: the emulator may reuse its frame buffer.
+      if (!hd.prev || hd.prev.length !== frame.length) hd.prev = new Uint8Array(frame.length);
+      hd.prev.set(frame);
+      hd.prevStride = stride;
+    };
+    // Paul's visions (news from afar): the game mosaics the room it shows.
+    // The picture is mosaicked the same way, block by block.
+    const cl = hd.clean;
+    if (cl && cl.plate === hd.last && cl.stride === stride) {
+      const mos = mosaicMatch(frame, stride, cl.frame);
+      if (mos) {
+        keepPrev();
+        mosaicMask(frame, stride, cl.frame, cl.mask, mos, hd.mask);
+        return { ...cl.out, mask: hd.mask, mosaic: mos };
+      }
+    }
+    // A view lit by the sky being dissolved in, in another light than the
+    // plates are coloured for (the hour changed while you were indoors), is
+    // found from the pixels drawn so far, and followed from its first passes.
+    const lit = findRoomLit(frame, stride, hd.rooms, hd.plates, hd.last, hd.light, prev);
+    const found = lit.found;
+    hd.light = lit.light;
+    keepPrev();
     if (!found) {
       hd.last = null;
+      hd.clean = null;
       return null;
     }
     hd.last = found.plate;
@@ -574,18 +646,36 @@ export function GameStudio(props: { active?: boolean }) {
     const rect = { x: 0, y: 0, w: ROOM_W, h: ROOM_H };
     const mask = buildMask(frame, stride, found.plate, found.match, hd.mask, hd.raw);
     // A picture with its own spots for the characters, or HD pictures of
-    // them: the renderer draws the figures the game shows there (not
-    // mid-transition, when they're half drawn).
+    // them: the renderer draws the figures the game shows there. Mid-dissolve
+    // they're looked for on the pixels drawn so far, so they dissolve in (or
+    // out) with the room instead of showing the game's own until the end.
+    const drawn = drawnTest(found.match);
     let chars: CharLayer | undefined;
-    if (room.chars && found.match.mode !== "reveal") {
-      const hits = findCharacters(frame, stride, room.chars.stamps, found.match.gain);
+    if (room.chars) {
+      const hits = findCharacters(frame, stride, room.chars.stamps, found.match.gain, drawn);
       if (hits.length) {
         chars = placeCharacters(mask, hd.raw, hits, room.chars.spots, hd.chars, hd.charAtlas?.rects);
         chars.cover = room.chars.cover;
         chars.coverKey = room.id;
       }
     }
-    if (!room.sky) return { key: room.id, image: room.image, rect, mask, gain: found.match.gain, chars };
+    // A plain frame of the room: kept for the game's mosaics of it.
+    const plain = (out: FrameOverlay): FrameOverlay => {
+      if (found.match.mode === "reveal") {
+        hd.clean = null;
+        return out;
+      }
+      const n = ROOM_W * ROOM_H * stride;
+      const c = hd.clean && hd.clean.frame.length === n ? hd.clean : { plate: found.plate, stride, frame: new Uint8Array(n), mask: new Uint8Array(mask.length), out };
+      c.plate = found.plate;
+      c.stride = stride;
+      c.frame.set(frame.subarray(0, n));
+      c.mask.set(mask);
+      c.out = out;
+      hd.clean = c;
+      return out;
+    };
+    if (!room.sky) return plain({ key: room.id, image: room.image, rect, mask, gain: found.match.gain, chars });
 
     // Lit by the sky: recolour the picture to the colours the game shows now.
     // Mid-dissolve the undrawn pixels aren't the view, so its colours are the
@@ -598,13 +688,13 @@ export function GameStudio(props: { active?: boolean }) {
       const light = lightOf(votes, sky.hist, sky.pals);
       if (light !== null && sky.pals.get(light) !== sky.pals.get(hd.light)) {
         hd.light = light;
-        for (const r of hd.rooms) if (r.sky) relightPlate(r.plate, r.sky.pals.get(light)!);
+        relightAll(hd.rooms, light);
       }
     }
     // The vehicles in this view (hdVehicles.ts): parked ornithopters, the
     // harvester. Their pictures are painted in daylight, recoloured for the light shown.
     const veh = room.vehicles;
-    const vehPal = veh && hd.charAtlas && found.match.mode !== "reveal" ? sky.pals.get(hd.light) : undefined;
+    const vehPal = veh && hd.charAtlas ? sky.pals.get(hd.light) : undefined;
     if (veh && vehPal) {
       if (veh.light !== hd.light) {
         colourStamps(veh.stamps, vehPal);
@@ -612,7 +702,7 @@ export function GameStudio(props: { active?: boolean }) {
         veh.maps = new Map([...veh.hists].map(([k, h]) => [k, vehicleColourMap(h, day, vehPal)]));
         veh.light = hd.light;
       }
-      const hits = findVehicles(frame, stride, veh.stamps);
+      const hits = findVehicles(frame, stride, veh.stamps, 1, drawn);
       if (hits.length) {
         const layer = chars ?? hd.chars;
         if (!chars) {
@@ -636,7 +726,7 @@ export function GameStudio(props: { active?: boolean }) {
       hd.tintKey = key.key;
       hd.curVersion++;
     }
-    return { key: key.key, image: key.image, rect, mask, gain: 1, tint: { coeffs: hd.coeffs, version: hd.curVersion }, chars };
+    return plain({ key: key.key, image: key.image, rect, mask, gain: 1, tint: { coeffs: hd.coeffs, version: hd.curVersion }, chars });
   };
 
   // Upload the pictures to the GPU as soon as they're loaded, not on first sight.
@@ -1001,14 +1091,9 @@ export function GameStudio(props: { active?: boolean }) {
             >
               🚶 Continue in Play tab
             </button>
-            <button className="btn" onClick={fullscreen} title="Fullscreen (Esc to leave)">
-              ⛶
-            </button>
-            <button className="btn" disabled={run === "idle"} onClick={() => screenshot(false)} title="Screenshot as shown (with the filter)">
-              📷
-            </button>
-            <button className="btn" disabled={run === "idle"} onClick={() => screenshot(true)} title="Screenshot at the game's own resolution (320×200), e.g. as a reference for an HD repaint">
-              📷 320×200
+            <ScreenshotMenu disabled={run === "idle"} onShot={screenshot} />
+            <button className="btn game-fullscreen" data-testid="game-fullscreen" onClick={fullscreen} title="Play full screen (Esc to leave)">
+              <FullscreenIcon /> Full screen
             </button>
           </div>
         }

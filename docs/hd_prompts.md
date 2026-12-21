@@ -310,8 +310,9 @@ The quirks each prompt asks to keep (read off the close-ups):
 | 0x0B | Emperor Shaddam IV | EMPR | the three horns of hair like a crown, the gold diamond clasp |
 | 0x0C | Harkonnen captain | HARK | the grimace with bared teeth, the quilted armour, the sword point down (the close-up is lit purple: the figure keeps its black and rust-red) |
 | 0x0D | Smuggler | SMUG | the shaven head with two horn-like tufts, the thick beard, the sly look |
-| 0x0E | Fremen chief | FRM1 | the spiky slicked-back hair, the goatee |
-| 0x0F | Fremen troop leader | FRM2 (FRM3) | the spiky black hair, the goatee, the tall pointed collar |
+| 0x0E | Fremen in blue (chief or troop leader of troops 3, 6, 9…) | FRM1 | the spiky slicked-back hair, the goatee, the blue-in-blue eyes |
+| 0x0F | Fremen in brown (troops 1, 4, 7…) | FRM2 | the spiky black hair, the goatee, the tall pointed collar |
+| 0x10 | Fremen in green (troops 2, 5, 8…) | FRM3 | the spiky tufts round the bald crown, the long pointed goatee, the gaunt cheeks (asks for a magenta background: green would be keyed out of his robe) |
 | 0x11 | Gurney, lying down | GURN | as Gurney, lying on his back (landscape format) |
 | 0x12 | Harkonnen captain, in chains | HARK | as the captain, wrists chained in front |
 

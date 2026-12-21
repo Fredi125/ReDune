@@ -30,7 +30,7 @@ dune1992-re/
 │   ├── extract_all.py       ← Batch pipeline → web-ready PNG/WAV/JSON + manifest
 │   ├── bin_decoder.py       ← BIN file decoder (font, tables, anim; --png)
 │   ├── sprite_decoder.py    ← Sprite/graphics HSQ decoder (palettes, pixels; --png/--atlas)
-│   ├── map_decoder.py       ← MAP.HSQ world map decoder
+│   ├── map_decoder.py       ← MAP.HSQ world map decoder (TABLAT rows; --world PNG)
 │   ├── command_decoder.py   ← COMMAND.HSQ string table decoder
 │   ├── hnm_decoder.py       ← HNM video decoder (BMP frame + WAV audio export)
 │   ├── lop_decoder.py       ← LOP background animation decoder
@@ -47,7 +47,7 @@ dune1992-re/
 │   ├── src/codecs/         ← TS ports: compression, sprite, sal, text, voc, map, font, dialogue, condit, conditVM, save, globdata, dat, hnm, herad, tablat, palette, lop, portrait (validated vs Python)
 │   ├── src/ui/             ← Game, Sprites, Rooms, Map, Font, Text, Audio, Music, Video, Story, Play, SaveEditor, ConditStudio, Archive
 │   ├── src/game/           ← Game tab: DOSBox boot (emulators pkg), WebGL filters, audio, input, file loading, live memory link
-│   ├── src/engine/         ← the game's logic rebuilt (Play tab): memory, world (walk), events (leave/arrive), talk, lines, actions, story (chapters, book), smuggler (shop, bills), travel (map, flying), places (new places from packs), desert (on foot), troops, encounters (desert meetings), panel (menus, compass, dial), globe (map screen, globe, results), density (SEE SPICE DENSITY), mapTroops (troops on the map), troopTalk (FIND PROSPECTORS, troop contacts), troopOrders (occupation, equipment, moving troops), music (songs, sounds), random, scene, text
+│   ├── src/engine/         ← the game's logic rebuilt (Play tab): memory, world (walk), events (leave/arrive), talk, lines, actions, story (chapters, book), smuggler (shop, bills), travel (map, flying), places (new places from packs), desert (on foot), troops, encounters (desert meetings), panel (menus, compass, dial), globe (map screen, globe, results), density (SEE SPICE DENSITY), mapTroops (troops on the map), troopTalk (FIND PROSPECTORS, troop contacts), troopOrders (occupation, equipment, moving troops), hourly + troopWork (the hourly update), emperor (shipments, messages), raids, news, ending, music (songs, sounds), random, scene, text
 │   └── test/codecs.test.ts ← Byte-for-byte cross-check against lib/ using gamedata (83 checks)
 ├── docs/               ← Technical documentation
 │   ├── save_format.md      ← Complete save file map
@@ -259,7 +259,7 @@ python3 tools/condit_decompiler.py samples/CONDIT.HSQ --chains
 - [x] **8-bit scene-background decode** → the ~82 full-screen 320×152 images (room interiors `DS*`/`DP*`/`DH*`/`DV*`/`DF*`/`VIL*`, `INT*` landscapes, `VG*`, `PALAIS`, `BOOK`, `IRUL*` subtitle strips) are **256-colour**, not 4-bit. `palette_offset 0xFE/0xFF` flags 8-bit mode (one byte/pixel, same RLE control, no scanline align). Added the branch to `decode_sprite`/`decodeSprite` (Python↔TS byte-identical, tested); **0xFE = opaque (colour 0 drawn), 0xFF = colour 0 transparent** (DN386 blit @0x0E2D; an older note here read 0xFE as "has its own palette": the palette is the file's, e.g. BALCON.HSQ has none). Was previously mis-decoded as 4-bit dither-noise. **No extra header bytes in palette-less sheets** (`pal_end == 2`): the old `dunespr.c` rule skipped 2 bytes there and wrapped/shifted every outside view, the balcony (by 370 px), IRUL*, ICONES, ORNY, SKY…; without it 447/448 compressed streams end exactly at the next sprite and all 77 raw ones fit (test "Palette-less sheets"). Encoder fixed too (it wrote 2 zero bytes).
 - [x] **Web: scene-background viewing wired** → Sprites tab now renders the 8-bit backgrounds; palette-bearing ones show immediately, and a 🎨 "scene palette…" picker borrows any other file's palette to colourise the palette-less ones (also fills gaps for partial palettes like `VG*`); grayscale fallback so they're never blank. Editing 8-bit backgrounds is guarded (4-bit quantiser); export still re-emits them verbatim.
 - [x] **Irulan intro subtitles decoded** → `IRUL1..9.HSQ` are 8-bit subtitle text strips (IRUL1 = "A beginning...", readable via the 8-bit decode + IRULAN.HNM palette / grayscale). Extracted the 30-pair show/clear frame timeline (`IRULAN_SUBTITLE_FRAMES` in `lib/constants.py`, verified @0x22A58). Strips are viewable in the Sprites tab today; a frame-synced subtitle overlay on the Video tab is a ready follow-up (gamedata has IRUL1-9, a subset of the full ~30-line sequence).
-- [x] Decode MAP.HSQ world map → `tools/map_decoder.py` (320×152 tiles, regions, locations)
+- [x] Decode MAP.HSQ world map → `tools/map_decoder.py`: **197 TABLAT rows** (398 cells at the equator row 0x62FC … 6 at the poles, 399 gap bytes), cell = height (0x0F) + zone (0x30: green / Fremen / Harkonnen) + location (0x40, set at start-up); `--world` / `--stored` PNGs match the web Map tab pixel for pixel. (Fixed Dec 2026: it was read 320 wide, which gave stripes.)
 - [x] Decode COMMAND.HSQ string table → `tools/command_decoder.py` (all 186 HSQ files classified)
 - [x] Decode HNM video format → `tools/hnm_decoder.py` (LZ frame decompression, BMP+WAV export)
 - [x] Decode LOP background animations → `tools/lop_decoder.py` (4-phase PackBits, 152×190 blit)
@@ -286,7 +286,7 @@ python3 tools/condit_decompiler.py samples/CONDIT.HSQ --chains
 - [x] Codec parity tests → `web/test/codecs.test.ts` (35 checks, byte-for-byte vs Python on real game files)
 - [x] Web Rooms tab → SAL decode/edit + canvas compositor (layout + decoration sprites) + byte-identical .SAL export
 - [x] Web Text tab → PHRASE/COMMAND string editor (lossless edit form, re-export .HSQ) for translations/mods
-- [x] Web Map tab → MAP.HSQ heatmap viewer + **terrain paint editor** (✎ brush, export valid MAP.HSQ); Web Audio tab → VOC sound playback + WAV export
+- [x] Web Map tab (rebuilt Dec 2026, `ui/MapViewer.tsx` + `game/mapViews.ts`): MAP.HSQ by its real TABLAT rows (was read 320 wide: stripes). Views: 🗺 world (rows stretched to 398), ▤ as stored, 🌍 the game's own globe (DN386 23/24 + ONMAP colours; drag, spin, SEE RESULTS colours), ▣ the SEE DUNE MAP view (entry 29; arrows, drag). Colours: the game's, SEE RESULTS, height, zones, spice fields (MAP2.HSQ). Inspector (latitude/longitude, row, byte, height, zone, field and the place that owns it), counts, a save's places (table, markers on every view) and zones. Paint editor on the cells: height / zone / spice field brush, Alt+click picks, undo/redo, ⤓ MAP.HSQ / MAP2.HSQ + ▶ use in game, ⤓ PNG of any view. With a save open, the zone brush paints **the save's zones** (a save keeps its own, they replace MAP.HSQ's on load: `zonesFromBits` / `zonesToBits` = @0xB473 / @0xB427, byte for byte on all sample saves) → ⤓ the save, ▶ Play this save, 🚶 Walk & talk (green next to a sietch turns its desert views on foot VG01–10, tested). Files found like the other tabs (profile → Game tab → DUNE.DAT → gamedata); Web Audio tab → VOC sound playback + WAV export
 - [x] Data-format recompile verified → MAP/MAP2/GLOBDATA decode→hsqCompress decode back to the (edited) grid losslessly (HSQ is non-unique so not byte-identical, but a valid replacement); foundation for the MAP terrain editor
 - [x] CONDIT studio file-type detection (warns when a sprite/other HSQ is loaded instead of CONDIT)
 - [x] Web Story tab → DIALOGUE×CONDIT×PHRASE cross-reference ("visual novel" tier: option, gating condition, spoken line)
@@ -392,7 +392,8 @@ python3 tools/condit_decompiler.py samples/CONDIT.HSQ --chains
   EVENING/MORNING; a mini-map back to the nearest place and
   `WORLD/DESERT.JSON` longer walks (rebuilt game only). **Meetings in the
   desert** (`engine/encounters.ts`, profile `WORLD/EVENTS.JSON`, rebuilt
-  game only): stray Fremen, give water, ACCEPT → 25–75 join the nearest
+  game only): stray Fremen, give water (or send 2 free ornithopters of
+  your sietch, 1 from worm riding: +50 %), ACCEPT → 25–75 join the nearest
   Fremen troop (`engine/troops.ts`: DS:0x8AA, +0x1A population, the real
   layout, now also in both Save editors); tracks → FOLLOW → a place not on
   your map yet whose chapter has come (loc_04101's rule; pack places can be
@@ -421,10 +422,40 @@ python3 tools/condit_decompiler.py samples/CONDIT.HSQ --chains
   picture `HD/TRAIL/<PHASE>_<KIND>.PNG` in the open desert. Finds at Q: a
   spice cache (DS:0xA0), a wreck's loot at the sietch (1 laser gun 40 %,
   2 krys 30 %, krys + laser 20 %, 2 lasers 10 %: +0x17 / +0x16), a
-  Harkonnen patrol (nearest Harkonnen troop −10–30). Quests done are remembered in
-  the browser (`QuestLog`, "place:k" → day done, localStorage
-  `redune.quests.done`, Play + Game tabs; done only from that day on, so an
-  older save brings them back; **forget** in the quest list). Used with the
+  Harkonnen patrol (`engine/patrol.ts`: 8–20 % of the nearest Harkonnen
+  troop; send the troop at the sietch, its losses by army level, none from
+  Average; bend a soldier's mind with Paul's powers; steal laser guns;
+  dimmed choices say why; a broken patrol's camp may give guns, spice, an
+  ornithopter or cost its garrison), a crashed trader (from
+  GameStage 0x4F: a free ornithopter of the sietch for 2000–2500 kg, or
+  its Fremen mend his for 500), the Reverend Mothers' test (with Paul's
+  powers: a Fremen lore question in a cave, DS0; power ±1–10, never
+  below 2), a cistern under the
+  plants (only where it's green: water +0x1B for the nearest wind-trap), a
+  water trader (water for spice / krys / lasers / weirding from the
+  nearest wind-trap's sietch); and **the botanists' camp** (met at a
+  quest's end, F on your map once found, water for spice or a spare
+  harvester every 3 days, the camp grows over 5 looks: `game/campDraw.ts`,
+  `HD/EVENT/BOTANISTS<n>.PNG`), a spice blow (from GameStage 0x4F:
+  harvest it, density +20–60 at the sietch's field +0x12, a worm 35 %
+  takes the harvester unless a free ornithopter lifts it; or gather
+  100–300 kg), Harkonnen deserters (5–15 men from the nearest Harkonnen
+  troop to the nearest Fremen one, army skill +4–12; 35 % a spy among
+  them brings a raid unless Paul or Thufir probes them first). Deeds
+  give charisma (`engine/deeds.ts`, through @0x6F78: water +2, walking
+  past −2, …) and the characters following you help (Gurney / Stilgar
+  fight, Thufir sneaks and questions, Duncan trades, Chani / Jessica the
+  test, Harah the cistern; not Kynes). A quarter of the quests don't wait
+  (gone after 1–2 days, orange on the map); follow-ups come back to a
+  sietch's next quest (the crashed trader returns with a gift, a broken
+  patrol's survivors leave tracks to their fortress). Every meeting has
+  an on/off switch on its card in the Rooms tab → 🏜 Desert meetings;
+  📊 a status panel (spice, charisma, Paul's reach, troops, who's with
+  you) in the Play tab and over the game. Quests done are remembered in
+  the browser (`QuestLog`, "place:k" → the game hour done = DS:2,
+  localStorage `redune.quests.log`, old day logs moved to their day's first
+  hour; Play + Game tabs; done only from that hour on, so an older save,
+  even an hour earlier, brings them back; **forget** in the quest list). Used with the
   original's steps in the Play tab and over the original game in the Game
   tab (meetings only at Q there); the cell mini-map stays for longer walks.
   **The mini-map and meetings in the original game** (Game tab, Dec 2026):
@@ -520,10 +551,49 @@ python3 tools/condit_decompiler.py samples/CONDIT.HSQ --chains
   attacks and places taken (a fortress a sietch two days later) or taken
   back, ecology spreading green (the disc loc_064B2, cells written to the
   save's bits), wind-traps built, bulbs; the log says what happened. The
-  Game tab's live memory is left to the original. Not yet (shown as "not
-  rebuilt"): scripted scenes, the Emperor's shipments (hour 3) and the
-  Harkonnens' raids (hour 4), battles where you are, the final scenes,
-  pictures, worms.
+  Game tab's live memory is left to the original. **The Emperor, raids,
+  news and the end** (Dec 2026, `engine/emperor.ts`, `engine/raids.ts`,
+  `engine/news.ts`, `engine/ending.ts`; docs/engine.md "Hour 3" …):
+  hour 3's demands and reminders by mood (loc_020A4, table CS:0x2161),
+  the shipment when you walk into the comm room with Duncan (loc_02566),
+  the start alone in the desert at chapter 0x14 (loc_01071); the comm
+  room's VIEW NEW MESSAGES / Messages already seen (loc_0283A, read
+  loc_0290B, " Viewed" / " WHAT ? "); hour 4's raids (loc_01F64: target
+  ui_comm @0x2017, two Harkonnen troops sent, news 0x0F0C); news told
+  in person or from afar on the idle walking menu (loc_02B2A, entry 132;
+  DS:0xFB isn't loaded from a save, @0xB3CD); the end (DS:0x46D9: text
+  string reason + 0xBA over the room, RESTART GAME / EXIT GAME, song 13;
+  the Emperor's Sardaukar, the Water of Life under charisma 100). Not yet
+  (shown as "not rebuilt"): scripted scenes, battles where you are, the
+  final scenes, pictures, worms. **The map's info layer** (Dec 2026,
+  `engine/mapInfo.ts`, `ui/MapInfoLayer.tsx`; docs/engine.md): labels
+  over SEE DUNE MAP (Play tab) and over the original's map screen (Game
+  tab, live link: DS:0x46EB map flag, DS:0x197C view, DS:0x1954 contact):
+  per place spice / density / troops and jobs / Harkonnen men /
+  equipment / wind-trap / quests (B after the Water of Life), Paul's
+  reach as an outline (contactDistance's exact edge), troops on the move
+  with routes and arrival (exact for the next hour, "about" further:
+  the coin DS:0 is shared), the Emperor's next demand (day, range) or
+  days left on a late one, the next raid's hour and target; troops +
+  spice lenses (both on by default), strip with on / off / fold; never
+  changes memory. Labels and cards are drawn in the game's style
+  (`game/mapCard.ts`: ONMAP icons, DNCHAR fonts, the place box's colours,
+  a water bar under the density bar), the card where the game's box
+  would go (loc_05F25) or docked to it when it's up (DS:0x46F8 /
+  DS:0x1668). Harkonnen men and equipment show only after espionage or
+  a fight there, in stages (loc_072B0's thresholds: present → rough men
+  → men and equipment → stock), kept once learnt (`intelOf`). Quest
+  meetings are weighted (`questKind`, EVENTS.JSON `quests.weights`: the
+  spice cache 0.4) and never the same twice running at a sietch.
+  **Permanent spots** (`SpotKind`, `spotsNow`, `questMeeting`; docs/engine.md):
+  the botanists' camp (F, 2 a game), the Reverend Mothers' cave (M, 1), a
+  spice blow (`*`, 4, one per region: SEND A HARVESTER spends one of the
+  sietch's +0x14 and renews its field +0x12 by 2–3 levels of 16) and a
+  cistern (C, 4, one per region) stay on the square where a quest met them,
+  met again every 3 / 5 / 2 / 3 days (EVENTS.JSON `spots`), kept in the
+  quest log (`spot|kind|sietch|region|lon|latF`); a framed colour square
+  per kind over the sietch on the map screens (`drawSpotMarks`) and a line
+  on its card.
 - [ ] Stage 2: own emulator core with replacement gfx/music/sound drivers + a
   harness that diffs against the original. Stage 3: HD presentation. Stage 4:
   gradual logic port.
@@ -569,9 +639,20 @@ python3 tools/condit_decompiler.py samples/CONDIT.HSQ --chains
   the game's own sunset/night/morning, the same 2 px off). Extra pictures for other lights = keyframes (closest
   used). Views are recognised in all 928 view×light frames (27 views, the
   balcony, the garden); a light shown
-  exactly relights every sky plate (`lightOf`/`relightPlate`) so dissolves are
-  followed from the first pass (the first dissolve into a new light shows the
-  original until ~70 % is drawn). Rooms tab: pictures per light, template and
+  exactly relights every sky plate (`lightOf`/`relightPlate`), and a view
+  dissolved in under a new light (going out after hours indoors:
+  `loc_02DFB` dissolves only when the palette kind changes) is relit from the
+  pixels drawn so far (`revealedLight` / `findRoomLit`), so dissolves are
+  followed from the first pass (was: the original until ~70 % was drawn),
+  characters and vehicles included (found on the pixels drawn so far,
+  `drawnTest`).
+  **Paul's visions** (`loc_02B2A` → DN386 effects 0x28 / 0x26: 2×2 / 4×4
+  mosaics of the room, offsets cycling per pass; 0x06 / 0x2E reach 8×8;
+  docs/vga_overlays.md): `mosaicMatch` finds the pass per 8-row band
+  against the last plain frame (frames catch the driver part-way), the
+  shader reads picture, figures and mask at each block's pixel, so the HD
+  picture blurs block for block (stand-in DOS program: every frame of both
+  effects followed). Rooms tab: pictures per light, template and
   recoloured preview at the hour picked, "HD n of m views" on place cards.
   Verified in headless Chromium with a DOS program switching lights (GPU
   result within ~2/255 of the CPU recolour). **Characters in HD rooms**
@@ -583,8 +664,11 @@ python3 tools/condit_decompiler.py samples/CONDIT.HSQ --chains
   slot, stamped with only what the furniture in front leaves visible) and the
   shader draws them at their spots under the cursor. Verified in headless
   Chromium (4 figures found, one moved). **HD pictures of the figures**:
-  `HD/CHAR/0X<look>.PNG` (18 looks: the 16 characters, 0x11 Gurney lying,
-  0x12 the captain in chains), Rooms tab 👥 → 🖼 HD pictures of the
+  `HD/CHAR/0X<look>.PNG` (19 looks: characters 0–13 by id, the Fremen
+  chief / troop leaders by their troop, 0x0E + troop id % 3 = blue / brown /
+  green 0x10, whose robe takes SIET1.HSQ's greens (loc_09123; the room's
+  seating loc_03127 is ported, `roomSeating`, 2nd leaders = ids 0x10…),
+  0x11 Gurney lying, 0x12 the captain in chains), Rooms tab 👥 → 🖼 HD pictures of the
   characters (template 6 × 7.2, plain background keyed out, other shapes
   fitted head to feet by outline); the Game tab draws them from one atlas,
   mirrored/shrunk like the sprite, hidden by the furniture in front (per-slot
@@ -673,7 +757,7 @@ python3 tools/condit_decompiler.py samples/CONDIT.HSQ --chains
   Export .HSQ" that writes edited patches back and re-compresses — closes the
   music mod loop.
 
-- [x] True MAP globe projection → `MapViewer` globe mode wraps the **real
+- [x] True MAP globe projection (superseded Dec 2026 by the game's own globe in the Map tab) → `MapViewer` globe mode wraps the **real
   MAP.HSQ terrain** onto the sphere (GLOBDATA longitude ramps + TABLAT
   foreshortening + limb shading) with a Dune desert palette (`map.ts planetColor`),
   replacing the row-major heatmap. Verified: real terrain varies across the disc

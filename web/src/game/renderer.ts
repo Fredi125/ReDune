@@ -70,6 +70,9 @@ uniform int uHdOn;
 uniform vec4 uHdRect;
 uniform float uHdGain;
 uniform int uTint;
+// A mosaic of the room, per band of 8 rows (block size, the block's pixel): 0 = none.
+uniform int uMosaicOn;
+uniform vec3 uMosaic[${ROOM_H / 8}];
 // Characters moved to their spots in the picture (hdChars.ts placeCharacters):
 // which figure the game drew at each room pixel, and each figure's boxes in
 // room pixels (where the game drew it, where it goes) and cut line.
@@ -125,6 +128,20 @@ void main() {
   // broken derivatives at a box's edge (a blurred line down its side).
   vec2 rpAll = (vUv - uHdRect.xy) / max(uHdRect.zw, vec2(1e-6)) * vec2(${ROOM_W}.0, ${ROOM_H}.0);
   vec2 rpDx = dFdx(rpAll), rpDy = dFdy(rpAll);
+  // Mid-mosaic, the room's layers are all read at the pixel the block takes
+  // its colour from (the game's own pixels are mosaicked already).
+  vec2 uv = vUv;
+  if (uHdOn == 1 && uMosaicOn == 1) {
+    vec2 rr = rpAll / vec2(${ROOM_W}.0, ${ROOM_H}.0);
+    if (rr.x >= 0.0 && rr.y >= 0.0 && rr.x < 1.0 && rr.y < 1.0) {
+      vec2 p = floor(rpAll);
+      vec3 mo = uMosaic[clamp(int(p.y) / 8, 0, ${ROOM_H / 8 - 1})];
+      if (mo.x > 0.0) {
+        vec2 s = min(p - mod(p, mo.x) + mo.yz, vec2(${ROOM_W - 1}.0, ${ROOM_H - 1}.0));
+        uv = uHdRect.xy + (s + 0.5) / vec2(${ROOM_W}.0, ${ROOM_H}.0) * uHdRect.zw;
+      }
+    }
+  }
   vec3 c;
   if (uMode == 0) {
     c = texelFetch(uTex, ivec2(min(floor(vUv * uTexSize), uTexSize - 1.0)), 0).rgb;
@@ -135,9 +152,9 @@ void main() {
   }
   // HD picture behind the game's own foreground (mask: 1 = the game's pixel).
   if (uHdOn == 1) {
-    vec2 r = (vUv - uHdRect.xy) / uHdRect.zw;
+    vec2 r = (uv - uHdRect.xy) / uHdRect.zw;
     if (r.x >= 0.0 && r.y >= 0.0 && r.x <= 1.0 && r.y <= 1.0) {
-      float m = smoothstep(0.2, 0.8, texture(uMask, vUv).r);
+      float m = smoothstep(0.2, 0.8, texture(uMask, uv).r);
       vec3 h = texture(uHd, r).rgb;
       if (uTint == 1) h = tintHd(h, r);
       c = mix(h * uHdGain, c, m);
@@ -211,6 +228,13 @@ export interface FrameOverlay {
   tint?: { coeffs: Float32Array; version: number };
   /** Characters the renderer draws at their spots in the picture (an indoor room with a spots file). */
   chars?: CharLayer;
+  /**
+   * The game is mosaicking the room (DN386's mosaics, hdOverlay.ts
+   * MOSAIC_OFFSETS): per band of 8 rows (MOSAIC_BANDS), every N×N block
+   * shows the composite (picture, figures, the mask) at the block's pixel
+   * `ox, oy`, like the game's blocks; null = the band is drawn plainly.
+   */
+  mosaic?: readonly ({ n: number; ox: number; oy: number } | null)[];
 }
 
 interface Pass {
@@ -582,6 +606,12 @@ export class GameRenderer {
       gl.uniform4f(u("uHdRect"), o.rect.x / fw, o.rect.y / fh, o.rect.w / fw, o.rect.h / fh);
       gl.uniform1f(u("uHdGain"), o.gain);
       gl.uniform1i(u("uTint"), o.tint ? 1 : 0);
+      gl.uniform1i(u("uMosaicOn"), o.mosaic ? 1 : 0);
+      if (o.mosaic) {
+        const mo = new Float32Array((ROOM_H / 8) * 3);
+        o.mosaic.forEach((m, b) => m && b < ROOM_H / 8 && mo.set([m.n, m.ox, m.oy], b * 3));
+        gl.uniform3fv(u("uMosaic"), mo);
+      }
       const chars = o.chars?.list ?? [];
       gl.uniform1i(u("uChars"), Math.min(chars.length, MAX_PLACED));
       if (chars.length) {
@@ -626,6 +656,7 @@ export class GameRenderer {
     } else {
       gl.uniform1i(u("uTint"), 0);
       gl.uniform1i(u("uChars"), 0);
+      gl.uniform1i(u("uMosaicOn"), 0);
     }
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
   }

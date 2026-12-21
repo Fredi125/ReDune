@@ -28,7 +28,7 @@ import { lookSize, type CharSlot } from "../game/hdChars";
 import { harvesterAnchor, harvesterPlume, ornyAnchors, PLUME_KEY, vehicleArtOf, vehicleInfo, type VehicleArt, type VehicleKind } from "../game/hdVehicles";
 import { parkedOrnithopters } from "./vehicles";
 import type { GameMemory } from "./memory";
-import { inRoom, location, place, roomInfo } from "./world";
+import { fremenLook, inRoom, location, place, roomInfo, roomSeating } from "./world";
 
 export type Loader = (name: string) => Promise<Uint8Array | null>;
 
@@ -159,9 +159,13 @@ export function outsideBackdrop(salFile: string, kind: number, region: number): 
   return list?.[0] ?? null;
 }
 
-/** The look (PERS sprite pair) a character is drawn with. */
+/**
+ * The look (PERS sprite pair) a character is drawn with (loc_03D2F: ids
+ * from 0x0F are the troop leaders, the n-th = id − 0x0F; loc_09123 picks a
+ * Fremen's look by his troop, world.ts `fremenLook`).
+ */
 export function characterLook(mem: GameMemory, id: number): { look: number; dy: number } {
-  let look = Math.min(id, 0x0f);
+  let look = id >= 0x0e ? (fremenLook(mem, id) ?? Math.min(id, 0x0f)) : id;
   let dy = 0;
   const stage = mem.u8(0x2a);
   if (look === 4 && stage >= 0x15 && stage < 0x20) {
@@ -186,8 +190,19 @@ export function characterSlots(mem: GameMemory, slotCount: number): (number | nu
     if (slots[b] !== null) b = slots.indexOf(null);
     if (b >= 0) slots[b] = who.index;
   }
+  // The other troop leaders seated here (sal_read_position_markers @0x3DD4:
+  // ids 0x10, 0x11… after the 16 characters), drawn as "records" 16, 17….
+  const extra = roomSeating(mem).leaders.length - 1;
+  for (let id = 0x10; id < 0x10 + extra; id++) {
+    let b = (id + ch) % slotCount;
+    if (slots[b] !== null) b = slots.indexOf(null);
+    if (b >= 0) slots[b] = id;
+  }
   return slots;
 }
+
+/** A figure's character record: the extra troop leaders (16, 17…) are character 15's. */
+export const figureRecord = (owner: number) => (owner >= 16 ? 15 : owner);
 
 export async function renderScene(mem: GameMemory, files: SceneFiles): Promise<Scene | null> {
   const p = place(mem);
@@ -296,7 +311,7 @@ export async function renderScene(mem: GameMemory, files: SceneFiles): Promise<S
       const rec = next >= 0 ? slots[next] : null;
       next--;
       if (rec === null || !pers) return;
-      const id = mem.u8(0xfd8 + 16 * rec + 0x0e);
+      const id = rec < 16 ? mem.u8(0xfd8 + 16 * rec + 0x0e) : rec;
       const { look, dy } = characterLook(mem, id);
       who = rec;
       figPix = [];
@@ -412,6 +427,8 @@ export async function renderView(
     harvester?: { k: number; working: boolean } | null;
     /** Ornithopters parked in front of a place's first view (as its first room draws them). */
     ornithopters?: { count: number; sietch: boolean } | null;
+    /** Ornithopters at these anchors (a meeting's: the crashed trader's), as draw_orni places them. */
+    orniAt?: { x: number; y: number }[] | null;
   } = {},
 ): Promise<Scene> {
   const missing: string[] = [];
@@ -480,14 +497,12 @@ export async function renderView(
     figPix = null;
     return got;
   };
-  if (opts.ornithopters?.count) {
+  const anchors = [...(opts.ornithopters?.count ? ornyAnchors(opts.ornithopters.sietch, opts.ornithopters.count) : []), ...(opts.orniAt ?? [])];
+  if (anchors.length) {
     const orny = await files.sheet(vehicleInfo("ORNY").sheet);
     if (!orny) missing.push(vehicleInfo("ORNY").sheet);
     const art = orny ? vehicleArtOf("ORNY", orny.file) : null;
-    if (art)
-      ornyAnchors(opts.ornithopters.sietch, opts.ornithopters.count).forEach((a, n) =>
-        shown.push(drawVehicle(art, 0, a.x, a.y, vehicleInfo("ORNY").key, OWNER_VEHICLE - n, sinkAs)),
-      );
+    if (art) anchors.slice(0, 16).forEach((a, n) => shown.push(drawVehicle(art, 0, a.x, a.y, vehicleInfo("ORNY").key, OWNER_VEHICLE - n, sinkAs)));
   }
   // the harvester near the place you left (loc_04D06), its dust plume behind it while it works
   const hv = opts.harvester;

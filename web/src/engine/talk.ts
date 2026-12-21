@@ -60,7 +60,7 @@ export function sayFrom(ctx: Ctx, id: number, entry: number, greeting: boolean):
 }
 
 /** Note when a character joined (+8) or left (+0x0A) you, unless the other was within 2 hours (loc_0956D @0x956D). */
-function stamp(mem: GameMemory, id: number, left: boolean): void {
+export function stamp(mem: GameMemory, id: number, left: boolean): void {
   const si = characterRecord(id);
   const t = mem.u16(2);
   if (((t - mem.u16(si + 8 + (left ? 0 : 2))) & 0xffff) >= 2) mem.set16(si + 8 + (left ? 2 : 0), t);

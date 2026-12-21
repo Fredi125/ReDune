@@ -81,7 +81,9 @@ export type WorkKind =
   | "item"
   | "stopped"
   | "sietch"
-  | "spied";
+  | "spied"
+  | "emperor"
+  | "raid";
 
 export interface WorkEvent {
   kind: WorkKind;
@@ -285,6 +287,16 @@ export function motivationDown(mem: GameMemory, t: number, al: number): void {
 /** loc_06F56: every troop working for you + al motivation. */
 function allMotivationUp(mem: GameMemory, al: number): void {
   for (let t = TROOPS_FIRST; t < TROOPS_END; t += TROOP_SIZE) if (!(mem.u8(t + 3) & 0xa0)) motivationUp(mem, t, al);
+}
+
+/** increase_charisma_by_al @0x6F78 on memory alone (story.ts increaseCharisma notes it too): up to 0xC8; every 4 points raise your troops' motivation. */
+export function charismaUp(mem: GameMemory, by: number): void {
+  const ah = mem.u8(0x29);
+  let al = (by + ah) & 0xff;
+  if (al > 0xc8) al = 0xc8;
+  mem.set8(0x29, al);
+  const step = (((al & 0xfc) - (ah & 0xfc)) & 0xff) >> 2;
+  if (step) allMotivationUp(mem, step);
 }
 
 /** loc_06FB0: charisma − al (at least 1); every 4 points lost lower your troops' motivation. */
@@ -773,7 +785,7 @@ function settle(mem: GameMemory, t: number, log?: WorkLog): void {
 }
 
 /** loc_083FD: your troops at the place go to battle (job 6); prospectors stop. */
-function allAttack(mem: GameMemory, di: number): void {
+export function allAttack(mem: GameMemory, di: number): void {
   eachYoursAt(mem, di, (s) => {
     if (mem.u8(s + 3) & 0x20) return;
     const job = mem.u8(s + 3) & 0x0f;

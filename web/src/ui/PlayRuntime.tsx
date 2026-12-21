@@ -26,10 +26,13 @@ import { TravelMap } from "./PlayMap";
 import { characters, gameTime, inRoom, location, place, roomInfo } from "../engine/world";
 import { ACTION_NAMES, bookPages, conditionHolds, DIALOGUE_ENTRIES, entryPtr, ITEMS, kg, phraseIndex, SMUGGLER, smugglers, Talk, type Effect, type Line } from "../engine/talk";
 import { tryWalk, type RoomEvent } from "../engine/events";
-import { characterLook, renderScene, renderView, sceneRgba, SceneFiles, type Scene } from "../engine/scene";
+import { closeMessage, messageList, readMessage, shipmentsCanStart, startShipments, type Message, type ReadMessage } from "../engine/emperor";
+import { clearEnd, endCommand, END_MENU, END_REASONS, gameEnd } from "../engine/ending";
+import { newsDue, tellNews } from "../engine/news";
+import { characterLook, figureRecord, OWNER_FIGURE, renderScene, renderView, sceneRgba, SceneFiles, type Scene } from "../engine/scene";
 import { harvesterShown } from "../engine/vehicles";
 import { hdTargetOf, indexPlayHd, placePicturePath, PlayHd, type HdFrame } from "../game/playHd";
-import { drawEventPicture, EVENT_MAX_W, eventFiles, eventHeight, eventTint } from "../game/hdEvents";
+import { drawEventPicture, EVENT_MAX_W, eventFiles, eventHeight, eventPictureFor, eventTint } from "../game/hdEvents";
 import { browserQuestStore } from "../game/questStore";
 import { hdRoomPath, hdViewPath } from "../game/hdOverlay";
 import {
@@ -58,7 +61,10 @@ import { framebufToRGBA, HnmFile } from "../codecs/hnm";
 import { DesertPanel } from "./PlayDesert";
 import {
   acceptJoin,
-  FIND_INFO,
+  botanistFigures,
+  findChoices,
+  type FindChoice,
+  footMapNow,
   isFind,
   takeFind,
   DEFAULT_EVENTS,
@@ -68,17 +74,20 @@ import {
   type EventRules,
   followTracks,
   giveWater,
+  sendOrnis,
+  strayOrniChoice,
   meetText,
   newEventState,
   parseEventRules,
-  pathEncounter,
-  pathKinds,
+  questMeeting,
+  spotMeeting,
   refuseJoin,
   rollEncounter,
   type EventKind,
   walkOn,
 } from "../engine/encounters";
-import { FootMaps, footStepTo, trailClue, type TrailClue } from "../engine/footMap";
+import { FootMaps, footStepTo, spotHere, trailClue, type TrailClue } from "../engine/footMap";
+import { type CampLook, campLook, drawCamp, drawCampScene } from "../game/campDraw";
 import { drawTrailClue, hdTrailPath, trailFiles, trailInfo, trailKey } from "../game/trailClues";
 import { formatString } from "../engine/text";
 import { GameAudio, type MusicMode } from "../audio/gameAudio";
@@ -94,6 +103,9 @@ import { portraitOf } from "../game/hdPrompts";
 import { CloseUps, closeUpImage, drawCloseUp, drawSpeech, PlayPanel, speakingMs, talkingFrames, textItem, type CloseUpImage, type MenuItem } from "./PlayScreen";
 import { type GameScreen, PlayGlobe, useGlobeAssets } from "./PlayGlobe";
 import { downloadBytes, fetchGame, hex, Panel, Tag } from "./shared";
+import { StatusPanel } from "./StatusPanel";
+import { infoOptions } from "./MapInfoLayer";
+import { gameStatus } from "../engine/status";
 import { useIncoming, useOpenIn } from "./routing";
 
 const LANGUAGES: [number, string][] = [
@@ -107,6 +119,19 @@ const LANGUAGES: [number, string][] = [
 ];
 const KEY_DIR: Record<string, Dir> = { ArrowUp: "up", ArrowRight: "right", ArrowDown: "down", ArrowLeft: "left" };
 const ROOM_ROWS = 152;
+/** Who speaks a meeting's first line in the log. */
+const MEETING_WHO: Partial<Record<EventKind, string>> = {
+  strayFremen: "In the dunes",
+  scouts: "In the dunes",
+  trader: "On the dunes",
+  cistern: "In the green",
+  botanists: "The botanists",
+  crashedTrader: "In the dunes",
+  reverendMothers: "In the cave",
+  spiceBlow: "In the dunes",
+  deserters: "On the dunes",
+  traderReturns: "On the dunes",
+};
 
 interface Said {
   who: string;
@@ -129,7 +154,22 @@ interface Texts {
 }
 
 /** What the menu under the picture is showing. */
-type MenuMode = { kind: "walk" } | { kind: "talk"; id: number } | { kind: "mixer" };
+type MenuMode =
+  | { kind: "walk" }
+  | { kind: "talk"; id: number }
+  | { kind: "mixer" }
+  /** the comm room's list (VIEW NEW MESSAGES / Messages already seen) */
+  | { kind: "messages"; seen: boolean }
+  /** a message read: " Viewed" / " WHAT ? " */
+  | { kind: "message"; id: number; read: ReadMessage }
+  /** news seen from afar (loc_02BD2): the speaker's close-up, a moment */
+  | { kind: "news"; id: number }
+  /** the end (DS:0x46D9): RESTART GAME / EXIT GAME */
+  | { kind: "ended"; reason: number };
+
+/** The idle task's wait before news is told (0x32 ticks) and before the shipments start alone in the desert (1000 ticks): rounded. */
+const NEWS_IDLE_MS = 1500;
+const START_IDLE_MS = 12000;
 
 /** Music and sound settings, kept in this browser. */
 interface AudioPrefs {
@@ -196,7 +236,7 @@ const DRIP_MS = Math.round(((12 * 64) / (1193182 / 0x1745)) * 1000);
 function flightReport(f: Flight): string | null {
   const hours = f.hours ?? 0;
   if (!hours) return null;
-  return reportText({ hours, days: f.days ?? 0, spice: f.spice ?? 0, events: f.events ?? [], notRebuilt: [], clockOnly: false });
+  return reportText({ hours, days: f.days ?? 0, spice: f.spice ?? 0, events: f.events ?? [], notRebuilt: [], clockOnly: false, ended: 0 });
 }
 
 export function PlayRuntime({ active = true }: { active?: boolean }) {
@@ -205,7 +245,7 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
   const files = useMemo(() => new SceneFiles((n) => source.find(n).then((f) => f?.bytes ?? null)), [source]);
   const [lang, setLang] = useState(1);
   const [texts, setTexts] = useState<Texts | null>(null);
-  const [save, setSave] = useState<{ sav: DuneSave; name: string; mem: GameMemory } | null>(null);
+  const [save, setSave] = useState<{ sav: DuneSave; name: string; mem: GameMemory; bytes: Uint8Array } | null>(null);
   const [rev, setRev] = useState(0);
   const [scene, setScene] = useState<Scene | null>(null);
   const [hover, setHover] = useState<string | null>(null);
@@ -390,7 +430,7 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
     try {
       const sav = new DuneSave(bytes);
       const mem = new GameMemory(sav.data);
-      setSave({ sav, name, mem });
+      setSave({ sav, name, mem, bytes: Uint8Array.from(bytes) });
       setTalk(null);
       setLog([]);
       setScript(null);
@@ -437,20 +477,27 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
   // The room, or out in the desert the picture you see there (loc_0380C),
   // with a quest path's clue when you're on its trail (not in the original).
   const [clue, setClue] = useState<{ clue: TrailClue; open: boolean } | null>(null);
+  // Standing at the botanists' camp once it's found (not in the original): its look, drawn over the view.
+  const [camp, setCamp] = useState<CampLook | null>(null);
   useEffect(() => {
     if (!mem) return;
     let live = true;
     const out = !place(mem).inside && onFoot(mem) && travel;
     const dv = out ? desertView(mem, travel.map, rules) : null;
     const fm = dv && isOriginalDesert(rules) ? footMapOf(mem) : null;
-    const c = fm && !meeting ? trailClue(fm, dv!.green) : null;
-    const harvester = dv && !meeting ? harvesterShown(mem, dv, isOriginalDesert(rules)) : null;
-    const job = dv ? renderView(mem, files, dv.file, meeting?.figures ?? [], { harvester }) : renderScene(mem, files);
+    const at = fm ? spotHere(fm) : null;
+    const here = at?.kind === "botanists" ? at : null;
+    const c = fm && !meeting && !here ? trailClue(fm, dv!.green) : null;
+    const harvester = dv && !meeting && !here ? harvesterShown(mem, dv, isOriginalDesert(rules)) : null;
+    // a meeting can bring its own view (the Reverend Mothers' rock) and ornithopters (the crashed trader's)
+    const own = meeting && isFind(meeting) ? meeting : null;
+    const job = dv ? renderView(mem, files, own?.view ?? dv.file, meeting?.figures ?? (here ? botanistFigures() : []), { harvester, orniAt: own?.ornis }) : renderScene(mem, files);
     job.then((s) => {
       if (!live) return;
       if (harvester) audio.sound(SFX.harvester);
       setScene(s);
       setClue(c ? { clue: c, open: !dv!.place } : null);
+      setCamp((old) => (here ? (old?.stage === here.state.stage ? old : campLook(here.state.stage)) : null));
     });
     return () => {
       live = false;
@@ -486,7 +533,9 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
     ctx.putImageData(new ImageData(rgba, 320, ROOM_ROWS), 0, 0);
     // the trail's clue, sharp on the game's pixels
     if (clue && !sunny) drawTrailClue(ctx, 320, ROOM_ROWS, clue.clue, { data: rgba, width: 320, height: ROOM_ROWS });
-  }, [scene, sunScene, sun, cut, cutAt, showMap, clue, closeUp]); // eslint-disable-line react-hooks/exhaustive-deps
+    // the botanists' camp, under the botanists
+    if (camp && !sunny) drawCampScene(ctx, camp, sceneRgba(s, ROOM_ROWS, true), rgba, (i) => s.owner[i] <= OWNER_FIGURE);
+  }, [scene, sunScene, sun, cut, cutAt, showMap, clue, closeUp, camp]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // HD pictures from the profile (game/playHd.ts): the room as the scene
   // says, figures at their spots. The last picture stays up until the next
@@ -507,6 +556,22 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
       }
       return !v;
     });
+  // the status panel next to the screen (not in the original; remembered per browser)
+  const [statusOn, setStatusOnState] = useState(() => {
+    try {
+      return localStorage.getItem("redune.play.status") === "1";
+    } catch {
+      return false;
+    }
+  });
+  const setStatusOn = (on: boolean) => {
+    setStatusOnState(on);
+    try {
+      localStorage.setItem("redune.play.status", on ? "1" : "0");
+    } catch {
+      /* private window */
+    }
+  };
   const hdIndex = useMemo(() => indexPlayHd(profiles.active?.files ?? []), [profiles.active?.files]);
   const [hd, setHd] = useState<PlayHd | null>(null);
   useEffect(() => {
@@ -534,18 +599,21 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
     }
     let live = true;
     setHdBusy(true);
-    hd.compose(showing, hdFolder)
+    // at the camp, without a picture of it: the camp drawn over the HD view at its size, from its sand
+    const under = camp ? (ctx: CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D, w: number, h: number) => drawCamp(ctx, w, h, camp, { data: ctx.getImageData(0, 0, w, h).data, width: w, height: h }) : undefined;
+    hd.compose(showing, hdFolder, under)
       .then((f) => live && setHdFrame(f ? { frame: f, scene: showing } : null))
       .catch(() => live && setHdFrame(null))
       .finally(() => live && setHdBusy(false));
     return () => {
       live = false;
     };
-  }, [hd, hdOn, showing, hdFolder]);
+  }, [hd, hdOn, showing, hdFolder, camp]);
   // A meeting in the desert with its own picture (HD/EVENT/, game/hdEvents.ts):
   // shown whole in place of the view while the meeting is on, recoloured to the hour.
   const eventPics = useMemo(() => eventFiles(profiles.active?.files ?? []), [profiles.active?.files]);
-  const eventPic = meeting ? eventPics.get(meeting.kind) ?? null : null;
+  // at the botanists' camp: the picture of its look (or the look before), meeting or not
+  const eventPic = camp ? eventPictureFor(eventPics, "botanists", camp.stage) : meeting ? eventPictureFor(eventPics, meeting.kind) : null;
   const [eventFrame, setEventFrame] = useState<{ canvas: HTMLCanvasElement; path: string } | null>(null);
   useEffect(() => {
     if (!eventPic || !hdOn || !showing || cut) {
@@ -630,7 +698,7 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
       /* the video doesn't decode: straight to the room */
     }
   };
-  const busy = sun > 0 || !!cut || (!!meeting && meeting.stage !== "done");
+  const busy = sun > 0 || !!cut || (!!meeting && meeting.stage !== "done") || (!!mem && gameEnd(mem) > 0);
 
   const phraseText = (line: Line, numbers?: ReadonlyMap<number, number>) => {
     const t = texts?.phrase[line.part] ?? null;
@@ -692,7 +760,7 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
   const footMapOf = (m: GameMemory) => {
     if (!travel) return null;
     const ev = events.rules;
-    return footMaps.current.at(m, pathKinds(m, ev, travel.map), ev.quests, travel.map ?? undefined);
+    return footMapNow(footMaps.current, m, ev, travel.map ?? undefined);
   };
   /** After a step out there (loc_035AD): the sun, a collapse, walking in, whoever is with you speaking. */
   const desertStep = (r: DesertStep | null, out: boolean, intro: Said[] = []) => {
@@ -727,14 +795,23 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
     if (travel && onFoot(mem)) {
       const fm = isOriginalDesert(rules) ? footMapOf(mem) : null;
       if (fm) {
-        if (footStepTo(fm, mem.u16(4), mem.u16(6), out) && fm.path && !e) {
+        const atQ = footStepTo(fm, mem.u16(4), mem.u16(6), out);
+        if (fm.atSpot && !e) {
+          // a permanent spot (the botanists' camp, the Reverend Mothers, a spice blow, a cistern): its meeting unless it was used lately
+          const kind = fm.atSpot.kind;
+          footMaps.current.spotArrived(fm);
+          const got = spotMeeting(mem, travel.map, events.rules, fm, fm.atSpot);
+          m = got.e;
+          if (!m && got.busy) lines.push({ who: MEETING_WHO[kind] ?? "In the dunes", text: got.busy, note: "(a place you found, from your profile)" });
+        } else if (atQ && fm.path && !e) {
           fm.met = true;
-          m = pathEncounter(mem, fm.path.kind, events.rules, eventRef.current, travel.map, undefined, undefined, fm.place);
+          // a meeting that stays (the botanists, the Reverend Mothers, a spice blow, a cistern) makes Q a spot first
+          m = questMeeting(footMaps.current, fm, mem, events.rules, eventRef.current, travel.map);
         }
       } else if (!e) m = rollEncounter(mem, r, events.rules, eventRef.current, travel.map);
     }
     if (m) {
-      lines.push({ who: m.kind === "strayFremen" || m.kind === "scouts" ? "In the dunes" : "In the sand", text: meetText(m, events.rules), note: "(a meeting from your profile, not in the original)" });
+      lines.push({ who: MEETING_WHO[m.kind] ?? "In the sand", text: meetText(m, events.rules), note: "(a meeting from your profile, not in the original)" });
       setMeeting(m);
     }
     setLog(lines);
@@ -777,6 +854,10 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
     if (!r) return;
     setHover(null);
     const out: Said[] = [];
+    if (r.shipment) {
+      out.push({ who: "Duncan", text: "", note: r.shipment.text });
+      audio.sound(SFX.scene);
+    }
     const event = (e: RoomEvent | null, when: Said["when"]) => e && out.push(said(e.line, when));
     event(r.leave, "leave");
     if (!r.moved) {
@@ -826,17 +907,25 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
     return () => window.removeEventListener("keydown", onKey);
   });
 
+  /** the figure under (x, y): its owner (16, 17…: the 2nd, 3rd… troop leader, sal_read_position_markers) or -1 */
+  const ownerXY = (x: number, y: number) => (bookOpen ? -1 : ((hdShown && hdFrame && !eventFrame ? hdFrame.frame.owner : scene?.owner)?.[y * 320 + x] ?? -1));
   const atXY = (x: number, y: number) => {
-    if (bookOpen) return null;
-    const o = (hdShown && hdFrame && !eventFrame ? hdFrame.frame.owner : scene?.owner)?.[y * 320 + x] ?? -1;
-    return o >= 0 && mem ? characters(mem)[o] : null;
+    const o = ownerXY(x, y);
+    return o >= 0 && mem ? characters(mem)[figureRecord(o)] : null;
   };
-  const at = (e: React.MouseEvent<HTMLCanvasElement>) => {
+  /** a click on a figure: talk to him; a Fremen chief with the troop of his figure (loc_0937E, as his menu line) */
+  const clickXY = (x: number, y: number) => {
+    const o = ownerXY(x, y);
+    const c = atXY(x, y);
+    if (!c) return;
+    if (mem && (c.id === 0x0e || c.id === 0x0f)) chooseTroopPerson(mem, c.id, o > 15 ? o - 15 : 0, texts?.cf ? makeCtx(texts.cf, mem, phraseText) : undefined);
+    startTalk(c.id);
+  };
+  const xyOf = (e: React.MouseEvent<HTMLCanvasElement>) => {
     const r = e.currentTarget.getBoundingClientRect();
-    const x = Math.floor(((e.clientX - r.left) / r.width) * 320);
-    const y = Math.floor(((e.clientY - r.top) / r.height) * ROOM_ROWS);
-    return atXY(x, y);
+    return [Math.floor(((e.clientX - r.left) / r.width) * 320), Math.floor(((e.clientY - r.top) / r.height) * ROOM_ROWS)] as const;
   };
+  const at = (e: React.MouseEvent<HTMLCanvasElement>) => atXY(...xyOf(e));
 
   const p = mem ? place(mem) : null;
   const info = mem ? roomInfo(mem) : null;
@@ -899,14 +988,34 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
     profiles.addFiles([{ path: EVENTS_PATH, blob: new Blob([eventRulesJson(r)], { type: "application/json" }) }], "play");
   };
   /** The meeting's choices: water or walk on, then ACCEPT or REFUSE; or follow the tracks. */
-  const meetingChoice = (c: "water" | "walk" | "accept" | "refuse" | "follow" | "take") => {
+  const meetingChoice = (c: "water" | "ornis" | "walk" | "accept" | "refuse" | "follow" | FindChoice["id"]) => {
     if (!mem || !meeting || !travel || !texts?.cf) return;
     const ev = events.rules;
     const add: Said[] = [];
-    if (c === "walk") add.push({ who: "Paul", text: "", you: true, note: walkOn(meeting, ev) });
+    if (c === "walk") add.push({ who: "Paul", text: "", you: true, note: walkOn(meeting, ev, mem) });
     else if (isFind(meeting)) {
-      if (c !== "take") return;
-      add.push({ who: "Paul", text: "", you: true, note: FIND_INFO[meeting.kind].action.toLowerCase() }, { who: "Paul", text: "", you: true, note: takeFind(mem, travel.map, meeting, ev).replace(/\.$/, "") + " (the save keeps it)." });
+      const choice = findChoices(mem, meeting, ev).find((x) => x.id === c);
+      if (!choice) return;
+      if (choice.blocked) {
+        // a choice that can't be made: say why, the meeting stays
+        setLog((g) => [...g, { who: "Paul", text: "", you: true, note: `${choice.action.toLowerCase()}: ${choice.blocked}` }]);
+        return;
+      }
+      const result = takeFind(mem, travel.map, meeting, ev, choice.id);
+      // a use of a permanent spot (a trade at the camp: it grows): busy for a few days (kept in the browser, like the quests done)
+      const fm = meeting.spot && meeting.taken ? footMapOf(mem) : null;
+      if (fm && meeting.spot) footMaps.current.spotUsed(fm, meeting.spot.key);
+      // a meeting this one brings back later (the trader, the patrol's survivors): kept in the browser like the quests done
+      const back = meeting.followUp ? footMapOf(mem) : null;
+      if (back && meeting.followUp) footMaps.current.followUp(back, meeting.followUp);
+      // the botanists', the Reverend Mothers' and the deserters' lines change nothing until a trade / an answer / taking them in
+      const kept = meeting.kind === "botanists" || meeting.kind === "reverendMothers" || meeting.kind === "deserters" ? !!meeting.taken : true;
+      add.push(
+        { who: "Paul", text: "", you: true, note: choice.action.toLowerCase() },
+        meeting.kind === "reverendMothers"
+          ? { who: "Reverend Mother", text: "", note: kept ? `${result.replace(/\.$/, "")} (the save keeps it).` : result }
+          : { who: "Paul", text: "", you: true, note: result.replace(/\.$/, "") + (kept ? " (the save keeps it)." : ".") },
+      );
     } else if (meeting.kind === "tracks") {
       if (c !== "follow") return;
       const r = followTracks(makeCtx(texts.cf, mem, phraseText), meeting, ev, walkRef.current);
@@ -921,6 +1030,15 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
     } else if (c === "water") {
       const thanks = giveWater(mem, travel.map, meeting, ev);
       add.push({ who: "Paul", text: "", you: true, note: "you give them water" }, { who: "Fremen", text: thanks });
+    } else if (c === "ornis") {
+      const o = strayOrniChoice(mem, meeting);
+      if (o.blocked) {
+        setLog((g) => [...g, { who: "Paul", text: "", you: true, note: `${o.action.toLowerCase()}: ${o.blocked}` }]);
+        return;
+      }
+      const thanks = sendOrnis(mem, travel.map, meeting, ev);
+      if (!thanks) return;
+      add.push({ who: "Paul", text: "", you: true, note: `${o.action.toLowerCase()}, and give them water` }, { who: "Fremen", text: thanks });
     } else if (c === "accept") {
       const t = meeting.troop;
       const r = acceptJoin(mem, meeting, ev);
@@ -940,21 +1058,22 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
     else setMeeting({ ...meeting });
     bump();
   };
-  // The troop leader's close-up (character 15) for the box on the map screen.
-  const [leaderFace, setLeaderFace] = useState<CloseUpImage | null>(null);
+  // The troop leaders' close-ups (FRM1–FRM3, by look) for the box on the map screen.
+  const [leaderFaces, setLeaderFaces] = useState<Partial<Record<number, CloseUpImage>>>({});
   useEffect(() => {
     if (screen !== "map" || !mem) return;
-    const name = portraitOf(characterLook(mem, 0x0f).look);
-    if (!name) return;
     let live = true;
-    closeUps.get(name).then((c) => live && setLeaderFace(c ? closeUpImage(c, null) : null));
+    for (const look of [0x0e, 0x0f, 0x10]) {
+      const name = portraitOf(look);
+      if (name) closeUps.get(name).then((c) => live && c && setLeaderFaces((f) => (f[look] ? f : { ...f, [look]: closeUpImage(c, null) })));
+    }
     return () => {
       live = false;
     };
   }, [screen, mem, closeUps]);
 
   // --- The screen: the menu under the picture, the close-up while someone talks, the book.
-  const talkId = menu.kind === "talk" ? menu.id : null;
+  const talkId = menu.kind === "talk" || menu.kind === "message" || menu.kind === "news" ? menu.id : null;
   const talker = talkId !== null && mem && !mapOpen && !bookOpen && !cut && !sun ? talkId : null;
   useEffect(() => {
     if (talker === null || !mem) {
@@ -1062,27 +1181,91 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
       live = false;
     };
   }, [bookOpen, bookPic, files]);
+  /** ours: the quests and the camp for the map's info layer */
+  const mapInfoOpts = useMemo(() => (mem ? infoOptions(mem, events.rules, footMaps.current.done, travel?.map ?? null) : undefined), [mem, rev, events.rules, travel?.map]); // eslint-disable-line react-hooks/exhaustive-deps
   const screenPal = useMemo(() => panelPalette(showing?.palette ?? scene?.palette ?? new Map(), panelArt?.por ?? null), [showing, scene, panelArt]);
   const overlay = useRef<HTMLCanvasElement>(null);
+  /** the end's text (string reason + 0xBA) over the picture */
+  const endText = menu.kind === "ended" ? cmd(endCommand(menu.reason), END_REASONS[menu.reason] ?? "The game is over.") : null;
   useEffect(() => {
     const c = overlay.current;
     if (!c) return;
     const rgba = new Uint8ClampedArray(320 * ROOM_ROWS * 4);
+    const colours = {
+      ground: screenPal.get(0xf1) ?? [52, 16, 4],
+      ink: screenPal.get(0xfa) ?? [210, 121, 68],
+      edge: screenPal.get(0xf5) ?? [140, 60, 20],
+    } as const;
     if (bookOpen && bookPic) rgba.set(bookPic);
+    else if (endText && panelArt) drawSpeech(rgba, ROOM_ROWS, panelArt.tall, gameCodes(endText), 40, colours);
     else if (closeUpImg) {
       drawCloseUp(rgba, ROOM_ROWS, closeUpImg);
-      if (spoken && panelArt)
-        drawSpeech(rgba, ROOM_ROWS, panelArt.tall, gameCodes(spoken.text), closeUpImg.x + closeUpImg.width + 4, {
-          ground: screenPal.get(0xf1) ?? [52, 16, 4],
-          ink: screenPal.get(0xfa) ?? [210, 121, 68],
-          edge: screenPal.get(0xf5) ?? [140, 60, 20],
-        });
+      if (spoken && panelArt) drawSpeech(rgba, ROOM_ROWS, panelArt.tall, gameCodes(spoken.text), closeUpImg.x + closeUpImg.width + 4, colours);
     }
     c.getContext("2d")!.putImageData(new ImageData(rgba, 320, ROOM_ROWS), 0, 0);
-  }, [bookOpen, bookPic, closeUpImg, spoken?.text, panelArt, screenPal, mapOpen]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [bookOpen, bookPic, closeUpImg, spoken?.text, panelArt, screenPal, mapOpen, endText]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Music (loc_0AA96: the situation picks the song) and the room's own sounds.
-  const music = mem && p ? musicFor(mem, { map: showMap || screen === "map", globe: screen === "globe", book: bookOpen }) : null;
+  const ended = mem ? gameEnd(mem) : 0;
+  const music =
+    mem && p
+      ? musicFor(mem, { gameOver: ended > 0, map: showMap || screen === "map", globe: screen === "globe", book: bookOpen, visitor: menu.kind === "news" })
+      : null;
+
+  // The idle task (loc_02B2A): on the walking menu, once nothing has happened for a
+  // moment, the first news item is told; in chapter 0x14, alone out in the desert,
+  // the Emperor's shipments start instead (loc_02BA1 → loc_01071).
+  const idle = !!mem && !!texts?.cf && !ended && menu.kind === "walk" && !busy && !mapOpen && !bookOpen && screen === "room";
+  useEffect(() => {
+    if (!idle || !mem || !texts?.cf) return;
+    const cf = texts.cf;
+    if (mem.u8(0x2a) === 0x14) {
+      if (!shipmentsCanStart(mem)) return;
+      const id = window.setTimeout(() => {
+        if (!shipmentsCanStart(mem)) return;
+        const ctx = makeCtx(cf, mem, phraseText);
+        startShipments(ctx);
+        setLog((g) => [...g, { who: "Paul", text: "", you: true, note: "alone in the desert, time goes by…", effects: ctx.effects }]);
+        audio.sound(SFX.page);
+        bump();
+      }, START_IDLE_MS);
+      return () => window.clearTimeout(id);
+    }
+    if (!newsDue(mem)) return;
+    const id = window.setTimeout(() => {
+      if (!newsDue(mem)) return;
+      const told = tellNews(makeCtx(cf, mem, phraseText));
+      if (told?.line) {
+        setLog([said(told.line)]);
+        setScript(told.voice);
+        if (told.inPerson) {
+          // loc_03542: they tell you, then the talk goes on with them
+          setTalk(null);
+          setMenu({ kind: "talk", id: told.voice });
+        } else {
+          // loc_02BD2: their face over the room for a moment (3000 ticks)
+          setMenu({ kind: "news", id: told.voice });
+          later(4000, () => setMenu((m) => (m.kind === "news" ? { kind: "walk" } : m)));
+        }
+      }
+      bump();
+    }, NEWS_IDLE_MS);
+    return () => window.clearTimeout(id);
+    // phraseText and said read the current texts; rev re-checks after each change
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [idle, mem, texts, rev]);
+  // The end (DS:0x46D9): its text (string reason + 0xBA), then RESTART GAME / EXIT GAME.
+  useEffect(() => {
+    if (!ended || menu.kind === "ended") return;
+    setTalk(null);
+    setMeeting(null);
+    setShowMap(false);
+    setScreen("room");
+    setBookOpen(false);
+    setMenu({ kind: "ended", reason: ended });
+    setLog((g) => [...g, { who: "The end", text: cmd(endCommand(ended), END_REASONS[ended] ?? "The game is over."), note: "game over (DS:0x46D9)" }]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [ended, menu.kind]);
   useEffect(() => {
     if (music) audio.situation(music.song, music.soft);
   }, [audio, music?.situation, music?.song, music?.soft]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -1122,6 +1305,42 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
     setTalk(null);
     setMenu({ kind: "walk" });
     setMenuPageNo(0);
+  };
+  // --- The communication room's messages (loc_0283A / loc_0290B), the news, the end.
+  /** a message picked in the list: its sender says it (entry sender · 8 + 4) */
+  const openMessage = (m: Message) => {
+    if (!mem || !texts?.cf) return;
+    const ctx = makeCtx(texts.cf, mem, phraseText);
+    const r = readMessage(ctx, m);
+    audio.sound(SFX.commOn);
+    setLog(r.line ? [said(r.line)] : [{ who: nameOf(m.sender), text: "", note: "(the message's line isn't in the DIALOGUE table)" }]);
+    setMenu({ kind: "message", id: m.sender, read: r });
+    bump();
+  };
+  /** " Viewed" (loc_02999): back to the room; line 12 ends the game */
+  const viewed = (r: ReadMessage) => {
+    if (!mem || !texts?.cf) return;
+    closeMessage(makeCtx(texts.cf, mem, phraseText), r);
+    audio.sound(SFX.commOff);
+    setMenu({ kind: "walk" });
+    setMenuPageNo(0);
+    bump();
+  };
+  /** " WHAT ? " (0x9ED5): the line again */
+  const sayAgain = (r: ReadMessage) => (r.line ? setLog((g) => [...g, { ...said(r.line!), note: "again" }]) : note("nothing said"));
+  /** RESTART GAME: the save as it was opened */
+  const restart = () => {
+    if (save) open(save.name, save.bytes);
+  };
+  /** EXIT GAME: the save is closed */
+  const exitGame = () => {
+    clearTimers();
+    if (mem) clearEnd(mem);
+    setSave(null);
+    setTalk(null);
+    setLog([]);
+    setMenu({ kind: "walk" });
+    setError("");
   };
   const setMusicMode = (m: MusicMode) => {
     audio.unlock();
@@ -1191,6 +1410,12 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
       case "done":
         setMenu({ kind: "walk" });
         return;
+      case "messages":
+      case "oldMessages":
+        setTalk(null);
+        setLog([]);
+        setMenu({ kind: "messages", seen: e.cmd === "oldMessages" });
+        return;
       case "skip":
       case "back":
       case "nearest":
@@ -1221,13 +1446,28 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
   const commandRaw = (str: number) => texts?.command?.entries[str - 1]?.raw ?? null;
   const meetingItems = (m: Encounter): MenuItem[] => {
     const walk = textItem("WALK ON", () => meetingChoice("walk"));
-    if (isFind(m)) return [textItem(FIND_INFO[m.kind].action, () => meetingChoice("take")), walk];
+    if (isFind(m) && mem) return [...findChoices(mem, m, events.rules).map((c) => textItem(c.action, () => meetingChoice(c.id), !!c.blocked)), walk];
     if (m.kind === "tracks") return [textItem("FOLLOW THE TRACKS", () => meetingChoice("follow")), walk];
-    if (m.stage === "met") return [textItem("GIVE THEM WATER", () => meetingChoice("water")), walk];
+    // the lost Fremen: water, or the sietch's ornithopters for the rest of the band too (no walking past them)
+    if (m.kind === "strayFremen" && m.stage === "met") {
+      const o = strayOrniChoice(mem!, m);
+      return [textItem("GIVE THEM WATER", () => meetingChoice("water")), textItem(o.action, () => meetingChoice("ornis"), !!o.blocked)];
+    }
     return [strItem({ str: 0xef, cmd: "talk" }, () => meetingChoice("accept")), strItem({ str: 0xf0, cmd: "talk" }, () => meetingChoice("refuse"))];
   };
   const menuItems: MenuItem[] = !mem
     ? []
+    : menu.kind === "ended"
+      ? END_MENU.map((n, i) => strItem({ str: n + 1, cmd: "talk" }, () => (i === 0 ? restart() : exitGame())))
+    : menu.kind === "messages"
+      ? [
+          ...messageList(mem, menu.seen).map((m) => strItem({ str: m.str, cmd: "talk" }, () => openMessage(m))),
+          strItem({ str: 0xa3, cmd: "done" }, () => setMenu({ kind: "walk" })),
+        ]
+    : menu.kind === "message"
+      ? [strItem({ str: 0xd9, cmd: "talk" }, () => viewed(menu.read)), strItem({ str: 0x95, cmd: "what" }, () => sayAgain(menu.read))]
+    : menu.kind === "news"
+      ? []
     : meeting && meeting.stage !== "done"
       ? meetingItems(meeting)
       : talk?.asking
@@ -1265,10 +1505,7 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
   const roomUnder = {
     move: (x: number, y: number) => setHover(atXY(x, y)?.name ?? null),
     leave: () => setHover(null),
-    click: (x: number, y: number) => {
-      const c = atXY(x, y);
-      if (c) startTalk(c.id);
-    },
+    click: clickXY,
   };
 
   return (
@@ -1358,6 +1595,14 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
                   🗺 {showMap ? "close the flat map" : "flat map"}
                 </button>
               )}
+              <button
+                className={"btn small" + (statusOn ? " primary" : "")}
+                data-testid="play-status"
+                onClick={(e) => (e.currentTarget.blur(), setStatusOn(!statusOn))}
+                title="Spice, charisma, Paul's powers, troops (not in the original)"
+              >
+                📊 status
+              </button>
               {(hd || eventPics.size > 0) && (
                 <button
                   className={"btn small" + (hdOn ? " primary" : "")}
@@ -1416,8 +1661,9 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
                 onCommand={onGlobeCommand}
                 onChange={bump}
                 talk={(numbers) => (texts?.cf ? makeCtx(texts.cf, mem, (l) => phraseText(l, numbers)) : null)}
-                leaderFace={leaderFace}
+                leaderFaces={leaderFaces}
                 infoBox={screen === "map"}
+                info={mapInfoOpts}
                 active={active}
                 disabled={sun > 0 || !!cut}
               />
@@ -1455,10 +1701,7 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
                 style={{ width: "100%", imageRendering: "pixelated", display: hdShown ? "none" : "block", cursor: hover ? "pointer" : "default", background: "#000" }}
                 onMouseMove={(e) => setHover(at(e)?.name ?? null)}
                 onMouseLeave={() => setHover(null)}
-                onClick={(e) => {
-                  const c = at(e);
-                  if (c) startTalk(c.id);
-                }}
+                onClick={(e) => clickXY(...xyOf(e))}
               />
               <canvas
                 ref={hdCanvas}
@@ -1468,10 +1711,7 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
                 style={{ width: "100%", aspectRatio: "320 / 152", display: hdShown ? "block" : "none", cursor: hover ? "pointer" : "default", background: "#000" }}
                 onMouseMove={(e) => setHover(at(e)?.name ?? null)}
                 onMouseLeave={() => setHover(null)}
-                onClick={(e) => {
-                  const c = at(e);
-                  if (c) startTalk(c.id);
-                }}
+                onClick={(e) => clickXY(...xyOf(e))}
               />
               {hover && (
                 <div className="small" style={{ position: "absolute", left: 8, top: 8, background: "#000a", padding: "2px 6px", borderRadius: 4 }}>
@@ -1485,7 +1725,7 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
                 data-testid="walk-overlay"
                 data-closeup={closeUp ? closeUp.name : ""}
                 data-book={bookOpen ? "open" : ""}
-                style={{ position: "absolute", inset: 0, width: "100%", height: "100%", imageRendering: "pixelated", pointerEvents: "none", display: (closeUpImg || (bookOpen && bookPic)) && !cut ? "block" : "none" }}
+                style={{ position: "absolute", inset: 0, width: "100%", height: "100%", imageRendering: "pixelated", pointerEvents: "none", display: (closeUpImg || (bookOpen && bookPic) || endText) && !cut ? "block" : "none" }}
               />
               {sun > 0 && sunScene?.missing.includes(SUN_PICTURE) && (
                 <div style={{ position: "absolute", inset: 0, background: "rgba(255, 244, 214, 0.75)", display: "grid", placeItems: "center", fontSize: 48 }} title="QSUN.HSQ isn't in your game files">
@@ -1558,11 +1798,35 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
                   </div>
                 ))
               )}
-              {meeting && meeting.stage !== "done" && <div className="small muted" data-testid="meeting">The choices are in the menu under the picture.</div>}
+              {meeting && meeting.stage !== "done" && (
+                <div className="small muted" data-testid="meeting">
+                  The choices are in the menu under the picture.
+                  {mem && isFind(meeting) && findChoices(mem, meeting, events.rules).some((c) => c.info || c.blocked) && (
+                    <ul style={{ margin: "4px 0 0", paddingLeft: 18 }} data-testid="meeting-choices">
+                      {findChoices(mem, meeting, events.rules).map((c) => (
+                        <li key={c.id} style={{ color: c.blocked ? "var(--dim)" : undefined }} data-blocked={c.blocked ? "1" : undefined}>
+                          <b>{c.action}</b>: {c.blocked ? <>can't — {c.blocked}.</> : c.info}
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                  {mem && meeting.kind === "strayFremen" && meeting.stage === "met" && (() => {
+                    const o = strayOrniChoice(mem, meeting);
+                    return (
+                      <ul style={{ margin: "4px 0 0", paddingLeft: 18 }} data-testid="meeting-choices">
+                        <li style={{ color: o.blocked ? "var(--dim)" : undefined }} data-blocked={o.blocked ? "1" : undefined}>
+                          <b>{o.action}</b>: {o.blocked ? <>can't — {o.blocked}.</> : o.info}
+                        </li>
+                      </ul>
+                    );
+                  })()}
+                </div>
+              )}
             </div>
           </div>
 
           <div className="col grow" style={{ minWidth: 260 }}>
+            {statusOn && <StatusPanel status={gameStatus(mem, travel?.map)} />}
             {foot && travel && (
               <DesertPanel
                 mem={mem}

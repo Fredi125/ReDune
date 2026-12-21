@@ -26,7 +26,7 @@
  */
 import type { RGB, SpriteFile } from "../codecs/sprite";
 import { skyPalette, type SkyFile } from "../codecs/sky";
-import { ROOM_H, ROOM_W, type Plate } from "./hdOverlay";
+import { findRoom, ROOM_H, ROOM_W, SCREEN_H, type Plate } from "./hdOverlay";
 
 export { REF_SKY } from "./hdOverlay";
 
@@ -218,6 +218,107 @@ export function relightPlate(plate: Plate, pal: Int32Array): void {
     colours.add((rgb6[i * 3] << 12) | (rgb6[i * 3 + 1] << 6) | rgb6[i * 3 + 2]);
   }
   plate.sampleColours = colours.size;
+}
+
+const rVotes = new Int32Array(256);
+
+/**
+ * The light a view is being dissolved in with, from the pixels drawn so far.
+ * The game changes the hour's light while you're indoors, and going out (or
+ * into the balcony, the garden, the desert) dissolves the room (DN386 effect
+ * 0x10: the old picture cleared to colour 0 in 16 passes, the new palette
+ * set, the view drawn in 16 passes; loc_02DFB does it when the palette kind
+ * changes). The plates are still coloured for the light last seen, so the
+ * dissolve can't be followed until the view shows whole. Here the colours of
+ * the drawn pixels are voted per palette index over the view's samples,
+ * black (not drawn yet) left out, and the light whose colours they are is
+ * returned (lightOf's rule; null if none fits, or too little is drawn).
+ */
+export function revealedLight(frame: Uint8Array, stride: number, plate: Plate, hist: Uint32Array, pals: ReadonlyMap<number, Int32Array>, minShare = 0.9): number | null {
+  const { samples, valid, index } = plate;
+  vCnt.fill(0);
+  let drawn = 0;
+  for (let k = 0; k < samples.length; k++) {
+    const i = samples[k];
+    if (!valid[i]) continue;
+    const o = i * stride;
+    const c = ((frame[o] >> 2) << 12) | ((frame[o + 1] >> 2) << 6) | (frame[o + 2] >> 2);
+    if (c === 0) continue;
+    drawn++;
+    const ix = index[i];
+    if (vCnt[ix] === 0) {
+      vCol[ix] = c;
+      vCnt[ix] = 1;
+    } else vCnt[ix] += vCol[ix] === c ? 1 : -1;
+  }
+  if (drawn < 16) return null;
+  for (let ix = 0; ix < 256; ix++) rVotes[ix] = vCnt[ix] > 0 ? vCol[ix] : -1;
+  return lightOf(rVotes, hist, pals, minShare);
+}
+
+/** A sky-lit room as the Game tab keeps it (hdRooms.ts HdRoom). */
+interface LitRoom {
+  plate: Plate;
+  sky?: { hist: Uint32Array; pals: ReadonlyMap<number, Int32Array> };
+}
+
+/** Colour every sky-lit plate for a light. */
+export function relightAll(rooms: readonly LitRoom[], light: number): void {
+  for (const r of rooms) if (r.sky) relightPlate(r.plate, r.sky.pals.get(light)!);
+}
+
+/**
+ * A frame no plate matches, part black: if a sky-lit view is being dissolved
+ * in, in another light than `current` (see revealedLight), relight every
+ * sky-lit plate for it and return it; null otherwise (nothing changed). The
+ * caller matches the frame again, and relights back if that fails.
+ */
+export function relightForDissolve(frame: Uint8Array, stride: number, rooms: readonly LitRoom[], current: number): number | null {
+  const first = rooms.find((r) => r.sky);
+  if (!first) return null;
+  // Part of the room still black (colour 0): a dissolve under way.
+  const { samples } = first.plate;
+  let black = 0;
+  for (let k = 0; k < samples.length; k++) {
+    const o = samples[k] * stride;
+    if (frame[o] < 4 && frame[o + 1] < 4 && frame[o + 2] < 4) black++;
+  }
+  if (black < samples.length * 0.03 || black > samples.length * 0.97) return null;
+  for (const r of rooms) {
+    if (!r.sky) continue;
+    const light = revealedLight(frame, stride, r.plate, r.sky.hist, r.sky.pals);
+    if (light === null) continue;
+    if (r.sky.pals.get(light) === r.sky.pals.get(current)) return null; // the plates are right already
+    relightAll(rooms, light);
+    return light;
+  }
+  return null;
+}
+
+/**
+ * findRoom for the Game tab: if nothing matches, a sky-lit view may be
+ * dissolving in under another light than the plates are coloured for
+ * (relightForDissolve): then they're relit and the frame matched again, and
+ * relit back if it still isn't a sky-lit view. Returns the match and the
+ * light the sky-lit plates are coloured for now.
+ */
+export function findRoomLit(
+  frame: Uint8Array,
+  stride: number,
+  rooms: readonly LitRoom[],
+  plates: Plate[],
+  last: Plate | null,
+  light: number,
+  prev: Uint8Array | null,
+): { found: ReturnType<typeof findRoom>; light: number } {
+  const found = findRoom(frame, stride, ROOM_W, SCREEN_H, plates, last, { prev });
+  if (found) return { found, light };
+  const next = relightForDissolve(frame, stride, rooms, light);
+  if (next === null) return { found, light };
+  const again = findRoom(frame, stride, ROOM_W, SCREEN_H, plates, null, { prev });
+  if (again && rooms.find((r) => r.plate === again.plate)?.sky) return { found: again, light: next };
+  relightAll(rooms, light);
+  return { found: null, light };
 }
 
 /** The keyframe whose light is closest to the colours the frame shows. */

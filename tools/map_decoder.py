@@ -5,12 +5,22 @@ Dune 1992 MAP.HSQ Decoder
 Decodes the world map terrain data from MAP.HSQ.
 
 MAP.HSQ: 50,681 bytes decompressed (RES_MAP_SIZE = 0x0C5F9).
-Contains terrain/region data for the game's flat map and globe views.
 
-The map data is accessed via TABLAT.BIN latitude lookup table for the
-globe projection, and linearly for the flat map. Each byte encodes
-terrain information used for rendering and gameplay (spice fields,
-sietches, rocky terrain, sand, etc.).
+The map is NOT a rectangle: it is 197 latitude rows (-98..98, north first)
+of different lengths, placed by TABLAT.BIN (99 records x 8 bytes, words
+big-endian: +0 the row's offset from the equator row at 0x62FC, +2 half the
+row's length). The equator row has 398 cells, the polar rows 6; the rows
+cover 50,282 bytes, the other 399 are gaps between them. map_func @0xB58B:
+cell = 0x62FC -/+ offset[|lat|] + round(lon * 2*half / 0x10000) (minus north).
+
+Each cell byte: low nibble = height (4-15 used), bits 0x30 = zone
+(0x10 green, 0x20 held by the Fremen, 0x30 by the Harkonnens; a save's map
+bits replace them), bit 0x40 = a location's cell (set at start-up, never in
+the file). MAP2.HSQ has the same layout: the spice field of each cell.
+
+--world FILE.png --tablat TABLAT.BIN draws it the way the web Map tab does
+(rows stretched to 398 columns; --stored keeps their real lengths). The
+older --png heatmap lays the bytes out 320 wide, which is not the layout.
 
 Related ASM functions:
   - _sub_1B58B_map_func: map access using TABLAT latitude offsets
@@ -32,6 +42,71 @@ from compression import hsq_decompress
 from png import encode_png
 
 RES_MAP_SIZE = 0x0C5F9  # 50681 bytes
+MAP_EQUATOR = 0x62FC    # the equator row's first cell
+MAP_MAX_LAT = 98
+WORLD_W = 398           # the equator row's length
+WORLD_ROWS = 2 * MAP_MAX_LAT + 1
+
+
+def parse_tablat(tablat: bytes) -> list:
+    """TABLAT.BIN: 99 (row offset, half length) pairs, big-endian words."""
+    if len(tablat) < 99 * 8:
+        raise ValueError("TABLAT.BIN is too short")
+    return [((tablat[i * 8] << 8) | tablat[i * 8 + 1], (tablat[i * 8 + 2] << 8) | tablat[i * 8 + 3])
+            for i in range(99)]
+
+
+def map_rows(tablat: bytes) -> list:
+    """The 197 rows north to south: (lat, first cell, length)."""
+    t = parse_tablat(tablat)
+    rows = []
+    for lat in range(-MAP_MAX_LAT, MAP_MAX_LAT + 1):
+        off, half = t[abs(lat)]
+        rows.append((lat, MAP_EQUATOR - off if lat < 0 else MAP_EQUATOR + off, 2 * half))
+    return rows
+
+
+def _height_ramp() -> list:
+    """The web Map tab's height colours (game/mapViews.ts HEIGHT_RAMP), rounded the same."""
+    stops = [(0, (8, 8, 12)), (4, (92, 52, 24)), (7, (176, 112, 56)),
+             (10, (222, 170, 104)), (13, (236, 214, 176)), (15, (250, 246, 236))]
+    out = []
+    for h in range(16):
+        i = 0
+        while i < len(stops) - 2 and stops[i + 1][0] < h:
+            i += 1
+        a, ca = stops[i]
+        b, cb = stops[i + 1]
+        t = 0.0 if h <= a else 1.0 if h >= b else (h - a) / (b - a)
+        out.append(tuple(int(ca[k] + (cb[k] - ca[k]) * t + 0.5) for k in range(3)))
+    return out
+
+
+HEIGHT_RAMP = _height_ramp()
+
+
+def world_rgb(data: bytes, tablat: bytes, stored: bool = False) -> bytes:
+    """398 x 197 RGB by height: each row stretched over 398 columns, or centred at its length."""
+    rgb = bytearray(WORLD_W * WORLD_ROWS * 3)
+    for y, (lat, start, length) in enumerate(map_rows(tablat)):
+        for x in range(WORLD_W):
+            if stored:
+                col = x - ((WORLD_W - length) >> 1)
+                if col < 0 or col >= length:
+                    continue
+            else:
+                col = x * length // WORLD_W
+            r, g, b = HEIGHT_RAMP[data[start + col] & 0x0F]
+            j = (y * WORLD_W + x) * 3
+            rgb[j], rgb[j + 1], rgb[j + 2] = r, g, b
+    return bytes(rgb)
+
+
+def render_world_png(data: bytes, tablat: bytes, outpath: str, stored: bool = False) -> tuple:
+    """The map by its real rows (see the module doc) as a 398 x 197 PNG."""
+    with open(outpath, 'wb') as f:
+        f.write(encode_png(WORLD_W, WORLD_ROWS, world_rgb(data, tablat, stored)))
+    return (WORLD_W, WORLD_ROWS)
 
 # Auto-detected row widths tried for layout (same set as --render).
 MAP_RENDER_WIDTHS = [200, 304, 320, 400, 500]
@@ -241,6 +316,13 @@ def main():
                              'rock). Final partial row padded with black.')
     parser.add_argument('--png-width', type=int, default=None, metavar='W',
                         help='Override the auto-detected PNG row width')
+    parser.add_argument('--world', type=str, metavar='FILE', default=None,
+                        help='Draw the map by its real TABLAT rows (398 x 197, '
+                             'by height) to a PNG; needs --tablat')
+    parser.add_argument('--stored', action='store_true',
+                        help='With --world: rows at their real lengths, centred')
+    parser.add_argument('--tablat', type=str, metavar='FILE', default=None,
+                        help='TABLAT.BIN (default: next to the map file)')
     parser.add_argument('--width', type=int, default=120,
                         help='ASCII render width (default: 120)')
     parser.add_argument('--height', type=int, default=60,
@@ -268,6 +350,15 @@ def main():
 
     if args.render:
         render_map_ascii(data, args.width, args.height)
+        return 0
+
+    if args.world:
+        tab_path = args.tablat or os.path.join(os.path.dirname(os.path.abspath(args.file)), 'TABLAT.BIN')
+        if not os.path.exists(tab_path):
+            print(f"--world needs TABLAT.BIN (not found at {tab_path}; pass --tablat)", file=sys.stderr)
+            return 1
+        w, h = render_world_png(data, open(tab_path, 'rb').read(), args.world, args.stored)
+        print(f"Wrote world map PNG {args.world}: {w} x {h} ({'stored rows' if args.stored else 'rows stretched'})")
         return 0
 
     if args.png:

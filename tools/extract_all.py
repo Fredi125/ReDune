@@ -334,7 +334,15 @@ def extract_map(path: str, name: str, out_root: str) -> dict:
     res = map_decoder.render_map_png(bytes(data), os.path.join(out_root, rel))
     w = res[0] if isinstance(res, (tuple, list)) and res else None
     h = res[1] if isinstance(res, (tuple, list)) and len(res) > 1 else None
-    return {'source': name, 'type': 'map', 'output': rel, 'width': w, 'height': h}
+    out = {'source': name, 'type': 'map', 'output': rel, 'width': w, 'height': h}
+    # the real layout (TABLAT rows) by height, when TABLAT.BIN sits next to it
+    # (MAP2's bytes are spice-field numbers, not heights: the Map tab colours those)
+    tab = os.path.join(os.path.dirname(path), 'TABLAT.BIN')
+    if base.upper() == 'MAP' and os.path.exists(tab) and len(data) == map_decoder.RES_MAP_SIZE:
+        wrel = os.path.join('maps', base + '_WORLD.png')
+        map_decoder.render_world_png(bytes(data), open(tab, 'rb').read(), os.path.join(out_root, wrel))
+        out['world'] = wrel
+    return out
 
 
 def extract_font(path: str, name: str, out_root: str) -> dict:

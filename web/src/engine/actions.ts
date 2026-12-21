@@ -27,6 +27,7 @@ import type { Ctx, Line } from "./lines";
 import { addMessage, increaseCharisma, scene, setGamePhase, nextStage } from "./story";
 import { locationName } from "../codecs/constants";
 import { duncanDecides, duncanSetup, smugglerOffer } from "./smuggler";
+import { endGame } from "./ending";
 
 export const ACTION_NAMES: Record<number, string> = {
   1: "answers yes",
@@ -164,7 +165,8 @@ function waterOfLife(ctx: Ctx): void {
   did(ctx, "the Water of Life has been offered (DS:0x0A bit 3)");
   if (mem.u8(0x9f) !== 1) return;
   if (mem.u8(0x29) < 0x64) {
-    not(ctx, "Paul drinks the Water of Life and doesn't survive: charisma under 100 (game over)");
+    endGame(mem, 3);
+    did(ctx, "Paul drinks the Water of Life and doesn't survive: charisma under 100 (game over)");
     return;
   }
   mem.set8(0x0a, mem.u8(0x0a) | 2);

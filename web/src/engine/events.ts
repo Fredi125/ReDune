@@ -18,6 +18,7 @@ import type { Dir } from "../codecs/roomGraph";
 import { DIALOGUE_ENTRIES, type Line, newTalkState, type TalkState } from "./lines";
 import type { GameMemory } from "./memory";
 import { type Format, makeCtx, sayFrom, Talk } from "./talk";
+import { sendShipment, type Shipment } from "./emperor";
 import { beginWalk, CHARACTER_COUNT, CHARACTER_SIZE, CHARACTERS, finishWalk } from "./world";
 
 export interface RoomEvent {
@@ -79,6 +80,8 @@ export interface WalkResult {
   leave: RoomEvent | null;
   /** someone greeted you in the new room */
   arrive: RoomEvent | null;
+  /** the spice that left for the Emperor as you walked into the communication room with Duncan (loc_02566) */
+  shipment?: Shipment | null;
 }
 
 /** A step through an exit, with the characters' say on leaving and arriving. */
@@ -93,6 +96,8 @@ export function tryWalk(cf: ConditFile, mem: GameMemory, dir: Dir, format?: Form
   if (state.answer !== 0xff) return { moved: false, leave, arrive: null };
   finishWalk(mem, room);
   mem.set8(0x1a, 1);
+  // loc_035AD @0x35C4: the shipment leaves before anyone speaks
+  const shipment = sendShipment(makeCtx(cf, mem, format));
   const arrive = roomEvent(cf, mem, format);
-  return { moved: true, leave, arrive };
+  return { moved: true, leave, arrive, shipment };
 }

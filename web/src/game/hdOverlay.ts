@@ -201,6 +201,23 @@ export interface FrameMatch {
    * transitionMatch); only the pixels already drawn get the picture.
    */
   mode: "exact" | "mapped" | "reveal";
+  /**
+   * "reveal" only: which parts of the room are drawn so far, by dissolve
+   * phase (16: a pixel's (y & 3) · 4 + (x & 3)) or by wipe block (64: 40 × 19
+   * blocks); 1 = drawn. The figures are looked for on those pixels only
+   * (`drawnTest`).
+   */
+  drawn?: { by: "phase" | "block"; groups: Uint8Array };
+}
+
+/** A test for "is room pixel i drawn yet?" in a revealing frame, or undefined for a whole one. */
+export function drawnTest(match: FrameMatch): ((i: number) => boolean) | undefined {
+  const d = match.drawn;
+  if (!d) return undefined;
+  const g = d.groups;
+  return d.by === "phase"
+    ? (i) => g[(((i / ROOM_W) | 0) & 3) * 4 + ((i % ROOM_W) & 3)] === 1
+    : (i) => g[((((i / ROOM_W) | 0) / BLOCK_H) | 0) * 8 + (((i % ROOM_W) / BLOCK_W) | 0)] === 1;
 }
 
 /** Share of exactly matching samples that rules out a fade. */
@@ -378,7 +395,140 @@ export function transitionMatch(frame: Uint8Array, stride: number, plate: Plate,
   // share their top rows exactly.
   const dissolving = groupsOk(samplePhase, 16);
   if (!dissolving && !(room >= n * 0.1 && groupsOk(sampleBlock, 64))) return null;
-  return { score: room / n, gain: 1, mode: "reveal" };
+  // The last grouping checked is the one taken: its groups that aren't the
+  // other picture are drawn (a character there makes a group mixed, not undrawn).
+  const groups = new Uint8Array(dissolving ? 16 : 64);
+  for (let g = 0; g < groups.length; g++) groups[g] = groupTot[g] > 0 && groupOther[g] <= groupTot[g] * 0.5 ? 1 : 0;
+  return { score: room / n, gain: 1, mode: "reveal", drawn: { by: dissolving ? "phase" : "block", groups } };
+}
+
+/**
+ * DN386's mosaics: each pass fills the room with N×N blocks, a block taking
+ * the colour of one pixel of it (at the same offset in every block), from
+ * the picture in the back buffer. A stage runs passes for 36 ticks of the
+ * game's clock (DS:0xCE7A), the offset moving on each pass through a table:
+ * 2×2 @0x2EB2 (table @0x2EA8), 4×4 @0x2EEA (table @0x2EC8, the dissolve's
+ * order), 8×8 @0x2F22 (table @0x2F00); file offsets (cs: = file + 0x100),
+ * see docs/vga_overlays.md. Effects (`transition` AL):
+ * 0x28 = 2×2, 2×2, 2×2, palette, 2×2 and 0x26 = 2×2, 4×4, palette, 4×4, 2×2,
+ * Paul's visions while news comes from afar (loc_02B2A, the same room before
+ * and after); 0x06 = 2, 4, 8, palette, 8, 4, 2 and 0x2E = 8, 8, 8, 4, 4, 2, 2.
+ * `transition` copies the picture to the screen whole when it's done.
+ * Offsets as [x, y] in the block.
+ */
+export const MOSAIC_OFFSETS: Readonly<Record<2 | 4 | 8, readonly (readonly [number, number])[]>> = {
+  2: [[0, 0], [1, 1], [1, 0], [0, 1]],
+  4: [[1, 1], [0, 3], [3, 2], [2, 0], [0, 1], [2, 3], [0, 0], [1, 2], [3, 0], [1, 3], [2, 1], [3, 3], [2, 2], [1, 0], [3, 1], [0, 2]],
+  8: [[3, 3], [0, 5], [5, 4], [4, 2], [0, 3], [4, 5], [0, 2], [3, 4], [5, 2], [3, 5], [4, 3], [5, 5], [4, 4], [3, 2], [5, 3], [2, 4]],
+};
+
+/** A mosaic pass: block size and the pixel each block takes (see MOSAIC_OFFSETS). */
+export interface Mosaic {
+  n: 2 | 4 | 8;
+  ox: number;
+  oy: number;
+}
+
+/**
+ * Rows per band of a mosaic frame. The driver draws a pass block row by
+ * block row, top to bottom, and a frame can catch it part-way (the rows
+ * above with the new offset, the rest with the last one, or the stage
+ * before's block size), so each band gets its own: 8 rows hold whole blocks
+ * of every size.
+ */
+export const MOSAIC_BAND = 8;
+export const MOSAIC_BANDS = ROOM_H / MOSAIC_BAND;
+
+/** A mosaic frame: per band of MOSAIC_BAND rows the pass shown there, or null (drawn plainly). */
+export type MosaicBands = (Mosaic | null)[];
+
+/** The room pixel a mosaic block takes its colour from, for room pixel `i`. */
+export const mosaicSource = (i: number, m: Mosaic): number => {
+  const x = i % ROOM_W;
+  const y = (i - x) / ROOM_W;
+  return (y - (y % m.n) + m.oy) * ROOM_W + (x - (x % m.n) + m.ox);
+};
+
+/** Pixels the mosaic check looks at: every 5th of every row (x = 2, 7, …: all offsets in a block of 2, 4 or 8). */
+const MOS_STEP = 5;
+const MOS_PER_ROW = Math.ceil((ROOM_W - 2) / MOS_STEP);
+const MOS_PER_BAND = MOS_PER_ROW * MOSAIC_BAND;
+
+/**
+ * Is the frame a mosaic of the room as `clean` showed it (the last frame of
+ * it drawn plainly: the game mosaics the picture it has, people and all)?
+ * Per band of rows, the block size and offset whose mosaic of `clean`
+ * agrees best with the frame, where that's clearly better than the frame
+ * as it is (a smooth band looks the same mosaicked a little: it stays
+ * plain). A frame is a mosaic when a band is and, all bands together, it
+ * agrees with `clean` nearly everywhere (the cursor, hidden during the
+ * effect, is the rest). Null if not.
+ */
+export function mosaicMatch(frame: Uint8Array, stride: number, clean: Uint8Array): MosaicBands | null {
+  const eq = (i: number, j: number) => frame[i * stride] >> 2 === clean[j * stride] >> 2 && frame[i * stride + 1] >> 2 === clean[j * stride + 1] >> 2 && frame[i * stride + 2] >> 2 === clean[j * stride + 2] >> 2;
+  const bands: MosaicBands = new Array(MOSAIC_BANDS).fill(null);
+  let any = false;
+  let agreeAll = 0;
+  for (let b = 0; b < MOSAIC_BANDS; b++) {
+    const y0 = b * MOSAIC_BAND;
+    let plain = 0;
+    let blocky = 0;
+    for (let y = y0; y < y0 + MOSAIC_BAND; y++)
+      for (let x = 2; x < ROOM_W; x += MOS_STEP) {
+        const i = y * ROOM_W + x;
+        if (eq(i, i)) plain++;
+        // the frame's own 2×2 squares are one colour in a mosaic
+        const o = i * stride;
+        const q = ((y & ~1) * ROOM_W + (x & ~1)) * stride;
+        if (frame[o] === frame[q] && frame[o + 1] === frame[q + 1] && frame[o + 2] === frame[q + 2]) blocky++;
+      }
+    let best = plain;
+    let bestM: Mosaic | null = null;
+    if (blocky >= MOS_PER_BAND * 0.85 && plain < MOS_PER_BAND * 0.97)
+      for (const size of [2, 4, 8] as const)
+        for (const [ox, oy] of MOSAIC_OFFSETS[size]) {
+          let agree = 0;
+          for (let y = y0; y < y0 + MOSAIC_BAND; y++) {
+            const sy = (y & ~(size - 1)) + oy;
+            for (let x = 2; x < ROOM_W; x += MOS_STEP) if (eq(y * ROOM_W + x, sy * ROOM_W + (x & ~(size - 1)) + ox)) agree++;
+          }
+          if (agree > best) {
+            best = agree;
+            bestM = { n: size, ox, oy };
+          }
+        }
+    if (bestM && best >= MOS_PER_BAND * 0.8 && best >= plain + MOS_PER_BAND * 0.1) {
+      bands[b] = bestM;
+      any = true;
+      agreeAll += best;
+    } else agreeAll += plain;
+  }
+  if (!any || agreeAll < MOS_PER_BAND * MOSAIC_BANDS * 0.9) return null;
+  return bands;
+}
+
+/**
+ * The mask for a mosaic frame (see mosaicMatch): each block shows what the
+ * clean frame's mask showed at the pixel the block takes its colour from
+ * (the HD picture, or the game's own pixels: people, the panel), so the
+ * renderer, sampling the picture at that pixel too, mosaics it like the
+ * game. Where the block isn't the clean frame's pixel (the cursor was
+ * there) it's the picture's. Plain bands, and the rows under the room, keep
+ * the clean frame's mask.
+ */
+export function mosaicMask(frame: Uint8Array, stride: number, clean: Uint8Array, cleanMask: Uint8Array, bands: MosaicBands, out: Uint8Array): Uint8Array {
+  const n = ROOM_W * ROOM_H;
+  for (let i = 0; i < n; i++) {
+    const m = bands[((i / ROOM_W) | 0) >> 3];
+    if (!m) {
+      out[i] = cleanMask[i];
+      continue;
+    }
+    const s = mosaicSource(i, m);
+    out[i] = px6(frame, i * stride) === px6(clean, s * stride) ? cleanMask[s] : 0;
+  }
+  out.set(cleanMask.subarray(n, out.length), n);
+  return out;
 }
 
 /**

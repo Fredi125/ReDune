@@ -25,7 +25,12 @@ export interface CharLookInfo {
   pose: string;
   /** A note on the close-up's colours, when they differ from the figure's. */
   colours?: string;
+  /** The plain background to ask for when transparency isn't possible (default pure green #00FF00, keyed out by `keyBackground`). */
+  background?: string;
 }
+
+/** The plain background a look's prompt asks for. */
+export const charBackground = (look: number) => CHAR_INFO[look]?.background ?? "pure green #00FF00";
 
 export const CHAR_INFO: Record<number, CharLookInfo> = {
   0x00: {
@@ -136,11 +141,19 @@ export const CHAR_INFO: Record<number, CharLookInfo> = {
   },
   0x0f: {
     portrait: "FRM2.HSQ",
-    also: ["FRM3.HSQ"],
     face: "a hard face with black hair rising into sharp spikes, a black goatee and moustache, blue-in-blue Fremen eyes",
     quirks: "the spiky black hair, the goatee, the tall pointed collar",
     clothes: "a ribbed orange-brown Fremen robe with a tall pointed collar",
     pose: "standing, arms down",
+  },
+  0x10: {
+    portrait: "FRM3.HSQ",
+    face: "a gaunt, balding head with tufts of black hair sticking out in spikes at the top and over the ears, a thin drooping moustache, a long black goatee split into points, sunken cheeks, blue-in-blue Fremen eyes",
+    quirks: "the spiky tufts of hair around the bald crown, the long pointed goatee, the gaunt cheeks, the blue-in-blue eyes",
+    clothes: "a fitted bright green stillsuit with a woven diamond pattern on the chest and a high round collar (in the close-up, ribbed green armour with huge rounded shoulders)",
+    pose: "standing, arms down",
+    colours: "The figure's greens are the game's own: keep them bright green, not olive or teal.",
+    background: "pure magenta #FF00FF",
   },
   0x11: {
     portrait: "GURN.HSQ",
@@ -176,7 +189,7 @@ Keep the figure's pose, proportions and the direction it faces exactly as in the
 
 Style: detailed painted concept art like the close-up, with even, neutral light (the figure is shown in many different rooms), sharp edges around the figure.
 
-Background: transparent. If that isn't possible, one flat plain colour (pure green #00FF00) that appears nowhere in the figure, with no gradient, texture or vignette. No text, frame, border or logo.
+Background: transparent. If that isn't possible, one flat plain colour (${charBackground(look)}) that appears nowhere in the figure, with no gradient, texture or vignette. No text, frame, border or logo.
 
 ${lying ? "Landscape format, the figure filling the width of the picture." : "Portrait format, the figure filling the height of the picture."}`;
 }

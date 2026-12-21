@@ -77,9 +77,9 @@ import {
   scrollDensity,
 } from "../engine/density";
 import { MAP_TASK_TICKS, troopMarkers } from "../engine/mapTroops";
-import type { LocationRec } from "../engine/world";
-import { clampMapView, MAP_SCROLL } from "../engine/globe";
-import { GameTablat, GlobeView } from "../game/globeRender";
+import { troopLook, type LocationRec } from "../engine/world";
+import { clampMapView, MAP_SCROLL, mapScreenPos } from "../engine/globe";
+import { GameTablat, GlobeView, MAP_VIEW } from "../game/globeRender";
 import {
   type DensityCaption,
   drawDensityWindow,
@@ -156,6 +156,8 @@ import {
   takeFrom,
 } from "../engine/troopOrders";
 import { SpiceStats } from "./SpiceStats";
+import { mapInfo, type MapInfoOptions } from "../engine/mapInfo";
+import { MapInfoLayer, useInfoSettings } from "./MapInfoLayer";
 
 export type GameScreen = "room" | "map" | "globe";
 
@@ -215,6 +217,8 @@ export function useGlobeAssets(
   return out;
 }
 
+const s16 = (v: number) => ((v & 0xffff) << 16) >> 16;
+
 export interface PlayGlobeProps {
   screen: "map" | "globe";
   setScreen: (s: GameScreen) => void;
@@ -248,10 +252,16 @@ export interface PlayGlobeProps {
   audio?: GameAudio;
   closeUps?: CloseUps;
   phraseOf?: PhraseOf;
-  /** the troop leader's close-up at rest (his face goes in the box's square) */
-  leaderFace?: CloseUpImage | null;
+  /**
+   * the troop leaders' close-ups at rest, by look (0x0E–0x10: FRM1–FRM3; his
+   * face goes in the box's square): the contacted troop's, as the game picks
+   * it (loc_07A96 seats him as leader 0, loc_09123: 0x0E + troop id % 3)
+   */
+  leaderFaces?: Partial<Record<number, CloseUpImage>>;
   active: boolean;
   disabled?: boolean;
+  /** ours: what the info layer shows besides the save (the quests up, the botanists' camp) */
+  info?: MapInfoOptions;
 }
 
 interface Script {
@@ -313,6 +323,9 @@ export function PlayGlobe(props: PlayGlobeProps) {
   /** what the rebuild leaves out of the last order (shown under the map) */
   const [orderNote, setOrderNote] = useState<{ done: string[]; missing: string[] } | null>(null);
   const [busy, setBusy] = useState(false);
+  /** ours: the info layer over the map, and the pointer over the picture for its card */
+  const [infoSettings, setInfoSettings] = useInfoSettings();
+  const [hoverPt, setHoverPt] = useState<{ x: number; y: number } | null>(null);
   const [, setFrame] = useState(0);
   const repaint = () => setFrame((f) => f + 1);
 
@@ -321,11 +334,14 @@ export function PlayGlobe(props: PlayGlobeProps) {
   const globeRef = useRef<GlobeScreen | null>(null);
 
   const mapPal = useMemo(() => globePalette({ por: props.porPal, pers: assets.pers, scene: props.scenePal, onmap: assets.onmap.file.palette }), [props.porPal, props.scenePal, assets]);
+  // the info layer's labels and card in the game's fonts, icons and colours
+  const cardArt = useMemo(() => (assets.small ? { onmap: assets.onmap, small: assets.small, tall: assets.tall, pal: mapPal } : null), [assets, mapPal]);
   const globePal = useMemo(() => globePalette({ por: props.porPal, pers: assets.pers, scene: props.scenePal, onmap: assets.onmap.file.palette, fresk: assets.fresk.file.palette }), [props.porPal, props.scenePal, assets]);
 
   // the map screen's picture (fb1) for this view; the box goes on the screen over it
   const mapArt = useMemo(() => ({ onmap: assets.onmap, icones: assets.icones }), [assets]);
   const markers = useMemo(() => mapMarkers(mem, map, view), [mem, map, view, props.rev]); // eslint-disable-line react-hooks/exhaustive-deps
+  const info = useMemo(() => mapInfo(mem, map, props.info), [mem, map, props.rev, props.info, cellsRev]); // eslint-disable-line react-hooks/exhaustive-deps
   const mapFb = useMemo(() => {
     const fb = new Uint8Array(VIEW_W * VIEW_H);
     drawMapScreen(fb, mapArt, map.cells, tab, view, markers);
@@ -505,12 +521,15 @@ export function PlayGlobe(props: PlayGlobeProps) {
   const prompt = order?.kind === "move" ? order.prompt : null;
   // his voice (loc_09EFD), his mouth in the box moving with it
   const leaderVoice = useMapVoice(props.audio, mem, screen === "map" && props.active, { line: contact?.line ?? null, prompt }, props.phraseOf);
-  const leaderTalk = useLeaderFrames(props.closeUps, mem, screen === "map");
+  // his face by his troop (loc_07A96 seats him as leader 0, loc_09123: 0x0E + troop id % 3)
+  const leaderLook = contact ? (mem.u8(0x2a) === 0xc8 ? 0x0f : troopLook(contact.id)) : null;
+  const leaderFace = leaderLook !== null ? props.leaderFaces?.[leaderLook] ?? null : null;
+  const leaderTalk = useLeaderFrames(props.closeUps, leaderLook, screen === "map");
   const leaderMouth = useVoiceMouth(leaderVoice, leaderTalk?.length ?? 0, () => {
     st.current.dirty = true;
   });
   /** the face in his box: the talking frame while he speaks, else at rest */
-  const faceNow = (leaderMouth >= 0 && leaderTalk?.[leaderMouth]) || props.leaderFace;
+  const faceNow = (leaderMouth >= 0 && leaderTalk?.[leaderMouth]) || leaderFace;
   const talkView = (() => {
     if (screen !== "map" || !contact || (!prompt && !contact.line?.text)) return null;
     // with the density window open: under it while a destination is picked, over it after an answer
@@ -604,7 +623,7 @@ export function PlayGlobe(props: PlayGlobeProps) {
         shown.current = a;
         if (talkView && faceNow) {
           const under = density && !boxOver ? { x0: density.x, y0: density.y, x1: density.x + DENSITY_SIZE.w, y1: density.y + DENSITY_SIZE.h } : null;
-          drawFace(rgba, faceNow, talkView.box.face, under, WIDE_S, props.leaderFace);
+          drawFace(rgba, faceNow, talkView.box.face, under, WIDE_S, leaderFace);
         }
         c.getContext("2d")!.putImageData(new ImageData(rgba, WIDE_W, WIDE_H), 0, 0);
         return;
@@ -618,7 +637,7 @@ export function PlayGlobe(props: PlayGlobeProps) {
     if (screen === "map" && talkView && faceNow) {
       // under the window, the face shows where the window leaves it
       const under = density && !boxOver ? { x0: density.x, y0: density.y, x1: density.x + DENSITY_SIZE.w, y1: density.y + DENSITY_SIZE.h } : null;
-      drawFace(rgba, faceNow, talkView.box.face, under, 1, props.leaderFace);
+      drawFace(rgba, faceNow, talkView.box.face, under, 1, leaderFace);
     }
     c.getContext("2d")!.putImageData(new ImageData(rgba, VIEW_W, VIEW_H), 0, 0);
   };
@@ -1233,9 +1252,11 @@ export function PlayGlobe(props: PlayGlobeProps) {
           style={{ width: "100%", display: "block", imageRendering: "pixelated", background: "#000", cursor: drag ? "grabbing" : (screen === "globe" && overGlobe) || hoverName || dHover.strip ? "pointer" : "default" }}
           onMouseMove={(e) => {
             const p = at(e);
+            if (p.x !== hoverPt?.x || p.y !== hoverPt?.y) setHoverPt(p);
             pointer.move(p.x, p.y);
           }}
           onMouseLeave={() => {
+            setHoverPt(null);
             pointer.leave();
             pointer.up();
           }}
@@ -1249,6 +1270,23 @@ export function PlayGlobe(props: PlayGlobeProps) {
             pointer.click(p.x, p.y);
           }}
         />
+        {info && (
+          <MapInfoLayer
+            info={info}
+            pos={(lon, lat) => {
+              const p = mapScreenPos(map, view, lon, lat);
+              return { x: s16(p.x), y: s16(p.y) };
+            }}
+            clip={MAP_VIEW}
+            settings={infoSettings}
+            onSettings={setInfoSettings}
+            hover={hoverPt}
+            tags={screen === "map" && !density && !contact && !order}
+            testid="play-map-info"
+            frameH={VIEW_H}
+            art={cardArt}
+          />
+        )}
         {orderNote && screen === "map" && (
           <div className="small" style={{ position: "absolute", left: 8, top: 4, right: 8, background: "#000a", padding: "2px 6px", borderRadius: 4, pointerEvents: "none" }} data-testid="play-order-note">
             {orderNote.done.length > 0 && <div>✓ {orderNote.done.join("; ")}</div>}

@@ -161,7 +161,7 @@ export function addNews(ctx: Ctx, ax: number, di: number): void {
 }
 
 /** loc_02A34 @0x2A34: drop the oldest piece of news. */
-function dropNews(ctx: Ctx): void {
+export function dropNews(ctx: Ctx): void {
   const { mem } = ctx;
   const n = (mem.u8(0x1190) - 1) & 0xff;
   mem.set8(0x1190, n);

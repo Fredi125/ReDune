@@ -14,6 +14,7 @@ would have saved, and loads in it.
 | The game's memory (DS:0..0x1260, DS:0xAA76 dialogue table, the book at CS:0xAA) | `engine/memory.ts` | `create_save_in_memory` @0xB427 |
 | Where you are, locations, characters | `engine/world.ts` | DS:4 / DS:6, DS:0xE4 + 28n, DS:0xFD8 |
 | Who is in the room (DS:0x12), who is drawn (DS:0x12 xor DS:0x10) | `inRoom` | loc_03093 @0x3093, `sal_read_position_markers` @0x3D83 |
+| The troops' captain, chief and leaders seated in your room; the Fremen's looks by troop | `roomSeating`, `seatCharacters`, `fremenLook` | loc_03127 @0x3127, loc_0316E, loc_06603, loc_09123 @0x9123 |
 | Rooms and their exits | `roomInfo` | the room graph, DS:0x1225 / DS:0x13C4 |
 | Walking between rooms (visited flag, sietch count, followers come along) | `walk`, `beginWalk` / `finishWalk` | `ui_click_move_room` @0x3F27, loc_04057, loc_040C3 @0x40C3 |
 | Someone stops you as you leave, or speaks as you walk in | `engine/events.ts` `tryWalk`, `roomEvent` | loc_036D3 @0x36D3, loc_036EE, loc_03520 @0x3520, loc_035AD @0x35AD |
@@ -74,10 +75,35 @@ A section's first byte is its number of character slots. Each character
 drawn takes slot (id + DS:0xC5 & 15) mod slots, or the first free one; the
 section's placements of sprite 0 then draw slot slots−1, slots−2, … in
 order: PERS.HSQ sprites 2·id and 2·id+1 at that position, with the
-placement's flags. Ids from 15 share look 15; Gurney looks different from
-stage 0x15 to 0x1F (sprite 0x11, 0x35 lower), the captain once handcuffed
-(sprite 0x12, DS:0x10A7 bit 0x10). Checked against an in-game frame: Leto
-in the throne room matches pixel for pixel.
+placement's flags. Gurney looks different from stage 0x15 to 0x1F (sprite
+0x11, 0x35 lower), the captain once handcuffed (sprite 0x12, DS:0x10A7 bit
+0x10). Checked against an in-game frame: Leto in the throne room matches
+pixel for pixel.
+
+**The troops' men in the room** (`roomSeating`, `seatCharacters`; run by
+`markPresent` as loc_03093 runs loc_03127 before DS:0x12). Characters 12–15
+are first put out of the way (+2 = 0x7F80); then the place's troop chain
+(+9, each troop's +1: loc_06603) is walked and each troop seated
+(loc_0316E): in room 2; a troop not counted (+3 bit 0x20) in room 3 of a
+fortress (kind ≥ 0x28); a Fremen troop in room 1 during a battle (DS:0x2B);
+an uncounted Harkonnen troop nowhere. A Harkonnen troop gives the captain
+(12; its +0x0F bit 0x10 from the troop's +3, DS:0xED/0xEE), a troop not
+yours yet (+3 ≥ 0x80) the Fremen chief (14, DS:0x4756), yours the troop
+leaders (15, DS:0x4758 + 2n, at most eight; troop 3 also DS:0x476B). In a
+smuggler's village (kind 0x21) the smuggler stands in your room too. The
+leaders after the first get the slot ids 0x10, 0x11… after the 16
+characters (sal_read_position_markers @0x3DD4); the Play tab draws them as
+figures 16, 17… and a click on one talks to character 15. Those DS words
+lie past the saved data, so the seating is worked out from the place each
+time.
+
+**The Fremen's looks** (`fremenLook`, loc_09123 via loc_03D2F): the chief
+and each leader are drawn by their troop, look 0x0E + troop id % 3
+(0x0E blue, 0x0F brown, 0x10 green; FRM1/FRM2/FRM3 for the close-ups, also
+the leader's face in the box on the map screen, whom loc_07A96 seats as
+leader 0); at GameStage 0xC8 the leaders keep 0x0F. Look 0x10 (PERS
+0x20/0x21) is drawn in 0xD7–0xDF, which only SIET1.HSQ sets: green in a
+sietch cave.
 
 **The troops' people** (`engine/roomTroops.ts`, loc_03127, run with the
 room's menu loc_03093 on every room entry, after each talk and on loading;
@@ -93,8 +119,10 @@ DS:0x476B); a troop not with you yet **a Fremen**, character 14, DS:0x4756;
 a Harkonnen troop its **captain**, character 12 (in chains when +3 & 0x10:
 his +0x0F bit 4, DS:0xED = 0xFF, else the troop's +0x15). In a smuggler's
 village (kind 0x21) he stands in the room too and you meet him
-(loc_02318); then the place's talk variables are set (loc_0331E). The
-chiefs are one figure but have a menu line each (loc_030CA): 0x87 "Fremen
+(loc_02318); then the place's talk variables are set (loc_0331E). Each
+chief has a figure (the 2nd, 3rd… seated as ids 0x10, 0x11…,
+sal_read_position_markers @0x3DD4; a click on one talks with his troop)
+and a menu line (loc_030CA): 0x87 "Fremen
 Chief", 0x88 "2nd Fremen Chief" … 0x8E "8th Fremen Chief", and from
 GameStage 5 the prospectors' slot says 0x8F "Prospector Chief". A line
 picked (loc_0937E: string − 0x87, 0x8F the prospectors' slot) puts the
@@ -372,11 +400,18 @@ of those gets a new one every few days (`every`, its own pace and phase:
 `questTime` gives the quest's number k and the day the next comes). A quest
 waits until you've been to its Q, then nothing until the next one; one not
 done is replaced by the next. Quests done are remembered in the browser,
-shared by the Play and Game tabs (`QuestLog`, "place:k" → the game day it
-was done, localStorage `redune.quests.done`, the latest 1000,
-`game/questStore.ts`): one counts as done only on that day or later, so
-going back to an older save brings it back. They aren't written to the
-save. The quest list's **forget** clears them.
+shared by the Play and Game tabs (`QuestLog`, "place:k" → the time on the
+game's clock DS:2 it was done, an hour a tick, localStorage
+`redune.quests.log`, the latest 1000, `game/questStore.ts`): one counts as
+done only from that hour on, so going back to an older save brings it back,
+even one from an hour earlier the same day. When the clock goes back (a save
+loaded) the foot maps drawn since are dropped and drawn again; a quest done
+since a map was drawn marks it met. Schedules built on the log stay in days
+(`dayOf`: spots busy for days, follow-ups due on a day). A log from before
+the hour stamps (`redune.quests.done`, game days) is moved once, each entry
+to the first hour of its day (`migrateDayLog`, `dayStart`), so it counts
+as before. They aren't written to the save. The quest list's **forget**
+clears them.
 Its path (`layPath`, seeded by the place and k, so walking in and out
 doesn't change it) starts at B, any square up to `near` from S in any
 direction, then goes on away from S along an axis B is off it, forward or
@@ -429,6 +464,18 @@ page closes (`FootMaps`, not saved).
 An older file's `"paths"` (Dec 2026: a chance a day at every place) still
 gives the length.
 
+**Which meeting** (`questKind`): drawn from the meetings that can happen
+there and then, by `"weights"` (1 for any not listed, 0 = never; the
+spice cache is 0.4, so it comes up about half as often as each other one:
+7 % of early quests instead of 14 %), and never the one the sietch's
+quest before had, worked out from its first quest on so it's the same each
+time it's asked (0.03 ms at quest 200). Changing the weights changes which
+meeting a quest has, not where its path runs.
+
+```json
+{ "quests": { "weights": { "spiceCache": 0.4, "tracks": 2 } } }
+```
+
 **When they come, and the hints** (`desert.ts`). No meetings at all, by
 chance or at a quest's end, before you have stillsuits: `hasStillsuits` =
 GameStage ≥ 0x04 (`STILLSUITS_STAGE`). The stillsuit maker's line after
@@ -466,8 +513,9 @@ the save the game wrote last.
 ### Meetings in the desert
 
 Not in the original: `WORLD/EVENTS.JSON` in the profile, every meeting on
-unless the file turns it off (the Play tab's desert panel and the Game
-tab's Live panel have the switches). With the original's steps they wait
+unless the file turns it off (switches on each meeting's card in the Rooms
+tab → 🏜 Desert meetings, in the Play tab's desert panel and the Game tab's
+Live panel; they write the active profile's file). With the original's steps they wait
 at quests' ends (above); with the Play tab's longer walks stray Fremen and
 tracks come by chance as below. The first one: **stray Fremen**. After a
 step out there (not one that took you in, showed the sun or ended in a
@@ -481,7 +529,14 @@ Harkonnen, occupation bit 0x20 clear, below 255) at a sietch on your map,
 else the nearest one anywhere (then unnamed). ACCEPT adds 25–75 (`troops`)
 to its population (+0x1A, at most 255) and recomputes DS:0xAA / DS:0xAC as
 the results screen does; the save keeps it, so the original plays on with
-the bigger troop. REFUSE or WALK ON changes nothing.
+the bigger troop. REFUSE changes nothing. They can't be walked past: they
+need water, so the meeting only ends through it. 🚁 SEND TWO
+ORNITHOPTERS (one from worm riding, GameStage ≥ 0x4F: `strayOrnisNeeded`)
+gives them water and sends free ornithopters of the sietch you walked out
+of (DS:0x1150, `freeEquipment` +0x15) to find the rest of the band: the
+offer is half as big again (25–75 → 37–112, at most 255). The
+ornithopters come back (none are spent); without enough of them the choice
+is dimmed and says why (`strayOrniChoice`, `sendOrnis`).
 
 ```json
 { "strayFremen": { "on": true, "chance": 0.05, "after": 10, "troops": [25, 75], "everyHours": 16,
@@ -520,21 +575,287 @@ editor: 👣 only on foot) is never spotted from the air, only found by its
 tracks or by walking onto it. When they last met you and the tracks you've
 seen aren't saved: reopening a save starts afresh.
 
-Three **finds**, only at quests' ends (`FIND_KINDS`, `takeFind`), each one
-choice or WALK ON; the save (or the running game) keeps what they change:
+Ten **finds** at quests' ends (`QUEST_FINDS`, `takeFind`, the botanists
+among them) and the trader's return (a follow-up, below), each with its
+choices (`findChoices`) or WALK ON; four of them stay where they were met
+(**permanent spots**, below); the save (or the running game) keeps what
+they change:
 
 | Meeting | Choice | What it changes |
 |---|---|---|
 | `spiceCache`: a smuggler's buried jars | TAKE THE SPICE | your spice, DS:0xA0 (tens of kg), + `kg` (250–750, a whole number of tens; at most 0xFFFF) |
 | `wreck`: a crashed Harkonnen ornithopter | SALVAGE THE WRECK | at the sietch you left, laser guns +0x14 + item 3 and krys knives + item 2 (the counts the smuggler's sale adds to; at most 255), one row of `loot` by its odds (`rollLoot`, a 32-bit draw): 1 laser gun 40 %, 2 krys knives 30 %, a krys and a laser 20 %, 2 laser guns 10 % |
-| `scouts`: a Harkonnen patrol | SEND YOUR FREMEN | the nearest Harkonnen troop with more than 20 men loses `men` (10–30, never below 10; +0x1A), DS:0xAA / DS:0xAC recomputed; only when you have troops of your own |
+| `scouts`: a Harkonnen patrol | SEND YOUR FREMEN / BEND A SOLDIER'S MIND / STEAL THEIR LASER GUNS | `share` (8–20 %, at most a fifth) of the nearest Harkonnen troop with more than 20 men; three choices, each dimmed with its reason when it can't be made (below) |
+| `cistern`: an old Fremen cistern under the plants | CARRY THE WATER HOME | the nearest sietch on your map with a wind-trap (+0x0A bit 0x20) and room gets `water` (20–50) in its reserve +0x1B (at most 0xFA); only where the desert round the sietch you left (DS:0x1150) is green: its +0x0A bit 0, or a green cell by it (`greenAround`, desert.ts's test) |
+| `trader`: a wanderer with a water tank on his crawler | TRADE WITH HIM | water for the nearest wind-trap with room, for one of `offers` that place (or your stock) can pay: 300 kg of spice / 30 water, 2 krys knives / 25, a laser gun / 30, a weirding module / 50 (+0x16 / +0x17 / +0x18 at that sietch, spice from DS:0xA0) |
+| `crashedTrader`: a trader's crashed ornithopter (only from GameStage 0x4F, when Paul can ride a worm: CALL A WORM, `WORM_STAGE`) | GIVE HIM AN ORNITHOPTER / SEND FREMEN TO REPAIR IT | an ornithopter of the sietch you left (+0x15 − 1; only one its troops don't use, `freeOrnis` = travel.ts `freeEquipment`, else dimmed: "no ornithopter at X" / "X's ornithopter is used by its troops") for `spice` (2000–2500 kg in tens, to DS:0xA0); or, with a troop of yours there (`squadAt`, else dimmed), its Fremen mend his for `repair` (500 kg); a full stock takes what fits. Drawn: his ornithopter at `CRASH_ORNI` (renderView `orniAt`) and the trader (the smuggler's look 0x0D) beside it |
+| `reverendMothers`: a Fremen Reverend Mother and her Sayyadinas in a small cave (only once Paul's powers have woken, DS:0x1176 ≥ 2) | FACE THEIR TEST / REFUSE THE TEST, then the answers | in their own view (`MOTHERS_VIEW` = DS0, a rock with a cave; Harah's look 0x08 three times): one of `questions` (14 of Fremen lore, `TRIAL_QUESTIONS`), its answers shuffled as menu lines (at most `MAX_ANSWER` = 24 characters; the widest default is 109 px of the menu's 130); a right answer adds `power` (1–10) to DS:0x1176, a wrong one takes as much away (never below `MIN_POWER` 2, never above 0xFFFF) and she says its `why`; refusing changes nothing |
+| `spiceBlow`: a spice blow, the sand still settling (only from GameStage 0x4F, `WORM_STAGE`) | HARVEST IT / GATHER WHAT YOU CAN | HARVEST: the field of the sietch you left gets `density` (20–60) more (+0x12, at most `DENSITY_MAX` 250), but with a harvester there (+0x14, else dimmed); `worm` % (35) a worm comes and takes it (−1) unless an ornithopter its troops don't use lifts it away (`freeOrnis`); GATHER: `spice` (100–300 kg) to DS:0xA0, at half the worm's chance you run with nothing |
+| `deserters`: Harkonnen soldiers who've had enough (with a Harkonnen troop and a Fremen one) | TAKE THEM IN / READ THEIR MINDS or LET THUFIR QUESTION THEM / SEND THEM AWAY | `men` (5–15, never the whole garrison) leave the nearest Harkonnen troop for the nearest Fremen troop (+0x1A) and teach it their drill: army skill +`train` (4–12, +0x17, at most `TRAIN_MAX` 0x50 = Efficient); `spies` % (35) one is a spy: taken in unknown, the Harkonnens raid the troop (`raid` 10–25 % of it and the men taken in lost, no training, no charisma); probing first (Paul's powers, or Thufir with you; else dimmed) finds him: TAKE THE OTHERS IN |
+| `botanists`: Fremen botanists who answer to no sietch | GIVE THEM WATER | met at a quest's end and staying there (a permanent spot), or, when a pack gives `place`, always on the same square near it (`square` [x east, y south] in steps, else 5–7 squares out, seeded by the place); F on your map once found; they ask `water` (15–25) from the nearest wind-trap that has it and give `spice` (300–500 kg), or once the camp has grown a spare harvester `harvester` % of the time (+0x14); both grow a quarter with each look; then they're busy `every` (3) days |
 
 ```json
-{ "spiceCache": { "on": true, "kg": [250, 750] }, "scouts": { "on": true, "men": [10, 30] },
+{ "spiceCache": { "on": true, "kg": [250, 750] },
+  "scouts": { "on": true, "share": [8, 20], "safeAt": 2, "risk": [50, 50], "seen": 20,
+              "rewards": { "lasers": 25, "spice": 25, "orni": 15, "fortress": 25, "nothing": 10 } },
   "wreck": { "on": true, "loot": [{ "lasers": 1, "percent": 40 }, { "krys": 2, "percent": 30 },
                                   { "lasers": 1, "krys": 1, "percent": 20 }, { "lasers": 2, "percent": 10 }],
   "text": { "meet": "...", "done": "... {n} ... {place}: {before} → {after}.", "nothing": "...", "left": "..." } } }
+{ "cistern": { "on": true, "water": [20, 50] },
+  "trader": { "on": true, "offers": [{ "spice": 300, "water": 30 }, { "krys": 2, "water": 25 },
+                                     { "lasers": 1, "water": 30 }, { "weirding": 1, "water": 50 }] },
+  "botanists": { "on": true, "place": "", "square": null, "every": 3, "water": [15, 25], "spice": [300, 500], "harvester": 25 } }
+{ "spiceBlow": { "on": true, "density": [20, 60], "spice": [100, 300], "worm": 35 },
+  "deserters": { "on": true, "men": [5, 15], "spies": 35, "raid": [10, 25], "train": [4, 12] },
+  "traderReturns": { "on": true, "after": [3, 5] } }
+{ "crashedTrader": { "on": true, "spice": [2000, 2500], "repair": 500 },
+  "reverendMothers": { "on": true, "power": [1, 10],
+    "questions": [{ "q": "What is fear?", "right": "the mind-killer", "wrong": ["a teacher", "a friend of the wise"],
+                    "why": "Fear is the mind-killer, the little death that brings total obliteration." }] } }
 ```
+
+A meeting can bring its own view (`FindEncounter.view`: the Reverend
+Mothers' rock) and ornithopters (`ornis`: the crash); the Play tab draws
+them in place of the square's view. The test has two steps: stage `met`
+(FACE / REFUSE), `asked` (the answers), `done`; the Game tab's buttons
+follow (`findChoices` again after each step). `questions` replaces the
+whole list (the default ones aren't written back); a question's `why` is
+optional ("The answer is …"). DS:0xD5, which Jessica's lessons set from the
+power, is left alone.
+
+**The Harkonnen patrol** (`engine/patrol.ts`; `findChoices` lists the
+choices with what blocks them, the Play tab dims those menu lines and lists
+each choice's odds under the meeting, the Game tab disables the buttons):
+
+* **SEND YOUR FREMEN**, only with a troop of yours at the sietch the quest
+  is from (`squadAt`: the most men, weighted by army level). The overview
+  gives its men, job, army skill (+0x17) and level (skill / 16, the game's
+  names COMMAND 0xD1…: On trial, Novice, Average, Efficient, Skilled,
+  Expert), equipment (+0x19) and the risk. With surprise each Fremen counts
+  twice, a quarter more per level: hurt = min(patrol, men · 2 · (1 + level
+  / 4)). Your losses: `risk[0]` % chance (50) of losing 1 to `risk[1]` % (50)
+  of the Harkonnen hurt at level 0, scaled by (1 − level / `safeAt`), so
+  half that at Novice and none from Average (`safeAt` 2, the game's third
+  level); the troop keeps one man (+0x1A).
+* **BEND A SOLDIER'S MIND**, with Paul's powers (DS:0x1176 ≥ 2, else dimmed:
+  Jessica hasn't told him yet): 0.8 · min(1, power / 100) of the patrol,
+  × 0.5–1.25 by chance, between 1 and 80 % of it hurt; no risk. Power 30
+  (Jessica's first lesson) hurts 12–30 %, after the Water of Life 40–80 %.
+* **STEAL THEIR LASER GUNS**: 1 or 2 for the sietch (+0x17); `seen` % (20)
+  a sentry sees you and you run with nothing.
+
+A patrol with half or more hurt breaks (below that a 2 · hurt / men
+chance), and its camp gives one of `rewards` by percent: 1–2 laser guns or
+its ornithopter (+0x15) for the sietch, 150–400 kg of spice (DS:0xA0),
+none of them getting back to their garrison (it loses the hurt, never below
+10; DS:0xAC recomputed), or nothing. The garrison changes only then. An
+older file's `men` is reported (no longer used); `text` can replace any of
+the lines (`meet`, `fremen`, `fremenHeld`, `lost`, `safe`, `powers`,
+`powersHeld`, `steal`, `seen`, `broke`, `lasers`, `spice`, `orni`,
+`fortress`, `none`, `left`).
+
+**Permanent spots** (`SpotKind`, footMap.ts `Spot` / `SpotMark`,
+encounters.ts `spotsNow`, `spotOpen`, `spotMeeting`, `questMeeting`): four
+meetings stay on the square where a quest ended and can be met again:
+
+| Spot | Letter | A game has | Again after | On a revisit |
+| --- | --- | --- | --- | --- |
+| the botanists' camp | F | 2 | `botanists.every` (3) days | the camp's next trade; it grows a look each time |
+| the Reverend Mothers' cave | M | 1 | 5 days | another question |
+| a spice blow | `*` | 4, one per region | 2 days | SEND A HARVESTER: a harvester of the sietch the quest started from (+0x14 − 1) renews its field by 2 or 3 levels (`RENEW_LEVELS`, a level = `DENSITY_LEVEL` 16 of +0x12, at most 250); dimmed without a harvester ("no harvester at X") or when the field is full |
+| a cistern | C | 4, one per region | 3 days | its water again for the nearest wind-trap |
+
+A region is the place's first name code (`LocationRec.region`, COMMAND
+string region − 1): the two spots of a kind that keeps one per region never
+share one. When a quest's meeting is a spot kind and the game hasn't its
+share (`spotOpen`), the quest's Q becomes the spot (`FootMaps.spotFound`);
+once the share is reached the kind isn't laid for new paths there, and
+paths are laid round every spot's square (`layPath`'s `avoid`). From then
+on the letter is on that sietch's maps once you've stood on it (or with
+Paul's powers next to it; from afar after the Water of Life), the meeting
+comes when you step on it, and a busy spot says when it can be met again
+("in 2 days"). The save doesn't hold the spots: the browser keeps them in
+the quest log (`QuestLog`), a spot as `spot|<kind>|<sietch>|<region>|<lon>|<latF>`
+→ the hour found, each use `<key>:trade:<n>` → the hour, so an older save
+forgets the spots found and the uses made after it. Caps and days per kind
+are `spots` in WORLD/EVENTS.JSON (`max` 0–12, 0 = the meeting never stays;
+`every` 1–60; the botanists' days stay `botanists.every`):
+
+```json
+{ "spots": { "botanists": { "max": 2 }, "reverendMothers": { "max": 1, "every": 5 },
+             "spiceBlow": { "max": 4, "every": 2 }, "cistern": { "max": 4, "every": 3 } } }
+```
+
+**The botanists' camp** (`campEncounter`): each trade grows the camp, five
+looks (`CAMP_LOOKS`: tents and a shade over a few beds → beds and a dew
+collector → palms and a third tent → a wall → stone houses and a
+wind-trap), drawn over the desert view by `game/campDraw.ts` (seeded
+pieces, sharp at 320×152) or an HD picture per look,
+`HD/EVENT/BOTANISTS<n>.PNG` (the plain `BOTANISTS.PNG` for any look
+without one; Rooms tab → 🏜 Desert meetings has a card per look with a
+template showing the camp and a prompt that keeps the five looks one
+place). A pack that sets `botanists.place` pins one camp near that
+sietch instead (logged `camp:<place>:found` / `camp:<place>:trade:<n>`, as
+before; such entries in an older log come back as a spot).
+
+**Charisma for deeds** (`engine/deeds.ts`, `doDeed`; `"charisma"` in
+WORLD/EVENTS.JSON, raw amounts, 0 = none): the Fremen hear what you do in
+the desert. Water given to stray Fremen +2, walking past them −2 (no
+longer offered: they can't be walked past), the
+crashed trader saved +2, a patrol broken +2, the Reverend Mothers' test
+passed +4, a cistern carried home +2, the botanists helped +2, deserters
+taken in +2 (raw DS:0x29, the game shows half). The game's own
+`increase_charisma_by_al` @0x6F78 does it (`charismaUp`, troopWork.ts): at
+most 0xC8, and every 4 points raise the motivation (+0x15) of each troop
+working for you; a fall goes through loc_06FB0's rule (never below 1,
+motivation down with it). In the game charisma is seen only on SEE RESULTS
+("CHARISMA = n", @0xBDFA); the Water of Life needs 100 raw (@0x2CEE), and
+"come with me" (loc_095C1) can be refused with a big army and little
+charisma.
+
+```json
+{ "charisma": { "water": 2, "passBy": -2, "rescue": 2, "patrol": 2, "test": 4, "cistern": 2, "botanists": 2, "deserters": 2 },
+  "companions": true }
+```
+
+**Companions** (`companions`, character flag 0x40 = follows you; off with
+`"companions": false`): Gurney or Stilgar with you, your Fremen fight a
+patrol one army level better (each); Stilgar also brings half as many stray
+Fremen again and halves a spice blow's worm; Thufir halves the sentries'
+chance when you steal laser guns and questions deserters; Duncan gets a
+quarter more water from the water trader and a quarter more spice from the
+crashed trader; Chani strikes one wrong answer from the Reverend Mothers'
+test, Jessica halves the power a wrong one costs; Harah finds half as much
+water again in a cistern. Kynes isn't one: he leaves his sietch only at the
+end. The meeting's text says who helped.
+
+**Quests that don't wait** (`"quests": { "timed": 0.25, "lasts": [1, 2] }`):
+a share of the quests (drawn per sietch and quest from their own seed, so
+the schedule of the others doesn't change) is gone `lasts` days after it
+comes up, if that's before the next one. The map draws their B, path and Q
+in orange (`TIMED_COLOURS`) until you've met them, the hint and the quest
+list say "gone after today" / "gone in n days", and a gone quest is
+neither listed nor laid ("…'s quest didn't wait: it's gone").
+
+**Follow-ups** (`FollowUp`, `FootMaps.followUp`; a meeting's
+`followUp {kind, data, days}`): a meeting can bring another to the same
+sietch's next quest slot after some days, which then takes the quest's
+place (never timed). The crashed trader comes back `after` (3–5) days
+later (`traderReturns`, only as a follow-up): given your ornithopter he
+brings it back with 2 krys knives, mended by your Fremen he gives 2 laser
+guns (+0x15 / +0x16 / +0x17 at the sietch). A patrol broken whose garrison
+is a fortress not on your map leaves survivors' tracks the next day
+(`tracks` with data `survivors:<location>`), to follow there. The browser
+keeps them with the quests (`QuestLog`: `follow|<place>|<kind>|<day>|<data>`,
+met = `…|met`).
+
+### The status panel
+
+Not in the original (`engine/status.ts`, `ui/StatusPanel.tsx`): 📊 in the
+Play tab and over the running game in the Game tab (on foot a tab beside the
+map), read from memory: the day and hour, GameStage, spice (DS:0xA0) with
+the last day's mining (DS:0xA6) and what the Emperor asks (DS:0xBC),
+charisma (DS:0x29 shown halved like SEE RESULTS, with how far the Water of
+Life's 50 is), Paul's reach once his powers wake (DS:0x1176 ≥ 2, the
+sietches in reach from where you are), your troops by job and men, the
+Harkonnens', sietches found, fortresses held, and who follows you.
+
+### The map's info layer
+
+Also not in the original (`engine/mapInfo.ts`, `ui/MapInfoLayer.tsx`): labels
+over SEE DUNE MAP in the Play tab and over the original game's map screen
+in the Game tab. `mapInfo(mem, map, opts)` reads memory and never changes it
+(forecasts run on `mem.clone()`):
+
+* **Per place found** (+0x0A bit 7 clear): its kind (calc_SAL_index's
+  ranges), spice kept +0x11 and density +0x12, prospected (bit 6), wind-trap
+  (bit 5) and water +0x1B, under attack (bit 1), equipment +0x14…+0x1A, the
+  troops in its list (+9, then each one's +1) with their job (+3 & 0x0F),
+  men (+0x1A), Harkonnens (+0x10 bit 7) and equipment (+0x19), in Paul's
+  reach or not (contactDistance), the troops on their way to it, and its
+  quest (the foot map's `questTime`, gone once done or past its days; B
+  only after the Water of Life, as on foot).
+* **Paul's reach** as an outline round you: contactDistance rounds the
+  longitude down by your row's step, so the edge is (reach + 1) · step − 1
+  across and reach rows up and down (none before DS:0x1176 ≥ 2, none once
+  he reaches all of Dune).
+* **Troops on the move** (+3 bit 6): their route an hour at a time, 4 steps
+  or 8 with an ornithopter, loc_08604's step on a copy until within 7 cells
+  (`troopArrival`). The next hour is exact; further out it's an estimate
+  ("about"): the coin DS:0 is rotated by every troop and the rest of the
+  hour too (a 26-hour trip in ModMe.SAV takes 27). Running the whole update
+  ahead isn't done: the random numbers (`engine/random.ts`) live outside
+  memory and the update writes the map.
+* **The Emperor** (`emperorForecast`, loc_020A4): the next demand's day
+  (DS:0x118D) and range, (224…287) · (150 · DS:0xC3 + 100) / 256, × (511 −
+  2 · mood) / 256 when DS:0xBE bit 7 is clear; a demand waiting (DS:0xBF bit
+  4): days late and the days left before loc_02131 ends the game, by mood;
+  the last chapters' countdown (DS:0xC2).
+* **The next raid** (`raidForecast`, loc_01F64): the first hour 4 on an even
+  day past the gates (0x70 hours after DS:0x1154 before chapter 0x3C, one
+  skipped when DS:0x11BC is set), a 1 in 2 coin, the sietch and fortress
+  ui_comm picks (on a copy: it writes the place's variables).
+
+**What you know of the Harkonnens** (`intelOf`, `noteIntel`): a place
+they hold (`harkonnenHeld`: +8 ≥ 0x28 and not +0x0A bit 3, the game's own
+test loc_05D36) shows their men and equipment only once you've spied on it
+or fought there. The stages follow espionage (troopWork.ts, loc_072B0):
+the hours since your spy got there bx = DS:2 − its +0x0A, against
+bp = ((0x50 − its skill +0x17) as a signed byte) >> 1 and ax = bp >> 1:
+
+| stage | when | shown |
+| --- | --- | --- |
+| 0 | nothing yet | the place, "no troop seen" |
+| 1 | a troop of yours there, or a spy 1 hour in | men rounded to 50, "200?" |
+| 2 | ax < bx (the game finds hidden troops) or 3 hours | exact men and their equipment |
+| 3 | bp < bx (the game measures strength), 6 hours, done (+0x10 bit 0x40), an attack there (job 6) or a battle (+0x0A bit 1) | the place's stock too |
+
+What's learnt is kept (`intel|<place>|<stage>` in the quest log with the
+hour, so an older save hides it again). Hidden troops (+0x10 & 0x90) are
+never shown, as the game draws no figure for them, and Harkonnens on their
+way to a held place show only from stage 2.
+
+**The game's own box** (loc_05F25 / loc_0600E): a click on a place opens a
+106-wide box (`gameBox`: 15 right of it, back 0x82 when that passes 0xD2,
+centred on it within rows 4..0x94) of height 0x58 / 0x3C / 0x1E by kind
+(loc_06252, `gameBoxKind`: 1 for a battle or a village, 2 for a held or
+unvisited place, the palace or a pack place, else 0); DS:0x46F8 is the
+place whose box is up, DS:0x1668 its rect. The tall font puts the type at
+(12, 4) in 0x9A and the name at (4, 13) in 0x96; water only when DS:0x0A
+bit 5.
+
+**The layer** (`game/mapCard.ts` with the game's ONMAP icons and DNCHAR
+fonts, drawn into a 320-wide canvas over the screen): a label by each place
+(the density bar in its SEE SPICE DENSITY shade with the water bar under
+it; your men and the Harkonnens' with the ONMAP figures 0x82/0x83/0x84 by
+job; "+n", ">" for troops coming, "!" for a quest or an attack), and a card
+for the place under the pointer in the box's colours (navy 0xF0, edges
+0xF8/0xF5, text 0xFB): where the game's box would go, else its other side,
+under or over the place; with the game's box up the card docks under,
+over or beside it and drops what the box already shows. Spice (spice icon
+0x70, density bar, number), water (0x75, of 250), spice kept, equipment
+icons, troops by job, troops coming, quests, attacks, raids, and a line
+per permanent spot found from that place (its colour, ready or in n days).
+**Spot marks**: a framed 4×4 square per kind found from a place, drawn just
+above-right of it on the map (`drawSpotMarks`, `spotMarksAt`): green the
+botanists, violet the Reverend Mothers, orange a spice blow, blue a
+cistern; dimmed while busy. The outline
+and routes are clipped to the map's view (MAP_VIEW), and a strip at the
+bottom gives the Emperor, the raid, quests up and Paul's reach, troops on
+the move; buttons for off, the spice and troops lenses (both on, each on
+its own) and folding (kept per browser, `redune.mapInfo2`). Labels hide
+while the density window, a troop contact or an order is up. The strip's
+clicks don't reach the game.
+
+**In the Game tab** the live link adds four reads that aren't in a save:
+DS:0x46EB (0x80 on the map screen, set at loc_05A7E and cleared by
+loc_05ADF; 0xC0 while SEE SPICE DENSITY is open), the view's centre
+DS:0x197C / 0x197E, DS:0x1954 (the troop whose leader is talking) and
+the game's box DS:0x46F8 / DS:0x1668 (the card docks to it).
+Places are put where the game draws them (`mapScreenPos`), the layer is
+shown only while DS:0x46EB has bit 7 and hides its tags with the density
+window or a leader's box. Checked with the stand-in program showing the map
+screen: tags, card, lenses, scrolling, density, leaving the map.
 
 ### The screen: panel, menus, close-ups
 
@@ -1094,7 +1415,8 @@ the map in `ui/PlayGlobe.tsx`.
 ### The hourly update
 
 `engine/hourly.ts` (the hour, the day) and `engine/troopWork.ts` (the
-troops' hour). Every place time passes in the Play tab goes through it:
+troops' hour); hour 3 is `engine/emperor.ts`, hour 4 `engine/raids.ts`
+(below). Every place time passes in the Play tab goes through it:
 WAIT FOR EVENING / MORNING, collapsing in the desert (5 hours), following
 tracks, flying (an hour every 16 steps). The log says what happened
 ("8 hours pass: 1230 kg of spice mined; troop 3 finishes prospecting
@@ -1226,13 +1548,121 @@ RESULTS, SEE SPICE DENSITY and a save made after show them.
   two days later, a week on each save with every troop list whole; in the
   browser, WAIT FOR EVENING on ModMe ("8 hours pass: 1230 kg of spice
   mined; …").
-* **Not rebuilt**: the Emperor's shipments (hour 3, loc_020A4), the
-  Harkonnens' raids on sietches (hour 4, loc_01F64: so the place's +0x0A
-  bit 2 is only ever set by a save), the battle where you are (DS:0x2B,
-  loc_0503C, [46D9h]), the chapter-0x5C / 0x5D scenes (loc_01E43,
-  loc_01D9F), the end once the palace falls, the box shown on hovering a
-  troop ([46EFh], loc_078BC), and the map's redraw each hour (loc_01C18).
-  The report lists those that would have run.
+* **Not rebuilt**: the battle where you are (DS:0x2B, loc_06144), the
+  chapter-0x5C / 0x5D scenes (loc_01E43, loc_01D9F), the end once the
+  palace falls, the box shown on hovering a troop ([46EFh], loc_078BC),
+  and the map's redraw each hour (loc_01C18). The report lists those that
+  would have run.
+
+#### Hour 3: the Emperor's spice shipments (`engine/emperor.ts`)
+
+The shipments run once DS:0xBF bit 7 is set. Their state:
+
+| Address | Meaning |
+|---|---|
+| DS:0xBF | 0x80 running, 0x10 a demand waits, 0x20 it was read, 0x40 more sent than asked, 0x08 less, 0x01 Duncan reported |
+| DS:0xBE | the Emperor's mood (0xFF pleased … 0 furious) |
+| DS:0xBC | the amount asked (tens of kg) |
+| DS:0xC0 | what Duncan will send; DS:0x1158 = 0xFFFF while his choice waits |
+| DS:0xC3 | demands so far |
+| DS:0x118D | the day of the next demand; DS:0xCF days left |
+| DS:0x11BB | times he was fooled |
+
+* **loc_020A4** at hour 3 (day = DS:2 >> 4): on DS:0x118D's day a new
+  demand (loc_020D2): `(DS:0xC3 · 150 + 100) · (224…287) / 256`, the
+  result times `(0x1FF − 2·mood) / 256` while the mood is under 0x80
+  (16-bit overflow → 0xFFFF), DS:0xCF = 0, DS:0xBF |= 0x90, his message
+  0x20B (pleased) or 0x30B. Past the day with the demand still waiting, a
+  reminder (loc_02131): the table at CS:0x2161, index 4 · days late +
+  min(mood level, 2), gives line 4, 5 or 6, or 0 = the end. The mood level
+  (loc_024D2) counts the thresholds 1, 0x40, 0x80, 0x90, 0xFF the mood is
+  under. A third time fooled (DS:0x11BB) also ends it.
+* **The shipment** (loc_02566, from loc_035AD @0x35C4 on walking into
+  palace room 8 with Duncan there, DS:0x11C9 = 0, DS:0xC0 and DS:0x1158
+  set): Duncan stops following (loc_040E6), DS:0xA0 −= the amount (into
+  DS:0x1172), `q = amount · 256 / asked` (at most 0x1FF) halved, at least
+  1, is the new mood; more or less than asked sets 0x40 / 0x08; the next
+  demand 5–8 days on plus `rand((DS:0xC3 >> 1) & 3)`; sound 1.
+* **The start** (loc_02BA1 → loc_01071): in chapter 0x14, alone in the
+  desert (DS:0x10 = 0, DS:8 = 0xFF), 1000 ticks idle (waiting there takes
+  1000 off, loc_00F84): GameStage 0x15, Gurney to palace room 11, Jessica
+  to room 10, the first demand today, DS:0x0A |= 1 (news on), "a message
+  has arrived" and the narrator's book page (entry 135).
+* **The comm room's messages** (list DS:0x1179, count DS:0xC8, unread
+  DS:0xC9): VIEW NEW MESSAGES / Messages already seen (loc_0283A /
+  loc_0283E) list them newest first, string sender + 0x78 (0x83 =
+  EMPEROR SHADDAM IV), then Cancel. Reading one (loc_0290B): DS:0x24 = its
+  line, a new one is marked seen (|0x80, DS:0xC9 − 1), the Emperor's
+  demand read sets DS:0xBF |= 0x20, the sender says entry sender · 8 + 4
+  (92 for the Emperor); the menu DS:0x1FF2 gives " Viewed" (loc_02999:
+  DS:0x24 = 0, line 12 ends the game, loc_028E1) and " WHAT ? ". Sounds 10
+  and 9 for the screen on and off.
+
+#### Hour 4: the Harkonnens' raids (`engine/raids.ts`)
+
+**loc_01F64**: before chapter 0x3C only 0x70 hours after DS:0x1154, only
+on even days (DS:2 & 0x10 = 0), not if DS:0x11BC was set (cleared now),
+and on a coin (`rol DS:0`). The target (ui_comm @0x2017): the first
+sietch by region order (+8 < 0x20, not +0x0A & 0x82, nearest the
+Harkonnens: +4 lowest under 0x64, not sick, with men there:
+DS:0x60 − DS:0x63 ≠ 0). The attacker: the fortress at DS:0xE4 if
+DS:0xE2 < 30, else DS:0xDE if DS:0xDC < 30 (never 0x11C), and only if its
+battle count gives cx ≠ 0, dx = 0. Then DS:0xC4 + 1; up to two Harkonnen
+troops of its chain get job 0x8D and march (7 steps at once, as loc_084A6)
+and arrive; the sietch gets +0x0A |= 2, every troop there attacks, the
+characters there move to its first room (loc_040AE), and the news
+0x0F0C ("The Harkonnens are attacking -!", 0x0F0D with the prospectors
+there). If you're at that sietch, DS:4 = its first room, DS:0x0B = 1,
+DS:0x2B = 1: the battle round you (loc_06144) isn't rebuilt.
+
+#### News (`engine/news.ts`)
+
+The list DS:0x1190 (count) holds words `[kind | speaker << 8, place]` from
+DS:0x1191, at most 10 (the oldest dropped, loc_02A34). The idle task
+**loc_02B2A** tells the first one when nothing runs (DS:0x46D9, 0x4774,
+0x11C9 = 0), the walking menu is up (bp 0x1F0E), not on the map screen
+(DS:0xFB ≥ 0; the byte is kept across a load @0xB3CD, so a save's value
+means nothing and the Play tab uses its own screen), from chapter 0x15
+(0x14 is the shipments' start, above), after 0x32 ticks idle:
+
+* **in person** (loc_02AD8) when the speaker is with you (DS:0x12; the
+  troop leader 0x0F only at the place it's about): entry 132 with
+  DS:0xEA = the kind, then the talk goes on with them (loc_03542);
+* **from afar** (loc_02BD2): the speaker's face over the room for 3000
+  ticks; a troop's news (speaker ≥ 0x0E) with a place shows the troop
+  leader's face (0x0E) if the place has a troop (troop 3 for kind 0x0E);
+  a chief's news without a place, or a speaker ≥ 0x10, is dropped unsaid;
+  kind 1 sets DS:0xEB = 1.
+
+Entry 132's kinds: 1 a message arrived, 2 nothing coming, 3 saboteurs, 4
+something terrible in the palace, 5 Jessica, 6 a worm took a harvester, 7
+a battle won, 8 disease, 9 cured, 10 a shield down, 11 the Emperor's
+shipments, 12 the Harkonnens attack -, 13 the prospectors, 14 prospecting
+finished.
+
+#### The end (`engine/ending.ts`)
+
+DS:0x46D9 (not saved) holds why the game ended; the main loop then shows
+string reason + 0xBA (COMMAND entry reason + 0xB9: 2 → 187, 3 → 188 the
+Water of Life, 4 → 189, 6 → 191, 7 → 192 the Emperor's Sardaukar) and
+the menu DS:0x20A2, RESTART GAME (string 186) / EXIT GAME (187); song 13.
+The Play tab shows the text over the room; RESTART GAME reopens the save
+as it was loaded, EXIT GAME closes it. The hours stop passing once it's
+set. Set by: the Emperor fooled (reason 7: three days late, line 12, the
+third time), drinking the Water of Life with charisma under 100
+(reason 3, loc_02D26).
+
+* **Checked**: Stilgar.SAV's demand state; a demand on its day (218–280
+  for the second), the reminders by mood (pleased: lines 4, 5, 6, then the
+  end; unhappy: 6, then the end with ×383/256 more asked); shipments of
+  exactly, twice and half what was asked and none at all; none without
+  Duncan or outside room 8; the message list, reading, Viewed, line 12;
+  the start at chapter 0x14; the raid on Stilgar.SAV (Carthag-Tabr from
+  Arrakeen-Tsymyn: troops 27 and 28 sent, the sietch under attack, the
+  news) and every gate; news in person, from afar, a troop's, a dropped
+  one. In the browser on a palace save made from Stilgar.SAV: Thufir's
+  news from afar, walking into the comm room (Duncan ships 2,330 kg),
+  reading both messages, the end text, RESTART GAME.
 
 ### Music and sounds
 
@@ -1365,8 +1795,13 @@ sprite apart (`figures`: slot, look, box, mirrored or flipped).
   the desert view while the meeting is on, the people in it included (the
   figures aren't drawn on top). Painted in daylight; `eventTint` recolours
   it by height from the meeting's desert view (DN20 stray Fremen, DN26
-  tracks, DN32 spice cache, DN29 wreck, DN35 patrol) in daylight to the
-  same view now (`bandTransfer`, nothing to do in daytime). The Game tab
+  tracks, DN32 spice cache, DN29 wreck, DN35 patrol, VG06 cistern, DN30
+  trader, DN25 botanists, DN33 crashed trader, DS0 the Reverend Mothers'
+  cave) in daylight to the
+  same view now (`bandTransfer`, nothing to do in daytime), then mixed
+  back 40 % towards the painted colours (`EVENT_TINT` 0.6, `softenTint`):
+  a whole picture recoloured like a dark desert view went too purple at
+  dusk. The Game tab
   draws it over the paused game's room area (`GameLive`, the renderer's
   view rect), the meeting's text and choices below.
 
@@ -1447,12 +1882,13 @@ and meetings there not checked yet.
 
 * Scripted scenes (action 3, some chapters), pictures and the map (actions
   10 and 13), the chapter of stage 0x64.
-* The Emperor's shipment leaving from the comms room (loc_02566) and his
-  answer, the shipments each day at hour 3 (loc_020A4), the Harkonnens'
-  raids at hour 4 (loc_01F64), the final attack, the chief's troop joining you, the troop count Thufir
-  makes before talking at DS:0xC2 = 4 (loc_09F40 → loc_01243).
+* The battle round you when the Harkonnens raid the sietch you're in
+  (DS:0x2B, loc_06144), the final attack, the chief's troop joining you,
+  the troop count Thufir makes before talking at DS:0xC2 = 4 (loc_09F40 →
+  loc_01243). The Emperor's pictures shown with his lines (the spice
+  stocks).
 * The vision after the Water of Life (3 hours, then an arrival event with
-  DS:0x23 = 0x11) and the game over.
+  DS:0x23 = 0x11). The end's own picture and music cue beyond song 13.
 * On the map screen: clicking places and troops (loc_05C76), the box on
   hovering a troop (loc_078BC); on the globe, EXIT GAME. (Clicks on
   places and troops are rebuilt now, but not riding a worm to a place,
