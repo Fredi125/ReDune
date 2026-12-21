@@ -345,8 +345,8 @@ python3 tools/condit_decompiler.py samples/CONDIT.HSQ --chains
   via `POST /packs/__save`, same-origin JSON only: `game/packFiles.ts` plans
   what is written/removed, `ui/SaveToPack.tsx`; also 📦 in the Game tab);
   locked while the game runs. Repo packs: `packs/<name>/REDUNE-PROFILE.JSON` +
-  files (`packs/remaster` = the user's repaint of the whole game; it replaces
-  `packs/remastered`).
+  files (`packs/remaster` = the user's repaint of the whole game; the older
+  copy `packs/remastered` was removed in Dec 2026).
 - [x] **Stage 4 started: walk & talk rebuilt** (`web/src/engine/`, Play tab;
   `docs/engine.md`). Open a save → walk the rooms (arrow keys; followers come
   along, visited flags), see the characters where the save puts them (slot

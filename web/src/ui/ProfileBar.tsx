@@ -119,7 +119,7 @@ export function ProfileBar(props: { onShowProfile?: () => void }) {
                 <hr />
               </>
             )}
-            <button className="btn" onClick={() => dirInput.current?.click()} title="A folder with REDUNE-PROFILE.JSON and the changed files (like packs/remastered)">
+            <button className="btn" onClick={() => dirInput.current?.click()} title="A folder with REDUNE-PROFILE.JSON and the changed files (like packs/remaster)">
               📁 a pack folder…
             </button>
             <button className="btn" onClick={() => zipInput.current?.click()} title="A .zip made with “⤓ Share .zip” in the Game tab">
