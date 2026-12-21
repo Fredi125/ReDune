@@ -167,7 +167,8 @@ import { canTakeOrnithopter, destinations, enterPlace, fly, headingTo, headingVe
 import { artFolder, installPlaces, parsePlaces, PLACES_PATH } from "../src/engine/places";
 import { bookPages, entryPtr, makeCtx, phraseIndex, Talk } from "../src/engine/talk";
 import { sayLine } from "../src/engine/lines";
-import { setGamePhase } from "../src/engine/story";
+import { addNews, setGamePhase } from "../src/engine/story";
+import { NEWS_ENTRY, newsDue, newsList, tellNews } from "../src/engine/news";
 import { tryWalk } from "../src/engine/events";
 import { GameRandom, random, setSeed } from "../src/engine/random";
 import { emperorOptions, smugglers } from "../src/engine/smuggler";
@@ -308,8 +309,11 @@ import {
   takeFrom,
   troopStep,
 } from "../src/engine/troopOrders";
-import { applyJob, disc, GONE, greenDrift, joinPlace, leavePlace, sendTroop } from "../src/engine/troopWork";
+import { applyJob, disc, GONE, greenDrift, joinPlace, leavePlace, newLog, placeName, sendTroop } from "../src/engine/troopWork";
 import { bindWorld, harkonnensGrow, passHours, reportText, roomsStillThere } from "../src/engine/hourly";
+import { closeMessage, emperorHour, gameDay as emperorDay, messageList, moodLevel, readMessage, sendShipment, shipmentDue, shipmentsCanStart, startShipments } from "../src/engine/emperor";
+import { clearEnd, endCommand, gameEnd } from "../src/engine/ending";
+import { raidHour, raidTarget } from "../src/engine/raids";
 const s16v = (v: number) => ((v & 0xffff) ^ 0x8000) - 0x8000;
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -6902,6 +6906,297 @@ console.log("\nThe hourly update:");
 }
 
 // ---------------------------------------------------------------------------
+// The Emperor's spice shipments (engine/emperor.ts, loc_020A4 / loc_02566 / loc_01071) and the comm room's messages.
+{
+  const savs = ["SampleSave.SAV", "Stilgar.SAV"].map((f) => join(ROOT, f));
+  const need = ["MAP.HSQ", "TABLAT.BIN", "CONDIT.HSQ", "PHRASE12.HSQ", "COMMAND1.HSQ"].map((f) => join(GD, f));
+  if ([...savs, ...need].every((f) => existsSync(f))) {
+    const mapBytes = decodeMap(read(join(GD, "MAP.HSQ")));
+    const tab = read(join(GD, "TABLAT.BIN"));
+    const cf = loadCondit(read(join(GD, "CONDIT.HSQ")));
+    const ph2 = loadTextTable(read(join(GD, "PHRASE12.HSQ")));
+    const cmd = loadTextTable(read(join(GD, "COMMAND1.HSQ")));
+    const fresh = (f: string) => {
+      const mem = new GameMemory(new DuneSave(read(join(ROOT, f))).data);
+      const map = new WorldMap(mapBytes, tab);
+      map.mark(mem);
+      bindWorld(mem, map);
+      return { mem, ctx: makeCtx(cf, mem) };
+    };
+    const msgs = (mem: GameMemory) => [...Array(mem.u8(0xc8)).keys()].map((i) => mem.u16(0x1179 + 2 * i) & 0xff7f);
+    // Stilgar.SAV: the shipments run (DS:0xBF 0xC1), mood 0xC0, 88 asked, one demand so far, the next on day 13
+    {
+      const { mem } = fresh("Stilgar.SAV");
+      ok("Stilgar.SAV: the shipments run (DS:0xBF 0xC1, mood 0xC0, 880 kg asked, next demand day 13)", mem.u8(0xbf) === 0xc1 && mem.u8(0xbe) === 0xc0 && mem.u16(0xbc) === 88 && mem.u8(0xc3) === 1 && mem.u16(0x118d) === 13);
+      ok("loc_024D2: the mood's level (thresholds 1, 0x40, 0x80, 0x90, 0xFF)", [0, 1, 0x3f, 0x40, 0x80, 0x8f, 0x90, 0xc0, 0xff].map((v) => (mem.set8(0xbe, v), moodLevel(mem))).join() === "5,4,4,3,2,2,1,1,0");
+    }
+    // hour 3 on the day: a new demand ((1·150 + 100) · (224…287) / 256), his message 0x20B
+    {
+      const { mem, ctx } = fresh("Stilgar.SAV");
+      mem.set16(2, 13 * 16 + 2);
+      mem.set16(0x1174, mem.u16(2));
+      const n = mem.u8(0xc8);
+      const r = passHours(ctx, 1);
+      const bc = mem.u16(0xbc);
+      ok("loc_020D2: the demand on its day: (n · 150 + 100) · (224…287) / 256 asked, DS:0xC3 + 1, DS:0xBF | 0x90, DS:0xCF = 0", bc >= 218 && bc <= 280 && mem.u8(0xc3) === 2 && (mem.u8(0xbf) & 0x90) === 0x90 && mem.u8(0xcf) === 0, `${bc}`);
+      ok("loc_020D2: his message: 0x20B while he's pleased (mood ≥ 0x80), unread", msgs(mem).at(-1) === 0x20b && mem.u8(0xc8) === n + 1 && r.events.some((e) => e.kind === "emperor" && e.text.includes(`${(bc * 10).toLocaleString("en")} kg`)), reportText(r));
+      // a day late, two days, three: lines 5 and 6 (mood 0xC0 = level 1), then the end
+      passHours(ctx, 16);
+      const one = msgs(mem).at(-1);
+      passHours(ctx, 16);
+      const two = msgs(mem).at(-1);
+      ok("loc_02131: reminders on the days after (mood level 1: line 5, then 6)", one === 0x50b && two === 0x60b && !gameEnd(mem), `${one?.toString(16)} ${two?.toString(16)}`);
+      const r3 = passHours(ctx, 16);
+      ok("loc_02131 → loc_0215F: the third day late ends the game at hour 3 (DS:0x46D9 = 7)", gameEnd(mem) === 7 && r3.ended === 7 && (mem.u16(2) & 15) === 3 && passHours(ctx, 5).hours === 0, `${r3.hours}`);
+      ok("the end's text: string 7 + 0xBA = COMMAND 192 (\"…my Sardaukars terror troops took control on the planet…\")", endCommand(7) === 192 && /Sardaukars terror troops/.test(cmd.entries[endCommand(7)]?.text ?? ""));
+      clearEnd(mem);
+      ok("RESTART forgets the end", gameEnd(mem) === 0);
+    }
+    // a happy Emperor (0xFF): lines 4, 5, 6 then the end; an unhappy one: line 6, then the end (and more asked)
+    {
+      const late = (mood: number) => {
+        const { mem, ctx } = fresh("Stilgar.SAV");
+        mem.set8(0xbe, mood);
+        mem.set16(2, 13 * 16 + 2);
+        mem.set16(0x1174, mem.u16(2));
+        passHours(ctx, 1);
+        const seen: string[] = [mem.u16(0xbc).toString()];
+        for (let d = 0; d < 4 && !gameEnd(mem); d++) {
+          passHours(ctx, 16);
+          seen.push(gameEnd(mem) ? "end" : (msgs(mem).at(-1)! >> 8).toString());
+        }
+        return seen;
+      };
+      const happy = late(0xff);
+      const cross = late(0x40);
+      ok("loc_02131: pleased (0xFF): lines 4, 5, 6, the end on the fourth day", happy.slice(1).join() === "4,5,6,end", happy.join());
+      ok("loc_02131: unhappy (0x40, level 3): line 6, then the end; he asks × (511 − 2·mood) / 256 more", cross.slice(1).join() === "6,end" && Number(cross[0]) >= Math.floor((218 * 383) / 256) && Number(cross[0]) <= Math.floor((280 * 383) / 256), cross.join());
+    }
+    // fooled before (DS:0x11BB): the next hour 3 ends the game
+    {
+      const { mem, ctx } = fresh("Stilgar.SAV");
+      mem.set8(0x11bb, 1);
+      mem.set16(2, 10 * 16 + 2);
+      emperorHour(ctx);
+      ok("loc_020A4: DS:0x11BB set and no demand waiting: the game ends", gameEnd(mem) === 7);
+      const b = fresh("Stilgar.SAV");
+      b.mem.set16(2, 10 * 16 + 3);
+      emperorHour(b.ctx);
+      ok("loc_020C6: before the day, DS:0xCF = the days left", b.mem.u8(0xcf) === 3 && !gameEnd(b.mem));
+    }
+    // the shipment (loc_02566): into room 8 with Duncan there and his choice waiting
+    {
+      const ship = (part: (bc: number) => number, hadShort = false) => {
+        const { mem, ctx } = fresh("Stilgar.SAV");
+        mem.set16(2, 13 * 16 + 2);
+        mem.set16(0x1174, mem.u16(2));
+        passHours(ctx, 1);
+        const bc = mem.u16(0xbc);
+        const amount = part(bc);
+        mem.set16(0xa0, 5000);
+        mem.set16(0xc0, amount);
+        mem.set16(0x1158, 0xffff);
+        mem.set8(0x0b, 8);
+        mem.set8(0x11c9, 0);
+        mem.set16(0x12, mem.u16(0x12) | 8);
+        if (hadShort) mem.set8(0xbf, mem.u8(0xbf) | 8);
+        const due = shipmentDue(mem);
+        const d0 = mem.u16(0x118d);
+        const s = sendShipment(ctx);
+        return { mem, s, due, amount, d0 };
+      };
+      const exact = ship((bc) => bc);
+      ok("loc_02566: what was asked leaves DS:0xA0 (into DS:0x1172), mood 0x80, DS:0xBF = 0x80, next demand 5–6 days on", exact.due && exact.s !== null && exact.mem.u16(0xa0) === 5000 - exact.amount && exact.mem.u8(0xbe) === 0x80 && exact.mem.u8(0xbf) === 0x80 && [5, 6].includes(exact.mem.u16(0x118d) - exact.d0) && exact.mem.u16(0x1158) === 0 && exact.mem.u8(0xcf) === ((exact.mem.u16(0x118d) - emperorDay(exact.mem)) & 0xff), `${exact.mem.u16(0x118d) - exact.d0}`);
+      const double = ship((bc) => bc * 2);
+      ok("loc_02566: twice as much: mood 0xFF, DS:0xBF 0xC0 (more than asked), 7–8 days", double.mem.u8(0xbe) === 0xff && double.mem.u8(0xbf) === 0xc0 && [7, 8].includes(double.mem.u16(0x118d) - double.d0));
+      const half = ship((bc) => bc >> 1);
+      ok("loc_02566: half: mood (256 · sent / asked) / 2 ≈ 0x40, DS:0xBF 0x88 (less), 4–5 days", half.mem.u8(0xbe) === Math.floor((half.amount * 256) / half.mem.u16(0xbc)) >> 1 && half.mem.u8(0xbe) >= 0x3f && half.mem.u8(0xbf) === 0x88 && [4, 5].includes(half.mem.u16(0x118d) - half.d0), half.mem.u8(0xbe).toString(16));
+      const again = ship((bc) => bc >> 1, true);
+      ok("loc_02566: less a second time: he's furious (mood 0)", again.mem.u8(0xbe) === 0);
+      const { mem } = fresh("Stilgar.SAV");
+      mem.set16(0xc0, 50);
+      mem.set16(0x1158, 0xffff);
+      mem.set8(0x0b, 8);
+      mem.set16(0x12, mem.u16(0x12) & ~8);
+      ok("loc_035AD: no shipment without Duncan in the room, or elsewhere than room 8", !shipmentDue(mem) && (mem.set16(0x12, 8), mem.set8(0x0b, 7), !shipmentDue(mem)) && (mem.set8(0x0b, 8), shipmentDue(mem)));
+    }
+    // the messages: newest first, read ones apart; reading one
+    {
+      const { mem, ctx } = fresh("Stilgar.SAV");
+      const old = messageList(mem, true);
+      ok("loc_0283E: seen messages newest first, each as sender + 0x78 (0x83 EMPEROR SHADDAM IV)", old.map((m) => m.line).join() === "8,2,1" && old.every((m) => m.str === 0x83 && m.sender === 0x0b) && messageList(mem, false).length === 0 && /EMPEROR SHADDAM IV/.test(cmd.entries[0x83 - 1]?.text ?? ""));
+      mem.set16(2, 13 * 16 + 2);
+      mem.set16(0x1174, mem.u16(2));
+      passHours(ctx, 1);
+      const fresh1 = messageList(mem, false);
+      const unread = mem.u8(0xc9);
+      const r = readMessage(ctx, fresh1[0]);
+      const text = r.line ? ph2.entries[phraseIndex(r.line)]?.text ?? "" : "";
+      ok("loc_0290B: reading the new demand: seen, DS:0xC9 − 1, DS:0xBF | 0x20, DS:0x24 = 2, he says entry 92's line for it", fresh1.length === 1 && fresh1[0].line === 2 && mem.u8(0xc9) === unread - 1 && (mem.u8(0xbf) & 0x20) !== 0 && mem.u8(0x24) === 2 && /shipment of spice today/i.test(text) && messageList(mem, true).length === 4, text.slice(0, 60));
+      closeMessage(ctx, r);
+      ok("loc_02999: Viewed: DS:0x24 back to 0, the game goes on", mem.u8(0x24) === 0 && !gameEnd(mem));
+      // line 12, "This is the second time…": reading it ends the game
+      mem.set16(0x1179 + 2 * mem.u8(0xc8), 0x0c0b);
+      mem.set8(0xc8, mem.u8(0xc8) + 1);
+      mem.set8(0xc9, mem.u8(0xc9) + 1);
+      const r12 = readMessage(ctx, messageList(mem, false)[0]);
+      const t12 = r12.line ? ph2.entries[phraseIndex(r12.line)]?.text ?? "" : "";
+      closeMessage(ctx, r12);
+      ok("loc_028E1: line 12 (\"This is the second time…\") ends the game once read", r12.ends && gameEnd(mem) === 7 && /second time/i.test(t12), t12.slice(0, 50));
+    }
+    // the start (loc_01071): chapter 0x14, alone on foot
+    {
+      const { mem, ctx } = fresh("SampleSave.SAV");
+      mem.set8(0x2a, 0x14);
+      mem.set16(0x10, 0);
+      mem.set8(8, 0xff);
+      mem.set8(0x11c9, 0);
+      const can = shipmentsCanStart(mem);
+      mem.set16(0x10, 8);
+      const notAlone = shipmentsCanStart(mem);
+      mem.set16(0x10, 0);
+      const c3 = mem.u8(0xc3);
+      startShipments(ctx);
+      const news = [...Array(mem.u8(0x1190)).keys()].map((i) => mem.u16(0x1191 + 4 * i));
+      ok("loc_02BA1: the shipments start in chapter 0x14 with nobody following you, out of a location", can && !notAlone);
+      ok(
+        "loc_01071: GameStage 0x15, Gurney at the palace (room 11), Jessica in room 10, the first demand today, news on, \"a message has arrived\"",
+        mem.u8(0x2a) === 0x15 && mem.u16(0x1018) === 0x200b && mem.u16(0x101a) === 0x180 && mem.u8(0xfe8) === 0x0a && (mem.u8(0xbf) & 0x90) === 0x90 && mem.u16(0x118d) === emperorDay(mem) && mem.u8(0xc3) === c3 + 1 && msgs(mem).at(-1) === 0x20b && (mem.u8(0x0a) & 1) !== 0 && news.includes(1),
+        news.map((n) => n.toString(16)).join(),
+      );
+    }
+  } else skip("the Emperor's shipments", "needs MAP.HSQ, TABLAT.BIN, CONDIT.HSQ, PHRASE12.HSQ, COMMAND1.HSQ and the saves");
+}
+
+// ---------------------------------------------------------------------------
+// Hour 4: the Harkonnens raid a sietch (engine/raids.ts, loc_01F64).
+{
+  const f = join(ROOT, "Stilgar.SAV");
+  const need = ["MAP.HSQ", "TABLAT.BIN", "CONDIT.HSQ"].map((x) => join(GD, x));
+  if ([f, ...need].every((x) => existsSync(x))) {
+    const mapBytes = decodeMap(read(join(GD, "MAP.HSQ")));
+    const tab = read(join(GD, "TABLAT.BIN"));
+    const cf = loadCondit(read(join(GD, "CONDIT.HSQ")));
+    const fresh = () => {
+      const mem = new GameMemory(new DuneSave(read(f)).data);
+      const map = new WorldMap(mapBytes, tab);
+      map.mark(mem);
+      bindWorld(mem, map);
+      return { mem, map, ctx: makeCtx(cf, mem) };
+    };
+    const chainOf = (mem: GameMemory, di: number) => {
+      const out: number[] = [];
+      for (let n = mem.u8(di + 9), g = 0; n && g < 80; g++) {
+        out.push(n);
+        n = mem.u8(troopDs(n) + 1);
+      }
+      return out;
+    };
+    {
+      const { mem } = fresh();
+      const t = raidTarget(mem);
+      ok("ui_comm: Stilgar.SAV's target: Carthag-Tabr, raided from Arrakeen-Tsymyn (a sietch of the first seven regions, your troops there, a fortress within 30)", t !== null && placeName(mem, t.sietch) === "Carthag-Tabr" && placeName(mem, t.fortress) === "Arrakeen-Tsymyn", t ? `${placeName(mem, t.sietch)} ← ${placeName(mem, t.fortress)}` : "none");
+    }
+    // the gates: 7 days after DS:0x1154 before chapter 0x3C, even days, DS:0x11BC skips one, a coin
+    {
+      const gate = (t: number, ds0: number, skip = 0, stage = -1) => {
+        const { mem, map, ctx } = fresh();
+        mem.set16(2, t);
+        mem.set16(0, ds0);
+        mem.set8(0x11bc, skip);
+        if (stage >= 0) mem.set8(0x2a, stage);
+        const log = newLog();
+        const r = raidHour(ctx, map, log);
+        return { r, mem };
+      };
+      const day16 = 16 * 16 + 4;
+      ok("loc_01F64: not before 0x70 hours after DS:0x1154 (chapter under 0x3C)", gate(14 * 16 + 4, 0x8000).r === null && gate(14 * 16 + 4, 0x8000, 0, 0x3c).r !== null);
+      ok("loc_01F64: not on odd days", gate(17 * 16 + 4, 0x8000).r === null);
+      const skipped = gate(day16, 0x8000, 1);
+      ok("loc_01F64: DS:0x11BC skips one (and is cleared)", skipped.r === null && skipped.mem.u8(0x11bc) === 0);
+      ok("loc_01F64: a coin (rol DS:0): its top bit clear, no raid", gate(day16, 0x4000).r === null);
+    }
+    {
+      const { mem, map, ctx } = fresh();
+      mem.set16(2, 16 * 16 + 4);
+      mem.set16(0, 0x8000);
+      const t = raidTarget(mem)!;
+      const before = chainOf(mem, t.fortress).filter((n) => mem.u8(troopDs(n) + 0x10) & 0x80);
+      const c4 = mem.u8(0xc4);
+      const n = ((t.sietch - 0x100) / 0x1c + 1) & 0xff;
+      const there = [...Array(9).keys()].map((k) => 0xfd8 + 16 * k).filter((si) => mem.u16(si + 2) === ((n << 8) | 0x80));
+      const log = newLog();
+      const r = raidHour(ctx, map, log);
+      const atSietch = chainOf(mem, t.sietch);
+      const yoursThere = atSietch.filter((k) => !(mem.u8(troopDs(k) + 0x10) & 0x80) && !(mem.u8(troopDs(k) + 3) & 0x20));
+      const news = [...Array(mem.u8(0x1190)).keys()].map((i) => [mem.u16(0x1191 + 4 * i), mem.u16(0x1193 + 4 * i)]);
+      ok("loc_01F64: up to two of the fortress's Harkonnen troops march to the sietch and settle there (DS:0xC4 + 1)", r !== null && r.troops.length === Math.min(2, before.length) && r.troops.every((k) => atSietch.includes(k) && mem.u16(troopDs(k) + 4) === t.sietch && !(mem.u8(troopDs(k) + 3) & 0x40)) && mem.u8(0xc4) === c4 + 1, `${r?.troops} of ${before} → ${atSietch}`);
+      ok("loc_01F64: the sietch is under attack (+0x0A bit 2), your troops there fight (job 6)", (mem.u8(t.sietch + 0x0a) & 2) !== 0 && yoursThere.length > 0 && yoursThere.every((k) => (mem.u8(troopDs(k) + 3) & 0x0f) === 6 || (mem.u8(troopDs(k) + 3) & 0x0f) === 2), yoursThere.map((k) => mem.u8(troopDs(k) + 3).toString(16)).join());
+      ok("loc_040AE: the characters at the sietch go out to its first room", there.every((si) => mem.u16(si) === ((mem.u8(t.sietch + 8) << 8) | 1)) && r!.people.length === there.length, `${there.length}`);
+      ok("loc_071B2: the troop leader's news \"The Harkonnens are attacking -!\" (0x0F0C or 0x0F0D with the prospectors there) for that sietch", news.some(([ax, di]) => (ax === 0x0f0c || ax === 0x0f0d) && di === t.sietch) && log.events.some((e) => e.kind === "raid" && e.place === t.sietch), JSON.stringify(news.map(([a, d]) => [a.toString(16), d.toString(16)])));
+      ok("loc_01F64: you elsewhere, no battle round you", !r!.here && !mem.u8(0x2b));
+      ok("ui_comm: a sietch under attack isn't raided again", raidTarget(mem)?.sietch !== t.sietch);
+    }
+    {
+      const { mem, map, ctx } = fresh();
+      mem.set16(2, 16 * 16 + 4);
+      mem.set16(0, 0x8000);
+      const t = raidTarget(mem)!;
+      const n = ((t.sietch - 0x100) / 0x1c + 1) & 0xff;
+      mem.set16(6, (n << 8) | 0x80);
+      mem.set16(4, (mem.u8(t.sietch + 8) << 8) | 2);
+      const log = newLog();
+      const r = raidHour(ctx, map, log);
+      ok("loc_01F64: you're there: out to the first room, DS:0x2B = 1 (the battle round you isn't rebuilt)", r!.here && mem.u8(0x2b) === 1 && mem.u8(4) === 1 && mem.u8(0x0b) === 1 && log.notRebuilt.size > 0);
+    }
+  } else skip("the Harkonnens' raids", "needs Stilgar.SAV, MAP.HSQ, TABLAT.BIN, CONDIT.HSQ");
+}
+
+// ---------------------------------------------------------------------------
+// News (engine/news.ts, loc_02B2A): told in person (loc_02AD8) or from afar (loc_02BD2), entry 132.
+{
+  const sav = join(ROOT, "Stilgar.SAV");
+  const need = ["CONDIT.HSQ", "PHRASE12.HSQ", "COMMAND1.HSQ"].map((f) => join(GD, f));
+  if ([sav, ...need].every((f) => existsSync(f))) {
+    const cf = loadCondit(read(join(GD, "CONDIT.HSQ")));
+    const ph2 = loadTextTable(read(join(GD, "PHRASE12.HSQ")));
+    const cmd = loadTextTable(read(join(GD, "COMMAND1.HSQ")));
+    const tell = (ax: number, di: number, here: boolean) => {
+      const mem = new GameMemory(new DuneSave(read(sav)).data);
+      const ctx = makeCtx(cf, mem);
+      mem.set8(0x1190, 0);
+      mem.set8(0x0a, mem.u8(0x0a) | 1);
+      addNews(ctx, ax, di);
+      const bit = 1 << (ax >> 8);
+      mem.set16(0x12, here ? mem.u16(0x12) | bit : mem.u16(0x12) & ~bit);
+      const listed = newsList(mem);
+      const due = newsDue(mem);
+      const t = tellNews(ctx);
+      const text = t?.line ? formatString(ph2.entries[phraseIndex(t.line)].raw, mem, { command: cmd, phrase: ph2 }) : "";
+      return { mem, listed, due, t, text };
+    };
+    const far = tell(0x030b, 0, false);
+    ok("loc_02B2A: news waits (DS:0x1190), told from chapter 0x15 when not flying", far.due && far.listed.length === 1 && far.listed[0].kind === 0x0b && far.listed[0].speaker === 3);
+    ok(
+      "loc_02BD2: Duncan not with you: his face from afar, entry 132 with DS:0xEA = 0x0B (the shipments), the item dropped, DS:0xEA back to 0xFF",
+      !!far.t && !far.t.inPerson && far.t.voice === 3 && far.t.line?.id === 3 && /spice shipments/.test(far.text) && far.mem.u8(0x1190) === 0 && far.mem.u8(0xea) === 0xff,
+      far.text,
+    );
+    const near = tell(0x030b, 0, true);
+    ok("loc_02AD8: Duncan with you: he says it in person, the talk goes on (DS:0xE7 = 0)", !!near.t && near.t.inPerson && near.text === far.text && near.mem.u8(0x1190) === 0 && near.mem.u8(0xe7) === 0);
+    const chief = tell(0x0e01, 0, false);
+    ok("loc_02BD2: a Fremen chief's news without a place is dropped unsaid", chief.t === null && chief.mem.u8(0x1190) === 0);
+    const raid = tell(0x0f0c, 0x218, false);
+    ok(
+      "loc_02BD2: a troop's news (0x0F) about a place: the troop leader's face (0x0E), the place's name filled in",
+      !!raid.t && raid.t.voice === 0x0e && /Harkonnens are attacking Carthag-Tabr/.test(raid.text),
+      raid.text,
+    );
+    const msg = tell(0x0201, 0, false);
+    ok("entry 132, kind 1: a message has arrived (DS:0xEB = 1)", NEWS_ENTRY === 132 && /message has arrived/.test(msg.text) && msg.mem.u8(0xeb) === 1, msg.text);
+  }
+}
+
 // The status panel (engine/status.ts): numbers read from memory like the game keeps them.
 {
   const f = join(ROOT, "SampleSave.SAV");

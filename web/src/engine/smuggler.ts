@@ -336,7 +336,7 @@ export function duncanDecides(ctx: Ctx, offer: boolean): void {
     mem.set16(0xc0, v);
     mem.set16(0x1158, 0xffff);
     ctx.effects.push({ text: `Duncan will send the Emperor ${kg(v)} of spice (DS:0xC0)`, rebuilt: true });
-    ctx.effects.push({ text: "the shipment leaves when you next walk into the communications room", rebuilt: false });
+    ctx.effects.push({ text: "the shipment leaves when you next walk into the communication room with Duncan there", rebuilt: true });
     return;
   }
   if (!isRecord(mem, di)) return;

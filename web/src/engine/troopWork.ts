@@ -81,7 +81,9 @@ export type WorkKind =
   | "item"
   | "stopped"
   | "sietch"
-  | "spied";
+  | "spied"
+  | "emperor"
+  | "raid";
 
 export interface WorkEvent {
   kind: WorkKind;
@@ -783,7 +785,7 @@ function settle(mem: GameMemory, t: number, log?: WorkLog): void {
 }
 
 /** loc_083FD: your troops at the place go to battle (job 6); prospectors stop. */
-function allAttack(mem: GameMemory, di: number): void {
+export function allAttack(mem: GameMemory, di: number): void {
   eachYoursAt(mem, di, (s) => {
     if (mem.u8(s + 3) & 0x20) return;
     const job = mem.u8(s + 3) & 0x0f;

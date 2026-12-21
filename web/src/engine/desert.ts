@@ -41,6 +41,7 @@
  * to another place. With the original's numbers nothing changes.
  */
 import { passHours as hourly, reportText, worldOf, type HourReport } from "./hourly";
+import { shipmentsCanStart, startShipments } from "./emperor";
 import type { Dir } from "../codecs/roomGraph";
 import type { Ctx } from "./lines";
 import type { GameMemory } from "./memory";
@@ -309,17 +310,27 @@ export function waitCommand(mem: GameMemory): { cmd: 164 | 165; to: "evening" | 
   return (mem.u16(2) & 15) < 11 ? { cmd: 164, to: "evening" } : { cmd: 165, to: "morning" };
 }
 
-/** @0x0F48 / @0x0F67: wait until hour 12, or hour 0 of the next day. */
-export function waitFor(ctx: Ctx, to: "evening" | "morning"): { hours: number; notes: TravelNote[]; report: HourReport | null } {
+/**
+ * @0x0F48 / @0x0F67: wait until hour 12, or hour 0 of the next day. In
+ * chapter 0x14 waiting also moves the idle clock on (loc_00F84: DS:0xDC5A −
+ * 1000), so if Paul is alone the Emperor's shipments start at once
+ * (loc_02BA1 → loc_01071, engine/emperor.ts).
+ */
+export function waitFor(ctx: Ctx, to: "evening" | "morning"): { hours: number; notes: TravelNote[]; report: HourReport | null; started?: boolean } {
   const { mem } = ctx;
   const notes: TravelNote[] = [];
   const t = mem.u16(2);
   const hour = t & 15;
   if (to === "evening" ? hour >= 12 : hour < 11) return { hours: 0, notes, report: null };
   const target = to === "evening" ? (t & 0xfff0) | 0x0c : (t & 0xfff0) + 0x10;
-  if (mem.u8(0x2a) === 0x14) notes.push({ text: "in this chapter waiting also moves a timer on (DS:0xDC5A − 1000), not rebuilt", rebuilt: false });
+  const chapter14 = mem.u8(0x2a) === 0x14;
   const hours = (target - t) & 0xffff;
   const report = passHours(ctx, hours, notes);
+  if (chapter14 && shipmentsCanStart(mem)) {
+    for (const text of startShipments(ctx)) notes.push({ text, rebuilt: true });
+    return { hours, notes, report, started: true };
+  }
+  if (chapter14 && mem.u16(0x10)) notes.push({ text: "Paul must be alone out here for the story to go on (nobody following you, DS:0x10)", rebuilt: true });
   return { hours, notes, report };
 }
 

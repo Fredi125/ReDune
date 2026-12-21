@@ -14,6 +14,7 @@
  * - the places found, who follows you (character flag 0x40).
  */
 
+import { emperorStatus } from "./emperor";
 import { TROOP_JOBS } from "../codecs/constants";
 import { contactDistance } from "./globe";
 import { EXTRA_FIRST, type GameMemory } from "./memory";
@@ -44,6 +45,8 @@ export interface GameStatus {
   mined: number;
   /** DS:0xBC: what the Emperor asks (tens of kg), 0 = nothing yet */
   emperor: number;
+  /** the shipments in a few words (engine/emperor.ts), null before they start */
+  shipments: string | null;
   /** DS:0x29 raw (the game shows half) */
   charisma: number;
   /** Paul has drunk the Water of Life (DS:0x0A bit 1) */
@@ -107,6 +110,7 @@ export function gameStatus(mem: GameMemory, map?: WorldMap | null): GameStatus {
     spice: mem.u16(0xa0),
     mined: mem.u16(0xa6),
     emperor: mem.u16(0xbc),
+    shipments: emperorStatus(mem),
     charisma: mem.u8(0x29),
     waterOfLife: !!(mem.u8(0x0a) & 2),
     reach: power >= POWER_WOKEN ? power : null,

@@ -55,7 +55,7 @@ export function StatusPanel(props: {
       <Row label="Spice" testid="status-spice" title="DS:0xA0; the last day's mining DS:0xA6; what the Emperor asks DS:0xBC">
         <b>{kg(s.spice)}</b>
         {s.mined > 0 && <span className="muted"> · +{kg(s.mined)} last day</span>}
-        {s.emperor > 0 && <span className="muted"> · Emperor asks {kg(s.emperor)}</span>}
+        {s.shipments ? <span className="muted"> · {s.shipments}</span> : s.emperor > 0 && <span className="muted"> · Emperor asks {kg(s.emperor)}</span>}
       </Row>
       <Row
         label="Charisma"

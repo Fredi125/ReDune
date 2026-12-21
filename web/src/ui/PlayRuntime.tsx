@@ -26,6 +26,9 @@ import { TravelMap } from "./PlayMap";
 import { characters, gameTime, inRoom, location, place, roomInfo } from "../engine/world";
 import { ACTION_NAMES, bookPages, conditionHolds, DIALOGUE_ENTRIES, entryPtr, ITEMS, kg, phraseIndex, SMUGGLER, smugglers, Talk, type Effect, type Line } from "../engine/talk";
 import { tryWalk, type RoomEvent } from "../engine/events";
+import { closeMessage, messageList, readMessage, shipmentsCanStart, startShipments, type Message, type ReadMessage } from "../engine/emperor";
+import { clearEnd, endCommand, END_MENU, END_REASONS, gameEnd } from "../engine/ending";
+import { newsDue, tellNews } from "../engine/news";
 import { characterLook, OWNER_FIGURE, renderScene, renderView, sceneRgba, SceneFiles, type Scene } from "../engine/scene";
 import { harvesterShown } from "../engine/vehicles";
 import { hdTargetOf, indexPlayHd, placePicturePath, PlayHd, type HdFrame } from "../game/playHd";
@@ -147,7 +150,22 @@ interface Texts {
 }
 
 /** What the menu under the picture is showing. */
-type MenuMode = { kind: "walk" } | { kind: "talk"; id: number } | { kind: "mixer" };
+type MenuMode =
+  | { kind: "walk" }
+  | { kind: "talk"; id: number }
+  | { kind: "mixer" }
+  /** the comm room's list (VIEW NEW MESSAGES / Messages already seen) */
+  | { kind: "messages"; seen: boolean }
+  /** a message read: " Viewed" / " WHAT ? " */
+  | { kind: "message"; id: number; read: ReadMessage }
+  /** news seen from afar (loc_02BD2): the speaker's close-up, a moment */
+  | { kind: "news"; id: number }
+  /** the end (DS:0x46D9): RESTART GAME / EXIT GAME */
+  | { kind: "ended"; reason: number };
+
+/** The idle task's wait before news is told (0x32 ticks) and before the shipments start alone in the desert (1000 ticks): rounded. */
+const NEWS_IDLE_MS = 1500;
+const START_IDLE_MS = 12000;
 
 /** Music and sound settings, kept in this browser. */
 interface AudioPrefs {
@@ -214,7 +232,7 @@ const DRIP_MS = Math.round(((12 * 64) / (1193182 / 0x1745)) * 1000);
 function flightReport(f: Flight): string | null {
   const hours = f.hours ?? 0;
   if (!hours) return null;
-  return reportText({ hours, days: f.days ?? 0, spice: f.spice ?? 0, events: f.events ?? [], notRebuilt: [], clockOnly: false });
+  return reportText({ hours, days: f.days ?? 0, spice: f.spice ?? 0, events: f.events ?? [], notRebuilt: [], clockOnly: false, ended: 0 });
 }
 
 export function PlayRuntime({ active = true }: { active?: boolean }) {
@@ -223,7 +241,7 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
   const files = useMemo(() => new SceneFiles((n) => source.find(n).then((f) => f?.bytes ?? null)), [source]);
   const [lang, setLang] = useState(1);
   const [texts, setTexts] = useState<Texts | null>(null);
-  const [save, setSave] = useState<{ sav: DuneSave; name: string; mem: GameMemory } | null>(null);
+  const [save, setSave] = useState<{ sav: DuneSave; name: string; mem: GameMemory; bytes: Uint8Array } | null>(null);
   const [rev, setRev] = useState(0);
   const [scene, setScene] = useState<Scene | null>(null);
   const [hover, setHover] = useState<string | null>(null);
@@ -406,7 +424,7 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
     try {
       const sav = new DuneSave(bytes);
       const mem = new GameMemory(sav.data);
-      setSave({ sav, name, mem });
+      setSave({ sav, name, mem, bytes: Uint8Array.from(bytes) });
       setTalk(null);
       setLog([]);
       setScript(null);
@@ -673,7 +691,7 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
       /* the video doesn't decode: straight to the room */
     }
   };
-  const busy = sun > 0 || !!cut || (!!meeting && meeting.stage !== "done");
+  const busy = sun > 0 || !!cut || (!!meeting && meeting.stage !== "done") || (!!mem && gameEnd(mem) > 0);
 
   const phraseText = (line: Line, numbers?: ReadonlyMap<number, number>) => {
     const t = texts?.phrase[line.part] ?? null;
@@ -826,6 +844,10 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
     if (!r) return;
     setHover(null);
     const out: Said[] = [];
+    if (r.shipment) {
+      out.push({ who: "Duncan", text: "", note: r.shipment.text });
+      audio.sound(SFX.scene);
+    }
     const event = (e: RoomEvent | null, when: Said["when"]) => e && out.push(said(e.line, when));
     event(r.leave, "leave");
     if (!r.moved) {
@@ -1023,7 +1045,7 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
   }, [screen, mem, closeUps]);
 
   // --- The screen: the menu under the picture, the close-up while someone talks, the book.
-  const talkId = menu.kind === "talk" ? menu.id : null;
+  const talkId = menu.kind === "talk" || menu.kind === "message" || menu.kind === "news" ? menu.id : null;
   const talker = talkId !== null && mem && !mapOpen && !bookOpen && !cut && !sun ? talkId : null;
   useEffect(() => {
     if (talker === null || !mem) {
@@ -1116,25 +1138,87 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
   }, [bookOpen, bookPic, files]);
   const screenPal = useMemo(() => panelPalette(showing?.palette ?? scene?.palette ?? new Map(), panelArt?.por ?? null), [showing, scene, panelArt]);
   const overlay = useRef<HTMLCanvasElement>(null);
+  /** the end's text (string reason + 0xBA) over the picture */
+  const endText = menu.kind === "ended" ? cmd(endCommand(menu.reason), END_REASONS[menu.reason] ?? "The game is over.") : null;
   useEffect(() => {
     const c = overlay.current;
     if (!c) return;
     const rgba = new Uint8ClampedArray(320 * ROOM_ROWS * 4);
+    const colours = {
+      ground: screenPal.get(0xf1) ?? [52, 16, 4],
+      ink: screenPal.get(0xfa) ?? [210, 121, 68],
+      edge: screenPal.get(0xf5) ?? [140, 60, 20],
+    } as const;
     if (bookOpen && bookPic) rgba.set(bookPic);
+    else if (endText && panelArt) drawSpeech(rgba, ROOM_ROWS, panelArt.tall, gameCodes(endText), 40, colours);
     else if (closeUpImg) {
       drawCloseUp(rgba, ROOM_ROWS, closeUpImg);
-      if (spoken && panelArt)
-        drawSpeech(rgba, ROOM_ROWS, panelArt.tall, gameCodes(spoken.text), closeUpImg.x + closeUpImg.width + 4, {
-          ground: screenPal.get(0xf1) ?? [52, 16, 4],
-          ink: screenPal.get(0xfa) ?? [210, 121, 68],
-          edge: screenPal.get(0xf5) ?? [140, 60, 20],
-        });
+      if (spoken && panelArt) drawSpeech(rgba, ROOM_ROWS, panelArt.tall, gameCodes(spoken.text), closeUpImg.x + closeUpImg.width + 4, colours);
     }
     c.getContext("2d")!.putImageData(new ImageData(rgba, 320, ROOM_ROWS), 0, 0);
-  }, [bookOpen, bookPic, closeUpImg, spoken?.text, panelArt, screenPal, mapOpen]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [bookOpen, bookPic, closeUpImg, spoken?.text, panelArt, screenPal, mapOpen, endText]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Music (loc_0AA96: the situation picks the song) and the room's own sounds.
-  const music = mem && p ? musicFor(mem, { map: showMap || screen === "map", globe: screen === "globe", book: bookOpen }) : null;
+  const ended = mem ? gameEnd(mem) : 0;
+  const music =
+    mem && p
+      ? musicFor(mem, { gameOver: ended > 0, map: showMap || screen === "map", globe: screen === "globe", book: bookOpen, visitor: menu.kind === "news" })
+      : null;
+
+  // The idle task (loc_02B2A): on the walking menu, once nothing has happened for a
+  // moment, the first news item is told; in chapter 0x14, alone out in the desert,
+  // the Emperor's shipments start instead (loc_02BA1 → loc_01071).
+  const idle = !!mem && !!texts?.cf && !ended && menu.kind === "walk" && !busy && !mapOpen && !bookOpen && screen === "room";
+  useEffect(() => {
+    if (!idle || !mem || !texts?.cf) return;
+    const cf = texts.cf;
+    if (mem.u8(0x2a) === 0x14) {
+      if (!shipmentsCanStart(mem)) return;
+      const id = window.setTimeout(() => {
+        if (!shipmentsCanStart(mem)) return;
+        const ctx = makeCtx(cf, mem, phraseText);
+        startShipments(ctx);
+        setLog((g) => [...g, { who: "Paul", text: "", you: true, note: "alone in the desert, time goes by…", effects: ctx.effects }]);
+        audio.sound(SFX.page);
+        bump();
+      }, START_IDLE_MS);
+      return () => window.clearTimeout(id);
+    }
+    if (!newsDue(mem)) return;
+    const id = window.setTimeout(() => {
+      if (!newsDue(mem)) return;
+      const told = tellNews(makeCtx(cf, mem, phraseText));
+      if (told?.line) {
+        setLog([said(told.line)]);
+        setScript(told.voice);
+        if (told.inPerson) {
+          // loc_03542: they tell you, then the talk goes on with them
+          setTalk(null);
+          setMenu({ kind: "talk", id: told.voice });
+        } else {
+          // loc_02BD2: their face over the room for a moment (3000 ticks)
+          setMenu({ kind: "news", id: told.voice });
+          later(4000, () => setMenu((m) => (m.kind === "news" ? { kind: "walk" } : m)));
+        }
+      }
+      bump();
+    }, NEWS_IDLE_MS);
+    return () => window.clearTimeout(id);
+    // phraseText and said read the current texts; rev re-checks after each change
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [idle, mem, texts, rev]);
+  // The end (DS:0x46D9): its text (string reason + 0xBA), then RESTART GAME / EXIT GAME.
+  useEffect(() => {
+    if (!ended || menu.kind === "ended") return;
+    setTalk(null);
+    setMeeting(null);
+    setShowMap(false);
+    setScreen("room");
+    setBookOpen(false);
+    setMenu({ kind: "ended", reason: ended });
+    setLog((g) => [...g, { who: "The end", text: cmd(endCommand(ended), END_REASONS[ended] ?? "The game is over."), note: "game over (DS:0x46D9)" }]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [ended, menu.kind]);
   useEffect(() => {
     if (music) audio.situation(music.song, music.soft);
   }, [audio, music?.situation, music?.song, music?.soft]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -1172,6 +1256,42 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
     setTalk(null);
     setMenu({ kind: "walk" });
     setMenuPageNo(0);
+  };
+  // --- The communication room's messages (loc_0283A / loc_0290B), the news, the end.
+  /** a message picked in the list: its sender says it (entry sender · 8 + 4) */
+  const openMessage = (m: Message) => {
+    if (!mem || !texts?.cf) return;
+    const ctx = makeCtx(texts.cf, mem, phraseText);
+    const r = readMessage(ctx, m);
+    audio.sound(SFX.commOn);
+    setLog(r.line ? [said(r.line)] : [{ who: nameOf(m.sender), text: "", note: "(the message's line isn't in the DIALOGUE table)" }]);
+    setMenu({ kind: "message", id: m.sender, read: r });
+    bump();
+  };
+  /** " Viewed" (loc_02999): back to the room; line 12 ends the game */
+  const viewed = (r: ReadMessage) => {
+    if (!mem || !texts?.cf) return;
+    closeMessage(makeCtx(texts.cf, mem, phraseText), r);
+    audio.sound(SFX.commOff);
+    setMenu({ kind: "walk" });
+    setMenuPageNo(0);
+    bump();
+  };
+  /** " WHAT ? " (0x9ED5): the line again */
+  const sayAgain = (r: ReadMessage) => (r.line ? setLog((g) => [...g, { ...said(r.line!), note: "again" }]) : note("nothing said"));
+  /** RESTART GAME: the save as it was opened */
+  const restart = () => {
+    if (save) open(save.name, save.bytes);
+  };
+  /** EXIT GAME: the save is closed */
+  const exitGame = () => {
+    clearTimers();
+    if (mem) clearEnd(mem);
+    setSave(null);
+    setTalk(null);
+    setLog([]);
+    setMenu({ kind: "walk" });
+    setError("");
   };
   const setMusicMode = (m: MusicMode) => {
     audio.unlock();
@@ -1228,6 +1348,12 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
       case "done":
         setMenu({ kind: "walk" });
         return;
+      case "messages":
+      case "oldMessages":
+        setTalk(null);
+        setLog([]);
+        setMenu({ kind: "messages", seen: e.cmd === "oldMessages" });
+        return;
       case "skip":
       case "back":
       case "nearest":
@@ -1260,6 +1386,17 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
   };
   const menuItems: MenuItem[] = !mem
     ? []
+    : menu.kind === "ended"
+      ? END_MENU.map((n, i) => strItem({ str: n + 1, cmd: "talk" }, () => (i === 0 ? restart() : exitGame())))
+    : menu.kind === "messages"
+      ? [
+          ...messageList(mem, menu.seen).map((m) => strItem({ str: m.str, cmd: "talk" }, () => openMessage(m))),
+          strItem({ str: 0xa3, cmd: "done" }, () => setMenu({ kind: "walk" })),
+        ]
+    : menu.kind === "message"
+      ? [strItem({ str: 0xd9, cmd: "talk" }, () => viewed(menu.read)), strItem({ str: 0x95, cmd: "what" }, () => sayAgain(menu.read))]
+    : menu.kind === "news"
+      ? []
     : meeting && meeting.stage !== "done"
       ? meetingItems(meeting)
       : talk?.asking
@@ -1520,7 +1657,7 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
                 data-testid="walk-overlay"
                 data-closeup={closeUp ? closeUp.name : ""}
                 data-book={bookOpen ? "open" : ""}
-                style={{ position: "absolute", inset: 0, width: "100%", height: "100%", imageRendering: "pixelated", pointerEvents: "none", display: (closeUpImg || (bookOpen && bookPic)) && !cut ? "block" : "none" }}
+                style={{ position: "absolute", inset: 0, width: "100%", height: "100%", imageRendering: "pixelated", pointerEvents: "none", display: (closeUpImg || (bookOpen && bookPic) || endText) && !cut ? "block" : "none" }}
               />
               {sun > 0 && sunScene?.missing.includes(SUN_PICTURE) && (
                 <div style={{ position: "absolute", inset: 0, background: "rgba(255, 244, 214, 0.75)", display: "grid", placeItems: "center", fontSize: 48 }} title="QSUN.HSQ isn't in your game files">

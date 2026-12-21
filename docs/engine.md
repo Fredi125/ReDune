@@ -1100,7 +1100,8 @@ the record, x, y | DS:0x46EB << 8) and then every troop on the move
 ### The hourly update
 
 `engine/hourly.ts` (the hour, the day) and `engine/troopWork.ts` (the
-troops' hour). Every place time passes in the Play tab goes through it:
+troops' hour); hour 3 is `engine/emperor.ts`, hour 4 `engine/raids.ts`
+(below). Every place time passes in the Play tab goes through it:
 WAIT FOR EVENING / MORNING, collapsing in the desert (5 hours), following
 tracks, flying (an hour every 16 steps). The log says what happened
 ("8 hours pass: 1230 kg of spice mined; troop 3 finishes prospecting
@@ -1232,13 +1233,121 @@ RESULTS, SEE SPICE DENSITY and a save made after show them.
   two days later, a week on each save with every troop list whole; in the
   browser, WAIT FOR EVENING on ModMe ("8 hours pass: 1230 kg of spice
   mined; …").
-* **Not rebuilt**: the Emperor's shipments (hour 3, loc_020A4), the
-  Harkonnens' raids on sietches (hour 4, loc_01F64: so the place's +0x0A
-  bit 2 is only ever set by a save), the battle where you are (DS:0x2B,
-  loc_0503C, [46D9h]), the chapter-0x5C / 0x5D scenes (loc_01E43,
-  loc_01D9F), the end once the palace falls, the box shown on hovering a
-  troop ([46EFh], loc_078BC), and the map's redraw each hour (loc_01C18).
-  The report lists those that would have run.
+* **Not rebuilt**: the battle where you are (DS:0x2B, loc_06144), the
+  chapter-0x5C / 0x5D scenes (loc_01E43, loc_01D9F), the end once the
+  palace falls, the box shown on hovering a troop ([46EFh], loc_078BC),
+  and the map's redraw each hour (loc_01C18). The report lists those that
+  would have run.
+
+#### Hour 3: the Emperor's spice shipments (`engine/emperor.ts`)
+
+The shipments run once DS:0xBF bit 7 is set. Their state:
+
+| Address | Meaning |
+|---|---|
+| DS:0xBF | 0x80 running, 0x10 a demand waits, 0x20 it was read, 0x40 more sent than asked, 0x08 less, 0x01 Duncan reported |
+| DS:0xBE | the Emperor's mood (0xFF pleased … 0 furious) |
+| DS:0xBC | the amount asked (tens of kg) |
+| DS:0xC0 | what Duncan will send; DS:0x1158 = 0xFFFF while his choice waits |
+| DS:0xC3 | demands so far |
+| DS:0x118D | the day of the next demand; DS:0xCF days left |
+| DS:0x11BB | times he was fooled |
+
+* **loc_020A4** at hour 3 (day = DS:2 >> 4): on DS:0x118D's day a new
+  demand (loc_020D2): `(DS:0xC3 · 150 + 100) · (224…287) / 256`, the
+  result times `(0x1FF − 2·mood) / 256` while the mood is under 0x80
+  (16-bit overflow → 0xFFFF), DS:0xCF = 0, DS:0xBF |= 0x90, his message
+  0x20B (pleased) or 0x30B. Past the day with the demand still waiting, a
+  reminder (loc_02131): the table at CS:0x2161, index 4 · days late +
+  min(mood level, 2), gives line 4, 5 or 6, or 0 = the end. The mood level
+  (loc_024D2) counts the thresholds 1, 0x40, 0x80, 0x90, 0xFF the mood is
+  under. A third time fooled (DS:0x11BB) also ends it.
+* **The shipment** (loc_02566, from loc_035AD @0x35C4 on walking into
+  palace room 8 with Duncan there, DS:0x11C9 = 0, DS:0xC0 and DS:0x1158
+  set): Duncan stops following (loc_040E6), DS:0xA0 −= the amount (into
+  DS:0x1172), `q = amount · 256 / asked` (at most 0x1FF) halved, at least
+  1, is the new mood; more or less than asked sets 0x40 / 0x08; the next
+  demand 5–8 days on plus `rand((DS:0xC3 >> 1) & 3)`; sound 1.
+* **The start** (loc_02BA1 → loc_01071): in chapter 0x14, alone in the
+  desert (DS:0x10 = 0, DS:8 = 0xFF), 1000 ticks idle (waiting there takes
+  1000 off, loc_00F84): GameStage 0x15, Gurney to palace room 11, Jessica
+  to room 10, the first demand today, DS:0x0A |= 1 (news on), "a message
+  has arrived" and the narrator's book page (entry 135).
+* **The comm room's messages** (list DS:0x1179, count DS:0xC8, unread
+  DS:0xC9): VIEW NEW MESSAGES / Messages already seen (loc_0283A /
+  loc_0283E) list them newest first, string sender + 0x78 (0x83 =
+  EMPEROR SHADDAM IV), then Cancel. Reading one (loc_0290B): DS:0x24 = its
+  line, a new one is marked seen (|0x80, DS:0xC9 − 1), the Emperor's
+  demand read sets DS:0xBF |= 0x20, the sender says entry sender · 8 + 4
+  (92 for the Emperor); the menu DS:0x1FF2 gives " Viewed" (loc_02999:
+  DS:0x24 = 0, line 12 ends the game, loc_028E1) and " WHAT ? ". Sounds 10
+  and 9 for the screen on and off.
+
+#### Hour 4: the Harkonnens' raids (`engine/raids.ts`)
+
+**loc_01F64**: before chapter 0x3C only 0x70 hours after DS:0x1154, only
+on even days (DS:2 & 0x10 = 0), not if DS:0x11BC was set (cleared now),
+and on a coin (`rol DS:0`). The target (ui_comm @0x2017): the first
+sietch by region order (+8 < 0x20, not +0x0A & 0x82, nearest the
+Harkonnens: +4 lowest under 0x64, not sick, with men there:
+DS:0x60 − DS:0x63 ≠ 0). The attacker: the fortress at DS:0xE4 if
+DS:0xE2 < 30, else DS:0xDE if DS:0xDC < 30 (never 0x11C), and only if its
+battle count gives cx ≠ 0, dx = 0. Then DS:0xC4 + 1; up to two Harkonnen
+troops of its chain get job 0x8D and march (7 steps at once, as loc_084A6)
+and arrive; the sietch gets +0x0A |= 2, every troop there attacks, the
+characters there move to its first room (loc_040AE), and the news
+0x0F0C ("The Harkonnens are attacking -!", 0x0F0D with the prospectors
+there). If you're at that sietch, DS:4 = its first room, DS:0x0B = 1,
+DS:0x2B = 1: the battle round you (loc_06144) isn't rebuilt.
+
+#### News (`engine/news.ts`)
+
+The list DS:0x1190 (count) holds words `[kind | speaker << 8, place]` from
+DS:0x1191, at most 10 (the oldest dropped, loc_02A34). The idle task
+**loc_02B2A** tells the first one when nothing runs (DS:0x46D9, 0x4774,
+0x11C9 = 0), the walking menu is up (bp 0x1F0E), not on the map screen
+(DS:0xFB ≥ 0; the byte is kept across a load @0xB3CD, so a save's value
+means nothing and the Play tab uses its own screen), from chapter 0x15
+(0x14 is the shipments' start, above), after 0x32 ticks idle:
+
+* **in person** (loc_02AD8) when the speaker is with you (DS:0x12; the
+  troop leader 0x0F only at the place it's about): entry 132 with
+  DS:0xEA = the kind, then the talk goes on with them (loc_03542);
+* **from afar** (loc_02BD2): the speaker's face over the room for 3000
+  ticks; a troop's news (speaker ≥ 0x0E) with a place shows the troop
+  leader's face (0x0E) if the place has a troop (troop 3 for kind 0x0E);
+  a chief's news without a place, or a speaker ≥ 0x10, is dropped unsaid;
+  kind 1 sets DS:0xEB = 1.
+
+Entry 132's kinds: 1 a message arrived, 2 nothing coming, 3 saboteurs, 4
+something terrible in the palace, 5 Jessica, 6 a worm took a harvester, 7
+a battle won, 8 disease, 9 cured, 10 a shield down, 11 the Emperor's
+shipments, 12 the Harkonnens attack -, 13 the prospectors, 14 prospecting
+finished.
+
+#### The end (`engine/ending.ts`)
+
+DS:0x46D9 (not saved) holds why the game ended; the main loop then shows
+string reason + 0xBA (COMMAND entry reason + 0xB9: 2 → 187, 3 → 188 the
+Water of Life, 4 → 189, 6 → 191, 7 → 192 the Emperor's Sardaukar) and
+the menu DS:0x20A2, RESTART GAME (string 186) / EXIT GAME (187); song 13.
+The Play tab shows the text over the room; RESTART GAME reopens the save
+as it was loaded, EXIT GAME closes it. The hours stop passing once it's
+set. Set by: the Emperor fooled (reason 7: three days late, line 12, the
+third time), drinking the Water of Life with charisma under 100
+(reason 3, loc_02D26).
+
+* **Checked**: Stilgar.SAV's demand state; a demand on its day (218–280
+  for the second), the reminders by mood (pleased: lines 4, 5, 6, then the
+  end; unhappy: 6, then the end with ×383/256 more asked); shipments of
+  exactly, twice and half what was asked and none at all; none without
+  Duncan or outside room 8; the message list, reading, Viewed, line 12;
+  the start at chapter 0x14; the raid on Stilgar.SAV (Carthag-Tabr from
+  Arrakeen-Tsymyn: troops 27 and 28 sent, the sietch under attack, the
+  news) and every gate; news in person, from afar, a troop's, a dropped
+  one. In the browser on a palace save made from Stilgar.SAV: Thufir's
+  news from afar, walking into the comm room (Duncan ships 2,330 kg),
+  reading both messages, the end text, RESTART GAME.
 
 ### Music and sounds
 
@@ -1404,12 +1513,13 @@ and meetings there not checked yet.
 
 * Scripted scenes (action 3, some chapters), pictures and the map (actions
   10 and 13), the chapter of stage 0x64.
-* The Emperor's shipment leaving from the comms room (loc_02566) and his
-  answer, the shipments each day at hour 3 (loc_020A4), the Harkonnens'
-  raids at hour 4 (loc_01F64), the final attack, the chief's troop joining you, the troop count Thufir
-  makes before talking at DS:0xC2 = 4 (loc_09F40 → loc_01243).
+* The battle round you when the Harkonnens raid the sietch you're in
+  (DS:0x2B, loc_06144), the final attack, the chief's troop joining you,
+  the troop count Thufir makes before talking at DS:0xC2 = 4 (loc_09F40 →
+  loc_01243). The Emperor's pictures shown with his lines (the spice
+  stocks).
 * The vision after the Water of Life (3 hours, then an arrival event with
-  DS:0x23 = 0x11) and the game over.
+  DS:0x23 = 0x11). The end's own picture and music cue beyond song 13.
 * On the map screen: clicking places and troops (loc_05C76), the box on
   hovering a troop (loc_078BC); on the globe, EXIT GAME.
 * Autosaves; worms (CALL A WORM, from stage 0x4F), the palace

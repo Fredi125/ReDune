@@ -47,7 +47,7 @@ dune1992-re/
 │   ├── src/codecs/         ← TS ports: compression, sprite, sal, text, voc, map, font, dialogue, condit, conditVM, save, globdata, dat, hnm, herad, tablat, palette, lop, portrait (validated vs Python)
 │   ├── src/ui/             ← Game, Sprites, Rooms, Map, Font, Text, Audio, Music, Video, Story, Play, SaveEditor, ConditStudio, Archive
 │   ├── src/game/           ← Game tab: DOSBox boot (emulators pkg), WebGL filters, audio, input, file loading, live memory link
-│   ├── src/engine/         ← the game's logic rebuilt (Play tab): memory, world (walk), events (leave/arrive), talk, lines, actions, story (chapters, book), smuggler (shop, bills), travel (map, flying), places (new places from packs), desert (on foot), troops, encounters (desert meetings), panel (menus, compass, dial), globe (map screen, globe, results), density (SEE SPICE DENSITY), mapTroops (troops on the map), troopTalk (FIND PROSPECTORS, troop contacts), troopOrders (occupation, equipment, moving troops), music (songs, sounds), random, scene, text
+│   ├── src/engine/         ← the game's logic rebuilt (Play tab): memory, world (walk), events (leave/arrive), talk, lines, actions, story (chapters, book), smuggler (shop, bills), travel (map, flying), places (new places from packs), desert (on foot), troops, encounters (desert meetings), panel (menus, compass, dial), globe (map screen, globe, results), density (SEE SPICE DENSITY), mapTroops (troops on the map), troopTalk (FIND PROSPECTORS, troop contacts), troopOrders (occupation, equipment, moving troops), hourly + troopWork (the hourly update), emperor (shipments, messages), raids, news, ending, music (songs, sounds), random, scene, text
 │   └── test/codecs.test.ts ← Byte-for-byte cross-check against lib/ using gamedata (83 checks)
 ├── docs/               ← Technical documentation
 │   ├── save_format.md      ← Complete save file map
@@ -544,10 +544,21 @@ python3 tools/condit_decompiler.py samples/CONDIT.HSQ --chains
   attacks and places taken (a fortress a sietch two days later) or taken
   back, ecology spreading green (the disc loc_064B2, cells written to the
   save's bits), wind-traps built, bulbs; the log says what happened. The
-  Game tab's live memory is left to the original. Not yet (shown as "not
-  rebuilt"): scripted scenes, the Emperor's shipments (hour 3) and the
-  Harkonnens' raids (hour 4), battles where you are, the final scenes,
-  pictures, worms.
+  Game tab's live memory is left to the original. **The Emperor, raids,
+  news and the end** (Dec 2026, `engine/emperor.ts`, `engine/raids.ts`,
+  `engine/news.ts`, `engine/ending.ts`; docs/engine.md "Hour 3" …):
+  hour 3's demands and reminders by mood (loc_020A4, table CS:0x2161),
+  the shipment when you walk into the comm room with Duncan (loc_02566),
+  the start alone in the desert at chapter 0x14 (loc_01071); the comm
+  room's VIEW NEW MESSAGES / Messages already seen (loc_0283A, read
+  loc_0290B, " Viewed" / " WHAT ? "); hour 4's raids (loc_01F64: target
+  ui_comm @0x2017, two Harkonnen troops sent, news 0x0F0C); news told
+  in person or from afar on the idle walking menu (loc_02B2A, entry 132;
+  DS:0xFB isn't loaded from a save, @0xB3CD); the end (DS:0x46D9: text
+  string reason + 0xBA over the room, RESTART GAME / EXIT GAME, song 13;
+  the Emperor's Sardaukar, the Water of Life under charisma 100). Not yet
+  (shown as "not rebuilt"): scripted scenes, battles where you are, the
+  final scenes, pictures, worms.
 - [ ] Stage 2: own emulator core with replacement gfx/music/sound drivers + a
   harness that diffs against the original. Stage 3: HD presentation. Stage 4:
   gradual logic port.
