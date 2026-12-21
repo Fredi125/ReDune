@@ -45,7 +45,7 @@ import type { GameMemory } from "./memory";
 import type { Ctx } from "./lines";
 import { setGamePhase } from "./story";
 import { meetSmuggler } from "./smuggler";
-import { placeVars, PROSPECTORS, troopDs, troopsAt, troopVars, TROOP_LEADER } from "./troopTalk";
+import { placeVars, PROSPECTORS, troopDs, troopsAt, troopVars } from "./troopTalk";
 import { CHARACTERS, CHARACTER_SIZE, LOCATION_BASE, LOCATION_SIZE } from "./world";
 
 /** Character 12, the Harkonnen captain. */
@@ -55,7 +55,7 @@ const SMUGGLER_ID = 0x0d;
 /** Character 14, a Fremen troop's chief not with you yet. */
 export const FREMEN = 0x0e;
 /** Character 15, the chief of one of your troops. */
-export const CHIEF = TROOP_LEADER;
+export const CHIEF = 0x0f; // troopTalk.ts TROOP_LEADER (a literal: the modules import each other)
 /** COMMAND 0x87 "Fremen Chief" (0x78 + 15), 0x88 "2nd Fremen Chief" … */
 export const CHIEF_STR = 0x87;
 /** COMMAND 0x8F "Prospector Chief" */
