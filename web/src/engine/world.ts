@@ -16,6 +16,7 @@ import { CHARACTER_NAMES, locationName } from "../codecs/constants";
 import { decodeExit, DIRS, type Dir, roomRecordPtr, roomView, salFileForType, staticRoomRecord } from "../codecs/roomGraph";
 import { DS_SAVED, EXTRA_FIRST, type GameMemory } from "./memory";
 import { placeRoomTroops } from "./roomTroops";
+import { STATION_KIND, stationRoomRecord } from "./stationLayout";
 
 export const LOCATION_BASE = 0xe4;
 export const LOCATION_SIZE = 28;
@@ -252,6 +253,9 @@ export type Way =
 /** The current room's record [section, up, right, down, left], live from the save where it holds it. */
 export function roomRecord(mem: GameMemory, kind: number, room: number): Uint8Array | null {
   if (room < 1) return null;
+  // the old testing station keeps its own rooms in the save (station.ts)
+  const own = kind === STATION_KIND ? stationRoomRecord(mem, room) : null;
+  if (own) return own;
   const ptr = roomRecordPtr(kind, room);
   if (ptr + 5 <= DS_SAVED) return Uint8Array.from({ length: 5 }, (_, i) => mem.u8(ptr + i));
   return staticRoomRecord(ptr);

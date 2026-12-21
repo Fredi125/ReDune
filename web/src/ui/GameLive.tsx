@@ -10,6 +10,9 @@
  *   a path (Q) the game is paused, the choice shown over it, and what it
  *   changes (a troop's population, a place on your map, water, spice)
  *   written into the game's memory before it goes on.
+ * - The old testing station (engine/station.ts, game/stationLive.ts): its
+ *   rooms kept in the game's memory, and what's in the room you're in over
+ *   the paused game, by itself the first time, then from 🔎 Look round.
  * - The botanists' camp: drawn over the game's view where it stands (the
  *   botanists in front), or its picture at that look; stepping onto it
  *   opens their trade unless they traded lately (a note says when).
@@ -78,6 +81,8 @@ import { MAP_VIEW } from "../game/globeRender";
 import { parsePlaces, PLACES_PATH, type PackPlace } from "../engine/places";
 import { HOME_KEY } from "../engine/spareSlot";
 import { SpareLive, type SpareView } from "../game/spareLive";
+import { ROOM_NAMES, stationDo, stationSeen, stationVisit, TALKERS, type StationChoice, type StationVisit } from "../engine/station";
+import { keepStation, STATION_RANGE, type StationLiveView, tellOfStation } from "../game/stationLive";
 import { gameStatus } from "../engine/status";
 import { EventsEditor } from "./PlayDesert";
 import { useProfiles } from "./ProfileContext";
@@ -138,6 +143,14 @@ interface Meeting {
   choices?: FindChoice[];
   /** the stray Fremen: sending the sietch's ornithopters for the rest of the band (read when they came) */
   orni?: ReturnType<typeof strayOrniChoice>;
+}
+
+/** How long you're in a room of the old station before its page opens (the game's dissolve is over by then). */
+const STATION_WAIT_MS = 1500;
+/** The old station's page over the paused game: what's in the room, what came of your choices. */
+interface StationPage {
+  visit: StationVisit;
+  lines: string[];
 }
 
 /** A canvas drawn from another (the picture is made once, shown here). */
@@ -243,6 +256,8 @@ export function GameLive(props: {
   overlayHost: HTMLElement | null;
   /** a meeting is open (the Game tab then hides its own "paused" button) */
   onMeeting: (open: boolean) => void;
+  /** the old station: on your map (its pictures are worth loading), and what you see now (they're used) */
+  onStation?: (s: { found: boolean; inView: boolean }) => void;
   /** HD pictures are on (the meetings' own pictures are shown then) */
   hdOn?: boolean;
   /** where the game's picture is in the overlay host (CSS pixels) and the frame's height, for the meeting's picture */
@@ -293,6 +308,17 @@ export function GameLive(props: {
     tileKeyRef.current = key;
     setTile(t ? { ...t, key } : null);
   };
+  // The old testing station: what the link found, the room you're in (and since when), its page.
+  const [station, setStation] = useState<StationLiveView | null>(null);
+  const [stationHere, setStationHere] = useState<{ room: number; name: string } | null>(null);
+  const stationSince = useRef<{ room: number; at: number } | null>(null);
+  const [stationPage, setStationPage] = useState<StationPage | null>(null);
+  const stationPageRef = useRef<StationPage | null>(null);
+  stationPageRef.current = stationPage;
+  const onStation = props.onStation;
+  const stationFoundNow = !!station?.found;
+  const stationInViewNow = !!station?.inView;
+  useEffect(() => onStation?.({ found: stationFoundNow, inView: stationInViewNow }), [stationFoundNow, stationInViewNow]); // eslint-disable-line react-hooks/exhaustive-deps
   // the game has been on a while (then the screen says if the link isn't there)
   const lateRef = useRef(false);
   const [, setLate] = useState(false);
@@ -556,7 +582,6 @@ export function GameLive(props: {
   }, [placesFile]);
   const spareRef = useRef<SpareLive | null>(null);
   spareRef.current ??= new SpareLive();
-  spareRef.current.configure(packPlaces, map, map2);
   const [spare, setSpare] = useState<SpareView | null>(null);
   /** the place pointed at on the map screen (its key), for the next reading */
   const spareHoverRef = useRef<string | null>(null);
@@ -572,6 +597,10 @@ export function GameLive(props: {
   const events = useMemo(() => (eventsText ? parseEventRules(eventsText) : { rules: DEFAULT_EVENTS, problems: [] as string[] }), [eventsText]);
   const rulesRef = useRef(events.rules);
   rulesRef.current = events.rules;
+  // (the profile's own rules may still be on their way: nothing about the station is decided before)
+  const rulesReady = useRef(false);
+  rulesReady.current = !eventsFile || eventsText !== null;
+  spareRef.current.configure(packPlaces, map, map2, events.rules.station);
   const saveEvents = (r: EventRules) => {
     profiles.addFiles([{ path: EVENTS_PATH, blob: new Blob([eventRulesJson(r)], { type: "application/json" }) }], "game");
   };
@@ -581,6 +610,9 @@ export function GameLive(props: {
     if (!link || !on) {
       setStatus({ kind: "off" });
       setSnap(null);
+      setStation(null);
+      setStationHere(null);
+      setStationPage(null);
       foot.current = null;
       return;
     }
@@ -604,7 +636,7 @@ export function GameLive(props: {
         }
         setStatus({ kind: "linked", ds: link.ds! });
       }
-      const got = await link.snapshot([[STEPS_DS, 1], [MAP_FLAG_DS, 1], [MAP_VIEW_DS, 4], [PICKED_DS, 2], [BOX_PLACE_DS, 2], [BOX_RECT_DS, 8], [LEADER_BOX_DS, 2]]);
+      const got = await link.snapshot([[STEPS_DS, 1], [MAP_FLAG_DS, 1], [MAP_VIEW_DS, 4], [PICKED_DS, 2], [BOX_PLACE_DS, 2], [BOX_RECT_DS, 8], [LEADER_BOX_DS, 2], STATION_RANGE]);
       if (stop) return;
       if (!got) {
         timer = window.setTimeout(tick, POLL_MS);
@@ -612,7 +644,7 @@ export function GameLive(props: {
       }
       const mem = got.mem;
       const steps = got.extra[0][0];
-      const [, fl, vw, pk, bp, br, lb] = got.extra;
+      const [, fl, vw, pk, bp, br, lb, sw] = got.extra;
       const w = (a: Uint8Array, i: number) => s16(a[i] | (a[i + 1] << 8));
       const screen: MapScreen = {
         flag: fl[0],
@@ -623,6 +655,13 @@ export function GameLive(props: {
         box: bp[0] | (bp[1] << 8),
         boxRect: { x0: w(br, 0), y0: w(br, 2), x1: w(br, 4), y1: w(br, 6) },
       };
+      // the old testing station in Celimyn-Tuek's record (before anything reads the places)
+      if (rulesReady.current && !meetingRef.current && !stationPageRef.current) {
+        const sv = await keepStation(link, mem, sw[0] | (sw[1] << 8), rulesRef.current.station);
+        if (stop) return;
+        setStation((was) => (was && was.on === sv.on && was.found === sv.found && was.inView === sv.inView && was.off === sv.off ? was : sv));
+        stationRoomRef.current(mem, !!(screen.flag & 0x80));
+      }
       observeRef.current(mem, steps);
       // what your spies learn, kept as it comes (the map's info layer)
       noteIntel(mem, footMaps.current.done);
@@ -713,6 +752,60 @@ export function GameLive(props: {
   const observeRef = useRef(observe);
   observeRef.current = observe;
 
+  /** Each reading in the old station: the room you're in; its page opens by itself the first time you're there. */
+  const stationRoomNow = (mem: GameMemory, onMap: boolean) => {
+    const v = onMap ? null : stationVisit(mem, rulesRef.current.station);
+    setStationHere((was) => (was?.room === v?.room ? was : v ? { room: v.room, name: v.name } : null));
+    if (!v) {
+      stationSince.current = null;
+      return;
+    }
+    const now = performance.now();
+    if (stationSince.current?.room !== v.room) stationSince.current = { room: v.room, at: now };
+    if (v.first && now - stationSince.current.at >= STATION_WAIT_MS) void openStation();
+  };
+  const stationRoomRef = useRef(stationRoomNow);
+  stationRoomRef.current = stationRoomNow;
+  /** Pause the game and show what's in the room. */
+  const openStation = async () => {
+    if (!link || meetingRef.current || stationPageRef.current) return;
+    props.pause();
+    const got = await link.snapshot();
+    const v = got ? stationVisit(got.mem, rulesRef.current.station) : null;
+    if (!got || !v) {
+      props.resume();
+      return;
+    }
+    const before = got.mem.clone();
+    stationSeen(got.mem, v.room);
+    await link.writeChanges(before, got.mem);
+    const page = { visit: v, lines: [v.text] };
+    stationPageRef.current = page;
+    setStationPage(page);
+    props.onMeeting(true);
+  };
+  const closeStation = () => {
+    setStationPage(null);
+    props.onMeeting(false);
+    props.resume();
+  };
+  /** A choice there: on the game's memory read now (it's paused), written back after. */
+  const chooseStation = async (c: StationChoice) => {
+    const page = stationPage;
+    if (!page || !link || c.blocked) return;
+    const got = await link.snapshot();
+    const now = got ? stationVisit(got.mem, rulesRef.current.station) : null;
+    if (!got || !now?.choices.some((x) => x.id === c.id && !x.blocked)) {
+      setStationPage({ ...page, lines: [...page.lines, "The game's memory can't be read right now: nothing was changed."] });
+      return;
+    }
+    const before = got.mem.clone();
+    const text = stationDo(got.mem, rulesRef.current.station, c.id, events.rules.charisma);
+    const n = await link.writeChanges(before, got.mem);
+    const after = n < 0 ? page.visit : stationVisit(got.mem, rulesRef.current.station) ?? page.visit;
+    setStationPage({ visit: after, lines: [...page.lines, n < 0 ? "The game's memory couldn't be written: nothing was changed." : text] });
+  };
+
   /** A choice in a meeting: on the game's memory read now (the game is paused), written back after. */
   const choose = async (what: "water" | "ornis" | "accept" | "refuse" | "walk" | "close" | FindChoice["id"]) => {
     const m = meeting;
@@ -773,6 +866,11 @@ export function GameLive(props: {
         lines.push(n < 0 ? "The game's memory couldn't be written: nothing was changed." : text);
         if (n >= 0 && e.village && e.taken && foot.current) villageUsed(footMaps.current, foot.current, mem, rules, e);
       }
+    }
+    // people met out there may have heard of the old station
+    if (e.stage === "done" && what !== "walk" && what !== "refuse" && TALKERS.has(e.kind)) {
+      const heard = await tellOfStation(link, mem, rules.station);
+      if (heard) lines.push(heard);
     }
     setMeeting({ e: { ...e } as Encounter, lines, choices: isFind(e) && e.stage !== "done" ? findChoices(mem, e, rules) : undefined });
   };
@@ -946,6 +1044,61 @@ export function GameLive(props: {
         )
       : null;
 
+  // The old station: its room's page over the paused game, else the button that opens it again.
+  const lookAt = stationHere && !stationPage && !meeting ? props.view?.() ?? null : null;
+  const stationBox = props.overlayHost
+    ? stationPage
+      ? createPortal(
+          <div className="game-meeting" data-testid="game-station" data-room={stationPage.visit.room} onPointerDown={(e) => e.stopPropagation()} onKeyDown={(e) => e.stopPropagation()}>
+            <p>
+              <b>{stationPage.visit.name.replace(/^./, (c) => c.toUpperCase())}</b> <span className="muted small">(the old station, not in the original)</span>
+            </p>
+            {stationPage.lines.map((l, i) => (
+              <p key={i}>{l}</p>
+            ))}
+            {stationPage.visit.choices.some((c) => c.info || c.blocked) && (
+              <ul className="game-meeting-choices" data-testid="game-station-choices">
+                {stationPage.visit.choices.map((c) => (
+                  <li key={c.id} className={c.blocked ? "choice-blocked" : undefined}>
+                    <b>{c.action}</b>: {c.blocked ? <>can't — {c.blocked}.</> : c.info}
+                  </li>
+                ))}
+              </ul>
+            )}
+            <div className="row" style={{ gap: 6, flexWrap: "wrap", justifyContent: "center" }}>
+              {stationPage.visit.choices.map((c) => (
+                <button key={c.id} className="btn" data-testid={`station-${c.id}`} disabled={!!c.blocked} title={c.blocked ? `Can't: ${c.blocked}` : c.info || undefined} onClick={() => void chooseStation(c)}>
+                  {c.action}
+                </button>
+              ))}
+              <button className="btn primary" data-testid="station-close" onClick={closeStation}>
+                ▶ Back to the game
+              </button>
+            </div>
+          </div>,
+          props.overlayHost,
+        )
+      : lookAt && stationHere
+        ? createPortal(
+            <button
+              className="btn tiny game-station-look"
+              data-testid="game-station-look"
+              style={{ left: lookAt.x + 8, top: lookAt.y + 8 }}
+              title={`See what's in ${stationHere.name} (the game pauses; not in the original)`}
+              onPointerDown={(e) => e.stopPropagation()}
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={(e) => {
+                e.stopPropagation();
+                void openStation();
+              }}
+            >
+              🔎 Look round {stationHere.name}
+            </button>,
+            props.overlayHost,
+          )
+        : null
+    : null;
+
   // The trail's clue over the game: its picture in the open desert (with HD on), else the clue alone, coloured from the game's sand.
   const tv = trail && !meeting ? props.view?.() ?? null : null;
   const trailBox =
@@ -1061,7 +1214,7 @@ export function GameLive(props: {
     </button>
   );
   const hudBox =
-    mem && props.overlayHost && !meeting && (fm || standing)
+    mem && props.overlayHost && !meeting && !stationPage && (fm || standing)
       ? createPortal(
           fm ? (
             hud ? (
@@ -1162,6 +1315,7 @@ export function GameLive(props: {
   return (
     <div className="panel small" style={{ marginTop: 8 }} data-testid="game-live">
       {overlay}
+      {stationBox}
       {infoBox}
       {spareBox}
       {trailBox}
@@ -1189,7 +1343,7 @@ export function GameLive(props: {
         <div style={{ marginTop: 4 }} data-testid="game-live-where">
           {p?.inside ? (
             <>
-              In <b>{here?.name ?? `location ${p.location}`}</b>, room {p.room}
+              In <b>{here?.name ?? `location ${p.location}`}</b>, {station?.inView && ROOM_NAMES[p.room] ? ROOM_NAMES[p.room] : `room ${p.room}`}
             </>
           ) : flying ? (
             "Flying"
@@ -1226,6 +1380,11 @@ export function GameLive(props: {
         />}
       {mem && walking && !fm && <div className="muted">You're on foot, but the place you left (DS:0x1150) isn't one of the game's locations: no map.</div>}
       {mem && walking && !map && meetingsOn && <div className="muted">MAP.HSQ or TABLAT.BIN isn't in your game files: the meetings that need the map (a patrol, the cistern, the trader…) can't come.</div>}
+      {station?.off && events.rules.station.on && (
+        <div className="muted" data-testid="game-station-off">
+          The old station at Celimyn-Tuek can't be there: {station.off}.
+        </div>
+      )}
       {spare && (
         <div style={{ marginTop: 4 }} data-testid="game-spare">
           <b>Moving sietch</b>{" "}

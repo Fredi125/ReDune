@@ -9,6 +9,7 @@
  * DS offsets, the same ones the engine (engine/memory.ts) and the docs use.
  */
 import { DIALOGUE_DS, DIALOGUE_SIZE, DS_SAVED, GameMemory } from "../engine/memory";
+import { STATION_DS, STATION_SIZE } from "../engine/stationLayout";
 
 type Reply = { ok: boolean; lost?: boolean; reason?: string; ds?: number; data?: ArrayBuffer[] };
 
@@ -90,10 +91,27 @@ export class MemLink {
     return { mem: GameMemory.fromLive(got[0], got[1]), extra: got.slice(2) };
   }
 
-  /** Write back what an engine call changed in `after` (bytes that differ from `before`), in runs. */
+  /**
+   * Write back what an engine call changed in `after` (bytes that differ
+   * from `before`), in runs: the saved part of the data segment and the old
+   * station's bytes after the dialogue table (engine/stationLayout.ts).
+   */
   async writeChanges(before: GameMemory, after: GameMemory): Promise<number> {
-    const a = before.liveImage();
-    const b = after.liveImage();
+    const n = await this.diff(before, after, 0, DS_SAVED);
+    if (n < 0) return -1;
+    const m = await this.diff(before, after, STATION_DS, STATION_SIZE);
+    return m < 0 ? -1 : n + m;
+  }
+
+  /** The same for the `size` bytes at DS:`off` only; false when it couldn't be written. */
+  async writeDiff(before: GameMemory, after: GameMemory, off: number, size: number): Promise<boolean> {
+    return (await this.diff(before, after, off, size)) >= 0;
+  }
+
+  /** Writes the runs of bytes that differ in DS:off..off+size; how many, or -1. */
+  private async diff(before: GameMemory, after: GameMemory, off: number, size: number): Promise<number> {
+    const a = before.liveBytes(off, size);
+    const b = after.liveBytes(off, size);
     let n = 0;
     for (let i = 0; i < b.length; ) {
       if (a[i] === b[i]) {
@@ -102,7 +120,7 @@ export class MemLink {
       }
       let j = i;
       while (j < b.length && a[j] !== b[j]) j++;
-      if (!(await this.write(i, b.subarray(i, j)))) return -1;
+      if (!(await this.write(off + i, b.subarray(i, j)))) return -1;
       n += j - i;
       i = j;
     }

@@ -82,6 +82,8 @@ export interface SkyKey {
   pal: Int32Array;
   /** What the colour transfer needs from `ref` (see colourTransfer). */
   stats: RefStats;
+  /** Not painted over the view pixel for pixel: recoloured by height only (bandTransfer). */
+  band?: boolean;
 }
 
 /** A palette as 6-bit packed colours per index (-1 where it has none). */

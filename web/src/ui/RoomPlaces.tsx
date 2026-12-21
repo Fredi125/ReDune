@@ -76,6 +76,8 @@ export function PlacePicker(props: {
   desert?: { done: number; of: number; open: boolean; onToggle: () => void };
   /** The ornithopter's and the harvester's pictures: how many painted, open / shut. */
   vehicles?: { done: number; of: number; open: boolean; onToggle: () => void };
+  /** The old testing station at Celimyn-Tuek (ours): how many painted, open / shut. */
+  station?: { done: number; of: number; open: boolean; onToggle: () => void };
 }) {
   const cur = props.current.toUpperCase();
   return (
@@ -86,7 +88,7 @@ export function PlacePicker(props: {
           const n = info.interior.length;
           const done = hdDone(p.sal, props.hdIds, info.interior);
           const views = info.outsideIds.filter((id) => props.hdIds.has(id)).length;
-          const sel = !props.meetings?.open && !props.desert?.open && !props.vehicles?.open && cur.endsWith(p.sal);
+          const sel = !props.meetings?.open && !props.desert?.open && !props.vehicles?.open && !props.station?.open && cur.endsWith(p.sal);
           return (
             <button
               key={p.sal}
@@ -165,6 +167,25 @@ export function PlacePicker(props: {
               <span className="muted">ornithopter, harvester</span>
               <span className={"place-hd" + (props.vehicles.done ? " some" : "") + (props.vehicles.done === props.vehicles.of ? " all" : "")}>
                 HD {props.vehicles.done} of {props.vehicles.of}
+              </span>
+            </span>
+          </button>
+        )}
+        {props.station && (
+          <button
+            className={"place" + (props.station.open ? " sel" : "")}
+            onClick={props.station.onToggle}
+            data-testid="place-station"
+            title="The abandoned testing station at Celimyn-Tuek (not in the original): its rooms and views, templates, prompts and its on/off switch"
+          >
+            <span className="place-icon" aria-hidden>
+              🏚
+            </span>
+            <span className="place-text">
+              <b>Old station</b>
+              <span className="muted">Celimyn-Tuek, 8 rooms</span>
+              <span className={"place-hd" + (props.station.done ? " some" : "") + (props.station.done === props.station.of ? " all" : "")}>
+                HD {props.station.done} of {props.station.of}
               </span>
             </span>
           </button>

@@ -590,6 +590,24 @@
       "from": "rooms",
       "updated": "2026-12-19T12:00:00.000Z",
       "note": "character spots: who sits where in this picture"
+    },
+    {
+      "path": "HD/STATION/DOOR@09.PNG",
+      "from": "rooms",
+      "updated": "2026-12-21T12:00:00.000Z",
+      "note": "the old testing station (Celimyn-Tuek) from outside"
+    },
+    {
+      "path": "HD/STATION/NEAR@09.PNG",
+      "from": "rooms",
+      "updated": "2026-12-21T12:00:00.000Z",
+      "note": "the old testing station (Celimyn-Tuek) from outside"
+    },
+    {
+      "path": "HD/STATION/FAR@09.PNG",
+      "from": "rooms",
+      "updated": "2026-12-21T12:00:00.000Z",
+      "note": "the old testing station (Celimyn-Tuek) from outside"
     }
   ]
 }

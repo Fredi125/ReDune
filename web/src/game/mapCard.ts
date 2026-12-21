@@ -236,6 +236,8 @@ export function cardLines(p: PlaceFacts, info: MapInfo, docked = false): Line[] 
     const later = c.state.next != null ? inDays(c.state.next - info.day) : "";
     out.push([{ t: "swatch", rgb: SPOT_RGB[c.kind] }, gap(3), txt(`${n.name[0].toUpperCase()}${n.name.slice(1)}: ${c.state.ready ? n.ready : `${n.busy} ${later}`}`, c.state.ready ? C.text : C.muted)]);
   }
+  // the old testing station (ours): what's ready, one thing a line
+  if (p.station) for (const s of p.station.split(", ")) out.push([txt(`${s[0].toUpperCase()}${s.slice(1)}.`)]);
   if (p.underAttack) out.push([txt("Under attack!", C.warn)]);
   if (p.raidTarget && info.raid) out.push([txt(`The next raid would likely hit here, ${inHours(info.raid.hours)} (1 in 2).`, C.warn)]);
   if (p.raidFrom) out.push([txt("The next raid would likely come from here.", C.warn)]);
@@ -249,7 +251,7 @@ function incomingLine(m: MovingTroop): Line {
 
 /** The game's word for a place's kind (lower case, as in its box). */
 export function kindText(p: PlaceFacts): string {
-  return p.kind === "other" ? "palace" : p.kind;
+  return p.station != null ? "station" : p.kind === "other" ? "palace" : p.kind;
 }
 
 interface Placed {

@@ -37,6 +37,8 @@ import { useProfiles } from "./ProfileContext";
 import { hdDone, hdIdsOf, PlacePicker } from "./RoomPlaces";
 import { EventPictures } from "./EventPictures";
 import { VehiclePictures } from "./VehiclePictures";
+import { StationPictures } from "./StationPictures";
+import { STATION_SLOTS, stationPicture } from "../game/hdStation";
 import { VEHICLES, vehicleFiles } from "../game/hdVehicles";
 import { DESERT_VIEWS, DesertViews, desertViewsDone } from "./DesertViews";
 import { eventFiles, eventSlots } from "../game/hdEvents";
@@ -299,10 +301,11 @@ export function RoomStudio(props: { active?: boolean } = {}) {
   // One click per place: the room file comes from the files the game will use.
   const [placeBusy, setPlaceBusy] = useState("");
   /** A section open in place of a place's rooms (desert views, meetings, vehicles). */
-  const [extra, setExtra] = useState<"desert" | "meetings" | "vehicles" | null>(null);
+  const [extra, setExtra] = useState<"desert" | "meetings" | "vehicles" | "station" | null>(null);
   const toggleExtra = (k: NonNullable<typeof extra>) => () => setExtra((v) => (v === k ? null : k));
   const meetingPics = useMemo(() => eventFiles(pf.active?.files ?? []).size, [pf.active?.files]);
   const vehiclePics = useMemo(() => vehicleFiles(pf.active?.files ?? []).size, [pf.active?.files]);
+  const stationPics = useMemo(() => STATION_SLOTS.filter((s) => stationPicture(pf.active?.files ?? [], s.slot)).length, [pf.active?.files]);
   const [placeMsg, setPlaceMsg] = useState("");
   const openPlace = async (name: string) => {
     setPlaceBusy(name);
@@ -605,6 +608,7 @@ export function RoomStudio(props: { active?: boolean } = {}) {
         desert={{ done: desertViewsDone(hdIds), of: DESERT_VIEWS.length, open: extra === "desert", onToggle: toggleExtra("desert") }}
         meetings={{ done: meetingPics, of: eventSlots(), open: extra === "meetings", onToggle: toggleExtra("meetings") }}
         vehicles={{ done: vehiclePics, of: VEHICLES.length, open: extra === "vehicles", onToggle: toggleExtra("vehicles") }}
+        station={{ done: stationPics, of: STATION_SLOTS.length, open: extra === "station", onToggle: toggleExtra("station") }}
       />
       {extra === "desert" ? (
         <DesertViews source={source} />
@@ -612,6 +616,8 @@ export function RoomStudio(props: { active?: boolean } = {}) {
         <EventPictures source={source} />
       ) : extra === "vehicles" ? (
         <VehiclePictures source={source} />
+      ) : extra === "station" ? (
+        <StationPictures source={source} />
       ) : (
         <LoadBar accept=".SAL,.sal" hint="…or load any .SAL room file (a modded copy, say)." onLoad={loadSalFile} />
       )}

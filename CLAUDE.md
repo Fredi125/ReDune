@@ -47,7 +47,7 @@ dune1992-re/
 │   ├── src/codecs/         ← TS ports: compression, sprite, sal, text, voc, map, font, dialogue, condit, conditVM, save, globdata, dat, hnm, herad, tablat, palette, lop, portrait (validated vs Python)
 │   ├── src/ui/             ← Game, Sprites, Rooms, Map, Font, Text, Audio, Music, Video, Story, Play, SaveEditor, ConditStudio, Archive
 │   ├── src/game/           ← Game tab: DOSBox boot (emulators pkg), WebGL filters, audio, input, file loading, live memory link
-│   ├── src/engine/         ← the game's logic rebuilt (Play tab): memory, world (walk), events (leave/arrive), talk, lines, actions, story (chapters, book), smuggler (shop, bills), travel (map, flying), places (new places from packs), desert (on foot), troops, encounters (desert meetings), villages (village squares: market day, a sick child), panel (menus, compass, dial), globe (map screen, globe, results), density (SEE SPICE DENSITY), mapTroops (troops on the map), troopTalk (FIND PROSPECTORS, troop contacts), troopOrders (occupation, equipment, moving troops), hourly + troopWork (the hourly update), emperor (shipments, messages), raids, news, ending, music (songs, sounds), random, scene, text
+│   ├── src/engine/         ← the game's logic rebuilt (Play tab): memory, world (walk), events (leave/arrive), talk, lines, actions, story (chapters, book), smuggler (shop, bills), travel (map, flying), places (new places from packs), desert (on foot), troops, encounters (desert meetings), villages (village squares: market day, a sick child), station (the old testing station), panel (menus, compass, dial), globe (map screen, globe, results), density (SEE SPICE DENSITY), mapTroops (troops on the map), troopTalk (FIND PROSPECTORS, troop contacts), troopOrders (occupation, equipment, moving troops), hourly + troopWork (the hourly update), emperor (shipments, messages), raids, news, ending, music (songs, sounds), random, scene, text
 │   └── test/codecs.test.ts ← Byte-for-byte cross-check against lib/ using gamedata (83 checks)
 ├── docs/               ← Technical documentation
 │   ├── save_format.md      ← Complete save file map
@@ -655,6 +655,30 @@ python3 tools/condit_decompiler.py samples/CONDIT.HSQ --chains
   per village and square a template, prompt and picture, the people
   placed by dragging with save / cancel / undo, each person's own
   template and prompt).
+  **The old testing station** (Dec 2026, `engine/station.ts` +
+  `stationLayout.ts` / `stationRules.ts`, docs/engine.md): Celimyn-Tuek
+  (record 69, never found in the original) is an abandoned botanical
+  station you walk through like the palace: place kind 0x1F, whose layout
+  word DS:0x1402 (0x134C in the EXE, not saved) points at nine room
+  records of ours at DS:0xBC09 in the saved spare bytes 0xBC06..0xBC6D
+  ("RS", 1), which also hold its state, so it goes with the save. Found
+  from chapter 0x48 (from the air, or told of by people met in the
+  desert). Doors open as you work them out: generator (a harvester's
+  or ornithopter's cell) → long gallery (hunter-seeker) → vault (a sign
+  from the logbook's riddle, one of three crates) and weather room (storm
+  over a fortress / prospecting, every 4 days) → garden (3 waterings from
+  the cistern, then bulbs); the cistern's pump fills the two closest
+  wind-traps every 3 days. EVENTS.JSON `station`; pictures
+  `HD/STATION/<SLOT>.PNG` (`game/hdStation.ts`: put over the sietch's caves
+  and views only while the station is what you see; a room not painted
+  borrows one of the profile's, aged), Rooms tab → 🏚 Old station
+  (`ui/StationPictures.tsx`: switch, plan, template, prompt, add); the
+  Game tab puts it into the running original (`game/stationLive.ts`,
+  nothing written when DS:0x1402 isn't 0x134C or ours; checked with a
+  stand-in EXE, not the real game yet). `profiles.ts` `isHdFile` knows
+  every HD folder now (`HD_FOLDER_FILES`): village squares, quest people,
+  new places' pictures and the camp's looks used to be lost when a pack
+  was loaded or shared.
 - [ ] Stage 2: own emulator core with replacement gfx/music/sound drivers + a
   harness that diffs against the original. Stage 3: HD presentation. Stage 4:
   gradual logic port.

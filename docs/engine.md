@@ -45,6 +45,7 @@ would have saved, and loads in it.
 | Troops: who is at a location, Fremen or Harkonnen, their population; DS:0xAA / DS:0xAC | `engine/troops.ts`, `refreshPopulations` | DS:0x8AA, the chain from location +9; swift-dune `Troop.swift`, `refreshResultsPopulations` |
 | Meetings in the desert (WORLD/EVENTS.JSON): stray Fremen, the finds at quests' ends, village squares | `engine/encounters.ts` `rollEncounter`, `questMeeting`, `villageMeeting` | — (not in the original). Also in the Game tab, below |
 | Your map on foot: one square a step; quests at some sietches, a path from B to a meeting at Q | `engine/footMap.ts` `stepSquare`, `questTime`, `layPath`, `footStepTo`, `FootMaps`, `questsUp`; `ui/FootMapView.tsx` | — (not in the original; a step = loc_0B5CF's) |
+| The old testing station at Celimyn-Tuek: rooms of its own, what's done and found in them | `engine/station.ts`, `stationLayout.ts`, `stationRules.ts`; `game/stationLive.ts`, `game/hdStation.ts` | — (not in the original; its rooms use the game's own exit records, loc_03EFE). Also in the Game tab, below |
 | The map and meetings on top of the original game (Game tab) | `game/memLink.ts`, `game/memLinkWorker.js`, `ui/GameLive.tsx` | — (the running program's memory, below) |
 | HD pictures of rooms, views and characters; new places' own pictures | `game/playHd.ts` `PlayHd`, `ui/PlacePictures.tsx` | — (the profile's `HD/` files, below) |
 | The command panel under the picture, pixel for pixel, and where it takes clicks | `game/panelRender.ts` `drawPanel`, `panelHit`; `ui/PlayScreen.tsx` `PlayPanel` | `ui_set_and_draw_frieze_sides` @0xD795 (sets DS:0x1C36…0x1C66), loc_0D741, loc_0D763, `ui_draw_date_and_time_indicator` @0x1A34, `ui_draw_head_and_shoulders` @0x1797, the element list DS:0x1AE6 (clicks @0xE00A) |
@@ -308,7 +309,8 @@ so and, for any undiscovered place, has **Reveal on the map**: the engine's
 DS:0x27) on the save's bytes; Tuono-Harg is left to the game, since finding
 it moves the story to chapter 0x10. Once revealed, the original and the
 Play tab fly there and walk into its cave like any other
-(`test/hiddenPlaces.test.ts`).
+(`test/hiddenPlaces.test.ts`). With our additions on it is
+[the old testing station](#the-old-testing-station-celimyn-tuek) instead.
 
 You land when the cell under you is the destination's (+6): a new random byte
 DS:0xC5 (where people stand), the ornithopter stays there (+0x15 + 1), and
@@ -885,6 +887,110 @@ each person's own template and prompt.
 { "market": { "on": true, "every": 3, "lasts": 1, "krys": 70, "water": [20, 30], "waterPrice": 150 },
   "sickChild": { "on": true, "every": 5, "lasts": 2, "water": [5, 15], "power": 2 } }
 ```
+
+### The old testing station (Celimyn-Tuek)
+
+Not in the original: the sietch nobody finds is an abandoned building you
+walk through room by room, like the palace (`engine/station.ts`). It's one
+of the Emperor's botanical testing stations from before the spice, used
+later by the smugglers of the house of Tuek. "Iron rusts only where there
+is water."
+
+**Where it lives.** Record 69 with place kind (+8) **0x1F**, which no place
+of the game has. loc_03EFE @0x3EFE finds a room's exits through a word per
+kind at DS:0x13C4 + 2 · kind; for 0x1F that's **DS:0x1402**, 0x134C in the
+EXE (a sietch's layout). The station's nine records of 5 bytes
+`[section, up, right, down, left]` sit at **DS:0xBC09**, in 0x68 bytes
+DS:0xBC06..0xBC6D at the end of the saved dialogue area that DIALOGUE.HSQ
+(0x1190 of 0x11F8 bytes) doesn't fill: zero in every sample save, read by
+nothing, and saved with the game.
+
+| Offset | Size | What |
+|---|---|---|
+| 0xBC06 | 3 | "RS", version 1 |
+| 0xBC09 | 45 | the rooms' records, changed as doors open |
+| 0xBC36 | 1 | flags: 1 power, 2 seeker gone, 4 crates, 8 logbook, 0x10 vault open, 0x20 shutter, 0x40 ornithopter mended, 0x80 bloom told |
+| 0xBC37 | 2 | rooms whose page was read (a bit each) |
+| 0xBC39 | 1 | the vault's sign, 0–3 |
+| 0xBC3A | 1 | waterings |
+| 0xBC3B | 10 | hours (DS:2) when the dial, the gallery, the pump, the weather room and the seedlings are ready again (0 = now) |
+| 0xBC45 | 1 | what was taken from the vault (1–3) |
+
+So everything done there goes with the save, and loading an older one brings
+the older station back. In plain DOSBox, without our tool, DS:0x1402 is the
+EXE's and the rooms are a sietch's caves; nothing else changes.
+
+```
+              7 Weather room ── 9 Garden
+                   │
+  4 Cistern   6 Long gallery ── 8 Seed vault
+     │             │
+  3 Quarters ─ 2 Gate hall ──── 5 Hangar
+                   │
+              1 At the door
+```
+
+A shut way leads back into the same room until it opens (the compass is
+only redrawn when the room changes).
+
+**Finding it** (from chapter 0x48, `from`): spotted from the air like any
+sietch, or told of by people met in the desert (`stationRumour`, once). On
+foot only with a pack's longer walks (WORLD/DESERT.JSON): the original's
+steps never leave the place you came from. Its store is empty at first.
+
+* **Gate hall.** The steel door ahead opens once the generator runs.
+* **Quarters.** The logbook's riddle names the vault's sign (one of four,
+  drawn when the station is made). The smugglers' crates: 2–3 laser guns
+  and 2–3 krys knives for the closest sietch.
+* **Cistern.** With power, every 3 days: 20–35 water for each of the two
+  closest wind-traps with room, or water for the garden.
+* **Hangar.** A power cell out of a free harvester or ornithopter of the
+  closest sietch with one starts the generator. For 500 kg the old
+  ornithopter is mended: a free one parked at the station.
+* **Long gallery.** A hunter-seeker hunts what moves: STAND STILL gets you
+  past; snatching it is even odds (sure after the Water of Life, +charisma);
+  running never works. A failure shuts the gallery for a day. Then the
+  vault's dial with the four signs: a wrong one jams it for 2 days.
+* **Seed vault.** Three crates, one can be taken: 10 bulbs, 3 weirding
+  modules or 1 atomic. Then it shuts for good.
+* **Weather room.** The shutter to the garden. Every 4 days one of: a storm
+  over the closest place the Harkonnens hold (15–30 % of its men), or the
+  spice at the three closest sietches prospected.
+* **Garden.** Three waterings bring it into flower (charisma, another
+  picture: section 0x7C); then 4–6 bulbs every 4 days.
+
+A room's page opens by itself the first time, later with 🔎 Look round.
+What can't be done is dimmed with its reason. The map's card shows what's
+ready (`stationStatus`). Switched off (Rooms tab → 🏚 Old station, or
+`on: false`), Celimyn-Tuek is the original's hidden sietch again, once
+Paul isn't inside. The numbers, WORLD/EVENTS.JSON `station`:
+
+```json
+{ "station": { "on": true, "from": 72, "rumour": true, "lasers": [2, 3], "krys": [2, 3], "repair": 500,
+    "water": [20, 35], "pump": 3, "jam": 2, "vault": { "atomics": 1, "weirding": 3, "bulbs": 10 },
+    "storm": [15, 30], "weather": 4, "waterings": 3, "bulbs": [4, 6], "seeds": 4 } }
+```
+
+**Its pictures** (`game/hdStation.ts`, `HD/STATION/<SLOT>.PNG`). The game
+draws the station with a sietch's caves and views (section bytes 0x72–0x7D,
+DS0–DS4), so its pictures go over those, in a set of files of their own
+(`stationHdFiles`) used only while the station is what you see
+(`stationInView`): the profile's own caves stay the sietches'. A room
+nobody painted takes a room of the profile with its shape, drained and
+rusted. The outside views aren't painted over the sietch's, so they're
+recoloured for the hour by height (`bandTransfer`).
+
+**In the original** (`game/stationLive.ts`): the live link writes the rooms,
+then DS:0x1402, then the record, and puts the word back at every start (it
+isn't saved). If the word holds anything but 0x134C or ours, it's not the
+version we know and nothing is written.
+
+Checked with `test/station.test.ts` and in headless Chromium: the Play tab
+through every room and choice, and the Game tab with a stand-in
+DNCDPRG.EXE (a data segment from Stilgar.SAV and the frames the game would
+draw): the link puts it in, each room shows its picture, the choices write
+the program's memory, a sietch afterwards has its own pictures back. Not
+yet checked with the real game.
 
 ### The status panel
 
@@ -2065,6 +2171,8 @@ running program's memory (`game/memLink.ts`, `ui/GameLive.tsx`).
   dev server or build). The worker's hello is taken whenever it comes, and
   one that hasn't said it 3 s after the boot is asked once. The emulator
   files are served with `Cache-Control: no-cache`.
+* **The old testing station**: its rooms, pages and pictures
+  ([above](#the-old-testing-station-celimyn-tuek)).
 * **Not here:** longer walks (Play tab only). New places come one at a
   time, through the moving sietch (below).
 
@@ -2080,7 +2188,9 @@ and meetings there not checked yet.
 
 The original's location table can't grow (see [New places](#new-places)),
 but it has one record nothing uses: Celimyn-Tuek, location 69 (DS:0x870,
-see [Map and flying](#map-and-flying)). The live link lends that record to
+see [Map and flying](#map-and-flying); ours makes it
+[the old testing station](#the-old-testing-station-celimyn-tuek), which
+gives way like the sietch did). The live link lends that record to
 the profile's new places (`WORLD/PLACES.JSON`), one at a time
 (`engine/spareSlot.ts`, `game/spareLive.ts`, panel in `ui/GameLive.tsx`).
 
