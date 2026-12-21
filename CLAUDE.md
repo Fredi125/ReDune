@@ -421,7 +421,11 @@ python3 tools/condit_decompiler.py samples/CONDIT.HSQ --chains
   picture `HD/TRAIL/<PHASE>_<KIND>.PNG` in the open desert. Finds at Q: a
   spice cache (DS:0xA0), a wreck's loot at the sietch (1 laser gun 40 %,
   2 krys 30 %, krys + laser 20 %, 2 lasers 10 %: +0x17 / +0x16), a
-  Harkonnen patrol (nearest Harkonnen troop −10–30), a cistern under the
+  Harkonnen patrol (`engine/patrol.ts`: 8–20 % of the nearest Harkonnen
+  troop; send the troop at the sietch, its losses by army level, none from
+  Average; bend a soldier's mind with Paul's powers; steal laser guns;
+  dimmed choices say why; a broken patrol's camp may give guns, spice, an
+  ornithopter or cost its garrison), a cistern under the
   plants (only where it's green: water +0x1B for the nearest wind-trap), a
   water trader (water for spice / krys / lasers / weirding from the
   nearest wind-trap's sietch); and **the botanists' camp** (fixed square

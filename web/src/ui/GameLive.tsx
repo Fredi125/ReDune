@@ -25,7 +25,8 @@ import {
   botanistFigures,
   campBusyText,
   campEncounter,
-  FIND_INFO,
+  findChoices,
+  type FindChoice,
   footMapNow,
   isFind,
   takeFind,
@@ -81,6 +82,8 @@ type Status = { kind: "off" } | { kind: "looking"; reason: string } | { kind: "l
 interface Meeting {
   e: Encounter;
   lines: string[];
+  /** a find's choices, read from the game's memory when it came (the game is paused) */
+  choices?: FindChoice[];
 }
 
 /** A canvas drawn from another (the picture is made once, shown here). */
@@ -477,7 +480,7 @@ export function GameLive(props: {
       const e = campEncounter(mem, map, rules, fm);
       if (e) {
         props.pause();
-        setMeeting({ e, lines: [meetText(e, rules)] });
+        setMeeting({ e, lines: [meetText(e, rules)], choices: findChoices(mem, e, rules) });
         props.onMeeting(true);
       } else busy = campBusyText(fm, rules);
     }
@@ -495,14 +498,14 @@ export function GameLive(props: {
     const e = pathEncounter(mem, fm.path.kind, rules, eventState.current, map, undefined, skip, fm.place);
     if (!e) return;
     props.pause();
-    setMeeting({ e, lines: [meetText(e, rules)] });
+    setMeeting({ e, lines: [meetText(e, rules)], choices: isFind(e) ? findChoices(mem, e, rules) : undefined });
     props.onMeeting(true);
   };
   const observeRef = useRef(observe);
   observeRef.current = observe;
 
   /** A choice in a meeting: on the game's memory read now (the game is paused), written back after. */
-  const choose = async (what: "water" | "accept" | "refuse" | "walk" | "mark" | "take" | "close") => {
+  const choose = async (what: "water" | "accept" | "refuse" | "walk" | "mark" | "close" | FindChoice["id"]) => {
     const m = meeting;
     if (!m) return;
     const rules = events.rules;
@@ -534,9 +537,11 @@ export function GameLive(props: {
       } else if (what === "refuse") lines.push(refuseJoin(e, rules));
       else lines.push(walkOn(e, rules));
     } else if (isFind(e)) {
-      if (what === "take") {
+      const choice = what === "walk" ? null : findChoices(mem, e, rules).find((c) => c.id === what);
+      if (choice?.blocked) lines.push(`${choice.action}: ${choice.blocked}.`);
+      else if (choice) {
         const before = mem.clone();
-        const text = takeFind(mem, map, e, rules);
+        const text = takeFind(mem, map, e, rules, choice.id);
         const n = await link.writeChanges(before, mem);
         lines.push(n < 0 ? "The game's memory couldn't be written: nothing was changed." : text);
         // a trade at the camp: it grows, and they're busy for a few days
@@ -554,7 +559,7 @@ export function GameLive(props: {
       eventState.current.seen = eventState.current.seen.filter((s) => s.place !== e.place.n);
       lines.push(walkOn(e, rules));
     }
-    setMeeting({ e: { ...e } as Encounter, lines });
+    setMeeting({ e: { ...e } as Encounter, lines, choices: isFind(e) && e.stage === "met" ? findChoices(mem, e, rules) : undefined });
   };
 
   if (!link && !on) return null;
@@ -589,6 +594,15 @@ export function GameLive(props: {
             {meeting.lines.map((l, i) => (
               <p key={i}>{l}</p>
             ))}
+            {meeting.e.kind === "scouts" && meeting.e.stage === "met" && !!meeting.choices?.length && (
+              <ul className="game-meeting-choices" data-testid="game-meeting-choices">
+                {meeting.choices.map((c) => (
+                  <li key={c.id} className={c.blocked ? "blocked" : undefined}>
+                    <b>{c.action}</b>: {c.blocked ? <>can't — {c.blocked}.</> : c.info}
+                  </li>
+                ))}
+              </ul>
+            )}
             <div className="row" style={{ gap: 6, flexWrap: "wrap", justifyContent: "center" }}>
               {meeting.e.kind === "strayFremen" && meeting.e.stage === "met" && (
                 <>
@@ -622,9 +636,18 @@ export function GameLive(props: {
               )}
               {isFind(meeting.e) && meeting.e.stage === "met" && (
                 <>
-                  <button className="btn primary" data-testid="meet-take" onClick={() => choose("take")}>
-                    {FIND_INFO[meeting.e.kind].action}
-                  </button>
+                  {(meeting.choices ?? []).map((c, i) => (
+                    <button
+                      key={c.id}
+                      className={`btn${i === 0 && !c.blocked ? " primary" : ""}`}
+                      data-testid={`meet-${c.id}`}
+                      disabled={!!c.blocked}
+                      title={c.blocked ? `Can't: ${c.blocked}` : c.info || undefined}
+                      onClick={() => choose(c.id)}
+                    >
+                      {c.action}
+                    </button>
+                  ))}
                   <button className="btn" data-testid="meet-walk" onClick={() => choose("walk")}>
                     WALK ON
                   </button>

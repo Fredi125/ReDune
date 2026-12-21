@@ -73,6 +73,7 @@ import { addPopulation, allTroops, isFremen, MAX_POPULATION, type Troop, TROOP_B
 import { currentRecord, enterPlace, headingTo, isPackPlace, type TravelNote, type WorldMap } from "./travel";
 import { locations, type LocationRec } from "./world";
 import { kg } from "./smuggler";
+import { choosePatrol, copyPatrol, DEFAULT_PATROL, makePatrol, MAX_LEVEL, MAX_PATROL_SHARE, type Patrol, type PatrolChoiceId, PATROL_REWARDS, PATROL_TEXT, patrolOptions, type PatrolReward, type PatrolRules, type PatrolText } from "./patrol";
 import { type CampSpot, DEFAULT_QUESTS, type FootMap, type FootMaps, MAX_EVERY, MAX_NEAR, MAX_PATH_LENGTH, type QuestRules, seeded } from "./footMap";
 
 export const EVENTS_PATH = "WORLD/EVENTS.JSON";
@@ -184,6 +185,16 @@ export interface WreckRules extends FindRules {
   loot: WreckLoot[];
 }
 
+/** The Harkonnen patrol (patrol.ts): `amount` = its share of the nearest Harkonnen troop, percent. */
+export interface ScoutRules extends FindRules {
+  safeAt: number;
+  risk: [number, number];
+  seen: number;
+  rewards: Record<PatrolReward, number>;
+  text: FindText & PatrolText;
+}
+export const patrolRules = (r: ScoutRules): PatrolRules => ({ share: r.amount, safeAt: r.safeAt, risk: r.risk, seen: r.seen, rewards: r.rewards });
+
 /** A place's water reserve (+0x1B): its wind-trap fills it up to 250 (hourly.ts, map_func_qq). */
 export const WATER = 0x1b;
 export const WATER_MAX = 0xfa;
@@ -276,11 +287,12 @@ export const FIND_INFO: Record<FindKind, { key: string; lo: number; hi: number; 
       `a wrecked Harkonnen ornithopter: weapons for the sietch you left (${((r as WreckRules).loot ?? DEFAULT_WRECK_LOOT).map((l) => `${lootText(l)} ${l.percent}%`).join(", ")})`,
   },
   scouts: {
-    key: "men",
+    key: "share",
     lo: 1,
-    hi: 200,
+    hi: MAX_PATROL_SHARE,
     action: "SEND YOUR FREMEN",
-    label: (r) => `a Harkonnen patrol: your Fremen ambush it, the nearest Harkonnen troop loses ${r.amount[0]}–${r.amount[1]} men`,
+    label: (r) =>
+      `a Harkonnen patrol (${r.amount[0]}–${r.amount[1]} % of the nearest Harkonnen troop): send the Fremen of the sietch you left, bend a soldier's mind with Paul's powers, or steal their laser guns; a broken patrol's camp may give laser guns, spice, its ornithopter, or cost their garrison`,
   },
   cistern: {
     key: "water",
@@ -309,7 +321,7 @@ export const FIND_INFO: Record<FindKind, { key: string; lo: number; hi: number; 
   },
 };
 
-export const FIND_TEXT: Record<FindKind, FindText> = {
+export const FIND_TEXT: Record<Exclude<FindKind, "scouts">, FindText> & { scouts: FindText & PatrolText } = {
   spiceCache: {
     meet: "Where a dune has slid, the wind has bared a cache: sealed jars with a smuggler's mark scratched on the lids. They're full of spice.",
     done: "You carry the jars back: {kg} of spice for your stock ({before} → {after}).",
@@ -322,12 +334,7 @@ export const FIND_TEXT: Record<FindKind, FindText> = {
     nothing: "There's no room for more weapons at {place}: you leave the wreck as it is.",
     left: "You leave the wreck to the sand.",
   },
-  scouts: {
-    meet: "From the crest of a dune you see a Harkonnen patrol camped below, around their ornithopter. They haven't seen you.",
-    done: "You send word to your Fremen, and they fall on the camp at dusk: {n} Harkonnen won't fight again (the troop at {place}: {before} → {after}).",
-    nothing: "You have no troops to send against them, and slip away before they see you.",
-    left: "You slip away before they see you.",
-  },
+  scouts: { ...PATROL_TEXT, done: PATROL_TEXT.fremen },
   cistern: {
     meet: "Where the new plants grow thickest the sand is dark and damp: their roots have found an old Fremen cistern, sealed long ago and still full of water.",
     done: "Your Fremen carry it to {place}: {n} measures of water for its wind-trap ({before} → {after}).",
@@ -356,7 +363,7 @@ export interface EventRules {
   tracks: TracksRules;
   spiceCache: FindRules;
   wreck: WreckRules;
-  scouts: FindRules;
+  scouts: ScoutRules;
   cistern: FindRules;
   trader: TraderRules;
   botanists: BotanistRules;
@@ -386,7 +393,7 @@ export const DEFAULT_EVENTS: EventRules = {
   tracks: { on: true, chance: 0.05, after: 5, everyHours: 16, range: 40, hoursPerCell: 0.25, sense: 3, text: TRACKS_TEXT },
   spiceCache: { on: true, amount: [250, 750], text: FIND_TEXT.spiceCache },
   wreck: { on: true, amount: [0, 2], loot: DEFAULT_WRECK_LOOT, text: FIND_TEXT.wreck },
-  scouts: { on: true, amount: [10, 30], text: FIND_TEXT.scouts },
+  scouts: { on: true, amount: [...DEFAULT_PATROL.share], safeAt: DEFAULT_PATROL.safeAt, risk: [...DEFAULT_PATROL.risk], seen: DEFAULT_PATROL.seen, rewards: { ...DEFAULT_PATROL.rewards }, text: FIND_TEXT.scouts },
   cistern: { on: true, amount: [20, 50], text: FIND_TEXT.cistern },
   trader: { on: true, amount: [25, 50], offers: DEFAULT_TRADER_OFFERS, text: FIND_TEXT.trader },
   botanists: { on: true, amount: [15, 25], place: "Tuono-Tabr", square: null, every: 3, spice: [300, 500], harvester: 25, text: FIND_TEXT.botanists },
@@ -410,7 +417,10 @@ export function parseEventRules(text: string): { rules: EventRules; problems: st
     tracks: { ...DEFAULT_EVENTS.tracks, text: { ...TRACKS_TEXT } },
     spiceCache: { ...DEFAULT_EVENTS.spiceCache, amount: [...DEFAULT_EVENTS.spiceCache.amount], text: { ...FIND_TEXT.spiceCache } },
     wreck: { ...DEFAULT_EVENTS.wreck, amount: [...DEFAULT_EVENTS.wreck.amount], loot: DEFAULT_WRECK_LOOT.map((l) => ({ ...l })), text: { ...FIND_TEXT.wreck } },
-    scouts: { ...DEFAULT_EVENTS.scouts, amount: [...DEFAULT_EVENTS.scouts.amount], text: { ...FIND_TEXT.scouts } },
+    scouts: (() => {
+      const p = copyPatrol(DEFAULT_PATROL);
+      return { on: true, amount: p.share, safeAt: p.safeAt, risk: p.risk, seen: p.seen, rewards: p.rewards, text: { ...FIND_TEXT.scouts } };
+    })(),
     cistern: { ...DEFAULT_EVENTS.cistern, amount: [...DEFAULT_EVENTS.cistern.amount], text: { ...FIND_TEXT.cistern } },
     trader: { ...DEFAULT_EVENTS.trader, amount: [...DEFAULT_EVENTS.trader.amount], offers: DEFAULT_TRADER_OFFERS.map((o) => ({ ...o })), text: { ...FIND_TEXT.trader } },
     botanists: { ...DEFAULT_EVENTS.botanists, amount: [...DEFAULT_EVENTS.botanists.amount], spice: [...DEFAULT_EVENTS.botanists.spice], text: { ...FIND_TEXT.botanists } },
@@ -497,7 +507,38 @@ export function parseEventRules(text: string): { rules: EventRules; problems: st
           ? ["on", "offers", "text"]
           : kind === "botanists"
             ? ["on", info.key, "place", "square", "every", "spice", "harvester", "text"]
-            : ["on", info.key, "text"];
+            : kind === "scouts"
+              ? ["on", info.key, "safeAt", "risk", "seen", "rewards", "text"]
+              : ["on", info.key, "text"];
+    if (kind === "scouts") {
+      const sc = r as ScoutRules;
+      // an older file's "men": [from, to] (Dec 2026, before the patrol's choices)
+      if (o.men !== undefined) {
+        problems.push(`scouts.men is no longer used: a patrol is a share of the nearest Harkonnen troop, "share": [from, to] percent, at most ${MAX_PATROL_SHARE}`);
+        delete o.men;
+      }
+      if (o.safeAt !== undefined) {
+        if (Number.isInteger(o.safeAt) && (o.safeAt as number) >= 0 && (o.safeAt as number) <= MAX_LEVEL + 1) sc.safeAt = o.safeAt as number;
+        else problems.push(`scouts.safeAt should be the army level from which your Fremen risk nothing: 0 (On trial) to ${MAX_LEVEL} (Expert), or ${MAX_LEVEL + 1} for never`);
+      }
+      if (o.risk !== undefined) {
+        const v = o.risk;
+        if (Array.isArray(v) && v.length === 2 && v.every((x) => typeof x === "number" && x >= 0 && x <= 100)) sc.risk = [v[0] as number, v[1] as number];
+        else problems.push("scouts.risk should be [percent chance, percent of the Harkonnen hurt at most], both 0 to 100: your losses at worst (army level 0)");
+      }
+      if (o.seen !== undefined) {
+        if (typeof o.seen === "number" && o.seen >= 0 && o.seen <= 100) sc.seen = o.seen;
+        else problems.push("scouts.seen should be a percent from 0 to 100 (stealing: how often a sentry sees you)");
+      }
+      if (o.rewards !== undefined) {
+        const v = o.rewards;
+        const x = v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : null;
+        const bad = !x || Object.entries(x).some(([k, n]) => !(PATROL_REWARDS as string[]).includes(k) || typeof n !== "number" || n < 0 || n > 100);
+        if (bad || !x || !Object.values(x).some((n) => (n as number) > 0))
+          problems.push(`scouts.rewards should be an object of percents like {"lasers": 25, "spice": 25, "orni": 15, "fortress": 25, "nothing": 10} (${PATROL_REWARDS.join(", ")}; one above 0)`);
+        else sc.rewards = Object.fromEntries(PATROL_REWARDS.map((k) => [k, typeof x[k] === "number" ? (x[k] as number) : 0])) as Record<PatrolReward, number>;
+      }
+    }
     if (kind === "trader" && o.offers !== undefined) {
       const rows = Array.isArray(o.offers) ? o.offers : null;
       const read: TradeOffer[] = [];
@@ -593,6 +634,9 @@ export function parseEventRules(text: string): { rules: EventRules; problems: st
       w.amount = [Math.min(...w.loot.map((l) => l.lasers)), Math.max(...w.loot.map((l) => l.lasers))];
     }
     readText(kind, o, r.text as unknown as Record<string, string>, FIND_TEXT[kind]);
+    // the patrol's "done" was its ambush line before it had choices
+    const tx = o.text as Record<string, unknown> | undefined;
+    if (kind === "scouts" && tx && typeof tx.done === "string" && tx.fremen === undefined) (r as ScoutRules).text.fremen = tx.done;
     for (const k of Object.keys(o)) if (!known.includes(k)) problems.push(`${kind}: unknown setting "${k}" (known: ${known.join(", ")})`);
   }
   for (const kind of ["strayFremen", "tracks"] as RolledKind[]) {
@@ -662,7 +706,9 @@ export function eventRulesJson(r: EventRules): string {
           ? { on: r.trader.on, offers: r.trader.offers.map((o) => ({ [o.item]: o.n, water: o.water })) }
           : k === "botanists"
             ? { on: b.on, place: b.place, ...(b.square ? { square: b.square } : {}), every: b.every, water: b.amount, spice: b.spice, harvester: b.harvester }
-            : { on: r[k].on, [FIND_INFO[k].key]: r[k].amount };
+            : k === "scouts"
+              ? { on: r.scouts.on, share: r.scouts.amount, safeAt: r.scouts.safeAt, risk: r.scouts.risk, seen: r.scouts.seen, rewards: r.scouts.rewards }
+              : { on: r[k].on, [FIND_INFO[k].key]: r[k].amount };
     const ft = changed(r[k].text, FIND_TEXT[k]);
     if (Object.keys(ft).length) f.text = ft;
     finds[k] = f;
@@ -729,6 +775,16 @@ export interface FindEncounter {
   camp?: { key: string; stage: number; gift: "spice" | "harvester"; spice: number };
   /** the choice was made and something changed hands (the botanists' camp grows) */
   taken?: boolean;
+  /** the Harkonnen patrol: the troop it's from, how many */
+  patrol?: Patrol;
+}
+
+/** A find's choices (each a menu line): one for most, three for the patrol (patrol.ts); `blocked` says why one can't be made. */
+export interface FindChoice {
+  id: "take" | PatrolChoiceId;
+  action: string;
+  blocked: string | null;
+  info: string;
 }
 
 export type Encounter = StrayEncounter | TracksEncounter | FindEncounter;
@@ -748,6 +804,7 @@ function giftText(e: FindEncounter): { gift: string; got: string } {
 /** The words a find's lines are filled in with. */
 function findVars(e: FindEncounter): Record<string, string | number> {
   const v: Record<string, string | number> = { place: e.place?.name ?? "your sietches", water: e.amount, n: e.amount };
+  if (e.patrol) Object.assign(v, { men: e.patrol.men, from: e.patrol.from });
   if (e.offer) v.price = priceText(e.offer);
   if (e.camp) Object.assign(v, { camp: CAMP_LOOKS[e.camp.stage - 1] }, giftText(e));
   return v;
@@ -812,7 +869,7 @@ export const storyPlace = (mem: GameMemory, l: LocationRec) => mem.u16(l.ds) ===
 /**
  * The meetings a quest can lead to now (footMap.ts layPath): the ones that
  * are on; tracks only when there's a place for them to lead to, a patrol
- * only when you've troops to send and there's a Harkonnen troop to hit.
+ * only when there's a Harkonnen troop it could come from.
  * (A quest keeps its own pace: `everyHours` isn't used.)
  */
 export function pathKinds(mem: GameMemory, rules: EventRules, map?: WorldMap, skip?: (l: LocationRec) => boolean): EventKind[] {
@@ -820,7 +877,7 @@ export function pathKinds(mem: GameMemory, rules: EventRules, map?: WorldMap, sk
     // the botanists stay at their camp
     if (!rules[k].on || k === "botanists") return false;
     if (k === "tracks") return !!map && !!tracksTarget(mem, map, rules.tracks.range, skip);
-    if (k === "scouts") return !!map && allTroops(mem).some((t) => t.yours) && !!nearestHarkonnenTroop(mem, map);
+    if (k === "scouts") return !!map && !!nearestHarkonnenTroop(mem, map);
     if (k === "cistern") {
       const from = mem.u16(0x1150);
       return !!map && !!from && mem.has(from + 0x0a) && greenAround(mem, map, from) && !!nearestWindtrap(mem, map, hasRoom(mem));
@@ -905,10 +962,16 @@ function findMeeting(mem: GameMemory, map: WorldMap | undefined, kind: QuestFind
     const l = rollLoot(rules.wreck.loot.length ? rules.wreck.loot : DEFAULT_WRECK_LOOT, rng);
     return { kind, stage: "met", amount: l.lasers, krys: l.krys, place: from ?? null, figures: [] };
   }
+  if (kind === "scouts") {
+    const h = map ? nearestHarkonnenTroop(mem, map) : null;
+    if (!h) return null;
+    const patrol = makePatrol(h.troop, patrolRules(rules.scouts), rng);
+    return { kind, stage: "met", amount: patrol.men, place: from ?? null, figures: scoutFigures(), patrol };
+  }
   const [lo, hi] = rules[kind].amount;
   let amount = lo + (rng.rand() % (hi - lo + 1));
   if (kind === "spiceCache") amount = Math.max(10, Math.round(amount / 10) * 10);
-  return { kind, stage: "met", amount, place: from ?? null, figures: kind === "scouts" ? scoutFigures() : [] };
+  return { kind, stage: "met", amount, place: from ?? null, figures: [] };
 }
 
 /** The trader by his crawler: the smuggler's look (0x0D), a wanderer who answers to no sietch. */
@@ -933,14 +996,30 @@ export function scoutFigures(): ViewFigure[] {
   ];
 }
 
+/** The find's choices now (the patrol's depend on your troop at the sietch and Paul's powers). */
+export function findChoices(mem: GameMemory, e: FindEncounter, rules: EventRules): FindChoice[] {
+  if (e.kind === "scouts" && e.patrol) return patrolOptions(mem, e.place, e.patrol, patrolRules(rules.scouts));
+  return [{ id: "take", action: FIND_INFO[e.kind].action, blocked: null, info: "" }];
+}
+
 /**
  * The find's action (FIND_INFO): spice to your stock, guns to the sietch
- * you left, an ambush on the patrol's troop, water to a wind-trap (the
- * cistern; the trader, for his price); water to the botanists for their
- * gift (`taken`: the caller records the trade, FootMaps.campTraded).
+ * you left, the patrol's choice (`choice`: patrol.ts), water to a wind-trap
+ * (the cistern; the trader, for his price); water to the botanists for
+ * their gift (`taken`: the caller records the trade, FootMaps.campTraded).
+ * A choice that's blocked changes nothing (the meeting stays).
  */
-export function takeFind(mem: GameMemory, map: WorldMap | undefined, e: FindEncounter, rules: EventRules): string {
+export function takeFind(mem: GameMemory, _map: WorldMap | undefined, e: FindEncounter, rules: EventRules, choice: FindChoice["id"] = "take", rng: { rand(): number } = random): string {
   if (e.stage !== "met") return "";
+  if (e.kind === "scouts" && e.patrol) {
+    const r = choosePatrol(mem, e.place, e.patrol, choice === "take" ? "fremen" : choice, patrolRules(rules.scouts), rules.scouts.text, rng);
+    if (r.done) {
+      e.stage = "done";
+      e.taken = true;
+      refreshPopulations(mem);
+    }
+    return r.text;
+  }
   e.stage = "done";
   const t = rules[e.kind].text;
   const l = e.place;
@@ -999,13 +1078,8 @@ export function takeFind(mem: GameMemory, map: WorldMap | undefined, e: FindEnco
     if (!krys && !lasers) return fill(t.nothing, { place: l.name });
     return fill(t.done, { what: lootText({ lasers, krys }), place: l.name, n: krys + lasers });
   }
-  const target = map && allTroops(mem).some((x) => x.yours) ? nearestHarkonnenTroop(mem, map) : null;
-  if (!target) return t.nothing;
-  const tr = target.troop;
-  const r = addPopulation(mem, tr, -Math.min(e.amount, tr.population - 10));
-  refreshPopulations(mem);
-  const place = tr.location && !(tr.location.status & 0x80) ? tr.location.name : "a Harkonnen fortress";
-  return fill(t.done, { n: r.before - r.after, place, before: r.before, after: r.after });
+  // a patrol met before it had choices (no troop recorded): nothing to do
+  return t.nothing;
 }
 
 /** At a path's end (Q): its meeting, or null if it can't come now (tracks with nowhere left to lead). */

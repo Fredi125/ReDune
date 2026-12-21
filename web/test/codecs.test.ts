@@ -44,7 +44,7 @@ import {
 } from "../src/game/hdChars";
 import { loadTextTable, encodeTextTable, exportTextHsq, bytesToEditable, editableToBytes } from "../src/codecs/text";
 import { loadDialogue, encodeDialogue, conditEntry, phrasePart, phraseRef, phraseSibling } from "../src/codecs/dialogue";
-import { DS_SAVED, GameMemory } from "../src/engine/memory";
+import { GameMemory } from "../src/engine/memory";
 import { parsePortrait, portraitImage } from "../src/codecs/portrait";
 import { CHAR_INFO, charPrompt, desertViewPrompt, portraitOf } from "../src/game/hdPrompts";
 import { EVENT_PICTURES, eventFiles, eventKey, eventPictureFor, eventPrompt, eventScene, eventSlots, eventTint, hdEventPath, memoryAt, parseEventFile, parseEventPath } from "../src/game/hdEvents";
@@ -118,7 +118,11 @@ import {
   footMapNow,
   CAMP_LOOKS,
   type FindEncounter,
+  findChoices,
+  scoutFigures,
+  patrolRules,
 } from "../src/engine/encounters";
+import { fightOdds, squadAt } from "../src/engine/patrol";
 import {
   DEFAULT_QUESTS,
   FootMaps,
@@ -4227,45 +4231,188 @@ console.log("\nMeetings in the desert:");
       const wreckText = isFind(wreck) ? takeFind(mem, map, wreck, R) : "";
       const guns1 = mem.u8(home.ds + 0x17);
       const krys1 = mem.u8(home.ds + 0x16);
-      // the patrol: the nearest Harkonnen troop loses men (never below 10), DS:0xAC follows
+      // the patrol: from the nearest Harkonnen troop (its choices: the patrol block below)
       const target = nearestHarkonnenTroop(mem, map)!;
-      const pop0 = target.troop.population;
       const scouts = meet("scouts")!;
-      const scoutsText = isFind(scouts) ? takeFind(mem, map, scouts, R) : "";
-      const pop1 = mem.u8(target.troop.ds + 0x1a);
-      const sums = refreshPopulations(mem);
       const walked = meet("wreck")!;
       const walkText = walkOn(walked, R);
       ok(
-        `finds: a spice cache (+${amount} kg: ${spice0 * 10} → ${spice1 * 10} kg), a wreck's weapons at ${home.name} (laser guns ${guns0} → ${guns1}, krys knives ${krys0} → ${krys1}), a patrol from the troop at ${target.troop.location?.name} (${pop0} → ${pop1}); all three can come (tracks only with a place to lead to)`,
+        `finds: a spice cache (+${amount} kg: ${spice0 * 10} → ${spice1 * 10} kg), a wreck's weapons at ${home.name} (laser guns ${guns0} → ${guns1}, krys knives ${krys0} → ${krys1}), a patrol from the troop at ${target.troop.location?.name}; all three can come (tracks only with a place to lead to)`,
         all.includes("strayFremen") && (["spiceCache", "wreck", "scouts"] as const).every((k) => all.includes(k)) && !all.includes("botanists") && isFind(cache) && amount >= 250 && amount <= 750 && amount % 10 === 0 && spice1 === spice0 + amount / 10 &&
           cacheText.includes(`${amount} kg`) && fullText === R.spiceCache.text.nothing && stillFull && isFind(wreck) && wreck.place?.n === home.n &&
           guns1 === guns0 + wreck.amount && krys1 === krys0 + (wreck.krys ?? 0) && wreck.amount + (wreck.krys ?? 0) >= 1 && wreck.amount <= 2 && (wreck.krys ?? 0) <= 2 &&
-          wreckText.includes(home.name) && isFind(scouts) &&
-          pop1 === pop0 - Math.min(scouts.amount, pop0 - 10) && pop1 >= 10 && scoutsText.includes(`${pop0} → ${pop1}`) && mem.u16(0xac) === sums.harkonnen &&
+          wreckText.includes(home.name) && isFind(scouts) && scouts.patrol?.troop === target.troop.id && scouts.amount === scouts.patrol.men &&
           walked.stage === "done" && walkText === R.wreck.text.left && mem.u8(home.ds + 0x17) === guns1,
-        `${all} | ${cacheText} | ${wreckText} | ${scoutsText}`,
+        `${all} | ${cacheText} | ${wreckText}`,
       );
-      // No troops of yours: no patrols (nothing to send), and one that came anyway says so and changes nothing.
+      // No Harkonnen troop of 21 or more: no patrols.
       const f2 = fresh(savs[0]);
-      for (const t of allTroops(f2.mem)) if (t.yours) f2.mem.set8(t.ds + 3, f2.mem.u8(t.ds + 3) | 0x80);
-      const noneYours = allTroops(f2.mem).every((t) => !t.yours);
+      for (const t of allTroops(f2.mem)) if (t.harkonnen) f2.mem.set8(t.ds + 0x1a, 20);
       const kinds2 = pathKinds(f2.mem, R, f2.map);
-      const before = f2.mem.clone();
-      const late = pathEncounter(f2.mem, "scouts", R, st, f2.map, undefined, undefined, home)!;
-      const lateText = isFind(late) ? takeFind(f2.mem, f2.map, late, R) : "";
-      const p = parseEventRules('{"spiceCache": {"on": false, "kg": [100, 200]}, "wreck": {"guns": [2, 2], "text": {"left": "Bye."}}, "scouts": {"men": [5, 9]}}');
+      const late = pathEncounter(f2.mem, "scouts", R, st, f2.map, undefined, undefined, home);
+      const p = parseEventRules('{"spiceCache": {"on": false, "kg": [100, 200]}, "wreck": {"guns": [2, 2], "text": {"left": "Bye."}}, "scouts": {"share": [5, 9]}}');
       const back = parseEventRules(eventRulesJson(p.rules));
       const bad = parseEventRules('{"spiceCache": {"kg": [5, 1]}, "wreck": {"on": 1, "guns": [0, 2], "colour": 1}, "scouts": {"text": {"hi": "x"}}}');
       ok(
-        "finds: with no troops of yours there are no patrols (one that comes anyway changes nothing); WORLD/EVENTS.JSON reads and writes them, bad values reported",
-        noneYours && !kinds2.includes("scouts") && kinds2.includes("wreck") && lateText === R.scouts.text.nothing && before.data.every((b, i) => b === f2.mem.data[i]) &&
+        "finds: with no Harkonnen troop over 20 there are no patrols; WORLD/EVENTS.JSON reads and writes them, bad values reported",
+        !kinds2.includes("scouts") && kinds2.includes("wreck") && late === null &&
           !p.rules.spiceCache.on && p.rules.spiceCache.amount.join() === "100,200" && p.rules.wreck.amount.join() === "2,2" && p.rules.wreck.text.left === "Bye." &&
           JSON.stringify(p.rules.wreck.loot) === '[{"lasers":2,"krys":0,"percent":100}]' &&
           p.rules.scouts.amount.join() === "5,9" && p.problems.length === 0 && JSON.stringify(back.rules) === JSON.stringify(p.rules) && back.problems.length === 0 &&
           bad.problems.length === 5 && bad.rules.wreck.on && bad.rules.spiceCache.amount.join() === "250,750",
         bad.problems.join(" | "),
       );
+      // The Harkonnen patrol: a share of the nearest Harkonnen troop (at most a fifth), three choices, risks and rewards.
+      {
+        setSeed(5);
+        const P = fresh(savs[0]);
+        const R2 = parseEventRules("{}").rules;
+        const at = location(P.mem, place(P.mem).location)!;
+        const g = nearestHarkonnenTroop(P.mem, P.map)!.troop;
+        const meetP = (m = P) => pathEncounter(m.mem, "scouts", R2, newEventState(), m.map, undefined, undefined, at) as FindEncounter;
+        const sizes = Array.from({ length: 300 }, () => meetP().patrol!.men);
+        const lo = Math.round((g.population * 8) / 100);
+        const hi = Math.floor((g.population * 20) / 100);
+        ok(
+          `the patrol: ${Math.min(...sizes)}–${Math.max(...sizes)} of the ${g.population} at the nearest Harkonnen troop (8–20 %, never above a fifth)`,
+          sizes.every((n) => n >= lo && n <= hi) && Math.min(...sizes) <= lo + 2 && Math.max(...sizes) >= hi - 2,
+        );
+        // SampleSave: troop 1 at Carthag-Tuek (190, army skill 10 = On trial), Paul's powers 1 (not woken)
+        const e = meetP();
+        const cs = findChoices(P.mem, e, R2);
+        const before = P.mem.clone();
+        const blockedText = takeFind(P.mem, P.map, e, R2, "powers");
+        ok(
+          "the patrol's choices: SEND YOUR FREMEN (the troop at the sietch, its skill and the risk), BEND A SOLDIER'S MIND (blocked: no powers yet), STEAL THEIR LASER GUNS; a blocked one changes nothing",
+          cs.map((c) => c.id).join() === "fremen,powers,steal" && !cs[0].blocked && cs[0].info.includes("190 Fremen") && cs[0].info.includes("On trial") && cs[0].info.includes("50 %") &&
+            !!cs[1].blocked?.includes("haven't woken") && !cs[2].blocked && blockedText.includes("haven't woken") && e.stage === "met" && before.data.every((b, i) => b === P.mem.data[i]),
+          cs.map((c) => `${c.action}: ${c.blocked ?? c.info}`).join(" | "),
+        );
+        // no troop of yours at the sietch: SEND YOUR FREMEN can't be chosen, and says why
+        const N = fresh(savs[0]);
+        for (const t of troopsAt(N.mem, at)) N.mem.set8(t.ds + 3, N.mem.u8(t.ds + 3) | 0x80);
+        const ne = meetP(N);
+        const nc = findChoices(N.mem, ne, R2);
+        const nt = takeFind(N.mem, N.map, ne, R2, "fremen");
+        ok("without a troop of yours at the sietch the Fremen can't be sent (the reason shown)", !!nc[0].blocked?.includes(`no troop of yours at ${at.name}`) && nt.includes(nc[0].blocked!) && ne.stage === "met");
+        // the risks: at worst (On trial) 50 % to lose up to half what they lost, half that at Novice, none from Average
+        const fights = (skill: number, men: number, n: number) => {
+          let lost = 0;
+          let most = 0;
+          let maxLoss = 0;
+          let hurt = 0;
+          for (let k = 0; k < n; k++) {
+            const m = fresh(savs[0]);
+            const t = squadAt(m.mem, at)!;
+            m.mem.set8(t.ds + 0x17, skill);
+            const ee = meetP(m);
+            ee.patrol!.men = men;
+            const odds = fightOdds(m.mem, t, ee.patrol!, patrolRules(R2.scouts));
+            most = odds.most;
+            hurt = odds.hurt;
+            const p0 = t.population;
+            takeFind(m.mem, m.map, ee, R2, "fremen");
+            const d = p0 - m.mem.u8(t.ds + 0x1a);
+            if (d > 0) lost++;
+            maxLoss = Math.max(maxLoss, d);
+          }
+          return { rate: lost / n, most, maxLoss, hurt };
+        };
+        const w0 = fights(10, 30, 300);
+        const w1 = fights(20, 30, 300);
+        const w2 = fights(40, 30, 100);
+        ok(
+          `your Fremen's losses: On trial ${Math.round(w0.rate * 100)} % (up to ${w0.maxLoss}, at most ${w0.most} = half of ${w0.hurt}), Novice ${Math.round(w1.rate * 100)} % (up to ${w1.maxLoss} of ${w1.most}), Average ${Math.round(w2.rate * 100)} %`,
+          Math.abs(w0.rate - 0.5) < 0.08 && w0.most === 15 && w0.maxLoss <= 15 && w0.maxLoss >= 10 && Math.abs(w1.rate - 0.25) < 0.08 && w1.most === 7 && w1.maxLoss <= 7 && w2.rate === 0 && w2.most === 0,
+        );
+        // a small troop against a big patrol hurts fewer, and the patrol may hold
+        {
+          const m = fresh(savs[0]);
+          const t = squadAt(m.mem, at)!;
+          m.mem.set8(t.ds + 0x1a, 4);
+          m.mem.set8(t.ds + 0x17, 0);
+          t.population = 4;
+          const ee = meetP(m);
+          ee.patrol!.men = 30;
+          const odds = fightOdds(m.mem, t, ee.patrol!, patrolRules(R2.scouts));
+          const info = findChoices(m.mem, ee, R2)[0].info;
+          ok(`4 untrained Fremen against 30: ${odds.hurt} hurt, ${odds.breaks} % it breaks, they risk up to ${odds.most} (one always stays)`, odds.hurt === 8 && odds.breaks === 53 && odds.most === 3 && info.includes("They'd hurt 8 of the 30 (53 % it breaks)"));
+        }
+        // Paul's powers: 0.8 · power/100 of the patrol, ×0.5–1.25, 1 at least, 80 % at most; the Water of Life: 40–80 %
+        const sab = (power: number, men: number, n: number) => {
+          const out: number[] = [];
+          let broke = 0;
+          for (let k = 0; k < n; k++) {
+            const m = fresh(savs[0]);
+            m.mem.set16(0x1176, power);
+            const ee = meetP(m);
+            ee.patrol!.men = men;
+            const txt = takeFind(m.mem, m.map, ee, R2, "powers");
+            out.push(Number(/: (\d+) of the/.exec(txt)?.[1] ?? -1));
+            if (txt.includes(R2.scouts.text.broke)) broke++;
+          }
+          return { lo: Math.min(...out), hi: Math.max(...out), broke: broke / n };
+        };
+        const s30 = sab(30, 40, 200);
+        const wol = sab(0xffe2, 40, 200);
+        ok(
+          `a soldier's mind bent: power 30 hurts ${s30.lo}–${s30.hi} of 40 (broke ${Math.round(s30.broke * 100)} %), after the Water of Life ${wol.lo}–${wol.hi} (broke ${Math.round(wol.broke * 100)} %)`,
+          s30.lo >= 5 && s30.hi <= 12 && s30.lo <= 6 && s30.hi >= 11 && wol.lo >= 16 && wol.hi === 32 && wol.broke > 0.9 && s30.broke > 0.2 && s30.broke < 0.8,
+        );
+        // stealing: 1 or 2 laser guns for the sietch, a sentry sees you 20 % of the time
+        {
+          let seen = 0;
+          const got = new Set<number>();
+          for (let k = 0; k < 400; k++) {
+            const m = fresh(savs[0]);
+            const g0 = m.mem.u8(at.ds + 0x17);
+            const txt = takeFind(m.mem, m.map, meetP(m), R2, "steal");
+            const d = m.mem.u8(at.ds + 0x17) - g0;
+            if (txt === R2.scouts.text.seen) seen++;
+            else got.add(d);
+          }
+          ok(`stealing their laser guns: seen ${Math.round((seen / 4))} % of the time, else ${[...got].sort().join(" or ")} guns`, Math.abs(seen / 400 - 0.2) < 0.06 && [...got].sort().join() === "1,2");
+        }
+        // a broken patrol's camp: laser guns 25 %, spice 25 %, its ornithopter 15 %, their garrison 25 %, nothing 10 %
+        {
+          const counts: Record<string, number> = {};
+          let garrisonOk = true;
+          let untouched = true;
+          const n = 600;
+          for (let k = 0; k < n; k++) {
+            const m = fresh(savs[0]);
+            const gg = allTroops(m.mem).find((t) => t.id === g.id)!;
+            const p0 = gg.population;
+            const ee = meetP(m);
+            const txt = takeFind(m.mem, m.map, ee, R2, "fremen");
+            const T = R2.scouts.text;
+            const kind = txt.includes("laser gun") ? "lasers" : txt.includes("kg of spice") ? "spice" : txt.includes("ornithopter is yours") ? "orni" : txt.includes("men fewer") ? "fortress" : txt.includes(T.none) ? "nothing" : "?";
+            counts[kind] = (counts[kind] ?? 0) + 1;
+            const p1 = m.mem.u8(gg.ds + 0x1a);
+            if (kind === "fortress") garrisonOk &&= p1 === Math.max(10, p0 - ee.patrol!.men) && txt.includes(`${p0} → ${p1}`) && m.mem.u16(0xac) === refreshPopulations(m.mem).harkonnen;
+            else untouched &&= p1 === p0;
+          }
+          const pct = (k: string) => Math.round(((counts[k] ?? 0) * 100) / n);
+          ok(
+            `a broken patrol's camp: laser guns ${pct("lasers")} %, spice ${pct("spice")} %, the ornithopter ${pct("orni")} %, their garrison ${pct("fortress")} %, nothing ${pct("nothing")} %; the garrison only loses men in that case`,
+            Math.abs(pct("lasers") - 25) <= 6 && Math.abs(pct("spice") - 25) <= 6 && Math.abs(pct("orni") - 15) <= 5 && Math.abs(pct("fortress") - 25) <= 6 && Math.abs(pct("nothing") - 10) <= 4 && !counts["?"] && garrisonOk && untouched,
+            JSON.stringify(counts),
+          );
+        }
+        // EVENTS.JSON: share, safeAt, risk, seen, rewards; an older file's "men" is reported
+        const pj = parseEventRules('{"scouts": {"share": [10, 15], "safeAt": 3, "risk": [40, 30], "seen": 5, "rewards": {"orni": 50, "nothing": 50}, "text": {"done": "Old line."}}}');
+        const pback = parseEventRules(eventRulesJson(pj.rules));
+        const old = parseEventRules('{"scouts": {"men": [10, 30]}}');
+        const badp = parseEventRules('{"scouts": {"share": [5, 30], "safeAt": 9, "risk": [50], "seen": 120, "rewards": {"gold": 10}}}');
+        ok(
+          "the patrol's settings in WORLD/EVENTS.JSON (read, written back; an older file's men reported, bad values reported)",
+          pj.problems.length === 0 && pj.rules.scouts.amount.join() === "10,15" && pj.rules.scouts.safeAt === 3 && pj.rules.scouts.risk.join() === "40,30" && pj.rules.scouts.seen === 5 &&
+            JSON.stringify(pj.rules.scouts.rewards) === '{"lasers":0,"spice":0,"orni":50,"fortress":0,"nothing":50}' && pj.rules.scouts.text.fremen === "Old line." &&
+            JSON.stringify(pback.rules.scouts) === JSON.stringify(pj.rules.scouts) && pback.problems.length === 0 &&
+            old.problems.length === 1 && old.problems[0].includes("no longer used") && old.rules.scouts.amount.join() === "8,20" && badp.problems.length === 5,
+          [...old.problems, ...badp.problems].join(" | "),
+        );
+      }
       // The wreck's loot: a laser gun 40%, two 10%, two krys knives 30%, a knife and a gun 20% (the default); a profile can change it.
       {
         setSeed(7);
@@ -4731,8 +4878,8 @@ console.log("\nClose-ups, character prompts, meeting pictures, quests remembered
       `mean error ${(before / n / 3).toFixed(1)} → ${(after / n / 3).toFixed(1)} of 255`,
     );
   } else skip("meeting picture templates", "needs the dune views, PERS.HSQ and SKYDN.HSQ");
-  const scouts = pathEncounter(GameMemory.fromLive(new Uint8Array(DS_SAVED)), "scouts", DEFAULT_EVENTS, newEventState());
-  ok("the Harkonnen patrol is seen in the Play tab (three soldiers in the hollow)", !!scouts && scouts.figures.length === 3 && scouts.figures.every((f) => f.look === 0x0c));
+  const scouts = scoutFigures();
+  ok("the Harkonnen patrol is seen in the Play tab (three soldiers in the hollow)", scouts.length === 3 && scouts.every((f) => f.look === 0x0c));
 
   // Quests done, kept between visits.
   let kept: [string, number][] = [];

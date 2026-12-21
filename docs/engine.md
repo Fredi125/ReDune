@@ -499,13 +499,15 @@ keeps what they change:
 |---|---|---|
 | `spiceCache`: a smuggler's buried jars | TAKE THE SPICE | your spice, DS:0xA0 (tens of kg), + `kg` (250–750, a whole number of tens; at most 0xFFFF) |
 | `wreck`: a crashed Harkonnen ornithopter | SALVAGE THE WRECK | at the sietch you left, laser guns +0x14 + item 3 and krys knives + item 2 (the counts the smuggler's sale adds to; at most 255), one row of `loot` by its odds (`rollLoot`, a 32-bit draw): 1 laser gun 40 %, 2 krys knives 30 %, a krys and a laser 20 %, 2 laser guns 10 % |
-| `scouts`: a Harkonnen patrol | SEND YOUR FREMEN | the nearest Harkonnen troop with more than 20 men loses `men` (10–30, never below 10; +0x1A), DS:0xAA / DS:0xAC recomputed; only when you have troops of your own |
+| `scouts`: a Harkonnen patrol | SEND YOUR FREMEN / BEND A SOLDIER'S MIND / STEAL THEIR LASER GUNS | `share` (8–20 %, at most a fifth) of the nearest Harkonnen troop with more than 20 men; three choices, each dimmed with its reason when it can't be made (below) |
 | `cistern`: an old Fremen cistern under the plants | CARRY THE WATER HOME | the nearest sietch on your map with a wind-trap (+0x0A bit 0x20) and room gets `water` (20–50) in its reserve +0x1B (at most 0xFA); only where the desert round the sietch you left (DS:0x1150) is green: its +0x0A bit 0, or a green cell by it (`greenAround`, desert.ts's test) |
 | `trader`: a wanderer with a water tank on his crawler | TRADE WITH HIM | water for the nearest wind-trap with room, for one of `offers` that place (or your stock) can pay: 300 kg of spice / 30 water, 2 krys knives / 25, a laser gun / 30, a weirding module / 50 (+0x16 / +0x17 / +0x18 at that sietch, spice from DS:0xA0) |
 | `botanists`: Fremen botanists who answer to no sietch | GIVE THEM WATER | always on the same square near `place` (default Tuono-Tabr; `square` [x east, y south] in steps, else 5–7 squares out, seeded by the place), F on your map once found; they ask `water` (15–25) from the nearest wind-trap that has it and give `spice` (300–500 kg), or once the camp has grown a spare harvester `harvester` % of the time (+0x14); both grow a quarter with each look; then they're busy `every` (3) days |
 
 ```json
-{ "spiceCache": { "on": true, "kg": [250, 750] }, "scouts": { "on": true, "men": [10, 30] },
+{ "spiceCache": { "on": true, "kg": [250, 750] },
+  "scouts": { "on": true, "share": [8, 20], "safeAt": 2, "risk": [50, 50], "seen": 20,
+              "rewards": { "lasers": 25, "spice": 25, "orni": 15, "fortress": 25, "nothing": 10 } },
   "wreck": { "on": true, "loot": [{ "lasers": 1, "percent": 40 }, { "krys": 2, "percent": 30 },
                                   { "lasers": 1, "krys": 1, "percent": 20 }, { "lasers": 2, "percent": 10 }],
   "text": { "meet": "...", "done": "... {n} ... {place}: {before} → {after}.", "nothing": "...", "left": "..." } } }
@@ -514,6 +516,37 @@ keeps what they change:
                                      { "lasers": 1, "water": 30 }, { "weirding": 1, "water": 50 }] },
   "botanists": { "on": true, "place": "Tuono-Tabr", "square": [2, 1], "every": 3, "water": [15, 25], "spice": [300, 500], "harvester": 25 } }
 ```
+
+**The Harkonnen patrol** (`engine/patrol.ts`; `findChoices` lists the
+choices with what blocks them, the Play tab dims those menu lines and lists
+each choice's odds under the meeting, the Game tab disables the buttons):
+
+* **SEND YOUR FREMEN**, only with a troop of yours at the sietch the quest
+  is from (`squadAt`: the most men, weighted by army level). The overview
+  gives its men, job, army skill (+0x17) and level (skill / 16, the game's
+  names COMMAND 0xD1…: On trial, Novice, Average, Efficient, Skilled,
+  Expert), equipment (+0x19) and the risk. With surprise each Fremen counts
+  twice, a quarter more per level: hurt = min(patrol, men · 2 · (1 + level
+  / 4)). Your losses: `risk[0]` % chance (50) of losing 1 to `risk[1]` % (50)
+  of the Harkonnen hurt at level 0, scaled by (1 − level / `safeAt`), so
+  half that at Novice and none from Average (`safeAt` 2, the game's third
+  level); the troop keeps one man (+0x1A).
+* **BEND A SOLDIER'S MIND**, with Paul's powers (DS:0x1176 ≥ 2, else dimmed:
+  Jessica hasn't told him yet): 0.8 · min(1, power / 100) of the patrol,
+  × 0.5–1.25 by chance, between 1 and 80 % of it hurt; no risk. Power 30
+  (Jessica's first lesson) hurts 12–30 %, after the Water of Life 40–80 %.
+* **STEAL THEIR LASER GUNS**: 1 or 2 for the sietch (+0x17); `seen` % (20)
+  a sentry sees you and you run with nothing.
+
+A patrol with half or more hurt breaks (below that a 2 · hurt / men
+chance), and its camp gives one of `rewards` by percent: 1–2 laser guns or
+its ornithopter (+0x15) for the sietch, 150–400 kg of spice (DS:0xA0),
+none of them getting back to their garrison (it loses the hurt, never below
+10; DS:0xAC recomputed), or nothing. The garrison changes only then. An
+older file's `men` is reported (no longer used); `text` can replace any of
+the lines (`meet`, `fremen`, `fremenHeld`, `lost`, `safe`, `powers`,
+`powersHeld`, `steal`, `seen`, `broke`, `lasers`, `spice`, `orni`,
+`fortress`, `none`, `left`).
 
 **The botanists' camp** (`campSpot`, `campEncounter`, footMap.ts
 `campState`): it isn't a quest, it stays. Fremen at its sietch speak of it

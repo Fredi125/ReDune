@@ -61,7 +61,8 @@ import {
   botanistFigures,
   campBusyText,
   campEncounter,
-  FIND_INFO,
+  findChoices,
+  type FindChoice,
   footMapNow,
   isFind,
   takeFind,
@@ -922,19 +923,25 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
     profiles.addFiles([{ path: EVENTS_PATH, blob: new Blob([eventRulesJson(r)], { type: "application/json" }) }], "play");
   };
   /** The meeting's choices: water or walk on, then ACCEPT or REFUSE; or follow the tracks. */
-  const meetingChoice = (c: "water" | "walk" | "accept" | "refuse" | "follow" | "take") => {
+  const meetingChoice = (c: "water" | "walk" | "accept" | "refuse" | "follow" | FindChoice["id"]) => {
     if (!mem || !meeting || !travel || !texts?.cf) return;
     const ev = events.rules;
     const add: Said[] = [];
     if (c === "walk") add.push({ who: "Paul", text: "", you: true, note: walkOn(meeting, ev) });
     else if (isFind(meeting)) {
-      if (c !== "take") return;
-      const result = takeFind(mem, travel.map, meeting, ev);
+      const choice = findChoices(mem, meeting, ev).find((x) => x.id === c);
+      if (!choice) return;
+      if (choice.blocked) {
+        // a choice that can't be made: say why, the meeting stays
+        setLog((g) => [...g, { who: "Paul", text: "", you: true, note: `${choice.action.toLowerCase()}: ${choice.blocked}` }]);
+        return;
+      }
+      const result = takeFind(mem, travel.map, meeting, ev, choice.id);
       // a trade at the camp: it grows, and they're busy for a few days (kept in the browser, like the quests done)
       const fm = meeting.kind === "botanists" && meeting.taken ? footMapOf(mem) : null;
       if (fm) footMaps.current.campTraded(fm);
       add.push(
-        { who: "Paul", text: "", you: true, note: FIND_INFO[meeting.kind].action.toLowerCase() },
+        { who: "Paul", text: "", you: true, note: choice.action.toLowerCase() },
         { who: "Paul", text: "", you: true, note: result.replace(/\.$/, "") + (meeting.taken || meeting.kind !== "botanists" ? " (the save keeps it)." : ".") },
       );
     } else if (meeting.kind === "tracks") {
@@ -1214,7 +1221,7 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
   const commandRaw = (str: number) => texts?.command?.entries[str - 1]?.raw ?? null;
   const meetingItems = (m: Encounter): MenuItem[] => {
     const walk = textItem("WALK ON", () => meetingChoice("walk"));
-    if (isFind(m)) return [textItem(FIND_INFO[m.kind].action, () => meetingChoice("take")), walk];
+    if (isFind(m) && mem) return [...findChoices(mem, m, events.rules).map((c) => textItem(c.action, () => meetingChoice(c.id), !!c.blocked)), walk];
     if (m.kind === "tracks") return [textItem("FOLLOW THE TRACKS", () => meetingChoice("follow")), walk];
     if (m.stage === "met") return [textItem("GIVE THEM WATER", () => meetingChoice("water")), walk];
     return [strItem({ str: 0xef, cmd: "talk" }, () => meetingChoice("accept")), strItem({ str: 0xf0, cmd: "talk" }, () => meetingChoice("refuse"))];
@@ -1545,7 +1552,20 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
                   </div>
                 ))
               )}
-              {meeting && meeting.stage !== "done" && <div className="small muted" data-testid="meeting">The choices are in the menu under the picture.</div>}
+              {meeting && meeting.stage !== "done" && (
+                <div className="small muted" data-testid="meeting">
+                  The choices are in the menu under the picture.
+                  {mem && isFind(meeting) && meeting.kind === "scouts" && (
+                    <ul style={{ margin: "4px 0 0", paddingLeft: 18 }} data-testid="meeting-choices">
+                      {findChoices(mem, meeting, events.rules).map((c) => (
+                        <li key={c.id} style={{ color: c.blocked ? "var(--dim)" : undefined }} data-blocked={c.blocked ? "1" : undefined}>
+                          <b>{c.action}</b>: {c.blocked ? <>can't — {c.blocked}.</> : c.info}
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
+              )}
             </div>
           </div>
 

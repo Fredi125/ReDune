@@ -573,7 +573,7 @@ function questHint(fm: FootMap, meetingsOn: boolean): string {
     return `A quest is up here: its path starts (B) within ${fm.near} squares of ${fm.place.name}. Paul senses B when he's next to it.`;
   }
   if (!meetingsOn) return "No meetings are on: tick them under Meetings for quests.";
-  if (fm.quest) return "None of the meetings that are on can come now (tracks need a place to lead to, a patrol troops of yours).";
+  if (fm.quest) return "None of the meetings that are on can come now (tracks need a place to lead to, a patrol a Harkonnen troop to come from, the cistern green round the sietch, the trader a wind-trap with room).";
   const near = fm.nearest ? ` The nearest with a quest now: ${fm.nearest}.` : "";
   return `${fm.place.name} has no quests: only some sietches do.${near}`;
 }
