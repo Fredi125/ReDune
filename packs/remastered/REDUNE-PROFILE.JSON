@@ -94,9 +94,59 @@
       "updated": "2026-12-19T16:55:50.949Z"
     },
     {
+      "path": "HD/EVENT/BOTANISTS1.PNG",
+      "from": "rooms",
+      "updated": "2026-12-21T02:43:59.982Z"
+    },
+    {
+      "path": "HD/EVENT/BOTANISTS2.PNG",
+      "from": "rooms",
+      "updated": "2026-12-21T02:42:54.158Z"
+    },
+    {
+      "path": "HD/EVENT/BOTANISTS3.PNG",
+      "from": "rooms",
+      "updated": "2026-12-21T02:24:23.291Z"
+    },
+    {
+      "path": "HD/EVENT/BOTANISTS4.PNG",
+      "from": "rooms",
+      "updated": "2026-12-21T02:35:55.555Z"
+    },
+    {
+      "path": "HD/EVENT/BOTANISTS5.PNG",
+      "from": "rooms",
+      "updated": "2026-12-21T02:41:06.239Z"
+    },
+    {
+      "path": "HD/EVENT/CISTERN.PNG",
+      "from": "rooms",
+      "updated": "2026-12-21T01:40:47.241Z"
+    },
+    {
+      "path": "HD/EVENT/CRASHEDTRADER.PNG",
+      "from": "rooms",
+      "updated": "2026-12-21T02:48:21.220Z"
+    },
+    {
+      "path": "HD/EVENT/DESERTERS.PNG",
+      "from": "rooms",
+      "updated": "2026-12-21T21:17:27.336Z"
+    },
+    {
+      "path": "HD/EVENT/REVERENDMOTHERS.WEBP",
+      "from": "rooms",
+      "updated": "2026-12-21T03:07:06.037Z"
+    },
+    {
       "path": "HD/EVENT/SCOUTS.PNG",
       "from": "rooms",
-      "updated": "2026-12-19T18:05:11.348Z"
+      "updated": "2026-12-21T00:31:23.648Z"
+    },
+    {
+      "path": "HD/EVENT/SPICEBLOW.WEBP",
+      "from": "rooms",
+      "updated": "2026-12-21T03:09:58.149Z"
     },
     {
       "path": "HD/EVENT/SPICECACHE.PNG",
@@ -109,9 +159,9 @@
       "updated": "2026-12-19T18:08:44.534Z"
     },
     {
-      "path": "HD/EVENT/TRACKS.PNG",
+      "path": "HD/EVENT/TRADER.PNG",
       "from": "rooms",
-      "updated": "2026-12-19T16:35:23.034Z"
+      "updated": "2026-12-21T01:42:42.422Z"
     },
     {
       "path": "HD/EVENT/WRECK.PNG",
@@ -141,7 +191,7 @@
     {
       "path": "HD/ROOM/PALACE/0X26.JSON",
       "from": "rooms",
-      "updated": "2026-12-19T12:00:00.000Z",
+      "updated": "2026-12-19T01:47:23.822Z",
       "note": "character spots: who sits where in this picture"
     },
     {
@@ -288,6 +338,76 @@
       "path": "HD/ROOM/SIET/0XDE.PNG",
       "from": "rooms",
       "updated": "2026-12-18T22:23:48.770Z"
+    },
+    {
+      "path": "HD/TRAIL/DUNES_CAIRN.PNG",
+      "from": "rooms",
+      "updated": "2026-12-20T22:32:27.486Z"
+    },
+    {
+      "path": "HD/TRAIL/DUNES_CLOTH.PNG",
+      "from": "rooms",
+      "updated": "2026-12-20T22:36:58.158Z"
+    },
+    {
+      "path": "HD/TRAIL/DUNES_DEBRIS.PNG",
+      "from": "rooms",
+      "updated": "2026-12-20T22:34:01.554Z"
+    },
+    {
+      "path": "HD/TRAIL/DUNES_FLASK.PNG",
+      "from": "rooms",
+      "updated": "2026-12-21T20:15:43.745Z"
+    },
+    {
+      "path": "HD/TRAIL/DUNES_FOOTPRINTS.PNG",
+      "from": "rooms",
+      "updated": "2026-12-20T22:23:42.860Z"
+    },
+    {
+      "path": "HD/TRAIL/DUNES_FURROW.PNG",
+      "from": "rooms",
+      "updated": "2026-12-21T20:16:21.836Z"
+    },
+    {
+      "path": "HD/TRAIL/DUNES_THUMPER.PNG",
+      "from": "rooms",
+      "updated": "2026-12-21T20:17:25.370Z"
+    },
+    {
+      "path": "HD/TRAIL/GREEN_CAIRN.PNG",
+      "from": "rooms",
+      "updated": "2026-12-20T22:40:16.253Z"
+    },
+    {
+      "path": "HD/TRAIL/GREEN_CHANNEL.PNG",
+      "from": "rooms",
+      "updated": "2026-12-21T20:21:18.197Z"
+    },
+    {
+      "path": "HD/TRAIL/GREEN_DEWTRAP.PNG",
+      "from": "rooms",
+      "updated": "2026-12-20T22:39:41.993Z"
+    },
+    {
+      "path": "HD/TRAIL/GREEN_FOOTPRINTS.PNG",
+      "from": "rooms",
+      "updated": "2026-12-20T22:38:30.389Z"
+    },
+    {
+      "path": "HD/TRAIL/GREEN_POUCH.PNG",
+      "from": "rooms",
+      "updated": "2026-12-21T20:22:04.527Z"
+    },
+    {
+      "path": "HD/TRAIL/GREEN_SEEDLINGS.PNG",
+      "from": "rooms",
+      "updated": "2026-12-20T22:41:38.495Z"
+    },
+    {
+      "path": "HD/TRAIL/GREEN_TRODDEN.PNG",
+      "from": "rooms",
+      "updated": "2026-12-21T20:22:34.423Z"
     },
     {
       "path": "HD/VEHICLE/HARVESTER.PNG",
@@ -580,16 +700,9 @@
       "updated": "2026-12-18T21:33:18.012Z"
     },
     {
-      "path": "HD/ROOM/PALACE/0X27.JSON",
+      "path": "WORLD/EVENTS.JSON",
       "from": "rooms",
-      "updated": "2026-12-19T12:00:00.000Z",
-      "note": "character spots: who sits where in this picture"
-    },
-    {
-      "path": "HD/ROOM/PALACE/0X28.JSON",
-      "from": "rooms",
-      "updated": "2026-12-19T12:00:00.000Z",
-      "note": "character spots: who sits where in this picture"
+      "updated": "2026-12-21T07:44:45.058Z"
     }
   ]
 }
