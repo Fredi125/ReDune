@@ -83,6 +83,7 @@ import { drawTrailClue, hdTrailPath, trailFiles, trailInfo, trailKey } from "../
 import { formatString } from "../engine/text";
 import { GameAudio, type MusicMode } from "../audio/gameAudio";
 import { useLineVoice, voiceMouth } from "./useLineVoice";
+import { chooseTroopPerson, clearOrdersFromRoom, ordersFromRoom } from "../engine/roomTroops";
 import { dripsHere, musicFor, SFX, SITUATION_NAMES, SOUND_NAMES } from "../engine/music";
 import { compass as compassOf, dayLabel, followerFaces, HEAD_UP, MIXER_MENU, menuPage, sunMoon, talkMenu, walkMenu, type MenuEntry } from "../engine/panel";
 import { PANEL_HEAD_TOP, PANEL_TOP, PanelArt, panelPalette, type Frieze, type PanelHit } from "../game/panelRender";
@@ -1098,7 +1099,9 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
     return { text, codes: ent ? gameCodes(ent.raw) : gameCodes(text), disabled: e.disabled, run };
   };
   const note = (text: string) => setLog((g) => [...g, { who: "Paul", text: "", you: true, note: text }]);
-  const openPerson = (id: number) => {
+  const openPerson = (id: number, slot?: number) => {
+    // loc_0937E / loc_09373: a Fremen chief or Fremen talks with his troop's variables
+    if (mem) chooseTroopPerson(mem, id, slot ?? 0, texts?.cf ? makeCtx(texts.cf, mem, phraseText) : undefined);
     setMenu({ kind: "talk", id });
     setBookOpen(false);
     setScript(id);
@@ -1145,7 +1148,20 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
         setMenuPageNo((n) => n + 1);
         return;
       case "person":
-        if (e.who !== undefined) openPerson(e.who);
+        if (e.who !== undefined) openPerson(e.who, e.slot);
+        return;
+      case "orders":
+        // 0x5A03, GIVE ORDERS TO TROOP: the talk ends, the map opens on you with the chief's troop picked
+        if (!mem || !ordersFromRoom(mem)) return;
+        if (!(globeReady && travel && world && world !== "missing")) {
+          clearOrdersFromRoom(mem);
+          note(`${strText(e).toLowerCase()}: the map screen's files aren't here`);
+          return;
+        }
+        stopTalking();
+        setShowMap(false);
+        setBookOpen(false);
+        setScreen("map");
         return;
       case "talk":
         if (talkId !== null) talkTo(talkId);

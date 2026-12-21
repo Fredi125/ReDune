@@ -63,8 +63,24 @@ export function withNumber(raw: Uint8Array, v: number): Uint8Array {
   return out;
 }
 
+/**
+ * The strings the game rewrote in this memory image (string_replace_number_ending_at_es_si
+ * writes into the string itself, so the number stays until the next rewrite):
+ * a text made without its own `numbers` uses these.
+ */
+const rewritten = new WeakMap<GameMemory, Map<number, number>>();
+export function rewrittenStrings(mem: GameMemory): Map<number, number> {
+  let m = rewritten.get(mem);
+  if (!m) rewritten.set(mem, (m = new Map()));
+  return m;
+}
+
 /** The text of a game string with its codes filled in from the game's memory. */
 export function formatString(raw: Uint8Array, mem: GameMemory | null, s: Strings, depth = 0): string {
+  if (!s.numbers && mem) {
+    const r = rewritten.get(mem);
+    if (r?.size) s = { ...s, numbers: r };
+  }
   let out = "";
   let i = 0;
   // Leading spaces of the line itself are skipped (@0x894B).

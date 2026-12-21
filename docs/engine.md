@@ -79,6 +79,35 @@ stage 0x15 to 0x1F (sprite 0x11, 0x35 lower), the captain once handcuffed
 (sprite 0x12, DS:0x10A7 bit 0x10). Checked against an in-game frame: Leto
 in the throne room matches pixel for pixel.
 
+**The troops' people** (`engine/roomTroops.ts`, loc_03127, run with the
+room's menu loc_03093 on every room entry, after each talk and on loading;
+ours from `markPresent`): characters 12–15 go nowhere first (+2 = 0x7F80),
+then each troop at the place you're inside (its +9, then each one's +1,
+loc_06603) whose people stand in this room (loc_0316E: room 2, a
+fortress's 3 for troops with +3 & 0x20, 1 for yours while the Harkonnens
+raid the place, DS:0x2B; a Harkonnen troop without 0x20 isn't shown) puts
+someone there: one of yours its **chief**, character 15 (DS:0x10C8), the
+troop in the next of 8 slots of DS:0x4758 ([476Ah] & 7: a ninth starts
+again at the first; the prospectors, troop 3, note their slot + 1 in
+DS:0x476B); a troop not with you yet **a Fremen**, character 14, DS:0x4756;
+a Harkonnen troop its **captain**, character 12 (in chains when +3 & 0x10:
+his +0x0F bit 4, DS:0xED = 0xFF, else the troop's +0x15). In a smuggler's
+village (kind 0x21) he stands in the room too and you meet him
+(loc_02318); then the place's talk variables are set (loc_0331E). The
+chiefs are one figure but have a menu line each (loc_030CA): 0x87 "Fremen
+Chief", 0x88 "2nd Fremen Chief" … 0x8E "8th Fremen Chief", and from
+GameStage 5 the prospectors' slot says 0x8F "Prospector Chief". A line
+picked (loc_0937E: string − 0x87, 0x8F the prospectors' slot) puts the
+slot in DS:0x476C, checks Chani's news (loc_01EBE) and takes the talk's
+variables from that troop (loc_031F6), so each chief speaks of his own
+troop; the Fremen talk with DS:0x4756's (loc_09373). His talk menu's
+GIVE ORDERS TO TROOP (0x5A03): the talk ends, DS:0x46F3 = 1, the map
+opens on you without its box (loc_05A1A) and the troop is picked
+(loc_08685); see the map's troop menu below. Checked: the three sample
+saves' characters 12, 14 and 15 stand exactly where the game put them
+(Stilgar.SAV: troop 7's chief in Habbanya-Tabr's room 2); more chiefs and
+the prospectors by linking troops in (`test/roomTroops.test.ts`).
+
 Shrunk sprites (flags & 7) are mirrored **after** shrinking (the driver
 starts at the far edge and steps back), so destination column i takes
 source column ⌊i·div/256⌋ counted from that edge.
@@ -839,8 +868,18 @@ the record, x, y | DS:0x46EB << 8) and then every troop on the move
   face's square 61 × 61 (0xE4 in a 0xF5 edge) at +4, +3; the words in the
   tall font from +0x49, +3, 0x99 wide (DS:0x2244), 6 lines.
 * **ASK FOR MORE INFORMATION** (0x7BED): the next line. **CUT CONTACT /
-  NO MORE ORDERS / Cancel / Esc**: the troop let go (loc_08751), the map's
-  menu again.
+  NO MORE ORDERS** (DS:0x210A's last line → loc_08763; DS:0x2122's NO MORE
+  ORDERS → loc_08770, read from the data segment): the map's menu again,
+  the troop still marked (DS:0x46F3 = 0); when a chief's GIVE ORDERS TO
+  TROOP opened the map (DS:0x46F3), loc_08763 goes back to the room
+  (loc_0186B, which EXIT MAPS also is). **Cancel / Esc**: the troop let go
+  (loc_08751).
+* **A click on the map** (loc_05C76): on the figure of one of your troops
+  (loc_06946: the figures from the last drawn, x0 < x < x1, y0 < y < y1,
+  hidden ones skipped, +3 < 0x80) it's picked (loc_0872C: without the
+  powers only one at your place; the one picked already talks on,
+  loc_07C02). Elsewhere with a troop picked: loc_08763 as above. A click
+  on a place opens its box (loc_05FB0), not rebuilt: nothing happens.
 * **Ours**: the face is the top of the leader's close-up (FRM*, by his look)
   scaled into the square: how the game makes it isn't decoded. Lines are cut
   to the width by our word wrap (the game's own paging isn't), the spaces
@@ -851,7 +890,8 @@ the record, x, y | DS:0x46EB << 8) and then every troop on the move
   ModMe's out of reach and, with more power, in reach (the report with
   the ornithopter and the knife); in the browser, all of it on the map.
 * **Not done**: the troop box while hovering a figure (loc_078BC: ours is
-  a line of text), clicking a figure, the voice. The orders are below.
+  a line of text), a place's box on a click (loc_05FB0), the leader's
+  voice (numbered from 0x10A, @0x8110). The orders are below.
 
 ### Troop orders
 
@@ -1311,7 +1351,8 @@ and meetings there not checked yet.
 * The vision after the Water of Life (3 hours, then an arrival event with
   DS:0x23 = 0x11) and the game over.
 * On the map screen: clicking places and troops (loc_05C76), the box on
-  hovering a troop (loc_078BC); on the globe, EXIT GAME.
+  hovering a troop (loc_078BC); on the globe, EXIT GAME. (A click on a
+  troop's figure is rebuilt now; a place's box, loc_05FB0, isn't.)
 * Autosaves; worms (CALL A WORM, from stage 0x4F), the palace
   plan; the music on collapsing (WORMSUIT); dangers on the way (loc_04182:
   cells with bits 0x30), what happens on arriving (loc_02170 characters

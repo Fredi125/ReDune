@@ -16,6 +16,7 @@ import { setGamePhase } from "./story";
 import { freeEquipment, headingTo, mapPosition, type WorldMap } from "./travel";
 import type { MenuEntry } from "./panel";
 import { TROOP_BASE, TROOP_SIZE } from "./troops";
+import { rewrittenStrings } from "./text";
 
 /** The Fremen troop leader (character 15, DS:0x10C8). */
 export const TROOP_LEADER = 0x0f;
@@ -118,7 +119,7 @@ export function troopForce(mem: GameMemory, t: number): number {
 }
 
 /** The troops at a location (its +9, then each one's +1: loc_06603). */
-function* troopsAt(mem: GameMemory, di: number): Generator<number> {
+export function* troopsAt(mem: GameMemory, di: number): Generator<number> {
   let id = mem.u8(di + 9);
   for (let guard = 0; id && guard < 68; guard++) {
     const t = troopDs(id);
@@ -315,7 +316,10 @@ export function troopVars(mem: GameMemory, t: number): StringNumber | null {
   let patched: StringNumber | null = null;
   if (!(occ & 0x10)) {
     str = since < 3 ? 0x70 : since < 0x10 ? 0x71 : since < 0x20 ? 0x72 : 0x73;
-    if (str === 0x73) patched = { str, value: since >> 4 };
+    if (str === 0x73) {
+      patched = { str, value: since >> 4 };
+      rewrittenStrings(mem).set(str, patched.value);
+    }
   }
   mem.set16(0x11f5, str);
   // loc_0329D: the average (DS:0x4A, kg an hour since it started) and what it mines now (DS:0x48)

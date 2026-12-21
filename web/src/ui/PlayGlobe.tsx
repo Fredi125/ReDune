@@ -103,6 +103,7 @@ import type { GameFont } from "../codecs/font";
 import { PlayPanel, wrapText, type CloseUpImage, type MenuItem } from "./PlayScreen";
 import { gameCodes } from "../codecs/font";
 import type { Ctx } from "../engine/lines";
+import { clearOrdersFromRoom, orderedFromRoom, takeOrdersPick } from "../engine/roomTroops";
 import {
   askMore,
   contactPick,
@@ -114,6 +115,7 @@ import {
   MARKER_NEAR,
   NO_EQUIPMENT,
   nextTroop,
+  powers,
   PROSPECTORS,
   talkBox,
   type TroopContact,
@@ -652,6 +654,30 @@ export function PlayGlobe(props: PlayGlobeProps) {
     setBoxOver(false);
     setOrderNote(null);
   };
+  /** loc_0186B: back to the room (loc_05ADF lets the troop go, DS:0x46F3 = 0). */
+  const backToRoom = () => {
+    letGo();
+    clearOrdersFromRoom(mem);
+    props.setScreen("room");
+  };
+  /**
+   * loc_08763 (the troop menu's last line, a click on the map away from the
+   * troop): back to the room when a chief's GIVE ORDERS TO TROOP opened the
+   * map, else loc_08770: the map's menu comes back, the troop still marked.
+   */
+  const ordersDone = () => {
+    if (orderedFromRoom(mem)) return backToRoom();
+    release();
+  };
+  // 0x5A03: the map opened by a chief's GIVE ORDERS TO TROOP picks his troop, on you, without the box (loc_05A1A)
+  useEffect(() => {
+    if (screen !== "map") return;
+    const id = takeOrdersPick(mem);
+    if (!id) return;
+    st.current.info = 0;
+    setView(mapViewAt(mem));
+    pick(id);
+  }, [screen, mem]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // --- The orders (engine/troopOrders.ts).
   const ctxOf = () => props.talk?.(numbers.current) ?? null;
@@ -669,6 +695,7 @@ export function PlayGlobe(props: PlayGlobeProps) {
   };
   /** loc_08770: the troop sent off; the map's menu, its marker and its leader's box stay. */
   const release = () => {
+    clearOrdersFromRoom(mem);
     setOrder(null);
     setReleased(true);
   };
@@ -743,8 +770,7 @@ export function PlayGlobe(props: PlayGlobeProps) {
     if (st.current.script) return;
     switch (e.cmd) {
       case "exitMaps":
-        letGo();
-        props.setScreen("room");
+        backToRoom();
         return;
       case "prospectors": {
         // loc_05B1E: the map on troop 3, then a contact if Paul reaches it
@@ -780,6 +806,10 @@ export function PlayGlobe(props: PlayGlobeProps) {
         return;
       }
       case "noMoreOrders":
+        // DS:0x210A's last line → loc_08763, DS:0x2122's NO MORE ORDERS → loc_08770
+        if (contact && troopMenu(mem, map, contact.troop).some((x) => x.cmd === "askInfo")) ordersDone();
+        else release();
+        return;
       case "cancelTroop":
         letGo();
         return;
@@ -894,7 +924,7 @@ export function PlayGlobe(props: PlayGlobeProps) {
     order?.kind === "occupation" ? order.menu : order?.kind === "move" ? moveMenu(order.pick) : order?.kind === "equipment" ? [{ str: 0xa1, cmd: "equipmentDone" }] : null;
   const items: MenuItem[] =
     screen === "map"
-      ? (orderMenu ?? (contact && !released ? troopMenu(mem, map, contact.troop) : mapMenu(mem))).map((e) => props.strItem(e, () => runEntry(e)))
+      ? (orderMenu ?? (contact && !released ? troopMenu(mem, map, contact.troop, orderedFromRoom(mem)) : mapMenu(mem))).map((e) => props.strItem(e, () => runEntry(e)))
       : overGlobe
         ? GLOBE_HOVER_MENU.map((e) => ({ ...props.strItem(e, () => {}), lit: true }))
         : globeMenu(!!gs?.results).map((e) => props.strItem(e, () => runEntry(e)));
@@ -915,7 +945,7 @@ export function PlayGlobe(props: PlayGlobeProps) {
         if (screen === "map" && order) cancelOrder();
         else if (screen === "map" && density) closeDensity();
         else if (screen === "map" && contact) letGo();
-        else if (screen === "map") props.setScreen("room");
+        else if (screen === "map") backToRoom();
         else globeCommand("exit");
       }
     };
@@ -936,6 +966,30 @@ export function PlayGlobe(props: PlayGlobeProps) {
     const who = mem.u8(f.troop + 0x10) & 0x80 ? "Harkonnen troop" : occ & 0x80 ? "Fremen troop (not with you yet)" : "Fremen troop";
     const job = text(raw(0x24 + (occ & 0x0f)));
     return `${who} ${mem.u8(f.troop)}${job ? ": " + job : ""}${occ & 0x40 ? " (on the move)" : ""} · population ${mem.u8(f.troop + 0x1a)}`;
+  };
+  /**
+   * loc_05C76: a click on the map. One of your troops' figures (loc_06946,
+   * the last drawn first) is picked (loc_0872C: without Paul's powers only at
+   * the place you're at; the troop picked already talks on, loc_07C02). A
+   * place's box (loc_05FB0) isn't rebuilt, so a click on a place does
+   * nothing; elsewhere an open order's menu closes (loc_0D2E2), or the
+   * troop picked is let go (loc_08763).
+   */
+  const mapClick = (x: number, y: number) => {
+    const f = figures.at(x, y);
+    if (f && mem.u8(f.troop + 3) < 0x80) {
+      if (powers(mem) < 2 && mem.u16(f.troop + 4) !== mem.u16(0x114e)) return;
+      const id = mem.u8(f.troop);
+      const ctx = ctxOf();
+      if (contact && contact.id === id && ctx) {
+        setContact(askMore(ctx, map, contact, numbers.current));
+        props.onChange();
+      } else pick(id);
+      return;
+    }
+    if (placeAt(x, y)) return;
+    if (order) return cancelOrder();
+    if (contact && !released) ordersDone();
   };
   /** loc_05C32 / loc_05746: the pointer over the window. */
   const densityMove = (d: DensityWindow, x: number, y: number) => {
@@ -1006,6 +1060,7 @@ export function PlayGlobe(props: PlayGlobeProps) {
         }
         return;
       }
+      if (screen === "map") return mapClick(x, y);
       if (screen !== "globe" || !gs || !onGlobe(x, y)) return;
       // loc_0BC64: the map opens on the point clicked
       const p = globePick(assets.globdata, gs.view, x, y);

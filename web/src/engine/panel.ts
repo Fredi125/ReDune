@@ -20,6 +20,7 @@
  */
 import type { GameMemory } from "./memory";
 import { inRoom, roomRecord } from "./world";
+import { CHIEF, chiefLines } from "./roomTroops";
 
 export type Command =
   // walking around (DS:0x21DC…)
@@ -98,6 +99,8 @@ export interface MenuEntry {
   disabled?: boolean;
   /** "person": the character's id */
   who?: number;
+  /** "person" for a Fremen chief: his troop's slot (DS:0x476C, engine/roomTroops.ts) */
+  slot?: number;
 }
 
 export const MENU_LINES = 5;
@@ -143,7 +146,12 @@ export function walkMenu(mem: GameMemory, o: WalkMenuOptions): MenuEntry[] {
     }
     out.push({ str: 0x58, cmd: "destination" });
   }
-  for (const c of inRoom(mem).list) out.push({ str: 0x78 + c.id, cmd: "person", who: c.id });
+  for (const c of inRoom(mem).list) {
+    // loc_030CA: the Fremen chief has a line per troop of yours here (engine/roomTroops.ts)
+    const lines = c.id === CHIEF ? chiefLines(mem) : [];
+    if (lines.length) for (const l of lines) out.push({ str: l.str, cmd: "person", who: c.id, slot: l.slot });
+    else out.push({ str: 0x78 + c.id, cmd: "person", who: c.id });
+  }
   return out;
 }
 

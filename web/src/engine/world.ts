@@ -15,6 +15,7 @@
 import { CHARACTER_NAMES, locationName } from "../codecs/constants";
 import { decodeExit, DIRS, type Dir, roomRecordPtr, roomView, salFileForType, staticRoomRecord } from "../codecs/roomGraph";
 import { DS_SAVED, EXTRA_FIRST, type GameMemory } from "./memory";
+import { placeRoomTroops } from "./roomTroops";
 
 export const LOCATION_BASE = 0xe4;
 export const LOCATION_SIZE = 28;
@@ -127,8 +128,13 @@ export function inRoom(mem: GameMemory): { list: Character[]; present: number; d
   return { list, present, drawn: (present ^ mem.u16(0x10)) & 0xffff };
 }
 
-/** Record the room's characters the way entering it does (DS:0x12). */
+/**
+ * Set the room up the way entering it does (loc_03093): the troops' people
+ * put in it (loc_03127, engine/roomTroops.ts), then the characters here
+ * noted (DS:0x12).
+ */
 export function markPresent(mem: GameMemory): void {
+  placeRoomTroops(mem);
   mem.set16(0x12, inRoom(mem).present);
 }
 
