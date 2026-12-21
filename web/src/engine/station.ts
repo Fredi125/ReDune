@@ -37,11 +37,17 @@
  * machine from before the Butlerian Jihad; when they understood what they
  * were listening to they left in one night. The plates on the walls are how
  * it watches, and the weather room can lean on storms because it does it.
+ * It's a sietch of the game's all the same: a troop can be sent there, and
+ * mines the field it lies on by the game's own rules. The station's work
+ * (the main line to the lower levels, the third pipe, the press) needs such a
+ * troop there, with what it brought: `crew`, `there`. The third pipe is how
+ * spice is made: water on what the little makers leave in the deep sand.
+ *
  * Beside the worm hall is what it was for: to the left the hall where it kept
  * people and a globe of what Arrakis was, to the right the moulds of its
  * hands and, in the botanists' workshop, the last of them. That robot can be
  * mended with a harvester, an ornithopter and a laser gun. It wakes, and what
- * it does from there on is still to come: it asks for work, and three bytes
+ * it does from there on is still to come: it asks for work, and two bytes
  * are left for it (`SPARE`).
  */
 import { trainable } from "./council";
@@ -56,7 +62,7 @@ import { revealPlace } from "./story";
 import { freeEquipment, isPackPlace } from "./travel";
 import { TROOP_BASE, TROOP_COUNT, TROOP_SIZE } from "./troops";
 import { allMotivationUp, motivationUp } from "./troopWork";
-import { locations, type LocationRec } from "./world";
+import { CHARACTER_COUNT, CHARACTER_SIZE, CHARACTERS, locations, type LocationRec } from "./world";
 
 import {
   BLOOM_SECTION,
@@ -85,12 +91,12 @@ const STORE = 0x14;
 const STORE_SIZE = 7;
 
 /** The rooms, by the game's number (1 = the view from outside). */
-export const ROOM = { outside: 1, gate: 2, quarters: 3, cistern: 4, hangar: 5, gallery: 6, weather: 7, vault: 8, garden: 9, shaft: 10, wormHall: 11, machine: 12, glass: 13, globe: 14, moulds: 15, robot: 16 } as const;
+export const ROOM = { outside: 1, cistern: 2, quarters: 3, gate: 4, hangar: 5, gallery: 6, weather: 7, vault: 8, garden: 9, shaft: 10, wormHall: 11, machine: 12, glass: 13, globe: 14, moulds: 15, robot: 16 } as const;
 export const ROOM_NAMES: Record<number, string> = {
   1: "at the door",
-  2: "the gate hall",
+  2: "the cistern",
   3: "the quarters",
-  4: "the cistern",
+  4: "the gate hall",
   5: "the hangar",
   6: "the long gallery",
   7: "the weather room",
@@ -109,18 +115,18 @@ const STATE = 3 + STATION_ROOMS * 5;
 const FLAGS = STATE; // F_*
 const SEEN = STATE + 1; // word: rooms whose first words were read (`seenBit`)
 const PICKS = STATE + 3; // four choices of two bits: SIGN, TAKEN, TEETH, MACHINE
-const WATERED = STATE + 4; // times the garden was watered
-const ASKED = STATE + 5; // victories the machine gave
-const GALLERY_AT = STATE + 6; // word: the gallery opens again after the seeker, and once that's gone the dial works again (0: now)
-const PUMP_AT = STATE + 8; // word
-const WEATHER_AT = STATE + 10; // word
-const SEEDS_AT = STATE + 12; // word
-const ASK_AT = STATE + 14; // word: the machine can be asked again
-const FLAGS2 = STATE + 16; // F2_*
-const ROBOT = STATE + 17; // R_*
+const COUNTS = STATE + 4; // low half: times the garden was watered, high half: victories the machine gave
+const GALLERY_AT = STATE + 5; // word: the gallery opens again after the seeker, and once that's gone the dial works again (0: now)
+const PUMP_AT = STATE + 7; // word
+const WEATHER_AT = STATE + 9; // word
+const SEEDS_AT = STATE + 11; // word
+const ASK_AT = STATE + 13; // word: the machine can be asked again
+const PRESS_AT = STATE + 15; // word: the press is free again
+const FLAGS2 = STATE + 17; // F2_*
+const ROBOT = STATE + 18; // R_*
 /** Free, for what the robot does once it's awake. */
-export const SPARE = STATE + 18;
-export const SPARE_SIZE = 3;
+export const SPARE = STATE + 19;
+export const SPARE_SIZE = 2;
 if (SPARE + SPARE_SIZE !== STATION_SIZE) throw new Error("the station's state doesn't fit");
 
 // PICKS: each one's place
@@ -142,6 +148,9 @@ const F2_STAIRS = 1; // the way down the shaft
 const F2_BLUE = 2; // the blue water was shared
 const F2_KNOCK = 4; // something knocked back
 const F2_SATCHEL = 8; // the satchel under the wall plate
+const F2_MAIN = 0x10; // the main line: light on the way down
+const F2_PIPE = 0x20; // the third pipe is clear
+const F2_PRESS = 0x40; // the press in the hangar runs
 
 // the machine: 0 = nobody asked it anything yet
 const M_USED = 1;
@@ -167,6 +176,10 @@ const setPick = (mem: GameMemory, what: number, v: number) => mem.set8(at(PICKS)
 /** (room 1, at the door, has no words: its bit is free, and room 16's is bit 0) */
 const seenBit = (room: number) => 1 << (room & 15);
 const seen = (mem: GameMemory, room: number) => (mem.u16(at(SEEN)) & seenBit(room)) !== 0;
+const watered = (mem: GameMemory) => mem.u8(at(COUNTS)) & 15;
+const setWatered = (mem: GameMemory, n: number) => mem.set8(at(COUNTS), (mem.u8(at(COUNTS)) & 0xf0) | Math.min(15, n));
+const victories = (mem: GameMemory) => mem.u8(at(COUNTS)) >> 4;
+const setVictories = (mem: GameMemory, n: number) => mem.set8(at(COUNTS), watered(mem) | (Math.min(15, n) << 4));
 const robotAwake = (mem: GameMemory) => (mem.u8(at(ROBOT)) & R_ALL) === R_ALL;
 /** Point a room's way (1 up, 2 right, 3 down, 4 left) to `room`. */
 const setWay = (mem: GameMemory, room: number, way: number, to: number) => mem.set8(at(3 + (room - 1) * 5 + way), to);
@@ -223,34 +236,60 @@ function fresh(mem: GameMemory, sign: number): void {
   setPick(mem, SIGN, sign);
 }
 
+/** Rooms 2 (the gate hall, once) and 4 (the cistern) changed places: a room's number now. */
+const nowRoom = (room: number) => (room === 2 ? ROOM.gate : room === 4 ? ROOM.cistern : room);
+
 /**
- * A save with an older station (nine rooms or twelve): the sixteen rooms, with
- * everything that was done there kept. What it kept, after its rooms: flags,
- * rooms seen (word), sign, waterings, the dial's hour, the seeker's, the
- * pump's, the weather room's, the seedlings' (words), what the vault gave;
- * and in the second one flags 2, teeth, machine, victories, the machine's hour.
+ * A save with an older station: the sixteen rooms as they are now, with
+ * everything that was done there kept, and whoever is in them (Paul, people
+ * left there) in the same room under its new number. What the first two kept
+ * after their nine and twelve rooms: flags, rooms seen (word), sign,
+ * waterings, the dial's hour, the seeker's, the pump's, the weather room's,
+ * the seedlings' (words), what the vault gave; and the second flags 2, teeth,
+ * machine, victories, the machine's hour. The third, after its sixteen:
+ * flags, rooms seen (word), the four choices in a byte, waterings, victories,
+ * the hours of the gallery, the pump, the weather room, the seedlings and the
+ * machine (words), flags 2 and the robot.
  */
 function update(mem: GameMemory): boolean {
   const v = oldStation(mem);
   if (!v) return false;
-  const from = 3 + (v === 1 ? 9 : 12) * 5;
-  const old = Array.from({ length: 22 }, (_, i) => (i < 16 || v === 2 ? mem.u8(at(from + i)) : 0));
+  const from = 3 + { 1: 9, 2: 12, 3: 16 }[v] * 5;
+  const kept = { 1: 16, 2: 22, 3: 18 }[v];
+  const old = Array.from({ length: 22 }, (_, i) => (i < kept ? mem.u8(at(from + i)) : 0));
   const word = (i: number) => old[i] | (old[i + 1] << 8);
-  fresh(mem, old[3]);
+  fresh(mem, v === 3 ? old[3] & 3 : old[3]);
   mem.set8(at(FLAGS), old[0]);
-  mem.set16(at(SEEN), word(1) & ~1);
-  mem.set8(at(WATERED), old[4]);
-  mem.set16(at(GALLERY_AT), old[0] & F_SEEKER ? word(5) : word(7));
-  mem.set16(at(PUMP_AT), word(9));
-  mem.set16(at(WEATHER_AT), word(11));
-  mem.set16(at(SEEDS_AT), word(13));
-  setPick(mem, TAKEN, old[15]);
-  mem.set8(at(FLAGS2), old[16]);
-  setPick(mem, TEETH, old[17]);
-  setPick(mem, MACHINE, old[18]);
-  mem.set8(at(ASKED), old[19]);
-  mem.set16(at(ASK_AT), word(20));
+  let read = 0;
+  for (let room = 1; room <= STATION_ROOMS; room++) if (word(1) & seenBit(room) && (room < 16 || v === 3)) read |= seenBit(nowRoom(room));
+  mem.set16(at(SEEN), read & ~seenBit(ROOM.outside));
+  setWatered(mem, old[4]);
+  if (v === 3) {
+    mem.set8(at(PICKS), old[3]);
+    setVictories(mem, old[5]);
+    [GALLERY_AT, PUMP_AT, WEATHER_AT, SEEDS_AT, ASK_AT].forEach((to, i) => mem.set16(at(to), word(6 + 2 * i)));
+    mem.set8(at(FLAGS2), old[16]);
+    mem.set8(at(ROBOT), old[17]);
+  } else {
+    mem.set16(at(GALLERY_AT), old[0] & F_SEEKER ? word(5) : word(7));
+    mem.set16(at(PUMP_AT), word(9));
+    mem.set16(at(WEATHER_AT), word(11));
+    mem.set16(at(SEEDS_AT), word(13));
+    setPick(mem, TAKEN, old[15]);
+    mem.set8(at(FLAGS2), old[16]);
+    setPick(mem, TEETH, old[17]);
+    setPick(mem, MACHINE, old[18]);
+    setVictories(mem, old[19]);
+    mem.set16(at(ASK_AT), word(20));
+  }
   setDoors(mem);
+  // who is where: DS:4 and the rooms before (DS:0x0B, DS:0x0D), and the characters' own (+0 the room and kind, +2 the place)
+  const here = (SLOT << 8) | 0x80;
+  if (mem.u16(6) === here && mem.u8(5) === STATION_KIND) for (const a of [4, 0x0b, 0x0d]) mem.set8(a, nowRoom(mem.u8(a)));
+  for (let i = 0; i < CHARACTER_COUNT; i++) {
+    const c = CHARACTERS + CHARACTER_SIZE * i;
+    if (mem.u16(c + 2) === here && mem.u8(c + 1) === STATION_KIND) mem.set8(c, nowRoom(mem.u8(c)));
+  }
   return true;
 }
 
@@ -385,7 +424,16 @@ export type StationChoiceId =
   | "heart"
   | "arm"
   | "eye"
-  | "talk";
+  | "talk"
+  | "worklist"
+  | "main"
+  | "pipe"
+  | "flood"
+  | "press"
+  | "makeHarvester"
+  | "makeOrni"
+  | "makeLaser"
+  | "makeWeirding";
 export interface StationChoice {
   id: StationChoiceId;
   action: string;
@@ -478,6 +526,12 @@ export interface StationState {
   bloom: boolean;
   /** parts the robot has (0–3); with all three it's awake */
   robot: number;
+  /** the main line: light in the gallery, the shaft and the worm hall */
+  main: boolean;
+  /** the third pipe runs down to the deep sand */
+  pipe: boolean;
+  /** the press runs */
+  press: boolean;
 }
 export function stationState(mem: GameMemory): StationState | null {
   if (!isStation(mem)) return null;
@@ -494,6 +548,9 @@ export function stationState(mem: GameMemory): StationState | null {
     met: seen(mem, ROOM.machine),
     bloom: has(mem, F_BLOOM),
     robot: ROBOT_PARTS.filter((p) => mem.u8(at(ROBOT)) & p.bit).length,
+    main: has2(mem, F2_MAIN),
+    pipe: has2(mem, F2_PIPE),
+    press: has2(mem, F2_PRESS),
   };
 }
 
@@ -502,6 +559,55 @@ const withPaul = (mem: GameMemory, id: number) => companions(mem).has(id);
 const fremenWith = (mem: GameMemory) => [STILGAR, CHANI, HARAH].map((id) => companions(mem).get(id)).filter((n): n is string => !!n);
 /** The closest sietch with troops of yours that the blue water can still lift. */
 const blueAt = (mem: GameMemory) => closest(mem, (l) => trainable(mem, l).some((t) => mem.u8(t + 0x15) < 0x64));
+
+// ---- the station's work: a troop of yours there, and what it brought -------
+
+const SELF = { ds: SLOT_DS } as LocationRec;
+/** The men of yours at the station who can work (not on the move). */
+const crew = (mem: GameMemory) => trainable(mem, SELF);
+const crewMen = (mem: GameMemory) => crew(mem).reduce((n, t) => n + mem.u8(t + 0x1a), 0);
+/** Item i (0 harvester … 6 bulb) is at the station: free in its store, or with a troop of yours there (+0x19). */
+const there = (mem: GameMemory, i: number) => freeEquipment(mem, SLOT_DS)[i] + crew(mem).filter((t) => mem.u8(t + 0x19) & (0x80 >> i)).length;
+/** Use up one: out of the store, and out of a troop's hands when none was free (as a worm does with a harvester, loc_0714C). */
+function takeThere(mem: GameMemory, i: number): void {
+  if (!freeEquipment(mem, SLOT_DS)[i]) {
+    const t = crew(mem).find((x) => mem.u8(x + 0x19) & (0x80 >> i));
+    if (t !== undefined) mem.set8(t + 0x19, mem.u8(t + 0x19) & ~(0x80 >> i));
+  }
+  mem.set8(SLOT_DS + STORE + i, Math.max(0, mem.u8(SLOT_DS + STORE + i) - 1));
+}
+/** Why the station's work can't be done: not enough of your people there. */
+function hands(mem: GameMemory, rules: StationRules): string | null {
+  const men = crewMen(mem);
+  if (men >= rules.crew) return null;
+  return men ? `it takes ${rules.crew} men, and you have ${men} here` : `it takes ${rules.crew} men, and no troop of yours is here: send one from the map`;
+}
+/** Where the bulbs for the deep sand come from: the station's own, else the closest sietch with enough. */
+const feedFrom = (mem: GameMemory, n: number): LocationRec | null => (freeEquipment(mem, SLOT_DS)[6] >= n ? SELF : closest(mem, (l) => freeEquipment(mem, l.ds)[6] >= n));
+const FIELD = 0x11; // how big the spice field is: a bigger one lasts longer
+const DENSITY = 0x12;
+const DENSITY_MAX = 0xfa;
+
+/** The press's pieces: what each takes besides spice, and where it goes in a store. */
+const PIECES = [
+  { id: "makeHarvester", action: "MAKE A HARVESTER", price: "harvester", needs: null, off: HARVESTERS, one: "a harvester" },
+  { id: "makeOrni", action: "MAKE AN ORNITHOPTER", price: "ornithopter", needs: null, off: ORNIS, one: "an ornithopter" },
+  { id: "makeLaser", action: "MAKE A LASER GUN", price: "laser", needs: { i: 2, n: 1, name: "krys knife", names: "krys knives" }, off: LASERS, one: "a laser gun" },
+  { id: "makeWeirding", action: "MAKE A WEIRDING MODULE", price: "weirding", needs: { i: 3, n: 2, name: "laser gun", names: "laser guns" }, off: WEIRDING, one: "a weirding module" },
+] as const;
+
+/** The board in the quarters: the work nobody finished, and what it takes. */
+function workList(mem: GameMemory, rules: StationRules): string {
+  const job = (done: boolean, name: string, what: string) => `${name}: ${done ? "crossed out" : what}.`;
+  const men = crewMen(mem);
+  return `The work of the last week, on a board by the doorway, in chalk. ${job(has2(mem, F2_MAIN), "Main line to the lower levels", "two more cells, a harvester's and an ornithopter's, and men to couple them, in the hangar")} ${job(
+    has2(mem, F2_PIPE),
+    "Third pipe, down to the deep sand",
+    "blocked, men wanted, in the cistern",
+  )} ${job(has2(mem, F2_PRESS), "Press", "wants a cutting head out of a laser gun, in the hangar")} ${
+    men >= rules.crew ? `You have ${men} men here to do it.` : `It takes ${rules.crew} men: ${men ? `you have ${men} here` : "a troop has to come here, with what it needs"}.`
+  }`;
+}
 
 /** What the robot is missing, and what each part comes out of. */
 const ROBOT_PARTS = [
@@ -579,6 +685,7 @@ export function stationVisit(mem: GameMemory, rules: StationRules, deeds: DeedRu
         `Bunks for thirty, stripped to the springs. The botanists left in a hurry, and smugglers found the place after them: ${crates ? "their crates stand open and empty" : "their crates are stacked to the ceiling, the mark of the Tueks burnt into the lids"}. A logbook lies on the last bunk. Narrow stairs lead down, and the air that comes up them is damp.`,
         [
           c("log", "READ THE LOGBOOK", has(mem, F_LOG) ? "read it again" : "the last page is marked"),
+          ...(power ? [c("worklist", "READ THE WORK LIST", "a board by the doorway, now that there's light")] : []),
           ...(crates
             ? []
             : [c("crates", "OPEN THE CRATES", to ? `${range(rules.lasers)} laser guns and ${range(rules.krys)} krys knives, for ${to.name}` : "", to ? null : NOWHERE)]),
@@ -589,9 +696,12 @@ export function stationVisit(mem: GameMemory, rules: StationRules, deeds: DeedRu
       const traps = windtraps(mem);
       const days = wait(mem, PUMP_AT);
       const dry = !power ? "the pump has no power: the generator is in the hangar" : days ? `the lake has to settle, ${again(days)}` : null;
-      const garden = mem.u8(at(WATERED));
+      const garden = watered(mem);
+      const pipe = has2(mem, F2_PIPE);
+      const food = feedFrom(mem, rules.feed);
+      const d = mem.u8(SLOT_DS + DENSITY);
       return visit(
-        `The stairs end at the edge of black water. A whole lake of it under the iron floor, enough to rust the station from the inside for a thousand years. ${power ? "The old pump over it is humming." : "An old pump stands over it, dead."} Two pipes leave it: one follows the wall out towards the desert, the other goes up into the rock.`,
+        `The stairs end at the edge of black water. A whole lake of it under the iron floor, enough to rust the station from the inside for a thousand years. ${power ? "The old pump over it is humming." : "An old pump stands over it, dead."} Three pipes leave it: one follows the wall out towards the desert, one goes up into the rock, and ${pipe ? "the third goes straight down, and hums." : "the third goes straight down into the floor, choked with sand."}${crewMen(mem) ? " Your people have made their camp up here, as close to all that water as they dare." : ""}`,
         [
           c(
             "pump",
@@ -605,6 +715,18 @@ export function stationVisit(mem: GameMemory, rules: StationRules, deeds: DeedRu
             `water for the garden (${garden} of ${rules.waterings})`,
             dry ?? (!has(mem, F_SHUTTER) ? "it runs into a wall: you haven't found what it feeds" : garden >= rules.waterings ? "the garden has all the water it can hold" : null),
           ),
+          ...(!power
+            ? []
+            : pipe
+              ? [
+                  c(
+                    "flood",
+                    "FLOOD THE DEEP SAND",
+                    food ? `the station's spice density ${d} goes up by ${range(rules.flood)}, for ${count(rules.feed, "bulb")}${food === SELF ? "" : ` from ${food.name}`}; a worm comes ${rules.worm} % of the time` : "",
+                    dry ?? (d >= DENSITY_MAX ? "the sand round the station is as rich as it gets" : hands(mem, rules) ?? (food ? null : `something living has to go down with the water: ${count(rules.feed, "bulb")}, and no sietch on your map has them to spare`)),
+                  ),
+                ]
+              : [c("pipe", "CLEAR THE THIRD PIPE", "it leads down to the deep sand, where spice begins", has2(mem, F2_MAIN) ? hands(mem, rules) : "the big pump needs the main line: that's coupled in the hangar")]),
         ],
       );
     }
@@ -614,8 +736,12 @@ export function stationVisit(mem: GameMemory, rules: StationRules, deeds: DeedRu
       const mended = has(mem, F_ORNI);
       const up = power ? "On the right a stairway leads up to the weather room, its hatch open." : "On the right a stairway ends at an iron hatch, shut.";
       const stock = mem.u16(0xa0) * 10;
+      const main = has2(mem, F2_MAIN);
+      const press = has2(mem, F2_PRESS);
+      const busy = wait(mem, PRESS_AT);
+      const cells = [there(mem, 0) ? "" : "a harvester", there(mem, 1) ? "" : "an ornithopter"].filter(Boolean);
       return visit(
-        `Half the roof has come down with the dune on top of it. ${mended ? "Where the old ornithopter stood there's only an oil stain." : "An ornithopter older than any you've flown sits under a tarpaulin with a broken wing."} ${power ? "Behind it the generator runs, and a few lamps burn yellow along the wall." : "Behind it stands a generator, whole, with its power cell long dead. Any machine's cell would start it."} ${up}`,
+        `Half the roof has come down with the dune on top of it. ${mended ? "Where the old ornithopter stood there's only an oil stain." : "An ornithopter older than any you've flown sits under a tarpaulin with a broken wing."} ${power ? "Behind it the generator runs, and a few lamps burn yellow along the wall." : "Behind it stands a generator, whole, with its power cell long dead. Any machine's cell would start it."}${press ? " Along the back wall the press is warm, and there's metal in its jaws." : power ? " Along the back wall stands a press for forging machine parts, whole, but without a cutting head." : ""} ${up}`,
         [
           ...(power
             ? []
@@ -633,6 +759,31 @@ export function stationVisit(mem: GameMemory, rules: StationRules, deeds: DeedRu
                   !power ? "the workshop has no power" : stock < rules.repair ? `the parts cost ${kg(rules.repair)}, your stock has ${kg(stock)}` : null,
                 ),
               ]),
+          ...(power && !main
+            ? [
+                c(
+                  "main",
+                  "COUPLE THE MAIN LINE",
+                  "light and power for the lower levels; takes a harvester's cell and an ornithopter's, out of what your people here have with them",
+                  hands(mem, rules) ?? (cells.length ? `it takes two more cells, and your people here haven't got ${cells.join(" or ")} with them` : null),
+                ),
+              ]
+            : []),
+          ...(main && !press ? [c("press", "SET UP THE PRESS", "takes a laser gun your people here have with them, for its cutting head", hands(mem, rules) ?? (there(mem, 3) ? null : "it wants a cutting head, and nobody here has a laser gun with them"))] : []),
+          ...(press
+            ? PIECES.map((p) => {
+                const cost = rules.press[p.price];
+                const n = p.needs ? there(mem, p.needs.i) : 0;
+                return c(
+                  p.id,
+                  p.action,
+                  `${p.needs ? `out of ${count(p.needs.n, p.needs.name, p.needs.names)} here and ` : "for "}${kg(cost)}; it stays at the station`,
+                  busy
+                    ? `the press is cooling, ${again(busy)}`
+                    : hands(mem, rules) ?? (p.needs && n < p.needs.n ? `it takes ${count(p.needs.n, p.needs.name, p.needs.names)}, and there ${n === 1 ? "is one" : n ? `are ${n}` : "are none"} here` : stock < cost ? `it costs ${kg(cost)}, your stock has ${kg(stock)}` : null),
+                );
+              })
+            : []),
         ],
       );
     }
@@ -657,7 +808,7 @@ export function stationVisit(mem: GameMemory, rules: StationRules, deeds: DeedRu
       const m = picked(mem, MACHINE);
       const plates = m === M_USED ? " Further down on the left one of the round plates stands open." : m === M_BROKEN ? " The round plates along the walls have begun to rust." : "";
       return visit(
-        `The long gallery is quiet, and dark as far as you can see: it only goes on, and down. ${
+        `${has2(mem, F2_MAIN) ? "Lamps burn along the roof of the long gallery, rib after rib, and you can see how far down it goes. It's further than you thought." : "The long gallery is quiet, and dark as far as you can see: it only goes on, and down."} ${
           emptied
             ? "On the right, close by, the vault door is shut for good."
             : open
@@ -702,7 +853,7 @@ export function stationVisit(mem: GameMemory, rules: StationRules, deeds: DeedRu
       );
     }
     case ROOM.garden: {
-      const n = mem.u8(at(WATERED));
+      const n = watered(mem);
       const bloom = n >= rules.waterings;
       if (!bloom)
         return visit(
@@ -719,7 +870,7 @@ export function stationVisit(mem: GameMemory, rules: StationRules, deeds: DeedRu
       const stairs = has2(mem, F2_STAIRS);
       const can = mem.u8(0x2a) >= rules.climb || withPaul(mem, STILGAR) || withPaul(mem, CHANI);
       return visit(
-        `The gallery ends at the rim of a pit you could lose the gate hall in. The iron stops at the edge. Below it the wall is something else: dark, smooth, without a seam or a grain of rust, and far older than the station that was built on top of it. Cables as thick as your arm come down out of the dark overhead and go on down, tight as strings: something heavy hangs on them. ${stairs ? "On the right the stairs lead down, and you know the way now." : "On the right a stairway leads down along the wall, each step taller than a man."}`,
+        `The gallery ends at the rim of a pit you could lose the gate hall in. The iron stops at the edge. Below it the wall is something else: dark, smooth, without a seam or a grain of rust, and far older than the station that was built on top of it. Cables as thick as your arm come down out of the dark overhead and go on down, tight as strings: something heavy hangs on them.${has2(mem, F2_MAIN) ? " The lamps round the rim are lit, and a long way down there's a pale shape on their end." : ""} ${stairs ? "On the right the stairs lead down, and you know the way now." : "On the right a stairway leads down along the wall, each step taller than a man."}`,
         [
           c("stone", "DROP A STONE", ""),
           ...(stairs ? [] : [c("stairs", "CLIMB DOWN THE STAIRS", "", can ? null : "the steps are taller than a man: it takes someone who climbs worms")]),
@@ -737,7 +888,7 @@ export function stationVisit(mem: GameMemory, rules: StationRules, deeds: DeedRu
         `${
           first
             ? `The cables end here. A worm hangs from them head down, dead so long that its hide has gone to stone, and there's more of it up in the dark than you can see. They hoisted up Shai-Hulud, in one of the Emperor's testing stations, and pulled its teeth.${kneel} Under its mouth there's a basin, and the stain in it is blue. Water did this: the cistern's, more of it than a worm can bear.`
-            : "The worm hangs over its basin and doesn't stir. It never will."
+            : `The worm hangs over its basin and doesn't stir. It never will.${has2(mem, F2_MAIN) ? " In the floodlights you can count its rings, and somebody has: there are numbers on them." : ""}`
         } ${
           teeth
             ? picked(mem, MACHINE) === M_SEALED
@@ -769,7 +920,7 @@ export function stationVisit(mem: GameMemory, rules: StationRules, deeds: DeedRu
       const m = picked(mem, MACHINE);
       if (m === M_SEALED) return visit("You can't hear it any more. The slab in the doorway has begun to move, slowly: it only waits for you to leave.");
       if (m === M_BROKEN) return visit("What stood here is a heap of dark metal, and rust grows over it like lichen. The room is as cold as any other cellar. Nobody is counting you.");
-      const asked = mem.u8(at(ASKED));
+      const asked = victories(mem);
       const f = stormTarget(mem);
       const days = wait(mem, ASK_AT);
       const bomb = closest(mem, (l) => freeEquipment(mem, l.ds)[5] > 0);
@@ -898,7 +1049,7 @@ export function stationDo(mem: GameMemory, rules: StationRules, id: StationChoic
     }
     case "mend":
       mem.set16(0xa0, mem.u16(0xa0) - Math.round(rules.repair / 10));
-      give(mem, { ds: SLOT_DS } as LocationRec, ORNIS, 1);
+      give(mem, SELF, ORNIS, 1);
       raise(mem, F_ORNI);
       return `The smugglers bring the parts and ask no questions. By evening the old machine shakes the sand off its wings and lifts through the hole in the roof. It stands outside, and it's yours (${kg(mem.u16(0xa0) * 10)} left).`;
     case "pump": {
@@ -911,14 +1062,59 @@ export function stationDo(mem: GameMemory, rules: StationRules, id: StationChoic
       return `The pipe along the wall knocks, then sings. Out in the desert the Fremen are waiting at its end with every skin they own. Water: ${got.join(", ")}.`;
     }
     case "garden": {
-      const n = mem.u8(at(WATERED)) + 1;
-      mem.set8(at(WATERED), n);
+      const n = watered(mem) + 1;
+      setWatered(mem, n);
       later(mem, PUMP_AT, rules.pump);
       if (n < rules.waterings) return `The second pipe fills, and somewhere above you water falls on dry soil (${n} of ${rules.waterings}).`;
       const first = !has(mem, F_BLOOM);
       raise(mem, F_BLOOM);
       setDoors(mem);
       return `The second pipe fills, and somewhere above you the water no longer sinks away: the garden has all it can hold. A smell comes down the stairs that no Fremen has a word for.${first ? deed("garden") : ""}`;
+    }
+    case "worklist":
+      return workList(mem, rules);
+    case "main":
+      takeThere(mem, 0);
+      takeThere(mem, 1);
+      raise2(mem, F2_MAIN);
+      return "Your people take the two cells out, carry them in on poles, and set them down beside the first. Somebody counts to three. The generator drops a whole tone, the lamps go out, and then they come on again, all of them, and from the gate hall comes a sound like a long breath: rib after rib, the lamps are lighting up along the gallery, and down.";
+    case "pipe":
+      raise2(mem, F2_PIPE);
+      return "They dig for a night and half a day, and hand up the sand in water skins, because it's wet. Nobody says anything about that. Then the pipe takes a breath of its own, and you can hear how far down it goes. In the pump's log there's one line about it: “Third pipe open. The little makers will do the rest.”";
+    case "flood": {
+      const from = feedFrom(mem, rules.feed);
+      if (from) mem.set8(from.ds + BULBS, mem.u8(from.ds + BULBS) - rules.feed);
+      const was = mem.u8(SLOT_DS + DENSITY);
+      const now = Math.max(was, Math.min(DENSITY_MAX, was + pick(rules.flood, rng)));
+      mem.set8(SLOT_DS + DENSITY, now);
+      mem.set8(SLOT_DS + FIELD, Math.max(mem.u8(SLOT_DS + FIELD), Math.min(DENSITY_MAX, mem.u8(SLOT_DS + FIELD) + rules.field)));
+      // (what comes up is there to be seen: nobody has to prospect it)
+      mem.set8(SLOT_DS + 0x0a, mem.u8(SLOT_DS + 0x0a) | 0x40);
+      later(mem, PUMP_AT, rules.pump);
+      let worm = "";
+      if (rng.rand() % 100 < rules.worm)
+        if (!there(mem, 0)) worm = " Then the worm comes, as it always does. It finds nobody out there, turns once round the place, and goes.";
+        else if (there(mem, 1)) worm = " Then the worm comes, as it always does. The ornithopter has the harvester in the air before it breaks the surface.";
+        else {
+          takeThere(mem, 0);
+          worm = " Then the worm comes, as it always does, and there's no ornithopter here to lift the harvester clear. Your men get away. The harvester doesn't.";
+        }
+      return `The lake drops by the height of a hand. Far down the water meets what the little makers have left there for a thousand years, and for a while nothing happens. Towards evening the dune behind the station lifts, and splits, and the wind smells of cinnamon. Spice density at the station: ${was} → ${now}.${worm}`;
+    }
+    case "press":
+      takeThere(mem, 3);
+      raise2(mem, F2_PRESS);
+      return "The laser gun goes into the press's head as if it had been made for it, and perhaps the press was made for something like it. The first cut goes through a finger's breadth of iron and two of the floor. Your people look at each other. They could make things with this.";
+    case "makeHarvester":
+    case "makeOrni":
+    case "makeLaser":
+    case "makeWeirding": {
+      const p = PIECES.find((x) => x.id === id)!;
+      if (p.needs) for (let i = 0; i < p.needs.n; i++) takeThere(mem, p.needs.i);
+      mem.set16(0xa0, mem.u16(0xa0) - Math.round(rules.press[p.price] / 10));
+      give(mem, SELF, p.off, 1);
+      later(mem, PRESS_AT, rules.work);
+      return `The press works through the night, and your people with it. In the morning there's ${p.one} on the hangar floor, still too hot to touch (${kg(mem.u16(0xa0) * 10)} left). It's the station's: any troop here can take it.`;
     }
     case "still":
       raise(mem, F_SEEKER);
@@ -1027,8 +1223,8 @@ export function stationDo(mem: GameMemory, rules: StationRules, id: StationChoic
     case "ask": {
       const f = stormTarget(mem)!;
       const { men, of } = bury(mem, f, pick(rules.victory, rng));
-      const n = Math.min(255, mem.u8(at(ASKED)) + 1);
-      mem.set8(at(ASKED), n);
+      const n = Math.min(15, victories(mem) + 1);
+      setVictories(mem, n);
       setPick(mem, MACHINE, M_USED);
       later(mem, ASK_AT, rules.ask);
       setDoors(mem);
@@ -1111,11 +1307,13 @@ export function stationStatus(mem: GameMemory, rules: StationRules): string | nu
   say("pump", wait(mem, PUMP_AT));
   if (picked(mem, MACHINE) !== M_BROKEN) say("weather room", wait(mem, WEATHER_AT));
   if (has(mem, F_SHUTTER)) {
-    const n = mem.u8(at(WATERED));
+    const n = watered(mem);
     if (n >= rules.waterings) say("seedlings", wait(mem, SEEDS_AT));
     else out.push(`garden ${n} of ${rules.waterings}`);
   }
   if (seen(mem, ROOM.machine) && picked(mem, MACHINE) <= M_USED) say("the machine", wait(mem, ASK_AT));
+  if (has2(mem, F2_PRESS)) say("press", wait(mem, PRESS_AT));
+  if (has2(mem, F2_PIPE)) out.push(`spice density ${mem.u8(SLOT_DS + DENSITY)}`);
   const parts = stationState(mem)!.robot;
   if (seen(mem, ROOM.robot) && parts < ROBOT_PARTS.length) out.push(`the robot has ${parts} of ${ROBOT_PARTS.length} parts`);
   return out.join(", ");

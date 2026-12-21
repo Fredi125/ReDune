@@ -41,6 +41,16 @@ export interface StationRules {
   asks: number;
   /** breaking the machine: motivation every troop of yours gains */
   morale: number;
+  /** the station's work: men of yours who must be there for it */
+  crew: number;
+  /** water down the third pipe: spice density the station's field gains, from..to; how much bigger the field gets; bulbs it takes; how often a worm comes (%) */
+  flood: [number, number];
+  field: number;
+  feed: number;
+  worm: number;
+  /** the press: kg of spice for each piece, and days between two */
+  press: { harvester: number; ornithopter: number; laser: number; weirding: number };
+  work: number;
 }
 export const DEFAULT_STATION: StationRules = {
   on: true,
@@ -66,6 +76,13 @@ export const DEFAULT_STATION: StationRules = {
   ask: 5,
   asks: 3,
   morale: 15,
+  crew: 30,
+  flood: [30, 50],
+  field: 30,
+  feed: 2,
+  worm: 25,
+  press: { harvester: 400, ornithopter: 1000, laser: 400, weirding: 800 },
+  work: 2,
 };
 export const copyStation = (r: StationRules): StationRules => ({
   ...r,
@@ -79,6 +96,8 @@ export const copyStation = (r: StationRules): StationRules => ({
   teeth: [...r.teeth],
   blue: [...r.blue],
   victory: [...r.victory],
+  flood: [...r.flood],
+  press: { ...r.press },
 });
 
 /** WORLD/EVENTS.JSON `station`: the settings that are right; the wrong ones are reported and keep their default. */
@@ -96,12 +115,12 @@ export function readStation(v: unknown, problems: string[]): StationRules {
     if (typeof o[k] === "boolean") r[k] = o[k] as boolean;
     else problems.push(`station.${k} should be true or false`);
   };
-  const num = (k: "from" | "repair" | "pump" | "jam" | "weather" | "waterings" | "seeds" | "climb" | "ask" | "asks" | "morale", lo: number, hi: number) => {
+  const num = (k: "from" | "repair" | "pump" | "jam" | "weather" | "waterings" | "seeds" | "climb" | "ask" | "asks" | "morale" | "crew" | "field" | "feed" | "worm" | "work", lo: number, hi: number) => {
     if (o[k] === undefined) return;
     if (int(o[k], lo, hi)) r[k] = o[k] as number;
     else problems.push(`station.${k} should be a whole number from ${lo} to ${hi}`);
   };
-  const range = (k: "lasers" | "krys" | "water" | "storm" | "bulbs" | "satchel" | "teeth" | "blue" | "victory", hi: number) => {
+  const range = (k: "lasers" | "krys" | "water" | "storm" | "bulbs" | "satchel" | "teeth" | "blue" | "victory" | "flood", hi: number) => {
     const x = o[k];
     if (x === undefined) return;
     if (Array.isArray(x) && x.length === 2 && int(x[0], 0, hi) && int(x[1], 0, hi) && x[0] <= x[1]) r[k] = [x[0], x[1]];
@@ -114,7 +133,7 @@ export function readStation(v: unknown, problems: string[]): StationRules {
   num("pump", 1, 1000);
   num("jam", 0, 1000);
   num("weather", 1, 1000);
-  num("waterings", 1, 200);
+  num("waterings", 1, 15);
   num("seeds", 1, 1000);
   range("lasers", 50);
   range("krys", 50);
@@ -123,12 +142,28 @@ export function readStation(v: unknown, problems: string[]): StationRules {
   range("bulbs", 50);
   num("climb", 0, 0xff);
   num("ask", 1, 1000);
-  num("asks", 1, 200);
+  num("asks", 1, 15);
   num("morale", 0, 100);
   range("satchel", 50);
   range("teeth", 50);
   range("blue", 100);
   range("victory", 100);
+  range("flood", 250);
+  num("crew", 1, 255);
+  num("field", 0, 250);
+  num("feed", 0, 50);
+  num("worm", 0, 100);
+  num("work", 1, 1000);
+  if (o.press !== undefined) {
+    const x = o.press as Record<string, unknown> | null;
+    if (!x || typeof x !== "object" || Array.isArray(x)) problems.push("station.press should be an object");
+    else
+      for (const k of Object.keys(x)) {
+        if (!(k in r.press)) problems.push(`station.press: unknown setting "${k}"`);
+        else if (int(x[k], 0, 100000)) r.press[k as keyof typeof r.press] = x[k] as number;
+        else problems.push(`station.press.${k} should be a whole number from 0 to 100000`);
+      }
+  }
   if (o.vault !== undefined) {
     const x = o.vault as Record<string, unknown> | null;
     if (!x || typeof x !== "object" || Array.isArray(x)) problems.push("station.vault should be an object");

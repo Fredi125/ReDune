@@ -12,8 +12,8 @@ export const STATION_SIZE = 0x68;
 /** The sietch kind it takes (+8 of its record): no place of the game has 0x11–0x1F. */
 export const STATION_KIND = 0x1f;
 export const STATION_ROOMS = 16;
-/** What the third byte says: 1 = the first station's nine rooms, 2 = twelve (station.ts brings such saves up to date), 3 = these sixteen. */
-export const STATION_VERSION = 3;
+/** What the third byte says: 1 = the first station's nine rooms, 2 = twelve, 3 = sixteen, with the gate hall as room 2 (station.ts brings such saves up to date), 4 = as it is now. */
+export const STATION_VERSION = 4;
 
 /** The garden's section byte once it's in bloom. */
 export const BLOOM_SECTION = 0x7c;
@@ -29,11 +29,18 @@ export const DEEP_FROM = 10;
  *                             │
  *                             10 shaft
  *                             │
- *                 4 cistern   6 gallery ─── 8 vault
+ *                 2 cistern   6 gallery ─── 8 vault
  *                 │           │
- *                 3 quarters ─ 2 gate hall ─ 5 hangar ─ 7 weather room ─ 9 garden
+ *                 3 quarters ─ 4 gate hall ─ 5 hangar ─ 7 weather room ─ 9 garden
  *                             │
  *                             1 outside
+ *
+ * The game seats a place's troops in room 2 (loc_03127), and a troop's leader
+ * lets nobody past him into a room above 3 unless Stilgar is there (DIALOGUE
+ * entry 124, "Wait… I haven't finished yet!", its condition DS:0x0C > 3). So
+ * room 2 is the cistern, whose only way out is room 3: your people camp by the
+ * water, and the rest of the station stays open with a troop in it. Its cave
+ * is one with places for people (0x7D, the quarters', has none).
  *
  * The station lies at the surface; from the gallery on it goes down. The
  * original has twelve sietch caves to draw and all of them are used up at the
@@ -43,12 +50,12 @@ export const DEEP_FROM = 10;
  * deep you are (game/hdStation.ts).
  */
 export const STATION_NEW_ROOMS: readonly (readonly number[])[] = [
-  [0x01, 2, 0xfe, 0xfd, 0xfc],
-  [0x73, 2, 5, 1, 3], // up: the steel door, no power
-  [0x72, 4, 2, 0, 0],
-  [0x7d, 0, 0, 3, 0],
-  [0x79, 0, 5, 0, 2], // right: the hatch at the top of the stairs, no power
-  [0x77, 6, 6, 2, 0], // up: past the hunter-seeker; right: the vault's dial
+  [0x01, 4, 0xfe, 0xfd, 0xfc],
+  [0x72, 0, 0, 3, 0],
+  [0x7d, 2, 4, 0, 0],
+  [0x73, 4, 5, 1, 3], // up: the steel door, no power
+  [0x79, 0, 5, 0, 4], // right: the hatch at the top of the stairs, no power
+  [0x77, 6, 6, 4, 0], // up: past the hunter-seeker; right: the vault's dial
   [0x7b, 0, 7, 0, 5], // right: the shutter
   [0x7a, 0, 0, 0, 6],
   [0x76, 0, 0, 0, 7],
@@ -67,10 +74,10 @@ export const STATION_ROOM_SECTIONS: readonly number[] = STATION_NEW_ROOMS.map((r
 const versionAt = (mem: GameMemory) => (mem.has(STATION_DS, STATION_SIZE) && mem.u8(STATION_DS) === 0x52 && mem.u8(STATION_DS + 1) === 0x53 ? mem.u8(STATION_DS + 2) : 0);
 /** The station with all its rooms. */
 export const isStationRooms = (mem: GameMemory) => versionAt(mem) === STATION_VERSION;
-/** …as an older station left them (1: nine rooms, 2: twelve), or 0. */
-export const oldStation = (mem: GameMemory): 0 | 1 | 2 => {
+/** …as an older station left them (1: nine rooms, 2: twelve, 3: all of them, the state kept elsewhere), or 0. */
+export const oldStation = (mem: GameMemory): 0 | 1 | 2 | 3 => {
   const v = versionAt(mem);
-  return v === 1 || v === 2 ? v : 0;
+  return v === 1 || v === 2 || v === 3 ? v : 0;
 };
 
 /** A room's record [section, up, right, down, left], or null (no such room, or no station in this memory). */
