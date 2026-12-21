@@ -491,21 +491,45 @@ editor: 👣 only on foot) is never spotted from the air, only found by its
 tracks or by walking onto it. When they last met you and the tracks you've
 seen aren't saved: reopening a save starts afresh.
 
-Three **finds**, only at quests' ends (`FIND_KINDS`, `takeFind`), each one
-choice or WALK ON; the save (or the running game) keeps what they change:
+Five **finds** at quests' ends (`QUEST_FINDS`, `takeFind`) and the
+botanists' camp, each one choice or WALK ON; the save (or the running game)
+keeps what they change:
 
 | Meeting | Choice | What it changes |
 |---|---|---|
 | `spiceCache`: a smuggler's buried jars | TAKE THE SPICE | your spice, DS:0xA0 (tens of kg), + `kg` (250–750, a whole number of tens; at most 0xFFFF) |
 | `wreck`: a crashed Harkonnen ornithopter | SALVAGE THE WRECK | at the sietch you left, laser guns +0x14 + item 3 and krys knives + item 2 (the counts the smuggler's sale adds to; at most 255), one row of `loot` by its odds (`rollLoot`, a 32-bit draw): 1 laser gun 40 %, 2 krys knives 30 %, a krys and a laser 20 %, 2 laser guns 10 % |
 | `scouts`: a Harkonnen patrol | SEND YOUR FREMEN | the nearest Harkonnen troop with more than 20 men loses `men` (10–30, never below 10; +0x1A), DS:0xAA / DS:0xAC recomputed; only when you have troops of your own |
+| `cistern`: an old Fremen cistern under the plants | CARRY THE WATER HOME | the nearest sietch on your map with a wind-trap (+0x0A bit 0x20) and room gets `water` (20–50) in its reserve +0x1B (at most 0xFA); only where the desert round the sietch you left (DS:0x1150) is green: its +0x0A bit 0, or a green cell by it (`greenAround`, desert.ts's test) |
+| `trader`: a wanderer with a water tank on his crawler | TRADE WITH HIM | water for the nearest wind-trap with room, for one of `offers` that place (or your stock) can pay: 300 kg of spice / 30 water, 2 krys knives / 25, a laser gun / 30, a weirding module / 50 (+0x16 / +0x17 / +0x18 at that sietch, spice from DS:0xA0) |
+| `botanists`: Fremen botanists who answer to no sietch | GIVE THEM WATER | always on the same square near `place` (default Tuono-Tabr; `square` [x east, y south] in steps, else 5–7 squares out, seeded by the place), F on your map once found; they ask `water` (15–25) from the nearest wind-trap that has it and give `spice` (300–500 kg), or once the camp has grown a spare harvester `harvester` % of the time (+0x14); both grow a quarter with each look; then they're busy `every` (3) days |
 
 ```json
 { "spiceCache": { "on": true, "kg": [250, 750] }, "scouts": { "on": true, "men": [10, 30] },
   "wreck": { "on": true, "loot": [{ "lasers": 1, "percent": 40 }, { "krys": 2, "percent": 30 },
                                   { "lasers": 1, "krys": 1, "percent": 20 }, { "lasers": 2, "percent": 10 }],
   "text": { "meet": "...", "done": "... {n} ... {place}: {before} → {after}.", "nothing": "...", "left": "..." } } }
+{ "cistern": { "on": true, "water": [20, 50] },
+  "trader": { "on": true, "offers": [{ "spice": 300, "water": 30 }, { "krys": 2, "water": 25 },
+                                     { "lasers": 1, "water": 30 }, { "weirding": 1, "water": 50 }] },
+  "botanists": { "on": true, "place": "Tuono-Tabr", "square": [2, 1], "every": 3, "water": [15, 25], "spice": [300, 500], "harvester": 25 } }
 ```
+
+**The botanists' camp** (`campSpot`, `campEncounter`, footMap.ts
+`campState`): it isn't a quest, it stays. Fremen at its sietch speak of it
+when you walk out from there; you see F once you stand on it (or, with
+Paul's powers, next to it; from afar after the Water of Life), and from then
+on F stays on that sietch's maps. Each trade grows the camp, five looks
+(`CAMP_LOOKS`: tents and a shade over a few beds → beds and a dew collector
+→ palms and a third tent → a wall → stone houses and a wind-trap), drawn
+over the desert view by `game/campDraw.ts` (seeded pieces, sharp at
+320×152) or an HD picture per look, `HD/EVENT/BOTANISTS<n>.PNG` (the plain
+`BOTANISTS.PNG` for any look without one; Rooms tab → 🏜 Desert meetings
+has a card per look with a template showing the camp and a prompt that keeps
+the five looks one place). The save doesn't hold the camp: the browser
+remembers it with the quests (`QuestLog`: `camp:<place>:found`,
+`camp:<place>:trade:<n>` → the day), so an older save forgets the trades
+made after it.
 
 ### The screen: panel, menus, close-ups
 
@@ -1181,7 +1205,8 @@ sprite apart (`figures`: slot, look, box, mirrored or flipped).
   the desert view while the meeting is on, the people in it included (the
   figures aren't drawn on top). Painted in daylight; `eventTint` recolours
   it by height from the meeting's desert view (DN20 stray Fremen, DN26
-  tracks, DN32 spice cache, DN29 wreck, DN35 patrol) in daylight to the
+  tracks, DN32 spice cache, DN29 wreck, DN35 patrol, VG06 cistern, DN30
+  trader, DN25 botanists) in daylight to the
   same view now (`bandTransfer`, nothing to do in daytime). The Game tab
   draws it over the paused game's room area (`GameLive`, the renderer's
   view rect), the meeting's text and choices below.

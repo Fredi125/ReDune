@@ -47,7 +47,7 @@ import { loadDialogue, encodeDialogue, conditEntry, phrasePart, phraseRef, phras
 import { DS_SAVED, GameMemory } from "../src/engine/memory";
 import { parsePortrait, portraitImage } from "../src/codecs/portrait";
 import { CHAR_INFO, charPrompt, desertViewPrompt, portraitOf } from "../src/game/hdPrompts";
-import { EVENT_PICTURES, eventFiles, eventPrompt, eventScene, eventTint, hdEventPath, memoryAt, parseEventPath } from "../src/game/hdEvents";
+import { EVENT_PICTURES, eventFiles, eventKey, eventPictureFor, eventPrompt, eventScene, eventSlots, eventTint, hdEventPath, memoryAt, parseEventFile, parseEventPath } from "../src/game/hdEvents";
 import { MemLink } from "../src/game/memLink";
 import { inRoom, location, locations, markPresent, place, roomRecord, walk } from "../src/engine/world";
 import {
@@ -94,7 +94,6 @@ import {
   revealPlace,
   storyPlace,
   type EventKind,
-  FIND_KINDS,
   isFind,
   FIND_INFO,
   lootText,
@@ -104,6 +103,21 @@ import {
   takeFind,
   DEFAULT_EVENTS,
   EVENT_KINDS,
+  greenAround,
+  nearestWindtrap,
+  traderDeal,
+  canPay,
+  WATER,
+  WATER_MAX,
+  TRADE_ITEMS,
+  DEFAULT_TRADER_OFFERS,
+  campSpot,
+  campEncounter,
+  campBusyText,
+  campSquare,
+  footMapNow,
+  CAMP_LOOKS,
+  type FindEncounter,
 } from "../src/engine/encounters";
 import {
   DEFAULT_QUESTS,
@@ -127,7 +141,11 @@ import {
   wayBack,
   MAX_QUESTS_DONE,
   QuestLog,
+  campState,
+  campShown,
+  onCamp,
 } from "../src/engine/footMap";
+import { CAMP_SEED, campPieces } from "../src/game/campDraw";
 import { addPopulation, allTroops, troopsAt } from "../src/engine/troops";
 import { canTakeOrnithopter, destinations, enterPlace, fly, headingTo, headingVector, mapPosition, mapXY, moveTo, takeOff, WorldMap } from "../src/engine/travel";
 import { artFolder, installPlaces, parsePlaces, PLACES_PATH } from "../src/engine/places";
@@ -4220,7 +4238,7 @@ console.log("\nMeetings in the desert:");
       const walkText = walkOn(walked, R);
       ok(
         `finds: a spice cache (+${amount} kg: ${spice0 * 10} → ${spice1 * 10} kg), a wreck's weapons at ${home.name} (laser guns ${guns0} → ${guns1}, krys knives ${krys0} → ${krys1}), a patrol from the troop at ${target.troop.location?.name} (${pop0} → ${pop1}); all three can come (tracks only with a place to lead to)`,
-        all.includes("strayFremen") && FIND_KINDS.every((k) => all.includes(k)) && isFind(cache) && amount >= 250 && amount <= 750 && amount % 10 === 0 && spice1 === spice0 + amount / 10 &&
+        all.includes("strayFremen") && (["spiceCache", "wreck", "scouts"] as const).every((k) => all.includes(k)) && !all.includes("botanists") && isFind(cache) && amount >= 250 && amount <= 750 && amount % 10 === 0 && spice1 === spice0 + amount / 10 &&
           cacheText.includes(`${amount} kg`) && fullText === R.spiceCache.text.nothing && stillFull && isFind(wreck) && wreck.place?.n === home.n &&
           guns1 === guns0 + wreck.amount && krys1 === krys0 + (wreck.krys ?? 0) && wreck.amount + (wreck.krys ?? 0) >= 1 && wreck.amount <= 2 && (wreck.krys ?? 0) <= 2 &&
           wreckText.includes(home.name) && isFind(scouts) &&
@@ -4272,6 +4290,150 @@ console.log("\nMeetings in the desert:");
           [...seen].map(([k, v]) => `${k} ${((v * 100) / n).toFixed(1)}%`).join(", "),
         );
       }
+    }
+
+    // The cistern (only where it's green) and the water trader: water for the nearest wind-trap (+0x1B, 250 at most).
+    {
+      const { mem, map } = fresh(savs[0]);
+      const home = location(mem, place(mem).location)!;
+      const R = parseEventRules("{}").rules;
+      mem.set16(0x1150, home.ds);
+      const dry = !greenAround(mem, map, home.ds) && !pathKinds(mem, R, map).includes("cistern");
+      mem.set8(home.ds + 0x0a, mem.u8(home.ds + 0x0a) | 1);
+      const green = pathKinds(mem, R, map);
+      const w = nearestWindtrap(mem, map)!;
+      setSeed(5);
+      const c = pathEncounter(mem, "cistern", R, newEventState(), map, random, undefined, home) as FindEncounter;
+      const w0 = mem.u8(c.place!.ds + WATER);
+      const cText = takeFind(mem, map, c, R);
+      const w1 = mem.u8(c.place!.ds + WATER);
+      // full: the water stops at 250, and a cistern then finds no wind-trap with room
+      mem.set8(c.place!.ds + WATER, WATER_MAX - 3);
+      const c2 = pathEncounter(mem, "cistern", R, newEventState(), map, random, undefined, home) as FindEncounter;
+      const capped = takeFind(mem, map, c2, R);
+      const atMax = mem.u8(c.place!.ds + WATER) === WATER_MAX;
+      ok(
+        `the cistern: none while the desert round ${home.name} is dry; green, it comes, its water (${c.amount}) goes to the nearest wind-trap, ${c.place?.name} (${w0} → ${w1}), never past 250`,
+        dry && green.includes("cistern") && c.place?.n === w.place.n && c.amount >= 20 && c.amount <= 50 && w1 === Math.min(WATER_MAX, w0 + c.amount) &&
+          cText.includes(c.place!.name) && cText.includes(`${w0} → ${w1}`) && atMax && (c2.place?.n !== c.place?.n || capped.includes(`→ ${WATER_MAX}`)),
+        `${cText} | ${capped}`,
+      );
+      // The trader: an offer the sietch (or your stock, for spice) can pay; paid, the water goes in.
+      const f = fresh(savs[0]);
+      const RT = parseEventRules('{"trader": {"offers": [{"krys": 2, "water": 25}]}}').rules;
+      const tw = nearestWindtrap(f.mem, f.map, (l) => f.mem.u8(l.ds + WATER) < WATER_MAX)!;
+      f.mem.set8(tw.place.ds + 0x16, 0);
+      const noKnives = traderDeal(f.mem, f.map, RT.trader, random) === null && !pathKinds(f.mem, RT, f.map).includes("trader");
+      f.mem.set8(tw.place.ds + 0x16, 3);
+      f.mem.set8(tw.place.ds + WATER, 100);
+      const t = pathEncounter(f.mem, "trader", RT, newEventState(), f.map, random) as FindEncounter;
+      const meet = meetText(t, RT);
+      const tText = takeFind(f.mem, f.map, t, RT);
+      const krys = f.mem.u8(tw.place.ds + 0x16);
+      const water = f.mem.u8(tw.place.ds + WATER);
+      // spice from your stock (DS:0xA0, tens of kg)
+      const RS = parseEventRules('{"trader": {"offers": [{"spice": 300, "water": 30}]}}').rules;
+      const a0 = f.mem.u16(0xa0);
+      const s1 = pathEncounter(f.mem, "trader", RS, newEventState(), f.map, random) as FindEncounter;
+      takeFind(f.mem, f.map, s1, RS);
+      const back = parseEventRules(eventRulesJson(RT));
+      const bad = parseEventRules('{"trader": {"offers": [{"krys": 2, "lasers": 1, "water": 5}, {"spice": 300, "water": 0}, {"water": 9}]}}');
+      ok(
+        `the water trader: no deal while ${tw.place.name} has no krys knives; with 3, 2 knives for 25 water (3 → ${krys}, water 100 → ${water}); 300 kg of your spice (${a0 * 10} → ${f.mem.u16(0xa0) * 10} kg); offers read, written back, bad rows reported`,
+        noKnives && t.offer?.item === "krys" && t.place?.n === tw.place.n && meet.includes("2 krys knives") && meet.includes(tw.place.name) && krys === 1 && water === 125 && t.taken === true &&
+          tText.includes("100 → 125") && f.mem.u16(0xa0) === a0 - 30 && s1.taken === true && canPay(f.mem, tw.place, { item: "lasers", n: 0, water: 1 }) &&
+          JSON.stringify(back.rules.trader.offers) === JSON.stringify(RT.trader.offers) && back.problems.length === 0 && bad.problems.length === 1 && JSON.stringify(bad.rules.trader.offers) === JSON.stringify(DEFAULT_TRADER_OFFERS) &&
+          JSON.stringify(parseEventRules("{}").rules.trader.offers) === JSON.stringify(DEFAULT_TRADER_OFFERS) && TRADE_ITEMS.weirding.off === 0x18,
+        `${meet} | ${tText} | ${bad.problems.join(" | ")}`,
+      );
+    }
+
+    // The botanists' camp: a fixed square near its sietch, F on your map once found, a trade every few days, the camp growing.
+    {
+      const { mem, map, ctx } = fresh(savs[0]);
+      const home = location(mem, place(mem).location)!;
+      const R = parseEventRules(`{"botanists": {"place": ${JSON.stringify(home.name)}, "square": [2, 1], "every": 3, "water": [20, 20], "spice": [400, 400], "harvester": 0}}`).rules;
+      const spot = campSpot(mem, R.botanists)!;
+      const store = new Map<string, number>();
+      const maps = new FootMaps<EventKind>({ load: () => [...store], save: (e) => (store.clear(), e.forEach(([k, v]) => store.set(k, v))) });
+      const w = newDesertWalk();
+      stepOut(ctx, map, 0xff, w);
+      let fm = footMapNow(maps, mem, R, map)!;
+      footStepTo(fm, mem.u16(4), mem.u16(6));
+      const hiddenAtFirst = !!fm.camp && fm.camp.s.x === 2 && fm.camp.s.y === 1 && !campShown(fm) && squareAt(fm, fm.camp.s) !== "F" && !fm.path?.squares.some((q) => q.x === 2 && q.y === 1);
+      // walk there: east twice, south once (each a square)
+      const dirTo = (dx: number, dy: number) => (SQUARE_DIRS.findIndex((d) => d.x === dx && d.y === dy) + 1) as 1 | 2 | 3 | 4;
+      const startAt = { ...fm.you };
+      const go = (dx: number, dy: number) => {
+        walkDesert(ctx, map, dirTo(dx, dy), w);
+        footStepTo(fm, mem.u16(4), mem.u16(6));
+      };
+      const moves: [number, number][] = [];
+      for (let x = startAt.x; x < 2; x++) moves.push([1, 0]);
+      for (let x = startAt.x; x > 2; x--) moves.push([-1, 0]);
+      for (let y = startAt.y; y < 1; y++) moves.push([0, 1]);
+      for (let y = startAt.y; y > 1; y--) moves.push([0, -1]);
+      for (const [dx, dy] of moves) go(dx, dy);
+      const arrived = fm.atCamp && onCamp(fm);
+      maps.campFound(fm);
+      const e1 = campEncounter(mem, map, R, fm)!;
+      const water = nearestWindtrap(mem, map, (l) => mem.u8(l.ds + WATER) >= 20);
+      if (water) mem.set8(water.place.ds + WATER, 60);
+      const e = campEncounter(mem, map, R, fm)!;
+      const meet = meetText(e, R);
+      const a0 = mem.u16(0xa0);
+      const text = takeFind(mem, map, e, R);
+      maps.campTraded(fm);
+      const after = { stage: fm.camp!.state.stage, ready: fm.camp!.state.ready, next: fm.camp!.state.next };
+      const busy = campEncounter(mem, map, R, fm) === null && campBusyText(fm, R).includes("in 3 days");
+      // the F square stays, the next day too, and after reloading the page (the store)
+      const shiftDays = (n: number) => mem.set16(2, (mem.u16(2) + 16 * n) & 0xffff);
+      shiftDays(1);
+      const maps2 = new FootMaps<EventKind>({ load: () => [...store], save: () => {} });
+      const later = footMapNow(maps2, mem, R, map)!;
+      const fShown = campShown(later) && knownSquares(later).some((k) => k.k === "F" && k.s.x === 2 && k.s.y === 1) && !later.camp!.state.ready;
+      shiftDays(2);
+      const again = footMapNow(maps2, mem, R, map)!;
+      const e2 = campEncounter(mem, map, R, again)!;
+      const grown = e2.camp!.stage === 2 && e2.amount === 25 && e2.camp!.spice === 500;
+      // an older save (a day before the trade) brings the camp back unfound
+      shiftDays(-4);
+      const older = footMapNow(new FootMaps<EventKind>({ load: () => [...store], save: () => {} }), mem, R, map)!;
+      ok(
+        `the botanists' camp near ${home.name} at (2, 1): not on your map until you find it; there, they ask 20 water (from ${e.place?.name}) for 400 kg of spice (${a0 * 10} → ${mem.u16(0xa0) * 10} kg); then busy 3 days, F stays (also after a reload); next time look 2 asks 25 for 500; an older save forgets it`,
+        !!spot && hiddenAtFirst && arrived && !!e1 && e.kind === "botanists" && e.camp?.stage === 1 && meet.includes(CAMP_LOOKS[0]) && e.amount === 20 &&
+          (!water || (mem.u8(water.place.ds + WATER) === 40 && text.includes("60 → 40"))) && mem.u16(0xa0) === a0 + 40 && e.taken === true && text.includes(CAMP_LOOKS[1]) &&
+          after.stage === 2 && !after.ready && after.next === fm.day + 3 && busy && fShown && grown && !again.camp!.state.found === false && !older.camp?.state.found && older.camp?.state.stage === 1,
+        `${meet} | ${text} | stage ${after.stage} next ${after.next} (day ${fm.day})`,
+      );
+      // Not enough water anywhere: they wait; no wind-trap: they say so. A harvester once the camp has grown.
+      const dryRules = parseEventRules(`{"botanists": {"place": ${JSON.stringify(home.name)}, "square": [2, 1], "water": [200, 200], "harvester": 100}}`).rules;
+      const st = campState(new QuestLog(), "camp:x", 10, 3);
+      const fake = { ...fm, camp: { ...fm.camp!, state: { found: true, trades: 1, stage: 2, ready: true, next: null } } };
+      for (const l of locations(mem)) if (l.kind < 0x20) mem.set8(l.ds + WATER, Math.min(mem.u8(l.ds + WATER), 100));
+      const hv = campEncounter(mem, map, dryRules, fake)!;
+      const tooLittle = takeFind(mem, map, { ...hv }, dryRules);
+      const harv = campEncounter(mem, map, { ...dryRules, botanists: { ...dryRules.botanists, amount: [10, 10] } }, fake)!;
+      const h0 = harv.place ? mem.u8(harv.place.ds + 0x14) : -1;
+      const hText = takeFind(mem, map, harv, dryRules);
+      const squares = Array.from({ length: 50 }, (_, n) => campSquare(n));
+      ok(
+        "the botanists: with too little water they wait; once the camp has grown they can give a spare harvester (+0x14 at the wind-trap's sietch); their square, when not given, is 5 to 7 squares from the sietch",
+        !st.found && st.stage === 1 && st.ready && hv.camp?.gift === "harvester" && tooLittle.includes("hasn't the water to spare") && harv.camp?.gift === "harvester" &&
+          (!harv.place || mem.u8(harv.place.ds + 0x14) === h0 + 1) && hText.includes("harvester") &&
+          squares.every(([x, y]) => Math.max(Math.abs(x), Math.abs(y)) >= 5 && Math.max(Math.abs(x), Math.abs(y)) <= 7) && new Set(squares.map(String)).size > 20,
+        `${tooLittle} | ${hText}`,
+      );
+      const p = parseEventRules('{"botanists": {"place": 3, "square": [4, -2], "every": 5, "water": [10, 30], "spice": [100, 900], "harvester": 40}}');
+      const back = parseEventRules(eventRulesJson(p.rules));
+      const bad = parseEventRules('{"botanists": {"place": true, "square": [99, 0], "every": 0, "spice": [9, 1], "harvester": 101}}');
+      ok(
+        "WORLD/EVENTS.JSON botanists: place (name or number), square, every, water, spice, harvester read and written back; bad values reported; off by switch",
+        p.problems.length === 0 && p.rules.botanists.place === 3 && p.rules.botanists.square?.join() === "4,-2" && p.rules.botanists.every === 5 &&
+          JSON.stringify(back.rules.botanists) === JSON.stringify(p.rules.botanists) && bad.problems.length === 5 &&
+          campSpot(mem, parseEventRules('{"botanists": {"on": false}}').rules.botanists) === null,
+        bad.problems.join(" | "),
+      );
     }
   } else skip("meetings in the desert", "needs MAP.HSQ, TABLAT.BIN, CONDIT.HSQ and a save");
 }
@@ -4492,9 +4654,32 @@ console.log("\nClose-ups, character prompts, meeting pictures, quests remembered
   );
   const ef = eventFiles([{ path: "hd/event/wreck.jpg" }, { path: "HD/CHAR/0X00.PNG" }, { path: "HD/EVENT/SCOUTS.PNG" }]);
   ok("meeting pictures: a profile's files sorted by meeting", ef.size === 2 && ef.get("wreck")?.path === "hd/event/wreck.jpg" && ef.has("scouts"));
+  {
+    const camp = eventFiles([{ path: "HD/EVENT/BOTANISTS.PNG" }, { path: "HD/EVENT/BOTANISTS2.WEBP" }, { path: "HD/EVENT/BOTANISTS4.PNG" }, { path: "HD/EVENT/BOTANISTS9.PNG" }, { path: "HD/EVENT/WRECK2.PNG" }]);
+    const pick = (n: number) => eventPictureFor(camp, "botanists", n)?.path;
+    const pieces = (n: number) => campPieces(CAMP_SEED).filter((q) => q.from <= n && (q.until === undefined || n < q.until)).length;
+    ok(
+      "meeting pictures: the botanists' camp has a picture per look (HD/EVENT/BOTANISTS<n>), a look without one uses the look before, else the plain one; other meetings have no looks; the camp's pieces grow look by look",
+      hdEventPath("botanists", "png", 3) === "HD/EVENT/BOTANISTS3.PNG" && parseEventFile("HD/EVENT/BOTANISTS3.PNG")?.stage === 3 && parseEventFile("HD/EVENT/BOTANISTS9.PNG") === null &&
+        parseEventFile("HD/EVENT/WRECK2.PNG") === null && camp.size === 3 && camp.has(eventKey("botanists", 2)) &&
+        pick(1) === "HD/EVENT/BOTANISTS.PNG" && pick(2) === "HD/EVENT/BOTANISTS2.WEBP" && pick(3) === "HD/EVENT/BOTANISTS2.WEBP" && pick(5) === "HD/EVENT/BOTANISTS4.PNG" &&
+        eventSlots() === EVENT_KINDS.length - 1 + CAMP_LOOKS.length && [1, 2, 3, 4].every((n) => pieces(n + 1) > pieces(n)) && pieces(1) >= 4,
+      `${[1, 2, 3, 4, 5].map(pieces).join(" ")}`,
+    );
+    const p3 = eventPrompt("botanists", undefined, false, 3);
+    ok(
+      "meeting prompts: a look of the camp says what it is now, all five looks, and to keep it the same place; the cistern is in the green, the trader by his water tank",
+      p3.includes(CAMP_LOOKS[2]) && p3.includes("look 3 of 5") && CAMP_LOOKS.every((l) => p3.includes(l)) && /everything of look 2/.test(p3) &&
+        /green/.test(eventPrompt("cistern")) && /water tank/.test(eventPrompt("trader")) && eventPrompt("trader", undefined, true).includes(CHAR_INFO[0x0d].quirks),
+    );
+  }
   ok(
     "meeting pictures: a prompt for each, with its scene, daylight and the screen's shape",
-    EVENT_PICTURES.length === EVENT_KINDS.length && EVENT_PICTURES.every((e) => { const t = eventPrompt(e.kind); return t.includes(e.scene) && t.includes("daylight") && t.includes("1920×1094"); }),
+    EVENT_PICTURES.length === EVENT_KINDS.length &&
+      EVENT_PICTURES.every((e) => {
+        const t = eventPrompt(e.kind);
+        return t.includes(e.scene.replace("{camp}", e.stages?.[0] ?? "")) && !t.includes("{camp}") && t.includes("daylight") && t.includes("1920×1094");
+      }),
   );
   {
     const people = EVENT_PICTURES.filter((e) => e.people).map((e) => `${e.kind}:${e.people!.looks.map((l) => l.look).join("+")}`).join(",");
@@ -4502,7 +4687,7 @@ console.log("\nClose-ups, character prompts, meeting pictures, quests remembered
     const patrol = eventPrompt("scouts", undefined, true);
     ok(
       "meeting prompts with the remaster's own people: stray Fremen keep the chief's and the troop leader's looks, the patrol the captain's; meetings without people don't change",
-      people === "strayFremen:14+15,scouts:12" &&
+      people === "strayFremen:14+15,scouts:12,trader:13,botanists:14+15" &&
         /already painted/.test(fremen) && /two kinds/.test(fremen) && fremen.includes(`the chief (${CHAR_INFO[0x0e].quirks}; a fitted blue stillsuit (with a huge ribbed blue collar))`) &&
         fremen.includes(CHAR_INFO[0x0f].quirks) && fremen.includes(CHAR_INFO[0x0f].clothes) && !fremen.includes("sand-coloured stillsuits") && !fremen.includes("in the close-up") &&
         !/two kinds/.test(patrol) &&
@@ -5875,6 +6060,8 @@ console.log("\nThe hourly update:");
     }
     // sent off: on its way 4 steps an hour, then it settles (slot, list, equipment counted, its job again)
     {
+      // the hours roll the game's dice (worms take harvesters): seeded, so other tests' rolls don't change this one
+      setSeed(1);
       const { mem, ctx, map } = fresh("ModMe.SAV");
       const t = troopDs(1);
       const from = mem.u16(t + 4);

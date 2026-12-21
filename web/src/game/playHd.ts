@@ -334,8 +334,11 @@ export class PlayHd {
     return c;
   }
 
-  /** The scene with its HD picture, or null (no picture: show the original). */
-  async compose(scene: Scene, folder: string | null = null): Promise<HdFrame | null> {
+  /**
+   * The scene with its HD picture, or null (no picture: show the original).
+   * `under` draws over the picture before the figures (the botanists' camp).
+   */
+  async compose(scene: Scene, folder: string | null = null, under?: (ctx: Ctx2D, width: number, height: number) => void): Promise<HdFrame | null> {
     const found = hdPicturesFor(this.index, scene, folder);
     if (!found) return null;
     let pick = found.group.find((g) => g.ref.sky === null) ?? found.group[0];
@@ -364,6 +367,7 @@ export class PlayHd {
     if (tintFrom !== null && lit) {
       ctx.drawImage(await this.tint(scene, found.id, pick.file.path, bmp, width, height, lit), 0, 0);
     } else ctx.drawImage(bmp, 0, 0, width, height);
+    under?.(ctx, width, height);
 
     // The figures. Views have no character slots of their own; the balcony and the garden do.
     const spots = found.id.startsWith("view/") ? {} : await this.spots(found.id);

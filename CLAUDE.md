@@ -421,7 +421,13 @@ python3 tools/condit_decompiler.py samples/CONDIT.HSQ --chains
   picture `HD/TRAIL/<PHASE>_<KIND>.PNG` in the open desert. Finds at Q: a
   spice cache (DS:0xA0), a wreck's loot at the sietch (1 laser gun 40 %,
   2 krys 30 %, krys + laser 20 %, 2 lasers 10 %: +0x17 / +0x16), a
-  Harkonnen patrol (nearest Harkonnen troop −10–30). Quests done are remembered in
+  Harkonnen patrol (nearest Harkonnen troop −10–30), a cistern under the
+  plants (only where it's green: water +0x1B for the nearest wind-trap), a
+  water trader (water for spice / krys / lasers / weirding from the
+  nearest wind-trap's sietch); and **the botanists' camp** (fixed square
+  near a sietch, F on your map once found, water for spice or a spare
+  harvester every 3 days, the camp grows over 5 looks: `game/campDraw.ts`,
+  `HD/EVENT/BOTANISTS<n>.PNG`). Quests done are remembered in
   the browser (`QuestLog`, "place:k" → day done, localStorage
   `redune.quests.done`, Play + Game tabs; done only from that day on, so an
   older save brings them back; **forget** in the quest list). Used with the

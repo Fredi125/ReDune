@@ -260,7 +260,7 @@ function drawShapes(ctx: Ctx2D, kind: TrailClueKind, p: CluePlace, seed: number,
   ctx.restore();
 }
 
-function makeCanvas(w: number, h: number): HTMLCanvasElement | OffscreenCanvas {
+export function makeCanvas(w: number, h: number): HTMLCanvasElement | OffscreenCanvas {
   if (typeof OffscreenCanvas !== "undefined") return new OffscreenCanvas(w, h);
   const c = document.createElement("canvas");
   c.width = w;

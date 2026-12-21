@@ -26,10 +26,10 @@ import { TravelMap } from "./PlayMap";
 import { characters, gameTime, inRoom, location, place, roomInfo } from "../engine/world";
 import { ACTION_NAMES, bookPages, conditionHolds, DIALOGUE_ENTRIES, entryPtr, ITEMS, kg, phraseIndex, SMUGGLER, smugglers, Talk, type Effect, type Line } from "../engine/talk";
 import { tryWalk, type RoomEvent } from "../engine/events";
-import { characterLook, renderScene, renderView, sceneRgba, SceneFiles, type Scene } from "../engine/scene";
+import { characterLook, OWNER_FIGURE, renderScene, renderView, sceneRgba, SceneFiles, type Scene } from "../engine/scene";
 import { harvesterShown } from "../engine/vehicles";
 import { hdTargetOf, indexPlayHd, placePicturePath, PlayHd, type HdFrame } from "../game/playHd";
-import { drawEventPicture, EVENT_MAX_W, eventFiles, eventHeight, eventTint } from "../game/hdEvents";
+import { drawEventPicture, EVENT_MAX_W, eventFiles, eventHeight, eventPictureFor, eventTint } from "../game/hdEvents";
 import { browserQuestStore } from "../game/questStore";
 import { hdRoomPath, hdViewPath } from "../game/hdOverlay";
 import {
@@ -58,7 +58,11 @@ import { framebufToRGBA, HnmFile } from "../codecs/hnm";
 import { DesertPanel } from "./PlayDesert";
 import {
   acceptJoin,
+  botanistFigures,
+  campBusyText,
+  campEncounter,
   FIND_INFO,
+  footMapNow,
   isFind,
   takeFind,
   DEFAULT_EVENTS,
@@ -72,13 +76,13 @@ import {
   newEventState,
   parseEventRules,
   pathEncounter,
-  pathKinds,
   refuseJoin,
   rollEncounter,
   type EventKind,
   walkOn,
 } from "../engine/encounters";
-import { FootMaps, footStepTo, trailClue, type TrailClue } from "../engine/footMap";
+import { campShown, FootMaps, footStepTo, onCamp, trailClue, type TrailClue } from "../engine/footMap";
+import { type CampLook, campLook, drawCamp, drawCampScene } from "../game/campDraw";
 import { drawTrailClue, hdTrailPath, trailFiles, trailInfo, trailKey } from "../game/trailClues";
 import { formatString } from "../engine/text";
 import { GameAudio, type MusicMode } from "../audio/gameAudio";
@@ -105,6 +109,14 @@ const LANGUAGES: [number, string][] = [
 ];
 const KEY_DIR: Record<string, Dir> = { ArrowUp: "up", ArrowRight: "right", ArrowDown: "down", ArrowLeft: "left" };
 const ROOM_ROWS = 152;
+/** Who speaks a meeting's first line in the log. */
+const MEETING_WHO: Partial<Record<EventKind, string>> = {
+  strayFremen: "In the dunes",
+  scouts: "In the dunes",
+  trader: "On the dunes",
+  cistern: "In the green",
+  botanists: "The botanists",
+};
 
 interface Said {
   who: string;
@@ -433,20 +445,24 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
   // The room, or out in the desert the picture you see there (loc_0380C),
   // with a quest path's clue when you're on its trail (not in the original).
   const [clue, setClue] = useState<{ clue: TrailClue; open: boolean } | null>(null);
+  // Standing at the botanists' camp once it's found (not in the original): its look, drawn over the view.
+  const [camp, setCamp] = useState<CampLook | null>(null);
   useEffect(() => {
     if (!mem) return;
     let live = true;
     const out = !place(mem).inside && onFoot(mem) && travel;
     const dv = out ? desertView(mem, travel.map, rules) : null;
     const fm = dv && isOriginalDesert(rules) ? footMapOf(mem) : null;
-    const c = fm && !meeting ? trailClue(fm, dv!.green) : null;
-    const harvester = dv && !meeting ? harvesterShown(mem, dv, isOriginalDesert(rules)) : null;
-    const job = dv ? renderView(mem, files, dv.file, meeting?.figures ?? [], { harvester }) : renderScene(mem, files);
+    const here = fm?.camp && onCamp(fm) && campShown(fm) ? fm.camp : null;
+    const c = fm && !meeting && !here ? trailClue(fm, dv!.green) : null;
+    const harvester = dv && !meeting && !here ? harvesterShown(mem, dv, isOriginalDesert(rules)) : null;
+    const job = dv ? renderView(mem, files, dv.file, meeting?.figures ?? (here ? botanistFigures() : []), { harvester }) : renderScene(mem, files);
     job.then((s) => {
       if (!live) return;
       if (harvester) audio.sound(SFX.harvester);
       setScene(s);
       setClue(c ? { clue: c, open: !dv!.place } : null);
+      setCamp((old) => (here ? (old?.stage === here.state.stage ? old : campLook(here.state.stage)) : null));
     });
     return () => {
       live = false;
@@ -482,7 +498,9 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
     ctx.putImageData(new ImageData(rgba, 320, ROOM_ROWS), 0, 0);
     // the trail's clue, sharp on the game's pixels
     if (clue && !sunny) drawTrailClue(ctx, 320, ROOM_ROWS, clue.clue, { data: rgba, width: 320, height: ROOM_ROWS });
-  }, [scene, sunScene, sun, cut, cutAt, showMap, clue, closeUp]); // eslint-disable-line react-hooks/exhaustive-deps
+    // the botanists' camp, under the botanists
+    if (camp && !sunny) drawCampScene(ctx, camp, sceneRgba(s, ROOM_ROWS, true), rgba, (i) => s.owner[i] <= OWNER_FIGURE);
+  }, [scene, sunScene, sun, cut, cutAt, showMap, clue, closeUp, camp]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // HD pictures from the profile (game/playHd.ts): the room as the scene
   // says, figures at their spots. The last picture stays up until the next
@@ -530,18 +548,21 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
     }
     let live = true;
     setHdBusy(true);
-    hd.compose(showing, hdFolder)
+    // at the camp, without a picture of it: the camp drawn over the HD view at its size, from its sand
+    const under = camp ? (ctx: CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D, w: number, h: number) => drawCamp(ctx, w, h, camp, { data: ctx.getImageData(0, 0, w, h).data, width: w, height: h }) : undefined;
+    hd.compose(showing, hdFolder, under)
       .then((f) => live && setHdFrame(f ? { frame: f, scene: showing } : null))
       .catch(() => live && setHdFrame(null))
       .finally(() => live && setHdBusy(false));
     return () => {
       live = false;
     };
-  }, [hd, hdOn, showing, hdFolder]);
+  }, [hd, hdOn, showing, hdFolder, camp]);
   // A meeting in the desert with its own picture (HD/EVENT/, game/hdEvents.ts):
   // shown whole in place of the view while the meeting is on, recoloured to the hour.
   const eventPics = useMemo(() => eventFiles(profiles.active?.files ?? []), [profiles.active?.files]);
-  const eventPic = meeting ? eventPics.get(meeting.kind) ?? null : null;
+  // at the botanists' camp: the picture of its look (or the look before), meeting or not
+  const eventPic = camp ? eventPictureFor(eventPics, "botanists", camp.stage) : meeting ? eventPictureFor(eventPics, meeting.kind) : null;
   const [eventFrame, setEventFrame] = useState<{ canvas: HTMLCanvasElement; path: string } | null>(null);
   useEffect(() => {
     if (!eventPic || !hdOn || !showing || cut) {
@@ -688,7 +709,7 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
   const footMapOf = (m: GameMemory) => {
     if (!travel) return null;
     const ev = events.rules;
-    return footMaps.current.at(m, pathKinds(m, ev, travel.map), ev.quests, travel.map ?? undefined);
+    return footMapNow(footMaps.current, m, ev, travel.map ?? undefined);
   };
   /** After a step out there (loc_035AD): the sun, a collapse, walking in, whoever is with you speaking. */
   const desertStep = (r: DesertStep | null, out: boolean, intro: Said[] = []) => {
@@ -723,14 +744,20 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
     if (travel && onFoot(mem)) {
       const fm = isOriginalDesert(rules) ? footMapOf(mem) : null;
       if (fm) {
-        if (footStepTo(fm, mem.u16(4), mem.u16(6), out) && fm.path && !e) {
+        const atQ = footStepTo(fm, mem.u16(4), mem.u16(6), out);
+        if (fm.atCamp && !e) {
+          // the botanists' camp: found from today on; they trade unless they did lately
+          footMaps.current.campFound(fm);
+          m = campEncounter(mem, travel.map, events.rules, fm);
+          if (!m) lines.push({ who: MEETING_WHO.botanists!, text: campBusyText(fm, events.rules), note: "(the botanists' camp, from your profile)" });
+        } else if (atQ && fm.path && !e) {
           fm.met = true;
           m = pathEncounter(mem, fm.path.kind, events.rules, eventRef.current, travel.map, undefined, undefined, fm.place);
         }
       } else if (!e) m = rollEncounter(mem, r, events.rules, eventRef.current, travel.map);
     }
     if (m) {
-      lines.push({ who: m.kind === "strayFremen" || m.kind === "scouts" ? "In the dunes" : "In the sand", text: meetText(m, events.rules), note: "(a meeting from your profile, not in the original)" });
+      lines.push({ who: MEETING_WHO[m.kind] ?? "In the sand", text: meetText(m, events.rules), note: "(a meeting from your profile, not in the original)" });
       setMeeting(m);
     }
     setLog(lines);
@@ -902,7 +929,14 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
     if (c === "walk") add.push({ who: "Paul", text: "", you: true, note: walkOn(meeting, ev) });
     else if (isFind(meeting)) {
       if (c !== "take") return;
-      add.push({ who: "Paul", text: "", you: true, note: FIND_INFO[meeting.kind].action.toLowerCase() }, { who: "Paul", text: "", you: true, note: takeFind(mem, travel.map, meeting, ev).replace(/\.$/, "") + " (the save keeps it)." });
+      const result = takeFind(mem, travel.map, meeting, ev);
+      // a trade at the camp: it grows, and they're busy for a few days (kept in the browser, like the quests done)
+      const fm = meeting.kind === "botanists" && meeting.taken ? footMapOf(mem) : null;
+      if (fm) footMaps.current.campTraded(fm);
+      add.push(
+        { who: "Paul", text: "", you: true, note: FIND_INFO[meeting.kind].action.toLowerCase() },
+        { who: "Paul", text: "", you: true, note: result.replace(/\.$/, "") + (meeting.taken || meeting.kind !== "botanists" ? " (the save keeps it)." : ".") },
+      );
     } else if (meeting.kind === "tracks") {
       if (c !== "follow") return;
       const r = followTracks(makeCtx(texts.cf, mem, phraseText), meeting, ev, walkRef.current);

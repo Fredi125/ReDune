@@ -39,7 +39,7 @@ import { EventPictures } from "./EventPictures";
 import { VehiclePictures } from "./VehiclePictures";
 import { VEHICLES, vehicleFiles } from "../game/hdVehicles";
 import { DESERT_VIEWS, DesertViews, desertViewsDone } from "./DesertViews";
-import { EVENT_PICTURES, eventFiles } from "../game/hdEvents";
+import { eventFiles, eventSlots } from "../game/hdEvents";
 import { hdRoomId, hdViewId } from "../game/hdOverlay";
 import { lightTime } from "../game/hdSky";
 
@@ -603,7 +603,7 @@ export function RoomStudio(props: { active?: boolean } = {}) {
           void openPlace(n);
         }}
         desert={{ done: desertViewsDone(hdIds), of: DESERT_VIEWS.length, open: extra === "desert", onToggle: toggleExtra("desert") }}
-        meetings={{ done: meetingPics, of: EVENT_PICTURES.length, open: extra === "meetings", onToggle: toggleExtra("meetings") }}
+        meetings={{ done: meetingPics, of: eventSlots(), open: extra === "meetings", onToggle: toggleExtra("meetings") }}
         vehicles={{ done: vehiclePics, of: VEHICLES.length, open: extra === "vehicles", onToggle: toggleExtra("vehicles") }}
       />
       {extra === "desert" ? (

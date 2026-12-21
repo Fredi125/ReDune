@@ -43,6 +43,14 @@
  * back (seeded by the sietch and the quest's number, so it's the same each
  * time you walk out). What you've walked is kept per place and day, and the
  * quests you've done, until the page closes.
+ *
+ * The botanists' camp (encounters.ts) is one square of the world, near a
+ * sietch: F on the map of any place it's close to. It's found by standing
+ * on it (with Paul's powers it shows when you're next to it, after the
+ * Water of Life from afar, as B); once found it stays on the map. When you
+ * step onto it, `atCamp` is set for the caller's meeting. That it's found,
+ * and each trade made there (its look grows), are kept with the quests
+ * done ("camp:<place>:found", "camp:<place>:trade:<k>" → the game day).
  */
 import { cellsTo, drankWaterOfLife, hasStillsuits, onFoot, telepathy } from "./desert";
 import type { GameMemory } from "./memory";
@@ -131,9 +139,18 @@ export interface FootPath<K extends string = string> {
  * went), so it never crosses itself or comes back to S. The meeting is one
  * of `kinds`, picked apart so the squares don't depend on which are on.
  */
-export function layPath<K extends string>(place: number, k: number, kinds: readonly K[], rules: QuestRules): FootPath<K> | null {
+export function layPath<K extends string>(place: number, k: number, kinds: readonly K[], rules: QuestRules, avoid?: Square | null): FootPath<K> | null {
   if (!kinds.length) return null;
-  const seed = Math.imul(place + 1, 0x9e3779b1) ^ Math.imul(k + 7, 0x85ebca6b);
+  // a path never runs over the botanists' camp: laid again (seeded the same way each time) until it doesn't
+  for (let salt = 0; salt < 8; salt++) {
+    const p = layOne(place, k, kinds, rules, salt);
+    if (!avoid || salt === 7 || !p.squares.some((q) => q.x === avoid.x && q.y === avoid.y)) return p;
+  }
+  return null;
+}
+
+function layOne<K extends string>(place: number, k: number, kinds: readonly K[], rules: QuestRules, salt: number): FootPath<K> {
+  const seed = (Math.imul(place + 1, 0x9e3779b1) ^ Math.imul(k + 7, 0x85ebca6b)) + Math.imul(salt, 0x27d4eb2f);
   const rnd = seeded(seed);
   const kind = kinds[Math.floor(seeded(seed ^ 0x6a09e667)() * kinds.length)];
   const [lo, hi] = rules.length;
@@ -164,6 +181,40 @@ export function layPath<K extends string>(place: number, k: number, kinds: reado
     last = d;
   }
   return { kind, squares };
+}
+
+/** The botanists' camp in the world (encounters.ts campSpot): its square in steps (longitude, latitude·256 + fraction). */
+export interface CampSpot {
+  key: string;
+  home: string;
+  homeN: number;
+  lon: number;
+  latF: number;
+  /** days they're busy after a trade */
+  every: number;
+}
+
+/** What's been done at the camp by a game day. */
+export interface CampState {
+  found: boolean;
+  /** trades made */
+  trades: number;
+  /** its look, 1..CAMP_STAGES (one more each trade) */
+  stage: number;
+  /** they'd trade now */
+  ready: boolean;
+  /** the day they trade again (null: they haven't traded yet) */
+  next: number | null;
+}
+/** The camp's looks (encounters.ts CAMP_LOOKS). */
+export const CAMP_STAGE_COUNT = 5;
+
+/** The camp on a map: where it is from S, and what's been done there. */
+export interface CampMark extends CampSpot {
+  s: Square;
+  state: CampState;
+  /** sensed on this map (Paul's powers, the Water of Life) though not found yet */
+  seen: boolean;
 }
 
 /** What you know of the desert around a place you walked out of. */
@@ -203,6 +254,10 @@ export interface FootMap<K extends string = string> {
   kinds: string;
   /** when the place has no quest now: the nearest sietch on your map that has one */
   nearest: string | null;
+  /** the botanists' camp when it's near (null: not on this map) */
+  camp: CampMark | null;
+  /** the last reading stepped onto the camp */
+  atCamp: boolean;
 }
 
 export function newFootMap<K extends string>(
@@ -235,6 +290,8 @@ export function newFootMap<K extends string>(
     you: { x: 0, y: 0 },
     kinds: "",
     nearest: null,
+    camp: null,
+    atCamp: false,
   };
   // where you are isn't known before the first reading: only what shows from afar
   if (path && far) fm.shown.add(0);
@@ -257,8 +314,10 @@ function trailAfter(p: FootPath, t: { followed: number; lost: boolean }, s: Squa
   return { followed: -1, lost: true, on: -1 };
 }
 
-/** What shows of the path where you are now (it stays shown). */
+/** What shows of the path where you are now (it stays shown), and of the camp. */
 function reveal<K extends string>(fm: FootMap<K>): void {
+  const c = fm.camp;
+  if (c && (fm.far || dist(fm.you, c.s) <= (fm.sense ? 1 : 0))) c.seen = true;
   const p = fm.path;
   if (!p) return;
   const b = p.squares[0];
@@ -272,6 +331,10 @@ function reveal<K extends string>(fm: FootMap<K>): void {
 function stepOne<K extends string>(fm: FootMap<K>, s: Square): boolean {
   fm.you = s;
   fm.walked.add(squareKey(s));
+  if (fm.camp && s.x === fm.camp.s.x && s.y === fm.camp.s.y) {
+    fm.atCamp = true;
+    fm.camp.seen = true;
+  }
   const p = fm.path;
   if (!p) return false;
   const t = trailAfter(p, fm, s);
@@ -366,6 +429,7 @@ export function leftPlace(mem: GameMemory): LocationRec | null {
  */
 export function footStepTo<K extends string>(fm: FootMap<K>, dx: number, bx: number, out = false): boolean {
   const you = stepSquare(dx, bx, fm.lon, fm.lat);
+  fm.atCamp = false;
   if (out) {
     // out of the place: you're on S, next to whatever is next to it
     fm.you = { x: 0, y: 0 };
@@ -434,11 +498,17 @@ export function trailClue(fm: FootMap, green: boolean): TrailClue | null {
   return { phase, kind: kinds[at.k], index: i, seed: at.seed };
 }
 
-export type SquareKind = "S" | "X" | "B" | "-" | "Q";
+export type SquareKind = "S" | "X" | "B" | "-" | "Q" | "F";
 
-/** What a square shows: S, a path square you've seen, a square you've walked, or nothing yet. */
+/** The camp shows on the map: found, or sensed. */
+export const campShown = (fm: FootMap) => !!fm.camp && (fm.camp.state.found || fm.camp.seen);
+/** You're standing on the camp. */
+export const onCamp = (fm: FootMap) => !!fm.camp && fm.you.x === fm.camp.s.x && fm.you.y === fm.camp.s.y;
+
+/** What a square shows: S, the botanists' camp, a path square you've seen, a square you've walked, or nothing yet. */
 export function squareAt(fm: FootMap, s: Square): SquareKind | null {
   if (s.x === 0 && s.y === 0) return "S";
+  if (fm.camp && campShown(fm) && s.x === fm.camp.s.x && s.y === fm.camp.s.y) return "F";
   const p = fm.path;
   if (p) {
     const i = p.squares.findIndex((q) => q.x === s.x && q.y === s.y);
@@ -458,6 +528,7 @@ export function knownSquares(fm: FootMap): { s: Square; k: SquareKind }[] {
     const k = squareAt(fm, s);
     if (k) out.push({ s, k });
   };
+  if (fm.camp && campShown(fm)) add(fm.camp.s);
   fm.path?.squares.forEach((q, i) => fm.shown.has(i) && add(q));
   for (const key of fm.walked) {
     const [x, y] = key.split(",").map(Number);
@@ -468,8 +539,24 @@ export function knownSquares(fm: FootMap): { s: Square; k: SquareKind }[] {
 
 const days = (n: number) => (n <= 1 ? "tomorrow" : `in ${n} days`);
 
-/** The line under the map: what you know, and where to go. */
+/** What the map says of the botanists' camp ("" when it isn't near or there's nothing to say). */
+export function campHint(fm: FootMap): string {
+  const c = fm.camp;
+  if (!c || fm.waiting) return "";
+  const later = c.state.next !== null ? days(c.state.next - fm.day) : "";
+  if (onCamp(fm)) return c.state.ready ? "The botanists' camp (F)." : `The botanists' camp (F): they'll have more to trade ${later}.`;
+  if (campShown(fm)) return c.state.ready ? "F: the botanists' camp, they'd trade now." : `F: the botanists' camp, more to trade ${later}.`;
+  return fm.place.n === c.homeN ? `Fremen at ${c.home} speak of botanists camped in the dunes nearby.` : "";
+}
+
+/** The line under the map: what you know, and where to go (and the botanists' camp). */
 export function footHint(fm: FootMap, meetingsOn: boolean): string {
+  const main = questHint(fm, meetingsOn);
+  const camp = campHint(fm);
+  return camp ? `${main} ${camp}` : main;
+}
+
+function questHint(fm: FootMap, meetingsOn: boolean): string {
   if (fm.waiting) return "No quests yet: the desert's meetings come once you have stillsuits.";
   const p = fm.path;
   if (p) {
@@ -553,6 +640,10 @@ export class QuestLog implements QuestsDone {
     const d = this.days.get(key);
     return d !== undefined && d <= day;
   }
+  /** The day `key` was done (undefined: not done). */
+  dayOf(key: string): number | undefined {
+    return this.days.get(key);
+  }
   add(key: string, day: number): void {
     const d = this.days.get(key);
     if (d !== undefined && d <= day) return;
@@ -570,6 +661,23 @@ export class QuestLog implements QuestsDone {
     this.store?.save([]);
   }
 }
+
+/** What's been done at the camp by `day`: found, the trades before it (an older save brings fewer back). */
+export function campState(done: QuestLog, key: string, day: number, every: number): CampState {
+  let trades = 0;
+  while (trades < 999 && done.has(`${key}:trade:${trades + 1}`, day)) trades++;
+  const last = trades ? done.dayOf(`${key}:trade:${trades}`)! : null;
+  return {
+    found: trades > 0 || done.has(`${key}:found`, day),
+    trades,
+    stage: Math.min(CAMP_STAGE_COUNT, trades + 1),
+    ready: last === null || day >= last + every,
+    next: last === null ? null : last + every,
+  };
+}
+
+/** How far from S the camp can be and still be on its map, in steps. */
+const CAMP_REACH = 64;
 
 /**
  * The maps you've drawn, per place and day, and the quests you've done
@@ -592,7 +700,7 @@ export class FootMaps<K extends string = string> {
    * what shows of a path follows Paul's powers and the Water of Life (all
    * read from `mem` each time).
    */
-  at(mem: GameMemory, kinds: readonly K[], rules: QuestRules, map?: WorldMap): FootMap<K> | null {
+  at(mem: GameMemory, kinds: readonly K[], rules: QuestRules, map?: WorldMap, camp?: CampSpot | null): FootMap<K> | null {
     const l = onFoot(mem) ? leftPlace(mem) : null;
     if (!l) return null;
     const day = gameDay(mem);
@@ -601,10 +709,15 @@ export class FootMaps<K extends string = string> {
     const far = drankWaterOfLife(mem);
     const key = `${l.n}:${day}:${suits ? 1 : 0}`;
     const k = kinds.join(",");
+    const lon0 = mem.u16(l.ds + 2);
+    const lat0 = s8(mem.u16(l.ds + 4));
+    // the camp from this place, if it's near (its state read again each time: a trade changes it)
+    const rel = camp && suits ? { x: s16(camp.lon - lon0), y: camp.latF - lat0 * 256 } : null;
+    const campSq = rel && (rel.x || rel.y) && Math.abs(rel.x) <= CAMP_REACH && Math.abs(rel.y) <= CAMP_REACH ? rel : null;
     let fm = this.maps.get(key);
     if (!fm) {
       const q = suits ? questTime(l, day, rules) : null;
-      fm = newFootMap(l, mem.u16(l.ds + 2), s8(mem.u16(l.ds + 4)), day, q ? layPath(l.n, q.k, kinds, rules) : null, q, sense, far);
+      fm = newFootMap(l, lon0, lat0, day, q ? layPath(l.n, q.k, kinds, rules, campSq) : null, q, sense, far);
       fm.waiting = !suits;
       fm.near = rules.near;
       fm.kinds = k;
@@ -615,7 +728,7 @@ export class FootMaps<K extends string = string> {
     } else if (fm.kinds !== k && fm.quest) {
       // the same squares (the meeting is picked apart): what you know of them stays, unless there was no path
       const had = !!fm.path;
-      fm.path = layPath(l.n, fm.quest.k, kinds, rules);
+      fm.path = layPath(l.n, fm.quest.k, kinds, rules, campSq);
       fm.kinds = k;
       fm.sense = sense;
       fm.far = far;
@@ -632,7 +745,27 @@ export class FootMaps<K extends string = string> {
       reveal(fm);
     }
     if (fm.met && fm.quest) this.done.add(questKey(l, fm.quest), day);
+    if (camp && campSq) {
+      const seen = (fm.camp?.key === camp.key && fm.camp.seen) || far;
+      fm.camp = { ...camp, s: campSq, state: campState(this.done, camp.key, day, camp.every), seen };
+      if (!fm.walked.size) reveal(fm);
+    } else fm.camp = null;
     return fm;
+  }
+  /** You've come to the camp: it's found from today on. */
+  campFound(fm: FootMap): void {
+    const c = fm.camp;
+    if (!c || c.state.found) return;
+    this.done.add(`${c.key}:found`, fm.day);
+    c.state = campState(this.done, c.key, fm.day, c.every);
+  }
+  /** A trade at the camp today: its look grows, and they're busy for `every` days. */
+  campTraded(fm: FootMap): void {
+    const c = fm.camp;
+    if (!c) return;
+    this.done.add(`${c.key}:found`, fm.day);
+    this.done.add(`${c.key}:trade:${c.state.trades + 1}`, fm.day);
+    c.state = campState(this.done, c.key, fm.day, c.every);
   }
   /** Forget the maps and the quests done. */
   clear(): void {

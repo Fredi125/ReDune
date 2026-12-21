@@ -6,6 +6,7 @@
  *     XXBSXXX     S  the place you left
  *     X--XXXX     B  where a quest's path starts (shown once you're out)
  *     X----QX     -  the path, Q its end (a meeting)
+ *                 F  the botanists' camp (stays once found)
  *
  * You're the white ring. The view keeps you, S and a quest's B in it while
  * they fit, then you and S, else follows you, with an arrow on the edge
@@ -24,9 +25,10 @@ export const SQUARE_COLOURS: Record<SquareKind, { fill: string; text: string }> 
   B: { fill: "#ffe14d", text: "#2a2000" },
   "-": { fill: "#c9a92a", text: "#2a2000" },
   Q: { fill: "#ff5fd2", text: "#2a0020" },
+  F: { fill: "#5fd36b", text: "#052a0b" },
 };
 
-const LETTER: Record<SquareKind, string> = { S: "S", X: "X", B: "B", "-": "–", Q: "Q" };
+const LETTER: Record<SquareKind, string> = { S: "S", X: "X", B: "B", "-": "–", Q: "Q", F: "F" };
 
 /** Where the view starts (its top-left square) for a view w×h squares wide. */
 export function footView(fm: FootMap, w: number, h: number): { x0: number; y0: number } {
@@ -176,6 +178,7 @@ export function FootMapView(props: {
       data-you={`${fm.you.x},${fm.you.y}`}
       data-seen={fm.shown.size}
       data-trail={fm.lost ? "lost" : fm.followed}
+      data-camp={fm.camp ? `${fm.camp.s.x},${fm.camp.s.y}:${fm.camp.state.found ? "found" : fm.camp.seen ? "seen" : "hidden"}:${fm.camp.state.stage}` : ""}
       style={{ display: "block", width: "100%", height: "auto", imageRendering: "pixelated" }}
     />
   );
@@ -232,7 +235,7 @@ export function FootMapView(props: {
         </div>
       )}
       <div className="row muted" style={{ gap: 10, flexWrap: "wrap", marginTop: 4 }} data-testid="foot-map-legend">
-        {(["S", "X", "B", "-", "Q"] as SquareKind[]).map((k) => (
+        {(["S", "X", "B", "-", "Q", "F"] as SquareKind[]).map((k) => (
           <span key={k} className="row" style={{ gap: 4, alignItems: "center" }}>
             <span
               style={{
@@ -249,7 +252,7 @@ export function FootMapView(props: {
             >
               {LETTER[k]}
             </span>
-            {k === "S" ? "where you left" : k === "X" ? "walked" : k === "B" ? "a path starts" : k === "-" ? "the path" : "its end: a meeting"}
+            {k === "S" ? "where you left" : k === "X" ? "walked" : k === "B" ? "a path starts" : k === "-" ? "the path" : k === "Q" ? "its end: a meeting" : "the botanists' camp"}
           </span>
         ))}
         <span className="row" style={{ gap: 4, alignItems: "center" }}>

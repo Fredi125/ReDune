@@ -8,8 +8,11 @@
  *   place you came from (DS:0x1150), over the game screen and below it.
  * - Meetings in the desert (the profile's WORLD/EVENTS.JSON): at the end of
  *   a path (Q) the game is paused, the choice shown over it, and what it
- *   changes (a troop's population, a place on your map) written into the
- *   game's memory before it goes on.
+ *   changes (a troop's population, a place on your map, water, spice)
+ *   written into the game's memory before it goes on.
+ * - The botanists' camp: drawn over the game's view where it stands (the
+ *   botanists in front), or its picture at that look; stepping onto it
+ *   opens their trade unless they traded lately (a note says when).
  */
 import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
@@ -19,7 +22,11 @@ import { desertView, onFoot } from "../engine/desert";
 import {
   acceptJoin,
   anyMeetingOn,
+  botanistFigures,
+  campBusyText,
+  campEncounter,
   FIND_INFO,
+  footMapNow,
   isFind,
   takeFind,
   DEFAULT_EVENTS,
@@ -33,21 +40,21 @@ import {
   newEventState,
   parseEventRules,
   pathEncounter,
-  pathKinds,
   refuseJoin,
   revealPlace,
   seenText,
   storyPlace,
   walkOn,
 } from "../engine/encounters";
-import { type FootMap, FootMaps, footStepTo, trailClue, type TrailClue } from "../engine/footMap";
+import { campShown, type FootMap, FootMaps, footStepTo, onCamp, trailClue, type TrailClue } from "../engine/footMap";
+import { type CampLook, campLook, drawCamp } from "../game/campDraw";
 import type { GameMemory } from "../engine/memory";
 import { WorldMap } from "../engine/travel";
 import { gameTime, location, place } from "../engine/world";
 import { createAssetSource } from "../game/assetSource";
 import { browserQuestStore } from "../game/questStore";
-import { renderView, SceneFiles } from "../engine/scene";
-import { drawEventPicture, EVENT_MAX_W, eventFiles, eventHeight, eventScene, eventTint } from "../game/hdEvents";
+import { OWNER_FIGURE, renderView, sceneRgba, SceneFiles } from "../engine/scene";
+import { drawEventPicture, EVENT_MAX_W, eventFiles, eventHeight, eventPictureFor, eventScene, eventTint } from "../game/hdEvents";
 import { ROOM_H, ROOM_W } from "../game/hdOverlay";
 import { drawTrailClue, trailFiles, trailKey } from "../game/trailClues";
 import { keyOf } from "../game/files";
@@ -125,6 +132,50 @@ function TrailClueLayer(props: {
   return <canvas ref={ref} data-testid="game-trail-clue" data-clue={`${props.clue.phase}/${props.clue.kind}`} style={{ ...props.style, imageRendering: props.smooth ? "auto" : "pixelated" }} />;
 }
 
+/**
+ * The botanists' camp over the game's picture: drawn from the sand in the
+ * game's frame (read again a moment later, once the game has drawn the
+ * view), the botanists (`figures`: their pixels, transparent elsewhere)
+ * in front. Sharp at the game's pixels with HD off, smooth at 3× with it on.
+ */
+function CampLayer(props: {
+  look: CampLook;
+  figures: Uint8ClampedArray | null;
+  smooth: boolean;
+  frame?: () => { w: number; h: number; rgb: Uint8Array | null; rgba: Uint8Array | null } | null;
+  redrawKey: string;
+  style: React.CSSProperties;
+}) {
+  const ref = useRef<HTMLCanvasElement>(null);
+  useEffect(() => {
+    const draw = () => {
+      const c = ref.current;
+      const f = props.frame?.();
+      if (!c || !f || f.w !== ROOM_W || f.h < ROOM_H) return;
+      const data = f.rgba ?? f.rgb;
+      if (!data) return;
+      const scale = props.smooth ? 3 : 1;
+      c.width = ROOM_W * scale;
+      c.height = ROOM_H * scale;
+      const ctx = c.getContext("2d")!;
+      ctx.clearRect(0, 0, c.width, c.height);
+      drawCamp(ctx, c.width, c.height, props.look, { data, width: ROOM_W, height: ROOM_H, channels: f.rgba ? 4 : 3 });
+      if (props.figures) {
+        const figs = document.createElement("canvas");
+        figs.width = ROOM_W;
+        figs.height = ROOM_H;
+        figs.getContext("2d")!.putImageData(new ImageData(new Uint8ClampedArray(props.figures), ROOM_W, ROOM_H), 0, 0);
+        ctx.imageSmoothingEnabled = false;
+        ctx.drawImage(figs, 0, 0, c.width, c.height);
+      }
+    };
+    draw();
+    const t = window.setTimeout(draw, 350);
+    return () => clearTimeout(t);
+  }, [props.redrawKey, props.smooth, props.figures]); // eslint-disable-line react-hooks/exhaustive-deps
+  return <canvas ref={ref} data-testid="game-camp" data-stage={props.look.stage} style={{ ...props.style, imageRendering: props.smooth ? "auto" : "pixelated" }} />;
+}
+
 export function GameLive(props: {
   link: MemLink | null;
   /** the emulator is on (running or paused) */
@@ -164,6 +215,15 @@ export function GameLive(props: {
     if (key === trailKeyRef.current) return;
     trailKeyRef.current = key;
     setTrail(t ? { ...t, key } : null);
+  };
+  /** at the botanists' camp once it's found: its look over the game, and when they trade again if not now */
+  const [camp, setCamp] = useState<{ look: CampLook; view: string; note: string | null; key: string } | null>(null);
+  const campKeyRef = useRef("");
+  const showCamp = (c: { stage: number; view: string; note: string | null } | null, hour: number) => {
+    const key = c ? `${c.stage}/${c.view}/${hour}/${c.note ?? ""}` : "";
+    if (key === campKeyRef.current) return;
+    campKeyRef.current = key;
+    setCamp(c ? { look: campLook(c.stage), view: c.view, note: c.note, key } : null);
   };
   // the game has been on a while (then the screen says if the link isn't there)
   const lateRef = useRef(false);
@@ -238,9 +298,32 @@ export function GameLive(props: {
   // screen while the game is paused for it, recoloured to the game's hour.
   const sceneFiles = useMemo(() => new SceneFiles((n) => source.find(n).then((f) => f?.bytes ?? null)), [source]);
   const eventPics = useMemo(() => eventFiles(profiles.active?.files ?? []), [profiles.active?.files]);
-  const meetingKind = meeting?.e.kind ?? null;
-  const eventPic = meetingKind && props.hdOn !== false ? eventPics.get(meetingKind) ?? null : null;
+  // at the camp: the picture of its look (or the look before), meeting or not
+  const meetingKind: EventKind | null = meeting?.e.kind ?? (camp ? "botanists" : null);
+  const eventPic =
+    meetingKind && props.hdOn !== false ? eventPictureFor(eventPics, meetingKind, meetingKind === "botanists" ? camp?.look.stage ?? (meeting && isFind(meeting.e) ? meeting.e.camp?.stage : null) : null) : null;
   const [eventCanvas, setEventCanvas] = useState<HTMLCanvasElement | null>(null);
+  // the botanists' pixels for the camp layer (the view where you stand, at the game's hour)
+  const [campFigures, setCampFigures] = useState<Uint8ClampedArray | null>(null);
+  useEffect(() => {
+    const mem = snapRef.current?.mem;
+    if (!camp || !mem) {
+      setCampFigures(null);
+      return;
+    }
+    let live = true;
+    renderView(mem, sceneFiles, camp.view, botanistFigures())
+      .then((sc) => {
+        if (!live || sc.missing.length) return;
+        const rgba = sceneRgba(sc, ROOM_H);
+        for (let i = 0; i < ROOM_W * ROOM_H; i++) if (!(sc.owner[i] <= OWNER_FIGURE)) rgba[i * 4 + 3] = 0;
+        setCampFigures(rgba);
+      })
+      .catch(() => live && setCampFigures(null));
+    return () => {
+      live = false;
+    };
+  }, [camp?.key, sceneFiles]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     const mem = snapRef.current?.mem;
     if (!eventPic || !meetingKind || !mem) {
@@ -259,7 +342,7 @@ export function GameLive(props: {
     return () => {
       live = false;
     };
-  }, [eventPic, meetingKind, sceneFiles]);
+  }, [eventPic, meetingKind, sceneFiles, camp?.look.stage]); // eslint-disable-line react-hooks/exhaustive-deps
   // A trail's own picture (HD/TRAIL/, game/trailClues.ts) in the open desert, recoloured to the hour; else the clue alone is drawn.
   const trailPics = useMemo(() => trailFiles(profiles.active?.files ?? []), [profiles.active?.files]);
   const trailPic = trail?.open && props.hdOn !== false && !meeting ? trailPics.get(trailKey(trail.clue.phase, trail.clue.kind)) ?? null : null;
@@ -287,7 +370,7 @@ export function GameLive(props: {
   const [, setViewRev] = useState(0);
   useEffect(() => {
     const host = props.overlayHost;
-    if ((!eventCanvas && !trail) || !host || typeof ResizeObserver === "undefined") return;
+    if ((!eventCanvas && !trail && !camp) || !host || typeof ResizeObserver === "undefined") return;
     const ro = new ResizeObserver(() => setViewRev((v) => v + 1));
     ro.observe(host);
     const t = window.setTimeout(() => setViewRev((v) => v + 1), 50);
@@ -295,7 +378,7 @@ export function GameLive(props: {
       ro.disconnect();
       clearTimeout(t);
     };
-  }, [eventCanvas, !!trail, props.overlayHost]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [eventCanvas, !!trail, !!camp, props.overlayHost]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // The meetings, from the active profile (as in the Play tab).
   const eventsFile = profiles.active?.files.find((f) => keyOf(f.path) === EVENTS_PATH) ?? null;
@@ -375,6 +458,7 @@ export function GameLive(props: {
       foot.current = null;
       wasInside.current = true;
       showTrail(null, 0);
+      showCamp(null, 0);
       return;
     }
     const out = wasInside.current === true;
@@ -383,14 +467,28 @@ export function GameLive(props: {
     const map = mapRef.current ?? undefined;
     // tracks can't lead to the sietch that moves the story on: only the game itself can do that
     const skip = (l: Parameters<typeof storyPlace>[1]) => storyPlace(mem, l);
-    const kinds = pathKinds(mem, rules, map, skip);
-    const fm = footMaps.current.at(mem, kinds, rules.quests, map);
+    const fm = footMapNow(footMaps.current, mem, rules, map, skip);
     foot.current = fm;
     const atQ = !!fm && footStepTo(fm, mem.u16(4), mem.u16(6), out);
+    // the botanists' camp: found from today on; they trade unless they did lately
+    let busy: string | null = null;
+    if (fm?.atCamp && !meetingRef.current) {
+      footMaps.current.campFound(fm);
+      const e = campEncounter(mem, map, rules, fm);
+      if (e) {
+        props.pause();
+        setMeeting({ e, lines: [meetText(e, rules)] });
+        props.onMeeting(true);
+      } else busy = campBusyText(fm, rules);
+    }
+    const hour = mem.u16(2) & 15;
     // the clue where you stand on the trail (the view the game shows there: loc_0380C)
     const dv = fm && map ? desertView(mem, map) : null;
-    const c = dv && !meetingRef.current ? trailClue(fm!, dv.green) : null;
-    showTrail(c ? { clue: c, open: !dv!.place, view: dv!.file } : null, mem.u16(2) & 15);
+    const here = fm?.camp && dv && onCamp(fm) && campShown(fm) ? fm.camp : null;
+    if (here) showCamp({ stage: here.state.stage, view: dv!.file, note: busy ?? camp?.note ?? null }, hour);
+    else showCamp(null, hour);
+    const c = dv && !meetingRef.current && !here ? trailClue(fm!, dv.green) : null;
+    showTrail(c ? { clue: c, open: !dv!.place, view: dv!.file } : null, hour);
     if (!fm || !atQ || meetingRef.current || !fm.path) return;
     fm.met = true;
     if (map) map.mark(mem);
@@ -441,6 +539,8 @@ export function GameLive(props: {
         const text = takeFind(mem, map, e, rules);
         const n = await link.writeChanges(before, mem);
         lines.push(n < 0 ? "The game's memory couldn't be written: nothing was changed." : text);
+        // a trade at the camp: it grows, and they're busy for a few days
+        if (n >= 0 && e.kind === "botanists" && e.taken && foot.current) footMaps.current.campTraded(foot.current);
       } else lines.push(walkOn(e, rules));
     } else if (what === "mark") {
       e.stage = "done";
@@ -566,6 +666,28 @@ export function GameLive(props: {
         )
       : null;
 
+  // The botanists' camp over the game (under the meeting's box): its picture with HD on, else drawn over the game's view.
+  const cv = camp ? props.view?.() ?? null : null;
+  const campStyle = cv ? ({ position: "absolute", left: cv.x, top: cv.y, width: cv.w, height: (cv.h * ROOM_H) / (cv.frameH || 200), zIndex: 3, pointerEvents: "none" } as const) : null;
+  const campBox =
+    camp && props.overlayHost && campStyle && !(meeting && eventCanvas)
+      ? createPortal(
+          <>
+            {eventCanvas ? (
+              <CanvasCopy canvas={eventCanvas} testid="game-camp-picture" style={campStyle} />
+            ) : (
+              <CampLayer look={camp.look} figures={campFigures} smooth={props.hdOn !== false} frame={props.frame} redrawKey={camp.key} style={campStyle} />
+            )}
+            {camp.note && !meeting && (
+              <div className="game-camp-note" data-testid="game-camp-note" style={{ left: cv!.x + 8, top: cv!.y + 8 }}>
+                {camp.note}
+              </div>
+            )}
+          </>,
+          props.overlayHost,
+        )
+      : null;
+
   const hudBox =
     mem && fm && props.overlayHost && !meeting
       ? createPortal(
@@ -618,6 +740,7 @@ export function GameLive(props: {
     <div className="panel small" style={{ marginTop: 8 }} data-testid="game-live">
       {overlay}
       {trailBox}
+      {campBox}
       {hudBox}
       {linkChip}
       <div className="row" style={{ gap: 8, flexWrap: "wrap", alignItems: "baseline" }}>

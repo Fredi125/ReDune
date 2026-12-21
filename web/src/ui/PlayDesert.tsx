@@ -224,7 +224,7 @@ export function EventsEditor({ events, onEvents, where = "play" }: { events: Eve
             onChange={(e) => (e.currentTarget.blur(), onEvents(withEvent(events, k, e.currentTarget.checked)))}
           />
           {FIND_INFO[k].label(events[k])}
-          {where === "play" ? " (quests only)" : ""}
+          {where === "play" ? (k === "botanists" ? " (with the original's steps: F on your map)" : " (quests only)") : ""}
         </label>
       ))}
       {pathNote}

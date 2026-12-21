@@ -14,7 +14,20 @@
  * - **finds**, only at a quest's end: a spice cache (spice for your stock),
  *   a wrecked Harkonnen ornithopter (a laser gun or two, or krys knives, for
  *   the sietch you left: `loot`, 2 guns only now and then), a
- *   Harkonnen patrol (your Fremen ambush it): FIND_INFO / takeFind.
+ *   Harkonnen patrol (your Fremen ambush it), a buried cistern (only where
+ *   the desert round the sietch you left is green: water for the nearest
+ *   wind-trap), a water trader (water for the nearest wind-trap, for spice
+ *   from your stock or krys knives, laser guns or weirding modules from that
+ *   sietch: `offers`): FIND_INFO / takeFind. The water is a place's +0x1B,
+ *   the reserve its wind-trap fills (hourly.ts, up to 250); only a sietch
+ *   with a wind-trap (+0x0A bit 0x20) takes it (without one +0x1B counts
+ *   the wind-trap being built).
+ * - **the botanists**: a few Fremen botanists camped at one square near a
+ *   sietch (`place`, `square`; footMap.ts draws it F once found). They ask
+ *   for water from the nearest wind-trap and give spice they've no use for,
+ *   or now and then a spare harvester; then they're busy `every` days, and
+ *   their camp grows with each trade (5 looks: CAMP_LOOKS). campEncounter /
+ *   takeFind; what's been traded is kept with the quests done.
  * - **tracks**: fresh tracks in the sand lead to a place that isn't on your
  *   map yet (one whose chapter has come, the rule your companions use when
  *   they spot places from the air: loc_04101), within `range` map cells.
@@ -60,16 +73,19 @@ import { addPopulation, allTroops, isFremen, MAX_POPULATION, type Troop, TROOP_B
 import { currentRecord, enterPlace, headingTo, isPackPlace, type TravelNote, type WorldMap } from "./travel";
 import { locations, type LocationRec } from "./world";
 import { kg } from "./smuggler";
-import { DEFAULT_QUESTS, MAX_EVERY, MAX_NEAR, MAX_PATH_LENGTH, type QuestRules } from "./footMap";
+import { type CampSpot, DEFAULT_QUESTS, type FootMap, type FootMaps, MAX_EVERY, MAX_NEAR, MAX_PATH_LENGTH, type QuestRules, seeded } from "./footMap";
 
 export const EVENTS_PATH = "WORLD/EVENTS.JSON";
 
 /** Meetings that come by chance on longer walks (the Play tab), and at quests. */
 type RolledKind = "strayFremen" | "tracks";
-/** Meetings only at a quest's end (Q): something found, one choice. */
-export type FindKind = "spiceCache" | "wreck" | "scouts";
+/** Meetings only at a quest's end (Q): something found or someone met, one choice. */
+export type QuestFindKind = "spiceCache" | "wreck" | "scouts" | "cistern" | "trader";
+/** One-choice meetings: the quests' finds, and the botanists at their camp. */
+export type FindKind = QuestFindKind | "botanists";
 export type EventKind = RolledKind | FindKind;
-export const FIND_KINDS: FindKind[] = ["spiceCache", "wreck", "scouts"];
+export const QUEST_FINDS: QuestFindKind[] = ["spiceCache", "wreck", "scouts", "cistern", "trader"];
+export const FIND_KINDS: FindKind[] = [...QUEST_FINDS, "botanists"];
 export const EVENT_KINDS: EventKind[] = ["strayFremen", "tracks", ...FIND_KINDS];
 
 export interface StrayFremenText {
@@ -127,12 +143,18 @@ export interface TracksRules extends Common {
   text: TracksText;
 }
 
-/** The lines of a find: what you see, after the choice, when there's nothing to take, walking on. */
+/** The lines of a find: what you see, after the choice, when there's nothing to take, walking on (the botanists have more). */
 export interface FindText {
   meet: string;
   done: string;
   nothing: string;
   left: string;
+  /** the botanists: no wind-trap to draw water from */
+  dry?: string;
+  /** the botanists: traded lately, more in a few days */
+  busy?: string;
+  /** the botanists: their camp after a trade */
+  grown?: string;
 }
 
 /** A find at a quest's end: how much, from..to (kg of spice, Harkonnen men; the wreck has `loot`). */
@@ -161,6 +183,73 @@ export const MAX_LOOT = 50;
 export interface WreckRules extends FindRules {
   loot: WreckLoot[];
 }
+
+/** A place's water reserve (+0x1B): its wind-trap fills it up to 250 (hourly.ts, map_func_qq). */
+export const WATER = 0x1b;
+export const WATER_MAX = 0xfa;
+const hasWindtrap = (mem: GameMemory, l: LocationRec) => !!(mem.u8(l.ds + 0x0a) & 0x20);
+
+/** What the trader takes: spice from your stock (DS:0xA0, in kg here) or a sietch's krys knives, laser guns, weirding modules (+0x14 + item, smuggler.ts ITEMS). */
+export type TradeItem = "spice" | "krys" | "lasers" | "weirding";
+export const TRADE_ITEMS: Record<TradeItem, { off: number | null; one: string; many: string; lo: number; hi: number }> = {
+  spice: { off: null, one: "spice", many: "spice", lo: 10, hi: 10000 },
+  krys: { off: 0x16, one: "a krys knife", many: "krys knives", lo: 1, hi: 50 },
+  lasers: { off: 0x17, one: "a laser gun", many: "laser guns", lo: 1, hi: 50 },
+  weirding: { off: 0x18, one: "a weirding module", many: "weirding modules", lo: 1, hi: 50 },
+};
+export const TRADE_ITEM_NAMES = Object.keys(TRADE_ITEMS) as TradeItem[];
+/** One of the trader's deals: `n` of the item (kg of spice) for `water`. */
+export interface TradeOffer {
+  item: TradeItem;
+  n: number;
+  water: number;
+}
+export const DEFAULT_TRADER_OFFERS: TradeOffer[] = [
+  { item: "spice", n: 300, water: 30 },
+  { item: "krys", n: 2, water: 25 },
+  { item: "lasers", n: 1, water: 30 },
+  { item: "weirding", n: 1, water: 50 },
+];
+export interface TraderRules extends FindRules {
+  offers: TradeOffer[];
+}
+
+/** "300 kg of spice", "2 krys knives", "a weirding module" */
+export function priceText(o: { item: TradeItem; n: number }): string {
+  const t = TRADE_ITEMS[o.item];
+  if (o.item === "spice") return `${o.n.toLocaleString("en")} kg of spice`;
+  return o.n === 1 ? t.one : `${o.n} ${t.many}`;
+}
+
+/** The place (or your stock, for spice) has the trader's price. */
+export function canPay(mem: GameMemory, l: LocationRec, o: TradeOffer): boolean {
+  const off = TRADE_ITEMS[o.item].off;
+  return off === null ? mem.u16(0xa0) * 10 >= o.n : mem.u8(l.ds + off) >= o.n;
+}
+
+/** The botanists' camp as it grows: what you see there after 0, 1, 2, 3, 4 or more trades. */
+export const CAMP_LOOKS = [
+  "two low tents and a bed of seedlings shaded by a stretched cloth",
+  "tents round rows of young plants and a dew collector",
+  "a small farm: beds of green, three tents and young palms",
+  "a farm walled against the wind, with palms and dew collectors",
+  "a settlement: stone houses and a small wind-trap among palms and gardens",
+];
+export const CAMP_STAGES = CAMP_LOOKS.length;
+
+export interface BotanistRules extends FindRules {
+  /** their camp is near this sietch: its name, or its location number */
+  place: string | number;
+  /** where, in steps from it (x east, y south); null = picked from the place, 5 to 7 squares out */
+  square: [number, number] | null;
+  /** days they're busy after a trade */
+  every: number;
+  /** kg of spice they give, from, to (amount = the water they ask); both grow by a quarter with each look of the camp */
+  spice: [number, number];
+  /** percent of the trades they give a spare harvester instead, once the camp has grown */
+  harvester: number;
+}
+export const MAX_CAMP_SQUARE = 40;
 
 /** "2 laser guns", "a krys knife and a laser gun" */
 export function lootText(l: { lasers: number; krys: number }): string {
@@ -193,6 +282,31 @@ export const FIND_INFO: Record<FindKind, { key: string; lo: number; hi: number; 
     action: "SEND YOUR FREMEN",
     label: (r) => `a Harkonnen patrol: your Fremen ambush it, the nearest Harkonnen troop loses ${r.amount[0]}–${r.amount[1]} men`,
   },
+  cistern: {
+    key: "water",
+    lo: 1,
+    hi: WATER_MAX,
+    action: "CARRY THE WATER HOME",
+    label: (r) => `a buried cistern, only where the desert round the sietch you left is green: ${r.amount[0]}–${r.amount[1]} water for the nearest wind-trap (+0x1B)`,
+  },
+  trader: {
+    key: "offers",
+    lo: 1,
+    hi: WATER_MAX,
+    action: "TRADE WITH HIM",
+    label: (r) =>
+      `a water trader: water for the nearest wind-trap, for ${((r as TraderRules).offers ?? DEFAULT_TRADER_OFFERS).map((o) => `${priceText(o)} (${o.water})`).join(" or ")}`,
+  },
+  botanists: {
+    key: "water",
+    lo: 1,
+    hi: WATER_MAX,
+    action: "GIVE THEM WATER",
+    label: (r) => {
+      const b = r as BotanistRules;
+      return `the botanists' camp near ${b.place}: ${b.amount[0]}–${b.amount[1]} water from the nearest wind-trap for ${b.spice[0]}–${b.spice[1]} kg of spice (a harvester ${b.harvester}% of the time once it's grown), every ${b.every} days; the camp grows with each trade`;
+    },
+  },
 };
 
 export const FIND_TEXT: Record<FindKind, FindText> = {
@@ -214,6 +328,27 @@ export const FIND_TEXT: Record<FindKind, FindText> = {
     nothing: "You have no troops to send against them, and slip away before they see you.",
     left: "You slip away before they see you.",
   },
+  cistern: {
+    meet: "Where the new plants grow thickest the sand is dark and damp: their roots have found an old Fremen cistern, sealed long ago and still full of water.",
+    done: "Your Fremen carry it to {place}: {n} measures of water for its wind-trap ({before} → {after}).",
+    nothing: "There's no wind-trap near that could hold it: you leave the cistern to the plants.",
+    left: "You leave the cistern to the plants.",
+  },
+  trader: {
+    meet: "A crawler grinds over the crest of a dune, a great water tank strapped on its back. Its driver, a wanderer who answers to no sietch, hails you: he'll fill the wind-trap at {place} with {water} measures of water, for {price}.",
+    done: "He drains his tank into the wind-trap at {place} ({before} → {after}) and loads {price}.",
+    nothing: "{place} hasn't {price} to give him: he drives on.",
+    left: "You let him drive on.",
+  },
+  botanists: {
+    meet: "Among the dunes you come upon the camp of a few Fremen botanists who answer to no sietch: {camp}. Their plants are thirsty: they ask for {water} measures of water from {place}, and offer {gift} in return.",
+    done: "You send word to {place}: {water} measures of water go to the botanists ({before} → {after}), and you get {got}.",
+    nothing: "{place} hasn't the water to spare ({n} left): the botanists will wait.",
+    left: "You leave the botanists to their plants.",
+    dry: "You have no wind-trap to draw water from: the botanists will wait.",
+    busy: "The botanists are busy in their beds: they'll have more to trade {days}.",
+    grown: "With the water their camp grows: {camp}.",
+  },
 };
 
 export interface EventRules {
@@ -222,6 +357,9 @@ export interface EventRules {
   spiceCache: FindRules;
   wreck: WreckRules;
   scouts: FindRules;
+  cistern: FindRules;
+  trader: TraderRules;
+  botanists: BotanistRules;
   /** where the meetings wait with the original's steps: quests at some sietches */
   quests: QuestRules;
 }
@@ -249,6 +387,9 @@ export const DEFAULT_EVENTS: EventRules = {
   spiceCache: { on: true, amount: [250, 750], text: FIND_TEXT.spiceCache },
   wreck: { on: true, amount: [0, 2], loot: DEFAULT_WRECK_LOOT, text: FIND_TEXT.wreck },
   scouts: { on: true, amount: [10, 30], text: FIND_TEXT.scouts },
+  cistern: { on: true, amount: [20, 50], text: FIND_TEXT.cistern },
+  trader: { on: true, amount: [25, 50], offers: DEFAULT_TRADER_OFFERS, text: FIND_TEXT.trader },
+  botanists: { on: true, amount: [15, 25], place: "Tuono-Tabr", square: null, every: 3, spice: [300, 500], harvester: 25, text: FIND_TEXT.botanists },
   quests: DEFAULT_QUESTS,
 };
 
@@ -270,6 +411,9 @@ export function parseEventRules(text: string): { rules: EventRules; problems: st
     spiceCache: { ...DEFAULT_EVENTS.spiceCache, amount: [...DEFAULT_EVENTS.spiceCache.amount], text: { ...FIND_TEXT.spiceCache } },
     wreck: { ...DEFAULT_EVENTS.wreck, amount: [...DEFAULT_EVENTS.wreck.amount], loot: DEFAULT_WRECK_LOOT.map((l) => ({ ...l })), text: { ...FIND_TEXT.wreck } },
     scouts: { ...DEFAULT_EVENTS.scouts, amount: [...DEFAULT_EVENTS.scouts.amount], text: { ...FIND_TEXT.scouts } },
+    cistern: { ...DEFAULT_EVENTS.cistern, amount: [...DEFAULT_EVENTS.cistern.amount], text: { ...FIND_TEXT.cistern } },
+    trader: { ...DEFAULT_EVENTS.trader, amount: [...DEFAULT_EVENTS.trader.amount], offers: DEFAULT_TRADER_OFFERS.map((o) => ({ ...o })), text: { ...FIND_TEXT.trader } },
+    botanists: { ...DEFAULT_EVENTS.botanists, amount: [...DEFAULT_EVENTS.botanists.amount], spice: [...DEFAULT_EVENTS.botanists.spice], text: { ...FIND_TEXT.botanists } },
     quests: { ...DEFAULT_QUESTS, every: [...DEFAULT_QUESTS.every], length: [...DEFAULT_QUESTS.length] },
   });
   let json: unknown;
@@ -338,7 +482,7 @@ export function parseEventRules(text: string): { rules: EventRules; problems: st
       if (typeof o.on === "boolean") r.on = o.on;
       else problems.push(`${kind}.on should be true or false`);
     }
-    const a = o[info.key];
+    const a = kind === "trader" ? undefined : o[info.key];
     let amountRead = false;
     if (a !== undefined) {
       if (Array.isArray(a) && a.length === 2 && a.every((v) => Number.isInteger(v) && v >= info.lo && v <= info.hi) && (a[0] as number) <= (a[1] as number)) {
@@ -346,7 +490,78 @@ export function parseEventRules(text: string): { rules: EventRules; problems: st
         amountRead = true;
       } else problems.push(`${kind}.${info.key} should be [from, to], whole numbers from ${info.lo} to ${info.hi}`);
     }
-    const known = kind === "wreck" ? ["on", "loot", info.key, "text"] : ["on", info.key, "text"];
+    const known =
+      kind === "wreck"
+        ? ["on", "loot", info.key, "text"]
+        : kind === "trader"
+          ? ["on", "offers", "text"]
+          : kind === "botanists"
+            ? ["on", info.key, "place", "square", "every", "spice", "harvester", "text"]
+            : ["on", info.key, "text"];
+    if (kind === "trader" && o.offers !== undefined) {
+      const rows = Array.isArray(o.offers) ? o.offers : null;
+      const read: TradeOffer[] = [];
+      for (const row of rows ?? []) {
+        const x = row && typeof row === "object" && !Array.isArray(row) ? (row as Record<string, unknown>) : null;
+        const items = x ? TRADE_ITEM_NAMES.filter((k) => x[k] !== undefined) : [];
+        const extra = x ? Object.keys(x).filter((k) => k !== "water" && !(TRADE_ITEM_NAMES as string[]).includes(k)) : [];
+        const item = items[0];
+        const n = item ? x![item] : undefined;
+        const w = x?.water;
+        if (
+          !x ||
+          items.length !== 1 ||
+          extra.length ||
+          !Number.isInteger(n) ||
+          (n as number) < TRADE_ITEMS[item].lo ||
+          (n as number) > TRADE_ITEMS[item].hi ||
+          !Number.isInteger(w) ||
+          (w as number) < 1 ||
+          (w as number) > WATER_MAX
+        ) {
+          read.length = 0;
+          break;
+        }
+        read.push({ item, n: n as number, water: w as number });
+      }
+      if (read.length) (r as TraderRules).offers = read;
+      else
+        problems.push(
+          `trader.offers should be a list like [{"spice": 300, "water": 30}, {"krys": 2, "water": 25}]: one of ${TRADE_ITEM_NAMES.join(", ")} (kg of spice 10 to 10000, else 1 to 50) and the water for it, 1 to ${WATER_MAX}`,
+        );
+    }
+    if (kind === "trader") {
+      const t = r as TraderRules;
+      r.amount = [Math.min(...t.offers.map((x) => x.water)), Math.max(...t.offers.map((x) => x.water))];
+    }
+    if (kind === "botanists") {
+      const b = r as BotanistRules;
+      if (o.place !== undefined) {
+        if ((typeof o.place === "string" && o.place.trim()) || (Number.isInteger(o.place) && (o.place as number) >= 1 && (o.place as number) <= 255))
+          b.place = typeof o.place === "string" ? o.place.trim() : (o.place as number);
+        else problems.push("botanists.place should be a sietch's name, or its location number");
+      }
+      if (o.square !== undefined) {
+        const q = o.square;
+        if (q === null) b.square = null;
+        else if (Array.isArray(q) && q.length === 2 && q.every((v) => Number.isInteger(v) && Math.abs(v as number) <= MAX_CAMP_SQUARE) && (q[0] || q[1]))
+          b.square = [q[0] as number, q[1] as number];
+        else problems.push(`botanists.square should be [x, y], steps east and south of the sietch, whole numbers up to ${MAX_CAMP_SQUARE} (not [0, 0]), or null`);
+      }
+      if (o.every !== undefined) {
+        if (Number.isInteger(o.every) && (o.every as number) >= 1 && (o.every as number) <= MAX_EVERY) b.every = o.every as number;
+        else problems.push(`botanists.every should be a whole number of days from 1 to ${MAX_EVERY}`);
+      }
+      if (o.spice !== undefined) {
+        const v = o.spice;
+        if (Array.isArray(v) && v.length === 2 && v.every((x) => Number.isInteger(x) && x >= 10 && x <= 10000) && (v[0] as number) <= (v[1] as number)) b.spice = [v[0] as number, v[1] as number];
+        else problems.push("botanists.spice should be [from, to], whole kg from 10 to 10000");
+      }
+      if (o.harvester !== undefined) {
+        if (typeof o.harvester === "number" && o.harvester >= 0 && o.harvester <= 100) b.harvester = o.harvester;
+        else problems.push("botanists.harvester should be a percent from 0 to 100");
+      }
+    }
     if (kind === "wreck") {
       const w = r as WreckRules;
       // an older file's "guns": [from, to] laser guns, each as likely
@@ -439,10 +654,15 @@ export function eventRulesJson(r: EventRules): string {
   if (Object.keys(tt).length) tracks.text = tt;
   const finds: Record<string, unknown> = {};
   for (const k of FIND_KINDS) {
+    const b = r.botanists;
     const f: Record<string, unknown> =
       k === "wreck"
         ? { on: r.wreck.on, loot: r.wreck.loot.map((l) => ({ ...(l.lasers ? { lasers: l.lasers } : {}), ...(l.krys ? { krys: l.krys } : {}), percent: l.percent })) }
-        : { on: r[k].on, [FIND_INFO[k].key]: r[k].amount };
+        : k === "trader"
+          ? { on: r.trader.on, offers: r.trader.offers.map((o) => ({ [o.item]: o.n, water: o.water })) }
+          : k === "botanists"
+            ? { on: b.on, place: b.place, ...(b.square ? { square: b.square } : {}), every: b.every, water: b.amount, spice: b.spice, harvester: b.harvester }
+            : { on: r[k].on, [FIND_INFO[k].key]: r[k].amount };
     const ft = changed(r[k].text, FIND_TEXT[k]);
     if (Object.keys(ft).length) f.text = ft;
     finds[k] = f;
@@ -491,18 +711,24 @@ export interface TracksEncounter {
   figures: ViewFigure[];
 }
 
-/** A find at a quest's end: one choice (FIND_INFO action) or walking on. */
+/** A find at a quest's end, or the botanists: one choice (FIND_INFO action) or walking on. */
 export interface FindEncounter {
   kind: FindKind;
   stage: "met" | "done";
-  /** kg of spice, laser guns (the wreck), Harkonnen men */
+  /** kg of spice, laser guns (the wreck), Harkonnen men; water (the cistern, the trader, what the botanists ask) */
   amount: number;
   /** the wreck's krys knives */
   krys?: number;
-  /** the sietch you left (a wreck's guns go there) */
+  /** the sietch you left (a wreck's guns go there); the wind-trap's sietch the water goes to or comes from (null: none) */
   place: LocationRec | null;
-  /** nobody stands in the view */
+  /** who stands in the view (the patrol, the trader, the botanists) */
   figures: ViewFigure[];
+  /** the trader's price */
+  offer?: TradeOffer;
+  /** the botanists: their camp, its look (1..5) and what they give */
+  camp?: { key: string; stage: number; gift: "spice" | "harvester"; spice: number };
+  /** the choice was made and something changed hands (the botanists' camp grows) */
+  taken?: boolean;
 }
 
 export type Encounter = StrayEncounter | TracksEncounter | FindEncounter;
@@ -511,9 +737,25 @@ export const isFind = (e: Encounter): e is FindEncounter => (FIND_KINDS as strin
 const fill = (t: string, v: Record<string, string | number>) => t.replace(/\{(\w+)\}/g, (m, k) => (k in v ? String(v[k]) : m));
 const hoursText = (n: number) => (n === 1 ? "an hour" : `${n} hours`);
 
+/** The botanists' gift, as they offer it and as you get it. */
+function giftText(e: FindEncounter): { gift: string; got: string } {
+  const c = e.camp!;
+  if (c.gift === "harvester") return { gift: "a spare spice harvester", got: `a spare spice harvester for ${e.place?.name ?? "your sietch"}` };
+  const n = `${c.spice.toLocaleString("en")} kg of spice`;
+  return { gift: `${n} they have no use for`, got: `${n} for your stock` };
+}
+
+/** The words a find's lines are filled in with. */
+function findVars(e: FindEncounter): Record<string, string | number> {
+  const v: Record<string, string | number> = { place: e.place?.name ?? "your sietches", water: e.amount, n: e.amount };
+  if (e.offer) v.price = priceText(e.offer);
+  if (e.camp) Object.assign(v, { camp: CAMP_LOOKS[e.camp.stage - 1] }, giftText(e));
+  return v;
+}
+
 /** A meeting's first line, what you see. */
 export function meetText(e: Encounter, rules: EventRules): string {
-  if (isFind(e)) return rules[e.kind].text.meet;
+  if (isFind(e)) return fill(rules[e.kind].text.meet, findVars(e));
   if (e.kind === "strayFremen") return rules.strayFremen.text.meet;
   return fill(e.ruts ? rules.tracks.text.meetRuts : rules.tracks.text.meet, { direction: compass(e.heading) });
 }
@@ -575,11 +817,53 @@ export const storyPlace = (mem: GameMemory, l: LocationRec) => mem.u16(l.ds) ===
  */
 export function pathKinds(mem: GameMemory, rules: EventRules, map?: WorldMap, skip?: (l: LocationRec) => boolean): EventKind[] {
   return EVENT_KINDS.filter((k) => {
-    if (!rules[k].on) return false;
+    // the botanists stay at their camp
+    if (!rules[k].on || k === "botanists") return false;
     if (k === "tracks") return !!map && !!tracksTarget(mem, map, rules.tracks.range, skip);
     if (k === "scouts") return !!map && allTroops(mem).some((t) => t.yours) && !!nearestHarkonnenTroop(mem, map);
+    if (k === "cistern") {
+      const from = mem.u16(0x1150);
+      return !!map && !!from && mem.has(from + 0x0a) && greenAround(mem, map, from) && !!nearestWindtrap(mem, map, hasRoom(mem));
+    }
+    if (k === "trader") return !!map && !!traderDeal(mem, map, rules.trader, { rand: () => 0 });
     return true;
   });
+}
+
+/** A place can take more water (its wind-trap's reserve is below 250). */
+const hasRoom = (mem: GameMemory) => (l: LocationRec) => mem.u8(l.ds + WATER) < WATER_MAX;
+
+/**
+ * The nearest sietch on your map with a wind-trap (+0x0A bit 0x20), that
+ * `ok` too: where the desert's water goes and the trader's price comes
+ * from. Not a pack place (a new place keeps its records only until the
+ * save is reopened).
+ */
+export function nearestWindtrap(mem: GameMemory, map: WorldMap, ok: (l: LocationRec) => boolean = () => true): { place: LocationRec; cells: number } | null {
+  const { lon, lat } = position(mem);
+  let best: { place: LocationRec; cells: number } | null = null;
+  for (const l of locations(mem)) {
+    if (l.kind >= 0x20 || isPackPlace(l) || l.status & 0x80 || !hasWindtrap(mem, l) || !ok(l)) continue;
+    const cells = cellsTo(mem, map, l, lon, lat);
+    if (!best || cells < best.cells || (cells === best.cells && l.n < best.place.n)) best = { place: l, cells };
+  }
+  return best;
+}
+
+/** The desert round a place is green: its own +0x0A bit 0 (ecology), or green cells by it (desert.ts desertView's test). */
+export function greenAround(mem: GameMemory, map: WorldMap, ds: number): boolean {
+  if (mem.u8(ds + 0x0a) & 1) return true;
+  const cell = map.cell(mem.u16(ds + 2), ((mem.u16(ds + 4) & 0xff) << 24) >> 24);
+  for (let c = cell - 1; c <= cell + 2; c++) if (((map.cells[c] ?? 0) & 0x30) === 0x10) return true;
+  return false;
+}
+
+/** The trader's deal: the nearest wind-trap with room, and one of the offers it (or your stock) can pay; null when there's none. */
+export function traderDeal(mem: GameMemory, map: WorldMap, r: TraderRules, rng: { rand(): number }): { place: LocationRec; offer: TradeOffer } | null {
+  const w = nearestWindtrap(mem, map, hasRoom(mem));
+  if (!w) return null;
+  const ok = r.offers.filter((o) => canPay(mem, w.place, o));
+  return ok.length ? { place: w.place, offer: ok[rng.rand() % ok.length] } : null;
 }
 
 /** The Harkonnen troop a patrol comes from: the nearest with more than 20 men. */
@@ -607,7 +891,16 @@ export function rollLoot(loot: readonly WreckLoot[], rng: { rand(): number }): W
   return loot[loot.length - 1];
 }
 
-function findMeeting(kind: FindKind, rules: EventRules, rng: { rand(): number }, from?: LocationRec | null): FindEncounter {
+function findMeeting(mem: GameMemory, map: WorldMap | undefined, kind: QuestFindKind, rules: EventRules, rng: { rand(): number }, from?: LocationRec | null): FindEncounter | null {
+  if (kind === "cistern") {
+    const [lo, hi] = rules.cistern.amount;
+    const w = map ? nearestWindtrap(mem, map, hasRoom(mem)) : null;
+    return { kind, stage: "met", amount: lo + (rng.rand() % (hi - lo + 1)), place: w?.place ?? null, figures: [] };
+  }
+  if (kind === "trader") {
+    const d = map ? traderDeal(mem, map, rules.trader, rng) : null;
+    return d ? { kind, stage: "met", amount: d.offer.water, offer: d.offer, place: d.place, figures: traderFigures() } : null;
+  }
   if (kind === "wreck") {
     const l = rollLoot(rules.wreck.loot.length ? rules.wreck.loot : DEFAULT_WRECK_LOOT, rng);
     return { kind, stage: "met", amount: l.lasers, krys: l.krys, place: from ?? null, figures: [] };
@@ -616,6 +909,19 @@ function findMeeting(kind: FindKind, rules: EventRules, rng: { rand(): number },
   let amount = lo + (rng.rand() % (hi - lo + 1));
   if (kind === "spiceCache") amount = Math.max(10, Math.round(amount / 10) * 10);
   return { kind, stage: "met", amount, place: from ?? null, figures: kind === "scouts" ? scoutFigures() : [] };
+}
+
+/** The trader by his crawler: the smuggler's look (0x0D), a wanderer who answers to no sietch. */
+export function traderFigures(): ViewFigure[] {
+  return [{ look: 0x0d, x: 168, feet: 134, flags: 0x01 }];
+}
+
+/** Two botanists beside their camp (game/campDraw.ts draws it to their left): the chief's look and the troop leader's, as the stray Fremen. */
+export function botanistFigures(): ViewFigure[] {
+  return [
+    { look: 0x0e, x: 236, feet: 137, flags: 0x02 },
+    { look: 0x0f, x: 280, feet: 131, flags: 0x13 },
+  ];
 }
 
 /** The patrol seen from the crest of a dune: Harkonnen soldiers (the captain's look) small in the hollow below. */
@@ -627,11 +933,51 @@ export function scoutFigures(): ViewFigure[] {
   ];
 }
 
-/** The find's action (FIND_INFO): spice to your stock, guns to the sietch you left, an ambush on the patrol's troop. */
+/**
+ * The find's action (FIND_INFO): spice to your stock, guns to the sietch
+ * you left, an ambush on the patrol's troop, water to a wind-trap (the
+ * cistern; the trader, for his price); water to the botanists for their
+ * gift (`taken`: the caller records the trade, FootMaps.campTraded).
+ */
 export function takeFind(mem: GameMemory, map: WorldMap | undefined, e: FindEncounter, rules: EventRules): string {
   if (e.stage !== "met") return "";
   e.stage = "done";
   const t = rules[e.kind].text;
+  const l = e.place;
+  const water = (n: number) => {
+    const before = mem.u8(l!.ds + WATER);
+    const after = Math.max(0, Math.min(WATER_MAX, before + n));
+    mem.set8(l!.ds + WATER, after);
+    return { before, after };
+  };
+  if (e.kind === "cistern") {
+    if (!l || !hasWindtrap(mem, l) || mem.u8(l.ds + WATER) >= WATER_MAX) return t.nothing;
+    const w = water(e.amount);
+    return fill(t.done, { place: l.name, n: w.after - w.before, before: w.before, after: w.after });
+  }
+  if (e.kind === "trader") {
+    const o = e.offer;
+    if (!l || !o || !hasWindtrap(mem, l) || !canPay(mem, l, o) || mem.u8(l.ds + WATER) >= WATER_MAX) return fill(t.nothing, findVars(e));
+    const off = TRADE_ITEMS[o.item].off;
+    if (off === null) mem.set16(0xa0, mem.u16(0xa0) - Math.ceil(o.n / 10));
+    else mem.set8(l.ds + off, mem.u8(l.ds + off) - o.n);
+    const w = water(o.water);
+    e.taken = true;
+    return fill(t.done, { ...findVars(e), before: w.before, after: w.after, water: w.after - w.before });
+  }
+  if (e.kind === "botanists") {
+    const c = e.camp;
+    if (!c) return "";
+    if (!l) return t.dry ?? t.nothing;
+    const have = mem.u8(l.ds + WATER);
+    if (have < e.amount) return fill(t.nothing, { place: l.name, n: have });
+    const w = water(-e.amount);
+    if (c.gift === "harvester") mem.set8(l.ds + 0x14, Math.min(255, mem.u8(l.ds + 0x14) + 1));
+    else mem.set16(0xa0, Math.min(0xffff, mem.u16(0xa0) + c.spice / 10));
+    e.taken = true;
+    const done = fill(t.done, { ...findVars(e), before: w.before, after: w.after });
+    return c.stage < CAMP_STAGES && t.grown ? `${done} ${fill(t.grown, { camp: CAMP_LOOKS[c.stage] })}` : done;
+  }
   if (e.kind === "spiceCache") {
     const before = mem.u16(0xa0);
     const after = Math.min(0xffff, before + e.amount / 10);
@@ -640,7 +986,6 @@ export function takeFind(mem: GameMemory, map: WorldMap | undefined, e: FindEnco
     return fill(t.done, { kg: kg(after - before), before: kg(before), after: kg(after) });
   }
   if (e.kind === "wreck") {
-    const l = e.place;
     if (!l || !mem.has(l.ds + 0x17)) return fill(t.nothing, { place: "the sietch" });
     // krys knives and laser guns: items 2 and 3, counted at +0x14 + item (smuggler.ts)
     const add = (off: number, n: number) => {
@@ -675,7 +1020,8 @@ export function pathEncounter(
   /** the sietch you walked out of */
   from?: LocationRec | null,
 ): Encounter | null {
-  if ((FIND_KINDS as string[]).includes(kind)) return findMeeting(kind as FindKind, rules, rng, from);
+  if ((QUEST_FINDS as string[]).includes(kind)) return findMeeting(mem, map, kind as QuestFindKind, rules, rng, from);
+  if (kind === "botanists") return null;
   if (kind === "strayFremen") return strayMeeting(mem, rules, state, rng);
   const target = map ? tracksTarget(mem, map, rules.tracks.range, skip) : null;
   return target ? tracksMeeting(mem, target, rules, state) : null;
@@ -862,4 +1208,70 @@ export function refreshPopulations(mem: GameMemory): { yours: number; harkonnen:
   mem.set16(0xaa, yours & 0xffff);
   mem.set16(0xac, harkonnen & 0xffff);
   return { yours, harkonnen };
+}
+
+/** The camp's square near its sietch when the rules don't give one: 5 to 7 squares out (past where quest paths start), seeded by the place. */
+export function campSquare(place: number): [number, number] {
+  const r = seeded(Math.imul(place + 1, 0x7feb352d) ^ 0x1b873593);
+  for (;;) {
+    const x = Math.floor(r() * 15) - 7;
+    const y = Math.floor(r() * 15) - 7;
+    const d = Math.max(Math.abs(x), Math.abs(y));
+    if (d >= 5 && d <= 7) return [x, y];
+  }
+}
+
+/** The sietch the botanists camp by (by name or location number), null when it isn't a sietch of this game. */
+export function campHome(mem: GameMemory, r: BotanistRules): LocationRec | null {
+  const want = typeof r.place === "number" ? r.place : r.place.toLowerCase();
+  const l = locations(mem).find((x) => (typeof want === "number" ? x.n === want : x.name.toLowerCase() === want));
+  return l && l.kind < 0x20 ? l : null;
+}
+
+/** Where the botanists camp, for the maps on foot (footMap.ts): its square in the world's steps; null when they're off. */
+export function campSpot(mem: GameMemory, r: BotanistRules): CampSpot | null {
+  if (!r.on) return null;
+  const home = campHome(mem, r);
+  if (!home) return null;
+  const [x, y] = r.square ?? campSquare(home.n);
+  const lon0 = mem.u16(home.ds + 2);
+  const lat0 = ((mem.u16(home.ds + 4) & 0xff) << 24) >> 24;
+  return { key: `camp:${home.n}`, home: home.name, homeN: home.n, lon: (lon0 + x) & 0xffff, latF: lat0 * 256 + y, every: r.every };
+}
+
+/**
+ * At the camp (FootMap.atCamp): the botanists' meeting, or null when they
+ * traded lately (FootMap.camp.state.ready; footHint then says when) or
+ * they're off. What they ask and give grows with the camp's look; it's
+ * seeded by the camp and the trades so far, so it's the same deal until
+ * it's made. The water comes from the nearest wind-trap with enough.
+ */
+export function campEncounter(mem: GameMemory, map: WorldMap | undefined, rules: EventRules, fm: FootMap): FindEncounter | null {
+  const c = fm.camp;
+  const r = rules.botanists;
+  if (!c || !r.on || !c.state.ready) return null;
+  const stage = c.state.stage;
+  const rnd = seeded(Math.imul(c.homeN + 1, 0x632be5ab) ^ Math.imul(c.state.trades + 1, 0x85ebca77));
+  const grow = 1 + 0.25 * (stage - 1);
+  const pick = (lo: number, hi: number) => lo + Math.floor(rnd() * (hi - lo + 1));
+  const water = Math.min(WATER_MAX, Math.round(pick(r.amount[0], r.amount[1]) * grow));
+  const spice = Math.max(10, Math.round((pick(r.spice[0], r.spice[1]) * grow) / 10) * 10);
+  const harvester = stage >= 2 && rnd() * 100 < r.harvester;
+  const w = map ? nearestWindtrap(mem, map, (l) => mem.u8(l.ds + WATER) >= water) ?? nearestWindtrap(mem, map) : null;
+  return { kind: "botanists", stage: "met", amount: water, place: w?.place ?? null, figures: botanistFigures(), camp: { key: c.key, stage, gift: harvester ? "harvester" : "spice", spice } };
+}
+
+/** "tomorrow", "in 3 days" */
+export const inDays = (n: number) => (n <= 1 ? "tomorrow" : `in ${n} days`);
+
+/** The botanists' line when they've traded lately. */
+export function campBusyText(fm: FootMap, rules: EventRules): string {
+  const c = fm.camp;
+  const t = rules.botanists.text.busy ?? FIND_TEXT.botanists.busy!;
+  return fill(t, { days: inDays((c?.state.next ?? fm.day + 1) - fm.day) });
+}
+
+/** Your map on foot now: the path laid for the meetings that can come now, and the botanists' camp (footMap.ts FootMaps.at). */
+export function footMapNow(maps: FootMaps<EventKind>, mem: GameMemory, rules: EventRules, map?: WorldMap, skip?: (l: LocationRec) => boolean): FootMap<EventKind> | null {
+  return maps.at(mem, pathKinds(mem, rules, map, skip), rules.quests, map, campSpot(mem, rules.botanists));
 }

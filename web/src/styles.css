@@ -207,6 +207,7 @@ tr.clickable:hover { background: #ffffff08; cursor: pointer; }
 .game-hud-show { position: absolute; top: 36px; right: 8px; z-index: 4; opacity: 0.85; }
 .game-link-chip { position: absolute; top: 8px; left: 8px; max-width: calc(100% - 120px); display: flex; gap: 6px; align-items: center; padding: 3px 6px; border-radius: 6px; background: #2a0f08e0; border: 1px solid var(--red); font-size: 11px; z-index: 4; cursor: default; }
 .btn.tiny { font-size: 11px; padding: 1px 6px; line-height: 1.4; }
+.game-camp-note { position: absolute; max-width: 60%; padding: 4px 8px; border-radius: 6px; background: #0b1f0ee0; border: 1px solid #5fd36b; color: #d8f5dc; font-size: 11px; z-index: 4; pointer-events: none; }
 .game-hint { position: absolute; left: 50%; bottom: 10px; transform: translateX(-50%); padding: 4px 12px; border-radius: 999px; background: #000000cc; border: 1px solid var(--border-hi); font-size: 11px; color: var(--amber); pointer-events: none; }
 .btn.big { font-size: 15px; padding: 10px 22px; }
 .meter { display: inline-block; width: 70px; height: 6px; border-radius: 3px; background: var(--panel-hi); border: 1px solid var(--border); overflow: hidden; }
