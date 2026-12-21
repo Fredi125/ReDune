@@ -1,0 +1,210 @@
+{
+  "strayFremen": {
+    "on": true,
+    "chance": 0.05,
+    "after": 10,
+    "troops": [
+      25,
+      75
+    ],
+    "everyHours": 16
+  },
+  "tracks": {
+    "on": false,
+    "chance": 0.05,
+    "after": 5,
+    "range": 40,
+    "hoursPerCell": 0.25,
+    "sense": 3,
+    "everyHours": 16
+  },
+  "spiceCache": {
+    "on": false,
+    "kg": [
+      250,
+      750
+    ]
+  },
+  "wreck": {
+    "on": true,
+    "loot": [
+      {
+        "lasers": 2,
+        "percent": 10
+      },
+      {
+        "lasers": 1,
+        "percent": 40
+      },
+      {
+        "krys": 2,
+        "percent": 30
+      },
+      {
+        "lasers": 1,
+        "krys": 1,
+        "percent": 20
+      }
+    ]
+  },
+  "scouts": {
+    "on": true,
+    "share": [
+      8,
+      20
+    ],
+    "safeAt": 2,
+    "risk": [
+      50,
+      50
+    ],
+    "seen": 20,
+    "rewards": {
+      "lasers": 25,
+      "spice": 25,
+      "orni": 15,
+      "fortress": 25,
+      "nothing": 10
+    }
+  },
+  "cistern": {
+    "on": true,
+    "water": [
+      20,
+      50
+    ]
+  },
+  "trader": {
+    "on": true,
+    "offers": [
+      {
+        "spice": 300,
+        "water": 30
+      },
+      {
+        "krys": 2,
+        "water": 25
+      },
+      {
+        "lasers": 1,
+        "water": 30
+      },
+      {
+        "weirding": 1,
+        "water": 50
+      }
+    ]
+  },
+  "crashedTrader": {
+    "on": true,
+    "spice": [
+      2000,
+      2500
+    ],
+    "repair": 500
+  },
+  "reverendMothers": {
+    "on": true,
+    "power": [
+      1,
+      10
+    ]
+  },
+  "spiceBlow": {
+    "on": true,
+    "density": [
+      20,
+      60
+    ],
+    "spice": [
+      100,
+      300
+    ],
+    "worm": 35
+  },
+  "deserters": {
+    "on": false,
+    "men": [
+      5,
+      15
+    ],
+    "spies": 35,
+    "raid": [
+      10,
+      25
+    ],
+    "train": [
+      4,
+      12
+    ]
+  },
+  "botanists": {
+    "on": true,
+    "place": "",
+    "every": 3,
+    "water": [
+      15,
+      25
+    ],
+    "spice": [
+      300,
+      500
+    ],
+    "harvester": 25
+  },
+  "traderReturns": {
+    "on": false,
+    "after": [
+      3,
+      5
+    ]
+  },
+  "quests": {
+    "sietches": 0.5,
+    "every": [
+      2,
+      4
+    ],
+    "near": 4,
+    "length": [
+      6,
+      12
+    ],
+    "timed": 0.25,
+    "lasts": [
+      1,
+      2
+    ],
+    "weights": {
+      "spiceCache": 0.4
+    }
+  },
+  "spots": {
+    "botanists": {
+      "max": 2
+    },
+    "reverendMothers": {
+      "max": 1,
+      "every": 5
+    },
+    "spiceBlow": {
+      "max": 4,
+      "every": 2
+    },
+    "cistern": {
+      "max": 4,
+      "every": 3
+    }
+  },
+  "charisma": {
+    "water": 2,
+    "passBy": -2,
+    "rescue": 2,
+    "patrol": 2,
+    "test": 4,
+    "cistern": 2,
+    "botanists": 2,
+    "deserters": 2
+  },
+  "companions": true
+}
