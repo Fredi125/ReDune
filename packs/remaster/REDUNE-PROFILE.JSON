@@ -351,10 +351,6 @@
       "updated": "2026-12-21T22:20:13.335Z"
     },
     {
-      "path": "HD/STATION/FAR@09.PNG",
-      "updated": "2026-12-21T22:20:13.335Z"
-    },
-    {
       "path": "HD/STATION/GALLERY.JSON",
       "updated": "2026-12-21T22:20:13.335Z"
     },
@@ -381,6 +377,21 @@
     {
       "path": "HD/STATION/SHAFT.PNG",
       "updated": "2026-12-21T22:20:13.335Z"
+    },
+    {
+      "path": "HD/STATION/STEP2@09.PNG",
+      "from": "rooms",
+      "updated": "2026-12-21T23:03:51.077Z"
+    },
+    {
+      "path": "HD/STATION/STEP3@09.PNG",
+      "from": "rooms",
+      "updated": "2026-12-21T22:59:10.049Z"
+    },
+    {
+      "path": "HD/STATION/STEP4@09.PNG",
+      "from": "rooms",
+      "updated": "2026-12-21T22:58:17.711Z"
     },
     {
       "path": "HD/STATION/WORMHALL.JSON",
