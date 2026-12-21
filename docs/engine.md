@@ -1257,8 +1257,8 @@ the record, x, y | DS:0x46EB << 8) and then every troop on the move
   days.", its report, what it mines), Stilgar's prospectors on the move,
   ModMe's out of reach and, with more power, in reach (the report with
   the ornithopter and the knife); in the browser, all of it on the map.
-* **Not done**: the troop box while hovering a figure (loc_078BC: ours is
-  a line of text). The leader's voice: see Voices. The orders are below.
+* **A right click on a figure** puts up the troop's box: see A troop's
+  box below. The leader's voice: see Voices. The orders are below.
 
 ### A place's box
 
@@ -1317,6 +1317,58 @@ the map in `ui/PlayGlobe.tsx`.
   DNCHAR); in the browser at 2× and at the game's size: opening, a click
   inside, the same place again closing it, Cancel, a troop let go, and
   flying there.
+
+### A troop's box
+
+`engine/troopBox.ts`, drawn by `game/globeScreen.ts` (`drawTroopBox`), on
+the map in `ui/PlayGlobe.tsx`.
+
+* **A right click on the map** (the mouse table DS:0x1A9E: [0] 0x5C03 the
+  pointer, [+2] 0x5C76 a click, [+4] 0x5CE4 a right click). loc_05CE4: the
+  box over the map goes (loc_05BEB); with another box up ([DBE0h] not
+  DS:0x18DF: the place's, the density window, the leader's) nothing; in
+  the troop's box (loc_0D6FE) it closes (loc_079DE); on the figure of one
+  of your troops (loc_06946: carry only for +3 < 0x80, so not the
+  Harkonnen's) the same troop again closes it, another one lets the troop
+  in contact go and closes the place's box (loc_07B36: loc_08770,
+  loc_05F79, loc_079DE), then loc_078BC; anywhere else nothing.
+* **loc_078BC**: only for a troop Paul reaches (loc_07C63 < DS:0x1176,
+  strictly) whose figure is up (loc_06917: the particle list DS:0x3CAF,
+  +0x0C & 0x40 hidden). The box DS:0x18DF goes by the figure's corner as
+  the place's goes by its marker (loc_05F25 with height 0x64: 0x6A wide,
+  y − 50 within 4 … 0x94 − 0x64, 15 right, 0x82 left from x 0xD2);
+  DS:0x46FA = the troop, DS:0x1955 its id.
+* **loc_078E9** (also run by the hourly update @0x1C2A while the box is
+  up): the troop's talk variables (loc_031F6), DS:0x11F3 + 0x0C (COMMAND
+  0x24 + job, the job's name); filled 0xF0, edged 0xFB; the small font on
+  0xF0: at (+0x0C, +4) in 0x9A "Settled in " (0x3A) or, on the move,
+  "Going to " (0x3B); at (+4, +13) in 0x96 the place (DS:0x2C); then at
+  +4 in 0x9A, from +23: captured (+3 & 0x20) "Captured" (0x41, "Freed
+  Prisoner" 0x42 for +3 = 0x22), 0x11 lower; else 0x3C (the job, then
+  "2430 men  Motiv. 48%": DS:0x3C with a 0 after it, DS:0x36), 0x0F
+  lower, and unless it awaits orders (+3 = 2) its skill (the string in
+  DS:0x11F7 + (job >> 1 & 6): "On trial", "Novice"…), 10 lower, and
+  unless it's on the move one of "Repairing" (0x3F, +0x10 & 0x200),
+  "Inactive" (0x40: no +0x10 & 0x100, or +0x12 & 0x30), the spice
+  (0x3D "Average / Current … kgs/h", mining: +3 = 0), "Covered Area"
+  (0x43, prospecting) or the losses (0x3E, attacking: +3 = 6), 0x11
+  lower; 4 lower "Equipment:" (0x6E) in 0x96, 8 lower the equipment
+  (loc_07EFB: +0x19's bits 7…1, loc_07E3D down to the box's bottom, or
+  "none" 0x69 0x0C right and 5 below).
+* **Ours**: the box also shows while the pointer is over the figure of a
+  troop it would show for (it goes when the pointer leaves; a right click
+  keeps it, as the game's does), over the leader's box too, and the
+  figure just clicked shows none until the pointer leaves it. It's worked
+  out on a copy of the memory, so showing it changes nothing (the game
+  writes the talk variables and the troop's production, loc_0329D). Over
+  a troop it doesn't show for, a line of text says what the troop is and,
+  for yours, that it's out of Paul's reach.
+* **Checked**: tests on Stilgar.SAV (which troops get one, the lines and
+  rows of a mining troop, one awaiting orders, the prospectors on the
+  move, captured and freed, the strings, the memory unchanged, drawing
+  with ONMAP and DNCHAR); in the browser at the game's size, 2× and All:
+  the four troops in reach on hover, a far one's line, right clicks
+  keeping, moving and closing the box, a click picking the troop.
 
 ### Troop orders
 
@@ -1561,8 +1613,8 @@ RESULTS, SEE SPICE DENSITY and a save made after show them.
   mined; …").
 * **Not rebuilt**: the battle where you are (DS:0x2B, loc_06144), the
   chapter-0x5C / 0x5D scenes (loc_01E43, loc_01D9F), the end once the
-  palace falls, the box shown on hovering a troop ([46EFh], loc_078BC),
-  and the map's redraw each hour (loc_01C18). The report lists those that
+  palace falls, and the map's redraw each hour (loc_01C18; a troop's box,
+  loc_078E9 @0x1C2A, is worked out again on every redraw in ours). The report lists those that
   would have run.
 
 #### Hour 3: the Emperor's spice shipments (`engine/emperor.ts`)
@@ -1900,10 +1952,9 @@ and meetings there not checked yet.
   stocks).
 * The vision after the Water of Life (3 hours, then an arrival event with
   DS:0x23 = 0x11). The end's own picture and music cue beyond song 13.
-* On the map screen: clicking places and troops (loc_05C76), the box on
-  hovering a troop (loc_078BC); on the globe, EXIT GAME. (Clicks on
-  places and troops are rebuilt now, but not riding a worm to a place,
-  0x50EA, nor the place's box growing out.)
+* On the map screen: riding a worm to a place (0x50EA) and the place's
+  box growing out (clicks on places and troops, and the troop's box on a
+  right click, are rebuilt); on the globe, EXIT GAME.
 * Autosaves; worms (CALL A WORM, from stage 0x4F), the palace
   plan; the music on collapsing (WORMSUIT); dangers on the way (loc_04182:
   cells with bits 0x30), what happens on arriving (loc_02170 characters

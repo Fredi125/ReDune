@@ -100,6 +100,7 @@ import {
   xorLegendBox,
   xorOutline,
   drawPlaceBox,
+  drawTroopBox,
 } from "../game/globeScreen";
 import { PANEL_HEAD_TOP, type PanelArt, type PanelHit } from "../game/panelRender";
 import type { GameFont } from "../codecs/font";
@@ -111,6 +112,8 @@ import type { GameAudio } from "../audio/gameAudio";
 import type { CloseUps } from "./PlayScreen";
 import type { PhraseOf } from "./useLineVoice";
 import { useLeaderFrames, useMapVoice, useVoiceMouth } from "./useMapVoice";
+import { STR_TROOP_NONE, troopBoxCodes, troopBoxShows, troopBoxView } from "../engine/troopBox";
+import type { Strings } from "../engine/text";
 import { nearestSpot, PLACE_CLICK_RANGE, placeBoxView, placeMenu, type PlaceSpot, STR_BATTLE, STR_EQUIPMENT, STR_NO_WINDTRAP, STR_WATER } from "../engine/placeBox";
 import {
   askMore,
@@ -320,6 +323,17 @@ export function PlayGlobe(props: PlayGlobeProps) {
   const [boxOver, setBoxOver] = useState(false);
   /** DS:0x46F8: the place whose box is up (loc_05FB0; engine/placeBox.ts) */
   const [placeShown, setPlaceShown] = useState<number | null>(null);
+  /**
+   * DS:0x46FA: the troop whose box is up (loc_078BC; engine/troopBox.ts):
+   * a right click puts it up as the game does (pinned), the pointer over a
+   * figure shows it while it's there (ours).
+   */
+  const [troopShown, setTroopShown] = useState<{ troop: number; pinned: boolean } | null>(null);
+  /** ours: the figure just clicked shows no box until the pointer leaves it */
+  const hoverBlocked = useRef<number | null>(null);
+  useEffect(() => {
+    if (screen !== "map") setTroopShown(null);
+  }, [screen]);
   /** what the rebuild leaves out of the last order (shown under the map) */
   const [orderNote, setOrderNote] = useState<{ done: string[]; missing: string[] } | null>(null);
   const [busy, setBusy] = useState(false);
@@ -398,6 +412,15 @@ export function PlayGlobe(props: PlayGlobeProps) {
     const b = props.raw(code);
     return b ? printCodes(b) : [];
   };
+  /** the COMMAND strings, for the codes of the troop's box (format_interpolated_string) */
+  const commandStrings = useMemo((): Strings => {
+    const entries: { raw: Uint8Array }[] = [];
+    for (let n = 1; n <= 0x200; n++) {
+      const b = props.raw(n);
+      entries.push({ raw: b ? Uint8Array.from(b) : new Uint8Array([0xff]) });
+    }
+    return { command: { entries } };
+  }, [props.raw]);
   const text = (codes: number[]) => String.fromCharCode(...codes.filter((c) => c >= 0x20 && c < 0x7f)).trim();
   const infoCodes = useMemo(() => {
     const r = props.raw(MAP_INFO_STRING);
@@ -548,6 +571,16 @@ export function PlayGlobe(props: PlayGlobeProps) {
     const equipment = contact.equipment ? (equipmentLayout(contact.equipment, (sp) => assets.onmap.size(sp), e.x, e.y, e.bottom) ?? []) : null;
     return { box, lines, equipment, none: raw(NO_EQUIPMENT) };
   })();
+  // a troop's box (loc_078BC / loc_078E9) by its figure's corner, on the game's screen
+  const troopBox = (() => {
+    if (screen !== "map" || !troopShown || density || placeView || order) return null;
+    const f = figures.figureOf(troopShown.troop);
+    if (!f) return null;
+    const k = wideMap ? wideMap.m / WIDE_S : 1;
+    const { view: v, vars } = troopBoxView(mem, troopShown.troop, Math.floor(f.x * k), Math.floor(f.y * k), (sp) => assets.onmap.size(sp));
+    const texts = v.lines.map((l) => (l.place ? placeNameCodes(mem, { ds: v.placeDs } as LocationRec, raw) : troopBoxCodes(l.str, vars, commandStrings)));
+    return { view: v, texts, none: raw(STR_TROOP_NONE), pinned: troopShown.pinned };
+  })();
   // MODIFY EQUIPMENT: the panels round the box, and where each item is for the clicks (loc_07E3D)
   const equipView = (() => {
     if (order?.kind !== "equipment" || !talkView) return null;
@@ -605,6 +638,7 @@ export function PlayGlobe(props: PlayGlobeProps) {
         if (!talkView && !windowUp && st.current.info > 0 && infoCodes) drawMapInfo(fb, assets.tall, infoCodes);
         const pt = placeText();
         if (placeView && pt) drawPlaceBox(fb, assets.onmap, assets.tall, assets.small, placeView, pt);
+        if (troopBox) drawTroopBox(fb, assets.onmap, assets.small ?? assets.tall, troopBox.view, troopBox.texts, troopBox.none);
       };
       pal = mapPal;
       if (wideMap && wideBase) {
@@ -622,7 +656,7 @@ export function PlayGlobe(props: PlayGlobeProps) {
         }
         shown.current = a;
         if (talkView && faceNow) {
-          const under = density && !boxOver ? { x0: density.x, y0: density.y, x1: density.x + DENSITY_SIZE.w, y1: density.y + DENSITY_SIZE.h } : null;
+          const under = density && !boxOver ? { x0: density.x, y0: density.y, x1: density.x + DENSITY_SIZE.w, y1: density.y + DENSITY_SIZE.h } : (troopBox?.view.rect ?? null);
           drawFace(rgba, faceNow, talkView.box.face, under, WIDE_S, leaderFace);
         }
         c.getContext("2d")!.putImageData(new ImageData(rgba, WIDE_W, WIDE_H), 0, 0);
@@ -636,7 +670,7 @@ export function PlayGlobe(props: PlayGlobeProps) {
     const rgba = viewRgba(fb, pal);
     if (screen === "map" && talkView && faceNow) {
       // under the window, the face shows where the window leaves it
-      const under = density && !boxOver ? { x0: density.x, y0: density.y, x1: density.x + DENSITY_SIZE.w, y1: density.y + DENSITY_SIZE.h } : null;
+      const under = density && !boxOver ? { x0: density.x, y0: density.y, x1: density.x + DENSITY_SIZE.w, y1: density.y + DENSITY_SIZE.h } : (troopBox?.view.rect ?? null);
       drawFace(rgba, faceNow, talkView.box.face, under, 1, leaderFace);
     }
     c.getContext("2d")!.putImageData(new ImageData(rgba, VIEW_W, VIEW_H), 0, 0);
@@ -668,6 +702,7 @@ export function PlayGlobe(props: PlayGlobeProps) {
     if (!assets.map2) return false;
     st.current.info = 0; // loc_05BEB: the box over the map goes
     setPlaceShown(null); // @0x5419: and a place's box
+    setTroopShown(null);
     // loc_05584: regions whose fortresses have all fallen go back to the Fremen
     if (regionsWon(mem, map.cells, assets.map2).length) {
       setCellsRev((r) => r + 1);
@@ -691,6 +726,7 @@ export function PlayGlobe(props: PlayGlobeProps) {
   const scroll = (dir: 0 | 1 | 2 | 3) => {
     st.current.info = 0; // loc_05BEB: the box goes on a scroll
     setPlaceShown(null); // the map drawn again without a place's box
+    setTroopShown(null);
     // loc_08858: with the window open the compass moves its view (drawn again over the leader's box)
     if (density) {
       setDensity((d) => (d ? scrollDensity(d, MAP_SCROLL[dir]) : d));
@@ -748,6 +784,7 @@ export function PlayGlobe(props: PlayGlobeProps) {
     st.current.info = 0;
     closeDensity();
     setPlaceShown(null);
+    setTroopShown(null);
     const c = contactTroop(ctx, map, id, contact, numbers.current);
     if (!c && contact) endContact(ctx, contact);
     setContact(c);
@@ -1071,6 +1108,7 @@ export function PlayGlobe(props: PlayGlobeProps) {
       } else if (e.key === "Escape") {
         e.preventDefault();
         if (screen === "map" && order) cancelOrder();
+        else if (screen === "map" && troopShown?.pinned) setTroopShown(null);
         else if (screen === "map" && density) closeDensity();
         else if (screen === "map" && contact) letGo();
         else if (screen === "map") backToRoom();
@@ -1101,7 +1139,8 @@ export function PlayGlobe(props: PlayGlobeProps) {
     const occ = mem.u8(f.troop + 3);
     const who = mem.u8(f.troop + 0x10) & 0x80 ? "Harkonnen troop" : occ & 0x80 ? "Fremen troop (not with you yet)" : "Fremen troop";
     const job = text(raw(0x24 + (occ & 0x0f)));
-    return `${who} ${mem.u8(f.troop)}${job ? ": " + job : ""}${occ & 0x40 ? " (on the move)" : ""} · population ${mem.u8(f.troop + 0x1a)}`;
+    const far = occ < 0x80 && !troopBoxShows(mem, map, f.troop) ? " · out of Paul's reach" : "";
+    return `${who} ${mem.u8(f.troop)}${job ? ": " + job : ""}${occ & 0x40 ? " (on the move)" : ""} · population ${mem.u8(f.troop + 0x1a)}${far}`;
   };
   /**
    * loc_05C76: a click on the map. One of your troops' figures (loc_06946,
@@ -1117,8 +1156,12 @@ export function PlayGlobe(props: PlayGlobeProps) {
       const r = placeView.rect;
       if (x >= r.x0 && x < r.x1 && y >= r.y0 && y < r.y1) return;
     }
+    if (troopBox?.pinned && inRect(troopBox.view.rect, x, y)) return;
     const p = mapPoint(x, y);
     const f = figures.at(p.x, p.y);
+    // the box goes with a click (and stays away while the pointer is on the figure clicked)
+    setTroopShown(null);
+    hoverBlocked.current = f?.troop ?? null;
     if (f && mem.u8(f.troop + 3) < 0x80) {
       if (powers(mem) < 2 && mem.u16(f.troop + 4) !== mem.u16(0x114e)) return;
       const id = mem.u8(f.troop);
@@ -1142,11 +1185,60 @@ export function PlayGlobe(props: PlayGlobeProps) {
    */
   const openPlace = (l: LocationRec) => {
     closeDensity();
+    setTroopShown(null);
     if (contact) {
       release();
       setContact((c) => (c ? { ...c, line: null, equipment: null } : c));
     }
     setPlaceShown(l.ds);
+  };
+  /**
+   * loc_05CE4: a right click on the map. With the place's box, the density
+   * window or an order up, nothing; in the troop's box it closes
+   * (loc_079DE); on a figure the same troop's box closes, another's comes
+   * up (loc_07B36: the troop in contact let go, the place's box closed;
+   * loc_078BC: only in Paul's reach); anywhere else nothing.
+   */
+  const mapRightClick = (x: number, y: number) => {
+    if (screen !== "map" || props.disabled || st.current.script) return;
+    st.current.info = 0; // loc_05BEB: the box over the map goes
+    st.current.dirty = true;
+    if (density || placeView || order) return;
+    if (troopBox?.pinned && inRect(troopBox.view.rect, x, y)) return setTroopShown(null);
+    const p = mapPoint(x, y);
+    const f = figures.at(p.x, p.y);
+    if (!f) return;
+    if (troopShown?.troop === f.troop) {
+      if (troopShown.pinned) return setTroopShown(null);
+      // ours: the box shown by the pointer stays
+      return setTroopShown({ troop: f.troop, pinned: true });
+    }
+    const shows = troopBoxShows(mem, map, f.troop);
+    if (contact) {
+      release();
+      setContact((c) => (c ? { ...c, line: null, equipment: null } : c));
+    }
+    setPlaceShown(null);
+    setTroopShown(shows ? { troop: f.troop, pinned: true } : null);
+    if (shows) setHoverName(null);
+  };
+  /** Ours: the pointer over a troop's figure in Paul's reach shows its box (a box put up by a right click stays). */
+  const troopHover = (x: number, y: number): boolean => {
+    const p = mapPoint(x, y);
+    const f = figures.at(p.x, p.y);
+    if (hoverBlocked.current !== null && f?.troop !== hoverBlocked.current) hoverBlocked.current = null;
+    if (troopShown?.pinned) return troopShown.troop === f?.troop;
+    const free = !placeView && !order && !props.disabled && hoverBlocked.current === null;
+    const t = f && free && troopBoxShows(mem, map, f.troop) ? f.troop : null;
+    if (t === null) {
+      if (troopShown) setTroopShown(null);
+      return false;
+    }
+    if (troopShown?.troop !== t) {
+      st.current.info = 0; // as the right click does (loc_05BEB)
+      setTroopShown({ troop: t, pinned: false });
+    }
+    return true;
   };
   /** loc_05C32 / loc_05746: the pointer over the window. */
   const densityMove = (d: DensityWindow, x: number, y: number) => {
@@ -1173,12 +1265,17 @@ export function PlayGlobe(props: PlayGlobeProps) {
           if (densityPart(density, x, y)) return densityMove(density, x, y);
           if (dHover.place || dHover.strip || dHover.shade !== null) setDHover({ place: null, strip: false, shade: null });
           setHoverName(null);
-        } else setHoverName(placeAt(x, y)?.name ?? troopAt(x, y));
+        } else {
+          const boxed = troopHover(x, y);
+          setHoverName(placeAt(x, y)?.name ?? (boxed ? null : troopAt(x, y)));
+        }
         setOverGlobe(false);
       } else setOverGlobe(onGlobe(x, y) && !st.current.script);
     },
     leave: () => {
       setHoverName(null);
+      hoverBlocked.current = null;
+      if (troopShown && !troopShown.pinned) setTroopShown(null);
       setOverGlobe(false);
       if (dHover.place || dHover.strip || dHover.shade !== null) setDHover({ place: null, strip: false, shade: null });
     },
@@ -1243,6 +1340,8 @@ export function PlayGlobe(props: PlayGlobeProps) {
           data-contact={contact ? `${contact.id},${contact.far ? "far" : "near"}` : ""}
           data-line={contact?.line?.text ?? ""}
           data-voice={leaderVoice ? `${leaderMouth}` : ""}
+          data-troop-box={troopBox ? `${mem.u8(troopBox.view.troop)},${troopBox.view.rect.x0},${troopBox.view.rect.y0},${troopBox.pinned ? "pinned" : "hover"}` : ""}
+          data-troop-box-text={troopBox ? troopBox.texts.map((t) => text(t.map((c) => (c === 0x0d ? 0x7c : c)))).join(" / ") + (troopBox.view.equipment.items ? ` / [${troopBox.view.equipment.items.length} items]` : " / none") : ""}
           data-place-box={placeView ? `${placeView.place.n},${placeView.level},${placeView.rect.x0},${placeView.rect.y0}` : ""}
           data-place-spots={placeSpots.map((p) => `${p.place.n}:${p.x},${p.y}`).join(" ")}
           data-order={order ? (order.kind === "move" ? `move:${order.pick.route.filter(Boolean).length}` : order.kind) : released ? "released" : ""}
@@ -1269,6 +1368,12 @@ export function PlayGlobe(props: PlayGlobeProps) {
             const p = at(e);
             pointer.click(p.x, p.y);
           }}
+          onContextMenu={(e) => {
+            if (screen !== "map") return;
+            e.preventDefault();
+            const p = at(e);
+            mapRightClick(p.x, p.y);
+          }}
         />
         {info && (
           <MapInfoLayer
@@ -1284,6 +1389,7 @@ export function PlayGlobe(props: PlayGlobeProps) {
             onSettings={setInfoSettings}
             hover={hoverPt}
             tags={screen === "map" && !density && !contact && !order}
+            shownBox={placeView ? { ds: placeView.place.ds, rect: placeView.rect } : troopBox ? { ds: -1, rect: troopBox.view.rect } : null}
             testid="play-map-info"
             frameH={VIEW_H}
             art={cardArt}
@@ -1364,6 +1470,8 @@ function talkLines(font: GameFont, codes: number[], width: number): number[][] {
  * from his close-up isn't decoded): the top of the close-up, a square
  * round his head, scaled to the square inside the edge.
  */
+const inRect = (r: { x0: number; y0: number; x1: number; y1: number }, x: number, y: number) => x >= r.x0 && x < r.x1 && y >= r.y0 && y < r.y1;
+
 function drawFace(
   rgba: Uint8ClampedArray,
   img: CloseUpImage,

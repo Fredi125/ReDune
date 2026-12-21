@@ -529,7 +529,12 @@ python3 tools/condit_decompiler.py samples/CONDIT.HSQ --chains
   place (loc_05C76 / loc_05E6D) opens its box (loc_05FB0: size by level
   loc_06252, kind, name, water and drops, the battle's balance or the
   equipment) with GO THERE FLYING AN ORNI (flies there) / Cancel; riding
-  a worm there not rebuilt. **Troop orders** (Dec 2026,
+  a worm there not rebuilt. **A troop's box** (Dec 2026,
+  `engine/troopBox.ts`; docs/engine.md "A troop's box"): a right click on
+  one of your troops in Paul's reach (loc_05CE4 → loc_078BC / loc_078E9;
+  in the Play tab the pointer over it too): where it is or goes, the job,
+  men and motivation, the skill, the spice / covered area / losses /
+  inactive, the equipment. **Troop orders** (Dec 2026,
   `engine/troopOrders.ts`; docs/engine.md "Troop orders"): the
   occupation menus DS:0x215A…0x21A6 and the job set (loc_06A89, the
   leader's answer from DIALOGUE 124 by DS:0x23, a no puts the job back),

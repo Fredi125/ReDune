@@ -50,6 +50,7 @@ import type { Frame, TroopMarker } from "../engine/mapTroops";
 import type { TalkBox } from "../engine/troopTalk";
 import type { EquipmentPanels } from "../engine/troopOrders";
 import { PLACE_BOX_EDGE, PLACE_BOX_FILL, type PlaceBoxView, threeDigits, WATER_DROP } from "../engine/placeBox";
+import { TROOP_BOX_EDGE, TROOP_BOX_FILL, type TroopBoxView } from "../engine/troopBox";
 import {
   GLOBE_RECT,
   globeCursor,
@@ -531,6 +532,21 @@ export function drawPlaceBox(fb: Uint8Array, onmap: SheetArt, tall: GameFont, sm
     if (e.items) for (const p of e.items) blit(fb, onmap.sprite(p.sprite), p.x, p.y);
     else drawText(fb, tall, t.none, e.none.x, e.none.y, 0x9a, bg, TALL_STEP);
   }
+}
+
+/**
+ * loc_078E9: a troop's box (engine/troopBox.ts): filled 0xF0, edged 0xFB,
+ * its lines in the small font on 0xF0 (`texts`, one per line of the view),
+ * its equipment's ONMAP pictures or "none".
+ */
+export function drawTroopBox(fb: Uint8Array, onmap: SheetArt, small: GameFont, v: TroopBoxView, texts: number[][], none: number[]): void {
+  const r = v.rect;
+  fill(fb, r, TROOP_BOX_FILL);
+  outline(fb, r.x0, r.y0, r.x1 - 1, r.y1 - 1, TROOP_BOX_EDGE);
+  v.lines.forEach((l, i) => drawText(fb, small, texts[i] ?? [], l.x, l.y, l.ink, TROOP_BOX_FILL, SMALL_STEP));
+  const e = v.equipment;
+  if (e.items) for (const p of e.items) blit(fb, onmap.sprite(p.sprite), p.x, p.y);
+  else drawText(fb, small, none, e.none.x, e.none.y, 0x96, TROOP_BOX_FILL, SMALL_STEP);
 }
 
 /** What a troop leader's box shows (engine/troopTalk.ts `talkBox`). */
