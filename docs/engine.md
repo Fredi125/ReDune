@@ -661,7 +661,7 @@ meetings stay on the square where a quest ended and can be met again:
 | Spot | Letter | A game has | Again after | On a revisit |
 | --- | --- | --- | --- | --- |
 | the botanists' camp | F | 2 | `botanists.every` (3) days | the camp's next trade; it grows a look each time |
-| the Reverend Mothers' cave | M | 1 | 5 days (`afterWater.every` = 2 after the Water of Life) | another question; after the Water of Life RAISE A NEW TROOP / TRAIN THE FREMEN (below) |
+| the Reverend Mothers' cave | M | 1 | 5 days (`afterWater.every` = 2 after the Water of Life) | another question; after the Water of Life their council's menu: raise, train, Fedaykin, the tau, the sight (below) |
 | a spice blow | `*` | 4, one per region | 2 days | SEND A HARVESTER: a harvester of the sietch the quest started from (+0x14 − 1) renews its field by 2 or 3 levels (`RENEW_LEVELS`, a level = `DENSITY_LEVEL` 16 of +0x12, at most 250); dimmed without a harvester ("no harvester at X") or when the field is full |
 | a cistern | C | 4, one per region | 3 days | its water again for the nearest wind-trap |
 
@@ -688,9 +688,17 @@ are `spots` in WORLD/EVENTS.JSON (`max` 0–12, 0 = the meeting never stays;
 
 **The Reverend Mothers after the Water of Life** (`engine/council.ts`;
 DS:0x0A bit 1, set by loc_02CCF): the cave stops testing Paul. Its Reverend
-Mother speaks to him as Muad'Dib and offers two services, one a visit, then
-the cave is empty for `afterWater.every` (2) days. Both work at the sietch
-the cave belongs to (the one its quest started from):
+Mother speaks to him as Muad'Dib and lists what she and her Sayyadinas can
+do, one thing a visit, then the cave is empty for `afterWater.every` (2)
+days. Every line is always listed, the ones that can't be done dimmed with
+the reason under the picture; WALK ON uses nothing up. In the Play tab a
+menu longer than the game's five lines turns pages with "Others...". The
+first three work at the sietch the cave belongs to (the one its quest
+started from), the last two at the **closest** place that fits: Paul's reach
+is no limit any more (Jessica's line then sets DS:0x1176 to 0xFFE2,
+loc_0A186), so none of them asks for it. "Closest" is in map rows
+(`apart`): the longitude gap in cells of the row between the two places,
+and the rows.
 
 * **RAISE A NEW TROOP**: only once that sietch has a wind-trap (+0x0A bit
   0x20; dimmed until then: "no wind-trap at X yet: there's no water there
@@ -706,7 +714,7 @@ the cave belongs to (the one its quest started from):
      changing sides (motivation 0x14 + 0..15, spice and army skill 0x0A +
      0..31, no equipment), `men` (100–227, Stilgar with you a quarter more)
      Fremen;
-  3. else the nearest troop on your map not working for you yet (+3 & 0xE0
+  3. else the closest troop on your map not working for you yet (+3 & 0xE0
      = 0x80, at a place you've found) is called to work for you where it is
      (with none, the reason says how many wait in sietches you haven't found);
   4. else the Fremen who come join the smallest of your troops at the
@@ -726,15 +734,41 @@ the cave belongs to (the one its quest started from):
 * **TRAIN THE FREMEN**: the Sayyadinas teach your troops at the sietch the
   weirding way: army skill (+0x17) + `train` (4–10) for each of them not on the move (`skillUp`); dimmed with no
   troop of yours there.
+* **SWEAR IN FEDAYKIN** (`fedaykinPlan` / `swearIn`): a troop there that the
+  Sayyadinas have trained (the best fighters of them) becomes Muad'Dib's
+  death commandos: army skill to its top (0x5F), motivation (+0x15) to 100,
+  for `water` (40) of the sietch's reserve (+0x1B); `max` (3) troops a game.
+* **SHARE THE TAU** (`tauPlan` / `shareTau`): the closest sietch or taken
+  fortress with a troop of yours whose motivation isn't full: each troop
+  there gains `motivation` (20–40, one draw), for `spice` from your stock
+  (DS:0xA0): the top price × troops / 8, never under the low one (300–600
+  kg); every `every` (5) days.
+* **LOOK INTO A FORTRESS** (`sightPlan` / `lookInto`): the closest Harkonnen
+  fortress on your map you don't know everything of: its men, equipment and
+  stock, on the map's info layer from then on (all three stages of
+  `intelOf`, `learnIntel`), and the troops the game hides there come to
+  light (+0x10 bit 0x10, which its own espionage clears: loc_072B0); every
+  `every` (4) days. It never puts a place on your map.
+
+The rites are kept in the quest log by the game's hour, so an older save
+forgets the ones held after it: `mothers|trained|<troop>`,
+`mothers|fedaykin|<troop>`, `mothers|tau|<n>`, `mothers|sight|<n>`
+(`councilPast`, `councilUsed`; both tabs call `spotUse` when a visit is
+used). Training done before this log existed isn't in it: such a troop is
+trained once more before it can swear.
 
 `reverendMothers.afterWater` in WORLD/EVENTS.JSON: `on` (false: the test
 goes on after the Water of Life), `every` (1–60 days), `men` (1–255),
-`train` (0–80); the Rooms tab's Desert meetings card has a switch for it.
-The new lines are `council`, `raised`, `regathered`, `called`,
-`reinforced`, `trained` in `text`.
+`train` (0–80), and `fedaykin`, `tau`, `sight`, each with its own `on`
+(false: not listed); the Rooms tab's Desert meetings card has one switch for
+the whole council. The lines are `council`, `raised`, `regathered`,
+`called`, `reinforced`, `trained`, `sworn`, `tau`, `sight` in `text`.
 
 ```json
-{ "reverendMothers": { "afterWater": { "on": true, "every": 2, "men": [100, 227], "train": [4, 10] } } }
+{ "reverendMothers": { "afterWater": { "on": true, "every": 2, "men": [100, 227], "train": [4, 10],
+    "fedaykin": { "on": true, "max": 3, "water": 40 },
+    "tau": { "on": true, "every": 5, "spice": [300, 600], "motivation": [20, 40] },
+    "sight": { "on": true, "every": 4 } } } }
 ```
 
 **The botanists' camp** (`campEncounter`): each trade grows the camp, five

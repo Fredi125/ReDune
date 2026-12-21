@@ -116,6 +116,7 @@ import {
   campSquare,
   footMapNow,
   CAMP_LOOKS,
+  type FindChoice,
   type FindEncounter,
   findChoices,
   scoutFigures,
@@ -136,6 +137,7 @@ import {
   TRAIN_MAX,
   questMeeting,
   spotMeeting,
+  spotUse,
   spotsNow,
   spotOpen,
   DEFAULT_SPOTS,
@@ -338,7 +340,7 @@ import {
   troopStep,
 } from "../src/engine/troopOrders";
 import { applyJob, disc, GONE, greenDrift, joinPlace, leavePlace, newLog, placeName, PROSPECTORS_DS, recruitTroop, removeTroop, sendTroop } from "../src/engine/troopWork";
-import { DEFAULT_AFTER_WATER, raisePlan, trainable, trainTroops } from "../src/engine/council";
+import { councilPast, councilUsed, DEFAULT_AFTER_WATER, fedaykinPlan, raisePlan, sightPlan, tauPlan, trainable, trainTroops } from "../src/engine/council";
 import { bindWorld, harkonnensGrow, passHours, reportText, roomsStillThere } from "../src/engine/hourly";
 import { closeMessage, emperorHour, gameDay as emperorDay, messageList, moodLevel, readMessage, sendShipment, shipmentDue, shipmentsCanStart, startShipments } from "../src/engine/emperor";
 import { clearEnd, endCommand, gameEnd } from "../src/engine/ending";
@@ -4984,9 +4986,9 @@ console.log("\nMeetings in the desert:");
         plain.mem.set8(0x0a, plain.mem.u8(0x0a) & ~2);
         const before = meetC(plain);
         ok(
-          `the Reverend Mothers after the Water of Life at ${home.name}: no test (before it: ${before.trial ? "the test" : "?"}), ${ca.map((c) => c.action + (c.blocked ? " (dimmed)" : "")).join(" / ")}; without a wind-trap: "${ta}"`,
+          `the Reverend Mothers after the Water of Life at ${home.name}: no test (before it: ${before.trial ? "the test" : "?"}), every service listed: ${ca.map((c) => c.action + (c.blocked ? " (dimmed)" : "")).join(" / ")}; without a wind-trap: "${ta}"`,
           !!ea.council && !ea.trial && ea.view === MOTHERS_VIEW && ea.figures.length === 3 && !!before.trial && !before.council &&
-            ca.map((c) => c.id).join() === "raise,train" && !!ca[0].blocked?.includes("wind-trap") && !ca[1].blocked && ca[1].info.includes("army skill") &&
+            ca.map((c) => c.id).join() === "raise,train,fedaykin,tau,sight" && !!ca[0].blocked?.includes("wind-trap") && !ca[1].blocked && ca[1].info.includes("army skill") &&
             ta.startsWith("RAISE A NEW TROOP:") && ea.stage === "met" && !ea.taken && sa.data.every((b, i) => b === A.mem.data[i]) &&
             meetText(ea, RC).includes("We test you no more"),
           ca[0].blocked ?? "",
@@ -5085,6 +5087,136 @@ console.log("\nMeetings in the desert:");
             Math.min(...pg) >= 4 && Math.max(...pg) <= 10 && pg.size > 3 &&
             !!ch2[1].blocked?.includes("no troop of yours"),
         );
+
+        // the three rites, at the cave found from this sietch (a spot in the quest log): each on its own clock,
+        // dimmed with the reason, the closest place taken (after the Water of Life Paul reaches all of Dune)
+        {
+          const W = drink(fresh(savs[1]));
+          const { mem, map } = W;
+          const hw = homeOf(W);
+          mem.set8(hw.ds + 0x1b, 100);
+          mem.set16(0xa0, 100); // 1,000 kg
+          const maps = new FootMaps<EventKind>();
+          stepOut(W.ctx, map, 0xff, newDesertWalk());
+          const lon = (mem.u16(hw.ds + 2) + 3) & 0xffff;
+          const latF = (((mem.u16(hw.ds + 4) & 0xff) << 24) >> 24) * 256 + 2;
+          const key = `spot|reverendMothers|${hw.n}|${hw.region}|${lon}|${latF}`;
+          maps.done.addAt(key, mem.u16(2));
+          const visit = () => {
+            const fm = footMapNow(maps, mem, RC, map)!;
+            const c = fm.spots.find((x) => x.kind === "reverendMothers")!;
+            const got = spotMeeting(mem, map, RC, fm, c);
+            const list = got.e ? findChoices(mem, got.e, RC) : [];
+            const of = (id: string) => list.find((x) => x.id === id)!;
+            const take = (id: FindChoice["id"]) => {
+              const text = takeFind(mem, map, got.e!, RC, id);
+              spotUse(maps, fm, mem, got.e!);
+              return text;
+            };
+            return { e: got.e, busy: got.busy, of, take };
+          };
+          const days = (n: number) => mem.set16(2, mem.u16(2) + 16 * n);
+
+          // Fedaykin: only a troop the Sayyadinas trained, for 40 water, skill and motivation to the top
+          const v1 = visit();
+          const untrained = v1.of("fedaykin").blocked;
+          v1.take("train");
+          const shut = visit().busy;
+          days(2);
+          const ids = trainable(mem, hw).map((t) => mem.u8(t));
+          mem.set8(hw.ds + 0x1b, 39);
+          const thirsty = visit().of("fedaykin").blocked;
+          mem.set8(hw.ds + 0x1b, 100);
+          const v2 = visit();
+          const pf = fedaykinPlan(mem, hw, RC.reverendMothers.afterWater, v2.e!.council!.past).plan!;
+          const best = Math.max(...trainable(mem, hw).map((t) => mem.u8(t + 0x17)));
+          const infoF = v2.of("fedaykin").info;
+          const tf2 = v2.take("fedaykin");
+          const sworn = councilPast(mem, maps.done, RC.reverendMothers.afterWater);
+          ok(
+            `SWEAR IN FEDAYKIN: untrained "${untrained}"; 39 water "${thirsty}"; troop ${pf.id} (${pf.army} → ${mem.u8(pf.t + 0x17)}, motivation ${pf.motivation} → ${mem.u8(pf.t + 0x15)}), water 100 → ${mem.u8(hw.ds + 0x1b)}; "${tf2}"`,
+            !!untrained?.includes("TRAIN THE FREMEN first") && !!shut?.includes("in 2 days") && !!thirsty?.includes("takes 40") && thirsty.includes("has 39") &&
+              pf.army === best && infoF.includes("3 oaths left") && mem.u8(pf.t + 0x17) === 0x5f && mem.u8(pf.t + 0x15) === 100 && mem.u8(hw.ds + 0x1b) === 60 &&
+              sworn.trained.join() === [...ids].sort((a, b) => a - b).join() && sworn.sworn.join() === `${pf.id}` && tf2.includes("Fedaykin") && tf2.includes("(100 → 60)"),
+            infoF,
+          );
+          const three = { ...sworn, sworn: [1, 2, 3] };
+          const full = fedaykinPlan(mem, hw, RC.reverendMothers.afterWater, three).blocked;
+
+          // the tau: the closest sietch or fortress with a troop it can lift, 300–600 kg, then 5 days
+          days(2);
+          const v3 = visit();
+          const yours = locations(mem).filter((l) => !(l.status & 0x80) && trainable(mem, l).length > 0);
+          const here = trainable(mem, hw);
+          for (const t of here) mem.set8(t + 0x15, Math.min(mem.u8(t + 0x15), 60));
+          const pt = tauPlan(mem, hw, RC.reverendMothers.afterWater, v3.e!.council!.past).plan!;
+          const mot = pt.troops.map((t) => mem.u8(t + 0x15));
+          const tt = v3.take("tau");
+          const gained = pt.troops.map((t, i) => mem.u8(t + 0x15) - mot[i]);
+          const cost = 1000 - mem.u16(0xa0) * 10;
+          for (const t of here) mem.set8(t + 0x15, 100);
+          const elsewhere = tauPlan(mem, hw, RC.reverendMothers.afterWater, sworn);
+          mem.set16(0xa0, 5);
+          for (const t of here) mem.set8(t + 0x15, 10);
+          const poor = tauPlan(mem, hw, RC.reverendMothers.afterWater, sworn).blocked;
+          mem.set16(0xa0, 100);
+          days(2);
+          const v4 = visit();
+          const wait = v4.of("tau").blocked;
+          ok(
+            `SHARE THE TAU at ${pt.at.name}: ${pt.troops.length} troop(s) +${gained.join(", +")} for ${cost} kg; then "${wait}"; with ${hw.name} full: ${elsewhere.plan?.at.name ?? elsewhere.blocked} (${yours.length} places with your troops); 50 kg: "${poor}"; all sworn: "${full}"`,
+            pt.at.ds === hw.ds && cost === pt.spice && cost >= 300 && cost <= 600 && gained.every((g, i) => (g >= 20 && g <= 40) || mot[i] + g === 100) &&
+              new Set(gained).size === 1 && tt.includes("Motivation: troop") && !!wait?.includes("again in 3 days") && !!poor?.includes("your stock has 50") &&
+              (elsewhere.plan ? elsewhere.plan.at.ds !== hw.ds : yours.length === 1) && !!full?.includes("3 troops of Fedaykin"),
+            tt,
+          );
+
+          // the sight: the closest Harkonnen fortress on the map not known yet; its hidden troops brought to light; 4 days
+          const held = locations(mem).filter((l) => harkonnenHeld(mem, l));
+          const past = v4.e!.council!.past;
+          for (const l of held) mem.set8(l.ds + 0x0a, mem.u8(l.ds + 0x0a) | 0x80);
+          const none = sightPlan(mem, hw, past);
+          for (const l of held.slice(0, 2)) mem.set8(l.ds + 0x0a, mem.u8(l.ds + 0x0a) & 0x7f);
+          const far = (l: (typeof held)[number]) => cellsTo(mem, map, l, mem.u16(hw.ds + 2), ((mem.u16(hw.ds + 4) & 0xff) << 24) >> 24);
+          const [near, other] = held.slice(0, 2).sort((a, b) => far(a) - far(b));
+          const guard = troopsAt(mem, near).filter((t) => t.harkonnen);
+          for (const t of guard) mem.set8(t.ds + 0x10, mem.u8(t.ds + 0x10) | 0x10);
+          const v5 = visit();
+          const infoS = v5.of("sight").info;
+          const unknown = intelOf(mem, near, maps.done);
+          const ts2 = v5.take("sight");
+          const known = intelOf(mem, near, maps.done);
+          const seenMen = guard.filter((t) => !(t.occupation & 0x20)).reduce((n, t) => n + t.population, 0);
+          const p5 = councilPast(mem, maps.done, RC.reverendMothers.afterWater);
+          const next = sightPlan(mem, hw, { ...p5, wait: { tau: 0, sight: 0 } }).plan;
+          const hour = mem.u16(2);
+          mem.set16(2, hour - 1);
+          const earlier = councilPast(mem, maps.done, RC.reverendMothers.afterWater);
+          const earlierIntel = intelOf(mem, near, maps.done);
+          mem.set16(2, hour);
+          days(2);
+          const waitS = visit().of("sight").blocked;
+          ok(
+            `LOOK INTO A FORTRESS: ${near.name} (${far(near)} cells, ${other?.name} ${other ? far(other) : "?"}), intel ${unknown} → ${known}, ${guard.length} troop(s) brought to light; next ${next?.name}; "${waitS}"; none on the map: "${none.blocked}"; an hour earlier: not seen yet`,
+            infoS.includes(near.name) && unknown === 0 && known === 3 && guard.length > 0 && guard.every((t) => !(mem.u8(t.ds + 0x10) & 0x10)) &&
+              ts2.includes(near.name) && ts2.includes(`${seenMen.toLocaleString("en")} men`) && next?.ds === other?.ds && !!waitS?.includes("again in 2 days") &&
+              !!none.blocked?.includes("no Harkonnen fortress on your map") && earlier.wait.sight === 0 && earlierIntel === 0 && p5.wait.sight === 4,
+            ts2,
+          );
+
+          // the rites' own switches and numbers in EVENTS.JSON
+          const few = parseEventRules('{"reverendMothers": {"afterWater": {"fedaykin": {"max": 1, "water": 10}, "tau": {"on": false}, "sight": {"every": 9}}}}');
+          const fewBack = parseEventRules(eventRulesJson(few.rules)).rules.reverendMothers.afterWater;
+          const wrong = parseEventRules('{"reverendMothers": {"afterWater": {"fedaykin": {"max": 0}, "tau": {"spice": [600, 300], "price": 1}, "sight": 4}}}');
+          const listed = findChoices(mem, visit().e ?? meetC(W, few.rules), few.rules).map((c) => c.id);
+          councilUsed(mem, maps.done, { trained: [], tau: true });
+          ok(
+            `EVENTS.JSON: the tau off leaves ${listed.join(", ")}; read and written back; ${wrong.problems.length} problems: ${wrong.problems.join(" | ")}`,
+            few.problems.length === 0 && fewBack.fedaykin.max === 1 && fewBack.fedaykin.water === 10 && !fewBack.tau.on && fewBack.sight.every === 9 &&
+              listed.join() === "raise,train,fedaykin,sight" && wrong.problems.length === 4 && JSON.stringify(wrong.rules.reverendMothers.afterWater) === JSON.stringify(DEFAULT_AFTER_WATER) &&
+              DEFAULT_AFTER_WATER.tau.on && councilPast(mem, maps.done, RC.reverendMothers.afterWater).wait.tau === 5,
+          );
+        }
 
         // every 2 days after the Water of Life (the spot's own days before); afterWater.on false: the test goes on;
         // EVENTS.JSON reads, writes back and reports bad values

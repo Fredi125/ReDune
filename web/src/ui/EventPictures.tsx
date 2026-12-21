@@ -110,7 +110,7 @@ export function EventPictures(props: { source: AssetSource }) {
     if (!saved) setAfterPending(null);
     setMsg(
       saved
-        ? `The Reverend Mothers after the Water of Life: ${on ? "they raise troops and train your Fremen (no test)" : "the test goes on"}, in “${saved.profile.name}” (WORLD/EVENTS.JSON).`
+        ? `The Reverend Mothers after the Water of Life: ${on ? "they serve him (no test)" : "the test goes on"}, in “${saved.profile.name}” (WORLD/EVENTS.JSON).`
         : "Couldn't save the switch.",
     );
   };
@@ -274,10 +274,10 @@ export function EventPictures(props: { source: AssetSource }) {
                 <label
                   className="row small"
                   style={{ gap: 6, alignItems: "center" }}
-                  title={`After Paul drinks the Water of Life the cave stops testing him: every ${events.rules.reverendMothers.afterWater.every} days it raises a new troop at its sietch (once that has a wind-trap) or trains your Fremen there`}
+                  title={`After Paul drinks the Water of Life the cave stops testing him: every ${events.rules.reverendMothers.afterWater.every} days it does him one service: a new troop at its sietch (once that has a wind-trap), your Fremen there trained, a trained troop sworn in as Fedaykin, the tau, or a look into the closest Harkonnen fortress`}
                 >
                   <input type="checkbox" checked={afterOn} data-testid="event-after-water" onChange={(ev) => void toggleAfter(ev.currentTarget.checked)} />
-                  {afterOn ? "after the Water of Life: troops raised, Fremen trained" : <span className="muted">after the Water of Life: the test goes on</span>}
+                  {afterOn ? "after the Water of Life: they serve Paul" : <span className="muted">after the Water of Life: the test goes on</span>}
                 </label>
               )}
               <div className="row" style={{ gap: 6, alignItems: "center", flexWrap: "wrap" }}>

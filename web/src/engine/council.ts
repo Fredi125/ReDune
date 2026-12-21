@@ -25,13 +25,39 @@
  *   the weirding way, army skill + `train` each (skillUp, at most 0x5F).
  *   (Jessica never leaves the palace, so she adds nothing here.)
  *
- * One of the two a visit; then the cave is empty until `every` days later.
+ *
+ * and three rites, each on its own clock:
+ *
+ * - SWEAR IN FEDAYKIN: a troop there the Sayyadinas have trained becomes
+ *   Muad'Dib's death commandos: army skill and motivation to the top. The
+ *   oath is drunk in water from the sietch (`water`), and only `max` troops
+ *   a game can take it.
+ * - SHARE THE TAU: the Mothers change the spice essence and the tribe
+ *   shares it: motivation + `motivation` for each of your troops at the
+ *   closest sietch or fortress of yours where it isn't full, for spice from
+ *   your stock (`spice`: more with more troops).
+ * - LOOK INTO A FORTRESS: Paul sees the closest Harkonnen fortress on your
+ *   map that you don't know yet as if your spies had worked there for days:
+ *   its men, equipment and stock (mapInfo.ts: the info layer shows them
+ *   from now on), and the troops the game hides there (+0x10 bit 0x10,
+ *   which its own espionage clears: loc_072B0).
+ *
+ * After the Water of Life Paul's mind reaches all of Dune (Jessica's line
+ * sets DS:0x1176 to 0xFFE2, @0xA186), so these take the closest place
+ * instead of asking what he reaches.
+ *
+ * One a visit; then the cave is empty until `every` days later. What was
+ * trained, sworn and seen, and when, is kept in the quest log (footMap.ts
+ * QuestLog, by the game's hour): "mothers|trained|<troop>",
+ * "mothers|fedaykin|<troop>", "mothers|tau|<n>", "mothers|sight|<n>".
  */
+import { dayOfTime, type QuestLog } from "./footMap";
+import { harkonnenHeld, intelOf, learnIntel, PLACE_EQUIPMENT } from "./mapInfo";
 import type { GameMemory } from "./memory";
 import { random } from "./random";
 import { TROOP_BASE, TROOP_COUNT, TROOP_SIZE } from "./troops";
-import type { WorldMap } from "./travel";
-import { GONE, joinPlace, leavePlace, PROSPECTORS_DS, recruitTroop, skillUp } from "./troopWork";
+import { isPackPlace, type WorldMap } from "./travel";
+import { GONE, joinPlace, leavePlace, motivationUp, PROSPECTORS_DS, recruitTroop, skillUp } from "./troopWork";
 import { locations, type LocationRec } from "./world";
 
 export interface AfterWaterRules {
@@ -43,14 +69,39 @@ export interface AfterWaterRules {
   men: [number, number];
   /** army skill the training adds to each of your troops at the sietch, from..to */
   train: [number, number];
+  /** SWEAR IN FEDAYKIN: how many troops a game, and the water the oath takes from the sietch */
+  fedaykin: { on: boolean; max: number; water: number };
+  /** SHARE THE TAU: days between two, kg of spice (from: few troops, to: eight), motivation each troop gains */
+  tau: { on: boolean; every: number; spice: [number, number]; motivation: [number, number] };
+  /** LOOK INTO A FORTRESS: days between two */
+  sight: { on: boolean; every: number };
 }
-export const DEFAULT_AFTER_WATER: AfterWaterRules = { on: true, every: 2, men: [100, 227], train: [4, 10] };
-export const copyAfterWater = (r: AfterWaterRules): AfterWaterRules => ({ ...r, men: [...r.men], train: [...r.train] });
+export const DEFAULT_AFTER_WATER: AfterWaterRules = {
+  on: true,
+  every: 2,
+  men: [100, 227],
+  train: [4, 10],
+  fedaykin: { on: true, max: 3, water: 40 },
+  tau: { on: true, every: 5, spice: [300, 600], motivation: [20, 40] },
+  sight: { on: true, every: 4 },
+};
+export const copyAfterWater = (r: AfterWaterRules): AfterWaterRules => ({
+  ...r,
+  men: [...r.men],
+  train: [...r.train],
+  fedaykin: { ...r.fedaykin },
+  tau: { ...r.tau, spice: [...r.tau.spice], motivation: [...r.tau.motivation] },
+  sight: { ...r.sight },
+});
 
 /** Fremen troops a sietch holds (settle's loc_085CC: a ninth pushes a lost one out). */
 export const SIETCH_TROOPS = 8;
 /** Army skill's top (skillUp). */
 export const ARMY_MAX = 0x5f;
+/** Motivation's top (motivationUp). */
+export const MOTIVATION_MAX = 0x64;
+/** A place's water (+0x1B). */
+const WATER = 0x1b;
 
 const s16 = (v: number) => ((v & 0xffff) << 16) >> 16;
 const pick = ([lo, hi]: [number, number], rng: { rand(): number }) => lo + (rng.rand() % (hi - lo + 1));
@@ -73,6 +124,27 @@ function listAt(mem: GameMemory, l: LocationRec): number[] {
 export function trainable(mem: GameMemory, l: LocationRec | null): number[] {
   if (!l) return [];
   return listAt(mem, l).filter((t) => !harkonnen(mem, t) && !(mem.u8(t + 3) & 0xe0) && mem.u8(t + 0x1a) > 0);
+}
+
+/**
+ * How far a place is from another, in map rows: the longitude gap in cells
+ * of the row between them (398 round the equator, fewer towards the poles)
+ * and the rows.
+ */
+function apart(mem: GameMemory, a: LocationRec, b: LocationRec): number {
+  const la = s16(mem.u16(a.ds + 4));
+  const lb = s16(mem.u16(b.ds + 4));
+  const cells = 398 * Math.cos(((la + lb) / 2 / 99) * (Math.PI / 2));
+  return Math.hypot((s16(mem.u16(a.ds + 2) - mem.u16(b.ds + 2)) / 0x10000) * cells, la - lb);
+}
+
+/** The places on your map (not a pack's) that `ok`, the closest to `home` first (home itself at the head). */
+function closest(mem: GameMemory, home: LocationRec, ok: (l: LocationRec) => boolean): LocationRec[] {
+  return locations(mem)
+    .filter((l) => !(l.status & 0x80) && !isPackPlace(l) && ok(l))
+    .map((l) => ({ l, d: apart(mem, home, l) }))
+    .sort((a, b) => a.d - b.d || a.l.n - b.l.n)
+    .map((x) => x.l);
 }
 
 /** The sietch the cave belongs to, if it's still a Fremen sietch (a fortress the Harkonnens took back isn't). */
@@ -121,8 +193,6 @@ export function raisePlan(mem: GameMemory, home: LocationRec | null, r: AfterWat
     if (t !== null) return { plan: { how: gone !== null ? "new" : "lost", t, at, men }, blocked: null };
   }
   // no spare record (or no room): the nearest troop on your map not working for you yet
-  const lon = mem.u16(at.ds + 2);
-  const lat = s16(mem.u16(at.ds + 4));
   let best: { t: number; l: LocationRec; d: number } | null = null;
   let unfound = 0;
   for (const l of locations(mem)) {
@@ -133,7 +203,7 @@ export function raisePlan(mem: GameMemory, home: LocationRec | null, r: AfterWat
         unfound++;
         continue;
       }
-      const d = Math.abs(s16(mem.u16(l.ds + 2) - lon)) + Math.abs(s16(mem.u16(l.ds + 4)) - lat) * 4;
+      const d = apart(mem, at, l);
       if (!best || d < best.d) best = { t, l, d };
     }
   }
@@ -199,4 +269,195 @@ export function trainTroops(mem: GameMemory, at: LocationRec | null, r: AfterWat
     skillUp(mem, t, 1, n);
     return { id: mem.u8(t), before, after: mem.u8(t + 0x17) };
   });
+}
+
+// ---------------------------------------------------------------------------
+// The rites: what the quest log remembers of them.
+
+/** What the Mothers have done for Paul, from the quest log, and the days left to wait. */
+export interface CouncilPast {
+  /** the troops (ids) the Sayyadinas have trained */
+  trained: number[];
+  /** the troops sworn in as Fedaykin */
+  sworn: number[];
+  /** days until the tau / the sight can be asked for again (0: now) */
+  wait: { tau: number; sight: number };
+  /** the Harkonnens' places (numbers) you know everything of already */
+  known: number[];
+}
+export const NO_PAST: CouncilPast = { trained: [], sworn: [], wait: { tau: 0, sight: 0 }, known: [] };
+
+/** What a visit did, for the quest log (councilUsed). */
+export interface CouncilDone {
+  trained?: number[];
+  sworn?: number;
+  tau?: boolean;
+  /** the fortress Paul looked into (its number) */
+  sight?: number;
+}
+
+const troopKey = (what: "trained" | "fedaykin", id: number) => `mothers|${what}|${id}`;
+const riteKey = (what: "tau" | "sight", k: number) => `mothers|${what}|${k}`;
+type Log = Pick<QuestLog, "hasBy" | "dayOf" | "addAt">;
+
+/** How many times a rite was held by `time`. */
+function held(log: Log, what: "tau" | "sight", time: number): number {
+  let k = 0;
+  while (k < 999 && log.hasBy(riteKey(what, k + 1), time)) k++;
+  return k;
+}
+
+/** What the log holds of the Mothers' rites by now. */
+export function councilPast(mem: GameMemory, log: Log, r: AfterWaterRules): CouncilPast {
+  const now = mem.u16(2);
+  const day = dayOfTime(now);
+  const ids = (what: "trained" | "fedaykin") => {
+    const out: number[] = [];
+    for (let id = 1; id <= TROOP_COUNT; id++) if (log.hasBy(troopKey(what, id), now)) out.push(id);
+    return out;
+  };
+  const wait = (what: "tau" | "sight", every: number) => {
+    const k = held(log, what, now);
+    const last = k ? log.dayOf(riteKey(what, k)) : undefined;
+    return last === undefined ? 0 : Math.max(0, last + every - day);
+  };
+  return {
+    trained: ids("trained"),
+    sworn: ids("fedaykin"),
+    wait: { tau: wait("tau", r.tau.every), sight: wait("sight", r.sight.every) },
+    known: locations(mem)
+      .filter((l) => harkonnenHeld(mem, l) && (intelOf(mem, l, log) ?? 0) >= 3)
+      .map((l) => l.n),
+  };
+}
+
+/** Keep what a visit did in the log, at the game's hour now. */
+export function councilUsed(mem: GameMemory, log: Log, d: CouncilDone): void {
+  const now = mem.u16(2);
+  for (const id of d.trained ?? []) log.addAt(troopKey("trained", id), now);
+  if (d.sworn) log.addAt(troopKey("fedaykin", d.sworn), now);
+  if (d.tau) log.addAt(riteKey("tau", held(log, "tau", now) + 1), now);
+  if (d.sight !== undefined) {
+    log.addAt(riteKey("sight", held(log, "sight", now) + 1), now);
+    learnIntel(log, d.sight, now);
+  }
+}
+
+const again = (days: number) => `again ${days <= 1 ? "tomorrow" : `in ${days} days`}`;
+
+// ---------------------------------------------------------------------------
+// SWEAR IN FEDAYKIN
+
+export interface FedaykinPlan {
+  at: LocationRec;
+  t: number;
+  id: number;
+  men: number;
+  army: number;
+  motivation: number;
+  water: number;
+}
+
+/** The troop that would take the oath (the best fighters the Sayyadinas trained at the sietch), or why none can. */
+export function fedaykinPlan(mem: GameMemory, home: LocationRec | null, r: AfterWaterRules, past: CouncilPast): { plan: FedaykinPlan | null; blocked: string | null } {
+  const no = (blocked: string) => ({ plan: null, blocked });
+  if (past.sworn.length >= r.fedaykin.max) return no(r.fedaykin.max === 1 ? "your Fedaykin are sworn in already: one troop, no more" : `your ${r.fedaykin.max} troops of Fedaykin are sworn in already`);
+  const at = sietchOf(home);
+  if (!at) return no(home ? `${home.name} isn't a Fremen sietch now` : "no sietch near the cave");
+  const here = trainable(mem, at);
+  if (!here.length) return no(`no troop of yours at ${at.name}`);
+  const taught = here.filter((t) => past.trained.includes(mem.u8(t)));
+  if (!taught.length) return no(`the Sayyadinas haven't trained ${here.length === 1 ? "your troop" : "any of your troops"} at ${at.name} yet: TRAIN THE FREMEN first`);
+  const free = taught.filter((t) => !past.sworn.includes(mem.u8(t)));
+  if (!free.length) return no(`the troops they trained at ${at.name} are Fedaykin already`);
+  const has = mem.u8(at.ds + WATER);
+  if (has < r.fedaykin.water) return no(`the oath takes ${r.fedaykin.water} measures of water, ${at.name} has ${has}`);
+  const t = free.sort((a, b) => mem.u8(b + 0x17) - mem.u8(a + 0x17) || mem.u8(b + 0x1a) - mem.u8(a + 0x1a))[0];
+  return {
+    plan: { at, t, id: mem.u8(t), men: mem.u8(t + 0x1a), army: mem.u8(t + 0x17), motivation: mem.u8(t + 0x15), water: r.fedaykin.water },
+    blocked: null,
+  };
+}
+
+/** The oath: army skill and motivation to the top, the water drunk. */
+export function swearIn(mem: GameMemory, p: FedaykinPlan): { water: number } {
+  skillUp(mem, p.t, 1, ARMY_MAX);
+  motivationUp(mem, p.t, MOTIVATION_MAX);
+  const water = Math.max(0, mem.u8(p.at.ds + WATER) - p.water);
+  mem.set8(p.at.ds + WATER, water);
+  return { water };
+}
+
+// ---------------------------------------------------------------------------
+// SHARE THE TAU
+
+export interface TauPlan {
+  at: LocationRec;
+  troops: number[];
+  /** kg of spice */
+  spice: number;
+}
+
+/** Where the tau would be shared (the closest sietch or fortress of yours with a troop it can lift) and its price, or why it can't. */
+export function tauPlan(mem: GameMemory, home: LocationRec | null, r: AfterWaterRules, past: CouncilPast): { plan: TauPlan | null; blocked: string | null } {
+  const no = (blocked: string) => ({ plan: null, blocked });
+  if (past.wait.tau) return no(`the tribe shared it lately, ${again(past.wait.tau)}`);
+  if (!home) return no("no sietch near the cave");
+  // a sietch (+8 < 0x20) or a fortress that isn't the Harkonnens' any more
+  const mine = closest(mem, home, (l) => (l.kind < 0x20 || (l.kind >= 0x28 && !harkonnenHeld(mem, l))) && trainable(mem, l).length > 0);
+  if (!mine.length) return no("no troop of yours in any sietch to share it");
+  const at = mine.find((l) => trainable(mem, l).some((t) => mem.u8(t + 0x15) < MOTIVATION_MAX));
+  if (!at) return no("your troops' motivation is full everywhere");
+  const troops = trainable(mem, at);
+  const [lo, hi] = r.tau.spice;
+  const spice = Math.min(hi, Math.max(lo, Math.ceil((hi * troops.length) / SIETCH_TROOPS / 10) * 10));
+  const stock = mem.u16(0xa0) * 10;
+  if (stock < spice) return no(`it takes ${spice.toLocaleString("en")} kg of spice for ${at.name}, your stock has ${stock.toLocaleString("en")}`);
+  return { plan: { at, troops, spice }, blocked: null };
+}
+
+/** The tau: motivation up for each troop there, the spice taken from your stock. */
+export function shareTau(mem: GameMemory, p: TauPlan, r: AfterWaterRules, rng: { rand(): number } = random): { troops: { id: number; before: number; after: number }[]; kgBefore: number; kgAfter: number } {
+  const n = pick(r.tau.motivation, rng);
+  const kgBefore = mem.u16(0xa0) * 10;
+  mem.set16(0xa0, Math.max(0, mem.u16(0xa0) - Math.round(p.spice / 10)));
+  const troops = p.troops.map((t) => {
+    const before = mem.u8(t + 0x15);
+    motivationUp(mem, t, n);
+    return { id: mem.u8(t), before, after: mem.u8(t + 0x15) };
+  });
+  return { troops, kgBefore, kgAfter: mem.u16(0xa0) * 10 };
+}
+
+// ---------------------------------------------------------------------------
+// LOOK INTO A FORTRESS
+
+/** The closest Harkonnen fortress on your map you don't know everything of, or why there's nothing to look into. */
+export function sightPlan(mem: GameMemory, home: LocationRec | null, past: CouncilPast): { plan: LocationRec | null; blocked: string | null } {
+  const no = (blocked: string) => ({ plan: null, blocked });
+  if (past.wait.sight) return no(`the sight still tires Paul, ${again(past.wait.sight)}`);
+  if (!home) return no("no sietch near the cave");
+  const held = closest(mem, home, (l) => harkonnenHeld(mem, l));
+  if (!held.length) return no("no Harkonnen fortress on your map");
+  const at = held.find((l) => !past.known.includes(l.n));
+  return at ? { plan: at, blocked: null } : no("you know every Harkonnen fortress on your map already");
+}
+
+/** What Paul sees there: the hidden troops brought to light, the men, the stock (and its spice). */
+export function lookInto(mem: GameMemory, l: LocationRec): { troops: number; men: number; hidden: number; stock: { name: string; n: number }[] } {
+  let men = 0;
+  let troops = 0;
+  let hidden = 0;
+  for (const t of listAt(mem, l)) {
+    if (!harkonnen(mem, t)) continue;
+    if (mem.u8(t + 0x10) & 0x10) {
+      mem.set8(t + 0x10, mem.u8(t + 0x10) & 0xef);
+      hidden++;
+    }
+    if (mem.u8(t + 3) & 0x20) continue;
+    troops++;
+    men += mem.u8(t + 0x1a);
+  }
+  const stock = PLACE_EQUIPMENT.map((name, i) => ({ name, n: mem.u8(l.ds + 0x14 + i) })).filter((x) => x.n > 0);
+  return { troops, men, hidden, stock };
 }

@@ -80,6 +80,7 @@ import {
   parseEventRules,
   questMeeting,
   spotMeeting,
+  spotUse,
   villageMeeting,
   villageUsed,
   refuseJoin,
@@ -96,7 +97,7 @@ import { GameAudio, type MusicMode } from "../audio/gameAudio";
 import { useLineVoice, voiceMouth } from "./useLineVoice";
 import { chooseTroopPerson, clearOrdersFromRoom, ordersFromRoom } from "../engine/roomTroops";
 import { dripsHere, musicFor, SFX, SITUATION_NAMES, SOUND_NAMES } from "../engine/music";
-import { compass as compassOf, dayLabel, followerFaces, HEAD_UP, MIXER_MENU, menuPage, sunMoon, talkMenu, walkMenu, type MenuEntry } from "../engine/panel";
+import { compass as compassOf, dayLabel, followerFaces, HEAD_UP, MENU_LINES, MIXER_MENU, menuPage, STR_OTHERS, sunMoon, talkMenu, walkMenu, type MenuEntry } from "../engine/panel";
 import { PANEL_HEAD_TOP, PANEL_TOP, PanelArt, panelPalette, type Frieze, type PanelHit } from "../game/panelRender";
 import { dncharFonts, gameCodes, type GameFont } from "../codecs/font";
 import type { RGB } from "../codecs/sprite";
@@ -836,6 +837,7 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
     if (m) {
       lines.push({ who: MEETING_WHO[m.kind] ?? "In the sand", text: meetText(m, events.rules), note: "(a meeting from your profile, not in the original)" });
       setMeeting(m);
+      setMenuPageNo(0);
     }
     setLog(lines);
     if (r.sun) {
@@ -1031,7 +1033,7 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
       const result = takeFind(mem, travel.map, meeting, ev, choice.id);
       // a use of a permanent spot (a trade at the camp: it grows): busy for a few days (kept in the browser, like the quests done)
       const fm = meeting.spot && meeting.taken ? footMapOf(mem) : null;
-      if (fm && meeting.spot) footMaps.current.spotUsed(fm, meeting.spot.key);
+      if (fm) spotUse(footMaps.current, fm, mem, meeting);
       // a village meeting done: done for its time, the square shows what's next
       const vm = meeting.village && meeting.taken ? footMapOf(mem) : null;
       if (vm) villageUsed(footMaps.current, vm, mem, ev, meeting);
@@ -1470,6 +1472,13 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
     }
     return [strItem({ str: 0xef, cmd: "talk" }, () => meetingChoice("accept")), strItem({ str: 0xf0, cmd: "talk" }, () => meetingChoice("refuse"))];
   };
+  /** A meeting with more choices than the menu's five lines: four and the game's own "Others...". */
+  const pageItems = (items: MenuItem[]): MenuItem[] => {
+    if (items.length <= MENU_LINES) return items;
+    const per = MENU_LINES - 1;
+    const p = menuPageNo % Math.ceil(items.length / per);
+    return [...items.slice(p * per, p * per + per), strItem({ str: STR_OTHERS, cmd: "others" }, () => setMenuPageNo((n) => n + 1))];
+  };
   const menuItems: MenuItem[] = !mem
     ? []
     : menu.kind === "ended"
@@ -1484,7 +1493,7 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
     : menu.kind === "news"
       ? []
     : meeting && meeting.stage !== "done"
-      ? meetingItems(meeting)
+      ? pageItems(meetingItems(meeting))
       : talk?.asking
         ? ([1, 2, 3] as const).map((n) => strItem({ str: 0xee + n, cmd: "talk" }, () => answer(talk, n)))
         : menu.kind === "talk"
@@ -1819,7 +1828,7 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
                   {mem && isFind(meeting) && findChoices(mem, meeting, events.rules).some((c) => c.info || c.blocked) && (
                     <ul style={{ margin: "4px 0 0", paddingLeft: 18 }} data-testid="meeting-choices">
                       {findChoices(mem, meeting, events.rules).map((c) => (
-                        <li key={c.id} style={{ color: c.blocked ? "var(--dim)" : undefined }} data-blocked={c.blocked ? "1" : undefined}>
+                        <li key={c.id} className={c.blocked ? "choice-blocked" : undefined} data-blocked={c.blocked ? "1" : undefined}>
                           <b>{c.action}</b>: {c.blocked ? <>can't — {c.blocked}.</> : c.info}
                         </li>
                       ))}
@@ -1829,7 +1838,7 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
                     const o = strayOrniChoice(mem, meeting);
                     return (
                       <ul style={{ margin: "4px 0 0", paddingLeft: 18 }} data-testid="meeting-choices">
-                        <li style={{ color: o.blocked ? "var(--dim)" : undefined }} data-blocked={o.blocked ? "1" : undefined}>
+                        <li className={o.blocked ? "choice-blocked" : undefined} data-blocked={o.blocked ? "1" : undefined}>
                           <b>{o.action}</b>: {o.blocked ? <>can't — {o.blocked}.</> : o.info}
                         </li>
                       </ul>

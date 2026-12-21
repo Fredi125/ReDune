@@ -43,6 +43,7 @@ import {
   questMeeting,
   refuseJoin,
   spotMeeting,
+  spotUse,
   villageMeeting,
   villageUsed,
   walkOn,
@@ -761,7 +762,7 @@ export function GameLive(props: {
         const n = await link.writeChanges(before, mem);
         lines.push(n < 0 ? "The game's memory couldn't be written: nothing was changed." : text);
         // a use of a permanent spot (a trade at the camp: it grows): busy for a few days
-        if (n >= 0 && e.spot && e.taken && foot.current) footMaps.current.spotUsed(foot.current, e.spot.key);
+        if (n >= 0 && foot.current) spotUse(footMaps.current, foot.current, mem, e);
         // a village meeting done: done for its time (the square shows what's next)
         if (n >= 0 && e.village && e.taken && foot.current) villageUsed(footMaps.current, foot.current, mem, rules, e);
       } else {
@@ -872,7 +873,7 @@ export function GameLive(props: {
             {isFind(meeting.e) && meeting.e.stage !== "done" && !!meeting.choices?.some((c) => c.info || c.blocked) && (
               <ul className="game-meeting-choices" data-testid="game-meeting-choices">
                 {meeting.choices.map((c) => (
-                  <li key={c.id} className={c.blocked ? "blocked" : undefined}>
+                  <li key={c.id} className={c.blocked ? "choice-blocked" : undefined}>
                     <b>{c.action}</b>: {c.blocked ? <>can't — {c.blocked}.</> : c.info}
                   </li>
                 ))}
@@ -880,7 +881,7 @@ export function GameLive(props: {
             )}
             {meeting.e.kind === "strayFremen" && meeting.e.stage === "met" && meeting.orni && (
               <ul className="game-meeting-choices" data-testid="game-meeting-choices">
-                <li className={meeting.orni.blocked ? "blocked" : undefined}>
+                <li className={meeting.orni.blocked ? "choice-blocked" : undefined}>
                   <b>{meeting.orni.action}</b>: {meeting.orni.blocked ? <>can't — {meeting.orni.blocked}.</> : meeting.orni.info}
                 </li>
               </ul>

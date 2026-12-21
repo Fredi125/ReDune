@@ -435,11 +435,16 @@ python3 tools/condit_decompiler.py samples/CONDIT.HSQ --chains
   GameStage 0x4F: a free ornithopter of the sietch for 2000–2500 kg, or
   its Fremen mend his for 500), the Reverend Mothers' test (with Paul's
   powers: a Fremen lore question in a cave, DS0; power ±1–10, never
-  below 2; **after the Water of Life** no test, every 2 days RAISE A NEW
-  TROOP once the sietch has a wind-trap, from a free record, a lost troop,
-  the nearest waiting one or more men for yours, hired through the chief's
-  "come with me" routine loc_066CE, now ported, or TRAIN THE FREMEN: army
-  skill +4–10, `engine/council.ts`), a cistern under the
+  below 2; **after the Water of Life** no test but the Mothers' council,
+  `engine/council.ts`: one thing a visit, every 2 days, what can't be done
+  dimmed with its reason: RAISE A NEW TROOP once the sietch has a wind-trap,
+  from a free record, a lost troop, the closest waiting one or more men for
+  yours, hired through the chief's "come with me" routine loc_066CE, now
+  ported; TRAIN THE FREMEN: army skill +4–10; SWEAR IN FEDAYKIN: a troop
+  trained there to the top, 40 water, 3 a game; SHARE THE TAU: motivation
+  +20–40 at the closest place of yours, 300–600 kg, every 5 days; LOOK INTO
+  A FORTRESS: all intel on the closest Harkonnen fortress, every 4 days; no
+  reach test, it's unlimited by then), a cistern under the
   plants (only where it's green: water +0x1B for the nearest wind-trap), a
   water trader (only by a sietch with a wind-trap with room: water for it,
   for spice / krys / lasers / weirding from that sietch); and **the

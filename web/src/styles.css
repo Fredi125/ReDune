@@ -202,7 +202,9 @@ tr.clickable:hover { background: #ffffff08; cursor: pointer; }
 .game-meeting p { margin: 0 0 8px; }
 .game-meeting-choices { margin: 0 0 10px; padding-left: 18px; font-size: 12px; }
 .game-meeting-choices li { margin-bottom: 3px; }
-.game-meeting-choices li.blocked { color: var(--dim); }
+/* a meeting choice that can't be made: its name dimmed, the reason still readable */
+li.choice-blocked { color: #a3927a; }
+li.choice-blocked b { color: var(--muted); }
 .game-meeting.with-picture { top: auto; bottom: 8px; transform: translateX(-50%); max-height: 46%; background: #120c06e0; }
 .game-hud-map { position: absolute; top: 36px; right: 8px; width: min(30%, 300px); padding: 4px; border-radius: 6px; background: #0b0805d9; border: 1px solid var(--border-hi); font-size: 11px; z-index: 4; cursor: default; }
 .game-hud-line { min-height: 1.3em; margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

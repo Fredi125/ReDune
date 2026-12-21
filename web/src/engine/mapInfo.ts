@@ -298,8 +298,7 @@ export function intelNow(mem: GameMemory, l: LocationRec): number | null {
   return best;
 }
 
-/** What's been learnt, kept from one look to the next (the quest log: `intel|<place>|<stage>` → the day it was learnt). */
-/** What's been learnt, stamped on the game's clock DS:2 (footMap.ts QuestLog). */
+/** What's been learnt, kept from one look to the next (the quest log: `intel|<place>|<stage>` → when, on the game's clock DS:2; footMap.ts QuestLog). */
 export interface IntelLog {
   hasBy(key: string, time: number): boolean;
   addAt?(key: string, time: number): void;
@@ -315,6 +314,11 @@ export function noteIntel(mem: GameMemory, log: IntelLog): void {
     const s = intelNow(mem, l);
     for (let k = 1; s != null && k <= s; k++) if (!log.hasBy(intelKey(l.n, k), now)) log.addAt(intelKey(l.n, k), now);
   }
+}
+
+/** Everything of a place (its number) learnt at once, at `time`: the Reverend Mothers' sight (council.ts). */
+export function learnIntel(log: IntelLog, n: number, time: number): void {
+  for (let k = 1; k <= 3; k++) if (!log.hasBy(intelKey(n, k), time)) log.addAt?.(intelKey(n, k), time);
 }
 
 /** What you know of a place: now, or learnt before (the log). null: not Harkonnen-held. */

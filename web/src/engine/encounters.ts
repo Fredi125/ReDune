@@ -66,7 +66,28 @@ import { freeEquipment, isPackPlace, type WorldMap } from "./travel";
 import { locations, type LocationRec } from "./world";
 import { kg, smugglers } from "./smuggler";
 import { choosePatrol, copyPatrol, DEFAULT_PATROL, makePatrol, MAX_LEVEL, MAX_PATROL_SHARE, type Patrol, type PatrolAid, type PatrolChoiceId, PATROL_REWARDS, PATROL_TEXT, patrolOptions, type PatrolReward, type PatrolRules, type PatrolText, squadAt } from "./patrol";
-import { type AfterWaterRules, copyAfterWater, DEFAULT_AFTER_WATER, raisePlan, raiseTroop, trainable, trainTroops } from "./council";
+import {
+  type AfterWaterRules,
+  ARMY_MAX,
+  copyAfterWater,
+  councilPast,
+  type CouncilDone,
+  type CouncilPast,
+  councilUsed,
+  DEFAULT_AFTER_WATER,
+  fedaykinPlan,
+  lookInto,
+  MOTIVATION_MAX,
+  NO_PAST,
+  raisePlan,
+  raiseTroop,
+  shareTau,
+  sightPlan,
+  swearIn,
+  tauPlan,
+  trainable,
+  trainTroops,
+} from "./council";
 import { CHANI, companions, DEED_NAMES, type DeedRules, DEFAULT_DEEDS, doDeed, GURNEY, HARAH, MAX_DEED, STILGAR, THUFIR } from "./deeds";
 import {
   DEFAULT_QUESTS,
@@ -293,12 +314,18 @@ export interface MothersText extends FindText {
   reinforced: string;
   /** your troops at the sietch trained ({place}, {skill}) */
   trained: string;
+  /** a troop sworn in as Fedaykin ({place}, {troop}, {men}, {skill}, {water}) */
+  sworn: string;
+  /** the tau shared ({place}, {spice}, {motivation}, {stock}) */
+  tau: string;
+  /** the closest fortress seen into ({place}, {seen}) */
+  sight: string;
 }
 /**
  * The Reverend Mothers' test (once Paul's powers have woken, DS:0x1176 ≥ 2):
  * `amount` = the power won (right) or lost (wrong), from..to. After the
- * Water of Life, `afterWater` (council.ts): no test, a troop raised or the
- * sietch's Fremen trained, every afterWater.every days.
+ * Water of Life, `afterWater` (council.ts): no test but five services, one
+ * a visit, every afterWater.every days.
  */
 export interface MothersRules extends FindRules {
   questions: TrialQuestion[];
@@ -312,7 +339,11 @@ export const MIN_POWER = 2;
 export function afterWaterLabel(w: AfterWaterRules | undefined): string {
   if (!w) return "";
   if (!w.on) return "; after the Water of Life the test goes on";
-  return `; after the Water of Life no test: every ${w.every} day${w.every === 1 ? "" : "s"} they raise a new troop of ${w.men[0]}–${w.men[1]} at the sietch once it has a wind-trap, or train your Fremen there (army skill +${w.train[0]}–${w.train[1]})`;
+  return `; after the Water of Life no test: every ${w.every} day${w.every === 1 ? "" : "s"} one service: a new troop of ${w.men[0]}–${w.men[1]} at the sietch once it has a wind-trap; your Fremen there trained (army skill +${w.train[0]}–${w.train[1]})${
+    w.fedaykin.on ? `; a troop they trained sworn in as Fedaykin (${w.fedaykin.max} a game, ${w.fedaykin.water} water)` : ""
+  }${w.tau.on ? `; the tau at the closest sietch or fortress of yours (motivation +${w.tau.motivation[0]}–${w.tau.motivation[1]} for ${w.tau.spice[0]}–${w.tau.spice[1]} kg of spice, every ${w.tau.every} days)` : ""}${
+    w.sight.on ? `; a look into the closest Harkonnen fortress (every ${w.sight.every} days)` : ""
+  }`;
 }
 
 /**
@@ -690,6 +721,11 @@ export const FIND_TEXT: Record<Exclude<FindKind, "scouts" | "crashedTrader" | "r
     reinforced:
       "Word goes out from the cave along the sietches, but every troop of Dune is already in the field: the Fremen who answer walk in to {place} and join your troop there, {before} → {men} men (troop {troop}).",
     trained: "The Sayyadinas go down to {place} and teach its Fremen the weirding way: {skill}.",
+    sworn:
+      "At {place} the fighters of troop {troop} drink from one bowl and swear themselves to Muad'Dib: {men} Fedaykin, his death commandos. Their {skill}. The oath took {water} of the sietch's water.",
+    tau: "The Mothers change the essence of the spice, and at {place} your Fremen drink and dance until dawn, of one mind: the tau. {motivation}. It took {spice} of your spice ({stock}).",
+    sight:
+      "The Sayyadinas hold the bowl to Paul's lips, and the rock around him thins like smoke. He stands unseen inside {place}: {seen}. He knows it now as if his spies had lived there: your map shows it.",
   },
   spiceBlow: {
     meet: "The sand trembles underfoot. Ahead, a dune bursts open in a column of orange dust: a spice blow. Where it settles the sand lies rust-red and rich, a fresh field breathing spice, and the smell of it carries for miles. Where there is spice, the worm will come.",
@@ -1066,7 +1102,8 @@ export function parseEventRules(text: string): { rules: EventRules; problems: st
       if (!x || typeof x !== "object" || Array.isArray(x)) problems.push('reverendMothers.afterWater should be an object like { "on": true, "every": 2, "men": [100, 227], "train": [4, 10] }');
       else {
         const a = x as Record<string, unknown>;
-        for (const f of Object.keys(a)) if (!["on", "every", "men", "train"].includes(f)) problems.push(`reverendMothers.afterWater: unknown setting "${f}" (known: on, every, men, train)`);
+        const KNOWN = ["on", "every", "men", "train", "fedaykin", "tau", "sight"];
+        for (const f of Object.keys(a)) if (!KNOWN.includes(f)) problems.push(`reverendMothers.afterWater: unknown setting "${f}" (known: ${KNOWN.join(", ")})`);
         if (a.on !== undefined) {
           if (typeof a.on === "boolean") w.on = a.on;
           else problems.push("reverendMothers.afterWater.on should be true or false (false: the test goes on after the Water of Life)");
@@ -1083,6 +1120,34 @@ export function parseEventRules(text: string): { rules: EventRules; problems: st
         };
         two("men", 1, MAX_POPULATION, "the new troop's people");
         two("train", 0, TRAIN_MAX, "army skill each of your troops at the sietch learns");
+        // the three rites (council.ts): their own switch and numbers
+        const rite = <R extends { on: boolean }>(name: "fedaykin" | "tau" | "sight", into: R, ones: Record<string, [number, number, string]>, pairs: Record<string, [number, number, string]> = {}) => {
+          const v = a[name];
+          if (v === undefined) return;
+          const at = `reverendMothers.afterWater.${name}`;
+          if (!v || typeof v !== "object" || Array.isArray(v)) {
+            problems.push(`${at} should be an object like { "on": true }`);
+            return;
+          }
+          const names = ["on", ...Object.keys(ones), ...Object.keys(pairs)];
+          for (const [f, x] of Object.entries(v as Record<string, unknown>)) {
+            const set = (y: unknown) => ((into as Record<string, unknown>)[f] = y);
+            const fits = (n: unknown, [lo, hi]: [number, number, string]) => Number.isInteger(n) && (n as number) >= lo && (n as number) <= hi;
+            if (f === "on") {
+              if (typeof x === "boolean") set(x);
+              else problems.push(`${at}.on should be true or false`);
+            } else if (f in ones) {
+              if (fits(x, ones[f])) set(x);
+              else problems.push(`${at}.${f} should be a whole number from ${ones[f][0]} to ${ones[f][1]} (${ones[f][2]})`);
+            } else if (f in pairs) {
+              if (Array.isArray(x) && x.length === 2 && x.every((n) => fits(n, pairs[f])) && x[0] <= x[1]) set([x[0], x[1]]);
+              else problems.push(`${at}.${f} should be [from, to], whole numbers from ${pairs[f][0]} to ${pairs[f][1]} (${pairs[f][2]})`);
+            } else problems.push(`${at}: unknown setting "${f}" (known: ${names.join(", ")})`);
+          }
+        };
+        rite("fedaykin", w.fedaykin, { max: [1, TROOP_COUNT, "troops of Fedaykin a game"], water: [0, WATER_MAX, "water the oath takes from the sietch"] });
+        rite("tau", w.tau, { every: [1, MAX_EVERY, "days between two"] }, { spice: [0, 10000, "kg of spice, for few troops … for eight"], motivation: [1, MOTIVATION_MAX, "motivation each troop there gains"] });
+        rite("sight", w.sight, { every: [1, MAX_EVERY, "days between two"] });
       }
     }
     if (kind === "reverendMothers" && o.questions !== undefined) {
@@ -1288,7 +1353,7 @@ export function eventRulesJson(r: EventRules): string {
                   ? {
                       on: r.reverendMothers.on,
                       power: r.reverendMothers.amount,
-                      afterWater: { ...r.reverendMothers.afterWater },
+                      afterWater: copyAfterWater(r.reverendMothers.afterWater),
                       ...(JSON.stringify(r.reverendMothers.questions) !== JSON.stringify(TRIAL_QUESTIONS) ? { questions: r.reverendMothers.questions } : {}),
                     }
                   : k === "spiceBlow"
@@ -1367,8 +1432,8 @@ export interface FindEncounter {
   taken?: boolean;
   /** the Harkonnen patrol: the troop it's from, how many */
   patrol?: Patrol;
-  /** the Reverend Mothers after the Water of Life (council.ts): no test, a troop raised or the sietch's Fremen trained; who with you helps */
-  council?: { stilgar: string | null };
+  /** the Reverend Mothers after the Water of Life (council.ts): no test, one of their services; who with you helps, what they've done before (the quest log), what this visit did (spotUse keeps it there) */
+  council?: { stilgar: string | null; past: CouncilPast; did?: CouncilDone };
   /** the Reverend Mothers' question: its answers in the order shown, which is right, what she says to a wrong one; one Chani struck out */
   trial?: { q: string; answers: string[]; right: number; why: string; struck?: string };
   /** what the crashed trader pays for the repair */
@@ -1388,7 +1453,7 @@ export interface FindEncounter {
   view?: string;
   /** ornithopters in the view (the crashed trader's), at draw_orni anchors */
   ornis?: { x: number; y: number }[];
-  /** at a permanent spot: its key (a use when something is taken: FootMaps.spotUsed) and kind */
+  /** at a permanent spot: its key (a use when something is taken: spotUse) and kind */
   spot?: { key: string; kind: SpotKind };
   /** a spot met again (its `again` line, else `meet`) */
   again?: boolean;
@@ -1408,7 +1473,7 @@ export interface FindEncounter {
 
 /** A find's choices (each a menu line): one for most, three for the patrol (patrol.ts); `blocked` says why one can't be made. */
 export interface FindChoice {
-  id: "take" | PatrolChoiceId | "orni" | "repair" | "test" | "decline" | "answer0" | "answer1" | "answer2" | "answer3" | "harvest" | "gather" | "probe" | "others" | "raise" | "train" | "buyKrys" | "buyWater";
+  id: "take" | PatrolChoiceId | "orni" | "repair" | "test" | "decline" | "answer0" | "answer1" | "answer2" | "answer3" | "harvest" | "gather" | "probe" | "others" | "raise" | "train" | "fedaykin" | "tau" | "sight" | "buyKrys" | "buyWater";
   action: string;
   blocked: string | null;
   info: string;
@@ -1652,7 +1717,7 @@ function findMeeting(
     return { kind, stage: "met", amount, repair: tens(rules.crashedTrader.repair), place: from ?? null, figures: crashFigures(), ornis: [{ ...CRASH_ORNI }] };
   }
   if (kind === "reverendMothers" && drankWaterOfLife(mem) && rules.reverendMothers.afterWater.on) {
-    const council = { stilgar: h.get(STILGAR) ?? null };
+    const council = { stilgar: h.get(STILGAR) ?? null, past: NO_PAST };
     const e: FindEncounter = { kind, stage: "met", amount: 0, place: from ?? null, figures: mothersFigures(), council, view: MOTHERS_VIEW };
     if (council.stilgar) e.aid = [`${council.stilgar} is with you: the Fremen he calls come in greater numbers.`];
     return e;
@@ -1824,7 +1889,13 @@ export function findChoices(mem: GameMemory, e: FindEncounter, rules: EventRules
 
 const powerText = (mem: GameMemory) => String(Math.min(mem.u16(0x1176), 999));
 
-/** The Reverend Mothers' two services after the Water of Life (council.ts), at the sietch the cave belongs to. */
+/**
+ * The Reverend Mothers' services after the Water of Life (council.ts), all
+ * listed each visit, the ones that can't be done now dimmed with the
+ * reason: a troop raised, the Fremen trained and the Fedaykin's oath at the
+ * sietch the cave belongs to, the tau at the closest sietch or fortress of
+ * yours, the sight into the closest Harkonnen fortress.
+ */
 function councilChoices(mem: GameMemory, e: FindEncounter, w: AfterWaterRules): FindChoice[] {
   const at = e.place && !(e.place.status & 0x80) ? e.place.name : "the sietch";
   const { plan, blocked } = raisePlan(mem, e.place, w, !!e.council?.stilgar);
@@ -1849,10 +1920,45 @@ function councilChoices(mem: GameMemory, e: FindEncounter, w: AfterWaterRules): 
     blocked: ts.length ? null : `no troop of yours at ${at} to train`,
     info: ts.length ? `the Sayyadinas teach your ${ts.length === 1 ? "troop" : `${ts.length} troops`} at ${at} the weirding way: army skill +${lo}–${hi}` : "",
   };
-  return [raise, train];
+  const out = [raise, train];
+  const past = e.council?.past ?? NO_PAST;
+  if (w.fedaykin.on) {
+    const f = fedaykinPlan(mem, e.place, w, past);
+    const left = w.fedaykin.max - past.sworn.length;
+    out.push({
+      id: "fedaykin",
+      action: "SWEAR IN FEDAYKIN",
+      blocked: f.blocked,
+      info: f.plan
+        ? `troop ${f.plan.id} at ${f.plan.at.name} (${f.plan.men} Fremen) become your death commandos: army skill ${f.plan.army} → ${ARMY_MAX}, motivation ${f.plan.motivation} → ${MOTIVATION_MAX}, for ${f.plan.water} of its water (${left} ${left === 1 ? "oath" : "oaths"} left)`
+        : "",
+    });
+  }
+  if (w.tau.on) {
+    const p = tauPlan(mem, e.place, w, past);
+    const n = p.plan?.troops.length ?? 0;
+    out.push({
+      id: "tau",
+      action: "SHARE THE TAU",
+      blocked: p.blocked,
+      info: p.plan ? `${kgOf(p.plan.spice)} binds your ${n === 1 ? "troop" : `${n} troops`} at ${p.plan.at.name}: motivation +${w.tau.motivation[0]}–${w.tau.motivation[1]}` : "",
+    });
+  }
+  if (w.sight.on) {
+    const s = sightPlan(mem, e.place, past);
+    out.push({
+      id: "sight",
+      action: "LOOK INTO A FORTRESS",
+      blocked: s.blocked,
+      info: s.plan ? `Paul sees the men, equipment and stock of ${s.plan.name}, the closest Harkonnen fortress you don't know yet` : "",
+    });
+  }
+  return out;
 }
 
-/** RAISE A NEW TROOP / TRAIN THE FREMEN: one a visit, then the cave is empty for afterWater.every days. */
+const kgOf = (n: number) => `${n.toLocaleString("en")} kg of spice`;
+
+/** One service a visit, then the cave is empty for afterWater.every days (`e.council.did`: what spotUse keeps in the quest log). */
 function councilStep(mem: GameMemory, map: WorldMap | undefined, e: FindEncounter, r: MothersRules, choice: FindChoice["id"], rng: { rand(): number }): string {
   const t = r.text;
   const c = councilChoices(mem, e, r.afterWater).find((x) => x.id === choice);
@@ -1876,11 +1982,51 @@ function councilStep(mem: GameMemory, map: WorldMap | undefined, e: FindEncounte
     const now = mem.u8(0x29) >> 1;
     return `${said}${story}${now !== charisma ? ` Charisma ${charisma} → ${now}.` : ""}`;
   }
-  const done = trainTroops(mem, e.place, r.afterWater, rng);
-  e.stage = "done";
-  e.taken = true;
-  const skill = done.map((d) => `troop ${d.id} ${d.before} → ${d.after}`).join(", ");
-  return fill(t.trained, { ...findVars(e), skill: `army skill ${skill}` });
+  const past = e.council!.past;
+  const each = (list: { id: number; before: number; after: number }[]) => list.map((d) => `troop ${d.id} ${d.before} → ${d.after}`).join(", ");
+  const finish = (did: CouncilDone, line: string, v: Record<string, string | number>) => {
+    e.stage = "done";
+    e.taken = true;
+    e.council = { ...e.council!, did };
+    return fill(line, { ...findVars(e), ...v });
+  };
+  if (c.id === "train") {
+    const done = trainTroops(mem, e.place, r.afterWater, rng);
+    return finish({ trained: done.map((d) => d.id) }, t.trained, { skill: `army skill ${each(done)}` });
+  }
+  if (c.id === "fedaykin") {
+    const p = fedaykinPlan(mem, e.place, r.afterWater, past).plan;
+    if (!p) return t.nothing;
+    const { water } = swearIn(mem, p);
+    return finish({ sworn: p.id }, t.sworn, {
+      place: p.at.name,
+      troop: p.id,
+      men: p.men,
+      skill: `army skill ${p.army} → ${mem.u8(p.t + 0x17)}, motivation ${p.motivation} → ${mem.u8(p.t + 0x15)}`,
+      water: `${p.water} (${water + p.water} → ${water})`,
+    });
+  }
+  if (c.id === "tau") {
+    const p = tauPlan(mem, e.place, r.afterWater, past).plan;
+    if (!p) return t.nothing;
+    const got = shareTau(mem, p, r.afterWater, rng);
+    return finish({ tau: true }, t.tau, {
+      place: p.at.name,
+      motivation: `Motivation: ${each(got.troops)}`,
+      spice: `${p.spice.toLocaleString("en")} kg`,
+      stock: `${got.kgBefore.toLocaleString("en")} → ${got.kgAfter.toLocaleString("en")}`,
+    });
+  }
+  const l = sightPlan(mem, e.place, past).plan;
+  if (!l) return t.nothing;
+  const seen = lookInto(mem, l);
+  const parts = [
+    seen.troops
+      ? `${seen.men.toLocaleString("en")} men in ${seen.troops === 1 ? "one troop" : `${seen.troops} troops`}${seen.hidden ? ` (${seen.hidden === seen.troops ? "" : `${seen.hidden} of them `}hidden until now)` : ""}`
+      : "no troop left to guard it",
+    seen.stock.length ? `in its stores ${seen.stock.map((x) => `${x.name.toLowerCase()} ×${x.n}`).join(", ")}` : "nothing in its stores",
+  ];
+  return finish({ sight: l.n }, t.sight, { place: l.name, seen: parts.join("; ") });
 }
 
 /** The crashed trader's two offers: an ornithopter of the sietch you left, or its Fremen to mend his. */
@@ -2433,9 +2579,9 @@ export function spotOpen(kind: string, spots: readonly Spot[], region: number, r
  * At a spot's square (FootMap.atSpot), or `first` at the quest's end that
  * made it: its meeting, or `busy` (the line saying when it's ready again)
  * when it was used lately. The botanists trade (campEncounter), the
- * Reverend Mothers test Paul, the cistern gives water again, and a spice
+ * Reverend Mothers test Paul or serve him, the cistern gives water again, and a spice
  * blow's field takes a harvester of its home sietch (the first time: the
- * blow itself). The meeting carries the spot, for FootMaps.spotUsed.
+ * blow itself). The meeting carries the spot, for spotUse.
  */
 export function spotMeeting(
   mem: GameMemory,
@@ -2462,7 +2608,16 @@ export function spotMeeting(
   const e = findMeeting(mem, map, c.kind, rules, rng, fm.place);
   // the blow's field and the Mothers' service belong to the sietch the spot was found from
   if (e && (c.kind === "spiceBlow" || (c.kind === "reverendMothers" && e.council))) e.place = home ?? e.place;
+  // what the Mothers have done for Paul before: their rites' own clocks (council.ts)
+  if (e?.council && fm.log) e.council.past = councilPast(mem, fm.log, rules.reverendMothers.afterWater);
   return { e: tag(e), busy: e ? null : spotIdleText(c) };
+}
+
+/** A spot's meeting has been used: the spot's busy for its days, and what the Reverend Mothers did is kept in the quest log. */
+export function spotUse(maps: FootMaps<EventKind>, fm: FootMap, mem: GameMemory, e: FindEncounter): void {
+  if (!e.spot || !e.taken) return;
+  maps.spotUsed(fm, e.spot.key);
+  if (e.council?.did) councilUsed(mem, maps.done, e.council.did);
 }
 
 /** A spot that's ready but has nothing to give now (the Reverend Mothers out of questions). */

@@ -398,6 +398,8 @@ export interface FootMap<K extends string = string> {
   kinds: string;
   /** when the place has no quest now: the nearest sietch on your map that has one */
   nearest: string | null;
+  /** the quest log the map is drawn by (FootMaps.at) */
+  log: QuestLog | null;
   /** the permanent spots near enough to be on this map */
   spots: SpotMark[];
   /** the spot the last reading stepped onto (null: none) */
@@ -442,6 +444,7 @@ export function newFootMap<K extends string>(
     you: { x: 0, y: 0 },
     kinds: "",
     nearest: null,
+    log: null,
     spots: [],
     atSpot: null,
     villages: [],
@@ -723,7 +726,7 @@ const days = (n: number) => (n <= 1 ? "tomorrow" : `in ${n} days`);
 /** Each kind of spot as the map's line names it, ready and busy. */
 export const SPOT_NAMES: Record<SpotKind, { name: string; ready: string; busy: string }> = {
   botanists: { name: "the botanists' camp", ready: "they'd trade now", busy: "more to trade" },
-  reverendMothers: { name: "the Reverend Mothers' cave", ready: "they'd test Paul now", busy: "back" },
+  reverendMothers: { name: "the Reverend Mothers' cave", ready: "they'd see Paul now", busy: "back" },
   spiceBlow: { name: "a spice blow's field", ready: "a harvester could renew it now", busy: "ready again" },
   cistern: { name: "the old cistern", ready: "it has water now", busy: "full again" },
 };
@@ -1012,6 +1015,7 @@ export class FootMaps<K extends string = string> {
       // a quest that doesn't wait may be gone
       const gone = !!q && !done && q.ends != null && day >= q.ends;
       fm = newFootMap(l, lon0, lat0, day, q && !gone ? layPath(l.n, q.k, kinds, rules, avoid) : null, q, sense, far);
+      fm.log = this.done;
       fm.waiting = !suits;
       fm.near = rules.near;
       fm.kinds = k;
