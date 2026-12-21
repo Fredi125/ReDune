@@ -1274,6 +1274,8 @@ export function PlayGlobe(props: PlayGlobeProps) {
           <MapInfoLayer
             info={info}
             pos={(lon, lat) => {
+              // on the wider map, where the place is drawn (in the game's pixels)
+              if (wideMap) return wideMap.gamePos(lon, lat);
               const p = mapScreenPos(map, view, lon, lat);
               return { x: s16(p.x), y: s16(p.y) };
             }}
