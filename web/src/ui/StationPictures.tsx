@@ -187,7 +187,7 @@ export function StationPictures(props: { source: AssetSource }) {
           spice: spotted from the air or heard of in the desert from chapter 0x{(events.rules.station.from ?? DEFAULT_STATION.from).toString(16).toUpperCase()} on,
           then walked room by room like the palace. The ways on open as you work them out, and from the long gallery on they lead down. In
           the Play tab the things in the gate hall's, the gallery's, the shaft's and the worm hall's pictures can be clicked, where they are
-          in the remastered pack. A room you haven't painted shows a room of your
+          in the Remaster pack. A room you haven't painted shows a room of your
           profile that has its shape, drained and rusted, and the game's cave without one. The views from outside are painted in daylight and
           recoloured for the hour.
         </div>

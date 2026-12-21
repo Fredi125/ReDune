@@ -160,7 +160,7 @@ npm run build      # production bundle in web/dist/
     profile, starts a new one and loads one (⤒ Load: a pack from the repo's `packs/` folder, a
     pack folder, or a shared `.zip`); "N changes →" opens its file list in the Game tab, where
     profiles can be duplicated, renamed, shared and deleted, and each file reverted on its own.
-    `packs/remastered` is a ready-made profile with a repainted throne room. Your own files are never overwritten, and
+    `packs/remaster` is a ready-made profile: every room, view, character and desert meeting repainted. Your own files are never overwritten, and
     DUNE.DAT is never rebuilt (its index entries for changed files are renamed instead).
   - **HD room pictures** — a repainted room (PNG, JPG or WebP, any size; 1920×1094 fits a 4:3
     screen) added from the Rooms tab replaces that room's walls, floor and furniture on screen.

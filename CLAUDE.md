@@ -345,7 +345,8 @@ python3 tools/condit_decompiler.py samples/CONDIT.HSQ --chains
   via `POST /packs/__save`, same-origin JSON only: `game/packFiles.ts` plans
   what is written/removed, `ui/SaveToPack.tsx`; also 📦 in the Game tab);
   locked while the game runs. Repo packs: `packs/<name>/REDUNE-PROFILE.JSON` +
-  files (`packs/remastered` = the user's repainted throne room).
+  files (`packs/remaster` = the user's repaint of the whole game; it replaces
+  `packs/remastered`).
 - [x] **Stage 4 started: walk & talk rebuilt** (`web/src/engine/`, Play tab;
   `docs/engine.md`). Open a save → walk the rooms (arrow keys; followers come
   along, visited flags), see the characters where the save puts them (slot
@@ -679,7 +680,7 @@ python3 tools/condit_decompiler.py samples/CONDIT.HSQ --chains
   see; a room not painted borrows one of the profile's, aged; later looks
   GATEOPEN / GALLERYOPEN / MACHINEBROKEN by the machine's state, drawn from
   the room's picture until painted), clickable in the Play tab
-  (`stationSpots`, areas of the remastered pack's pictures; "look closer"
+  (`stationSpots`, areas of the Remaster pack's pictures; "look closer"
   buttons in the Game tab), Rooms tab → 🏚 Old station
   (`ui/StationPictures.tsx`: switch, plan, template, prompt, add); the
   Game tab puts it into the running original (`game/stationLive.ts`,
@@ -763,7 +764,7 @@ python3 tools/condit_decompiler.py samples/CONDIT.HSQ --chains
   spot that can be moved / resized / cut by a line of the picture
   (`HD/ROOM/<SAL>/0X<NN>.JSON`, Rooms tab 👥: drag the figures over the
   picture; a draft per room with undo until 💾 Save, ✕ Cancel, ↺ reset;
-  `packs/remastered` has the comm room's three looks placed); the Game tab finds the figures in each frame (every look at every
+  `packs/remaster` has the comm room's three looks placed); the Game tab finds the figures in each frame (every look at every
   slot, stamped with only what the furniture in front leaves visible; the
   same look at several slots, e.g. two troop leaders in brown, is found at
   each, `CHAR_OVERLAP`; views from outside take the slots of the room 1

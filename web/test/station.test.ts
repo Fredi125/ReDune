@@ -634,6 +634,11 @@ if (!existsSync(stilgar) || !["MAP.HSQ", "TABLAT.BIN", "CONDIT.HSQ"].every((f) =
     }),
   );
 
+  ok(
+    "a room you can only leave the way you came asks for no door, one that leads on for its ways; nothing keeps the middle clear",
+    STATION_MAIN.filter((s) => s.section !== null).every((s) => /show no door/.test(stationPrompt(s.slot)) === ["CISTERN", "MACHINE"].includes(s.slot) && !/middle clear/.test(stationPrompt(s.slot))) && !/from outside is attached/.test(stationPrompt("MACHINE")),
+  );
+
   const own = [f("HD/STATION/DOOR@09.PNG", 11), f("HD/STATION/NEAR@09.PNG", 12), f("HD/STATION/GATE.PNG", 13)];
   const sietch = [f(hdViewPath("DS0", REF_SKY), 21), f(hdViewPath("DS3", REF_SKY), 22), f(hdViewPath("DN24", REF_SKY), 23), f(hdRoomPath("SIET", 0x73), 24), f(hdRoomPath("SIET", 0x72), 25), f(hdRoomPath("PALACE", 0x5e), 26), f(hdCharPath(3), 27)];
   const madeFrom: string[] = [];
@@ -687,7 +692,7 @@ if (!existsSync(stilgar) || !["MAP.HSQ", "TABLAT.BIN", "CONDIT.HSQ"].every((f) =
     const want = STATION_SLOTS.map((s) => (s.views ? `view/${s.views[0]}` : `room/SIET/0x${s.section!.toString(16).toUpperCase()}`));
     ok("in each room the game draws the cave the picture goes over", ids.join() === want.join(), ids.join(" "));
     // the pack's places for people are for the slots those caves have
-    const PACK = join(ROOT, "packs/remastered/HD/STATION");
+    const PACK = join(ROOT, "packs/remaster/HD/STATION");
     for (const s of STATION_MAIN.filter((x) => existsSync(join(PACK, `${x.slot}.JSON`)))) {
       const slots = (await stationScene(files, s.slot, 6))!.slots.map(spotKey).sort();
       const spots = parseSpots(readFileSync(join(PACK, `${s.slot}.JSON`), "utf8"));

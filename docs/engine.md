@@ -998,7 +998,7 @@ A room's page opens by itself the first time, later with 🔎 Look round.
 **The pictures can be clicked** in the Play tab (`engine/stationSpots.ts`):
 the ways on, what the choices are about (a click makes a harmless one at
 once and opens the menu on the others), and things there's only something
-to see of. The areas are read off the remastered pack's pictures, so they
+to see of. The areas are read off the Remaster pack's pictures, so they
 count only where the profile's own picture is shown; on foot the gateway in
 NEAR and FAR leads back. In the Game tab the same looks are a row of
 buttons under the page ("look closer").

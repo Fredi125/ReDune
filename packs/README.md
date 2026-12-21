@@ -28,4 +28,6 @@ Packs hold your own work. Don't put Cryo's original files here.
 
 ## Packs
 
-- **remastered** — the palace throne room repainted (`HD/ROOM/PALACE/0X61.WEBP`).
+- **remaster** ("Remaster") — the whole game repainted: palace, sietches,
+  fortresses, views, characters, vehicles, desert meetings, quest trails and
+  the old station. It replaces **remastered**, which has the same files.

@@ -445,7 +445,7 @@ picture: the metal down there is the same.
 | The last room, broken | `HD/STATION/MACHINEBROKEN.PNG` | optional: the last room's picture with the machine a dark, rusting heap |
 
 The four painted rooms can be clicked in the Play tab, at the places read off
-the remastered pack's pictures (`engine/stationSpots.ts`): keep things where
+the Remaster pack's pictures (`engine/stationSpots.ts`): keep things where
 they are when you repaint one.
 
 ## Quest trails (the squares of a path)

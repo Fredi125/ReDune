@@ -4,7 +4,7 @@
  * rest, which only have something to be seen.
  *
  * The areas are in the room's own pixels (320×152, from..to inclusive), read
- * off the remastered pack's pictures; they count only where a profile's own
+ * off the Remaster pack's pictures; they count only where a profile's own
  * picture of the slot is what you see (a stand-in shows another room). The
  * menu and the compass do everything without them.
  */

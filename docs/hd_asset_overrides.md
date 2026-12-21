@@ -93,12 +93,12 @@ the language, so they must **never be baked into an image**:
 - **Built today:** a pack is a game profile (`REDUNE-PROFILE.JSON` + files, see
   `packs/README.md`). The profile bar at the top of every tab loads one from the
   repo's `packs/` folder (served by the dev server), from a folder or from a
-  shared `.zip`; `packs/remastered` holds a repainted throne room. One profile is
+  shared `.zip`; `packs/remaster` holds the user's repaint. One profile is
   active at a time (no stacking yet). In the Game tab, the 🖼 HD on / off
   button, the button on the game screen and the `` ` `` key switch between the
   pictures and the original graphics at any time.
 - Packs are user content. The repo ships the format and tools, never Cryo's
-  art. (The repaint in `packs/remastered` is the user's own picture.)
+  art. (The repaint in `packs/remaster` is the user's own picture.)
 
 ## 6. How the engine learns what is on screen
 

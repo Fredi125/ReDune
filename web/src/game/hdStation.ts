@@ -232,7 +232,7 @@ export const STATION_SLOTS: StationSlotInfo[] = [
     views: null,
     section: section(12),
     where: "behind the slab in the worm hall",
-    about: "a bare round room of smooth dark metal without a seam or a grain of rust, cold and clean, with no lamps and yet a faint even blue-grey light, and in the middle a machine that thinks, older than anything men build now: tall, dark and still, without a face, screens, keys or lights, only a ring of round plates like the ones in the station's walls, all turned towards the viewer",
+    about: "a bare round room of smooth dark metal without a seam or a grain of rust, cold and clean, with no lamps and yet a faint even blue-grey light, no iron and nothing the botanists brought, and standing alone in the middle a machine that thinks, older than anything men build now: tall, dark and still, without a face, screens, keys or lights, only a ring of round plates like the ones in the station's walls, all turned towards the viewer",
     ways: "The doorway back is behind the viewer: no other door.",
     standIn: { sal: "PALACE", section: 0x64, colour: 0.1, light: 1.15, tint: COLD },
   },
@@ -541,6 +541,7 @@ Leave the sand in the foreground clear: the game parks ornithopters there and dr
 
 Wide landscape format (${size.width}×${size.height}, about 1.75:1), with nothing cropped.`;
   const deep = s.room >= 10;
+  const back = /no other door/.test(s.ways);
   if (s.later)
     return `Repaint the attached picture for a remastered version of the 1992 Dune video game by Cryo. It shows the ${stationSlot(s.later.of)!.name.toLowerCase().replace(/^the /, "")} of ${STATION}. Paint ${s.about}.
 
@@ -551,13 +552,13 @@ Style: the same as the attached picture. No people, text, frame, border, logo or
 Wide landscape format (${size.width}×${size.height}, about 1.75:1), with nothing cropped.`;
   return `Paint a high-resolution picture of a room inside ${STATION}, for a remastered version of the 1992 Dune video game by Cryo: ${s.about}.
 
-${s.ways} The player walks between the rooms with a compass, so these ways on must be easy to see and stay where they are described.
+${s.ways} ${back ? "The player leaves the way they came, so show no door, stairs or opening anywhere." : "The player walks between the rooms with a compass, so these ways on must be easy to see and stay where they are described."}
 
-The attached picture is only a guide to the size and the camera (a wide view of a whole room, seen from standing height): replace what it shows with this room. If a picture of the station from outside is attached too, its iron, rivets and rust are what the inside is built of.${deep ? " This room lies deep below it, in something much older that the station was built on: smooth dark blue-grey metal that never rusts. Iron is only what the botanists brought down. If the pictures of the shaft or the worm hall are attached, it's the same place: keep their metal and their light." : ""}
+The attached picture is only a guide to the size and the camera (a wide view of a whole room, seen from standing height): replace what it shows with this room.${deep ? " This room lies deep below it, in something much older that the station was built on: smooth dark blue-grey metal that never rusts. Iron is only what the botanists brought down. If the pictures of the shaft or the worm hall are attached, it's the same place: keep their metal and their light." : " If a picture of the station from outside is attached too, its iron, rivets and rust are what the inside is built of."}
 
 Style: the same as the remastered rooms of the game: detailed painted concept art in the spirit of the original, rich but quiet colours, soft light with deep shadows${slot === "BLOOM" ? ", green and full of life" : slot === "CISTERN" || slot === "VAULT" || deep ? ", cool and dim" : ", rust-brown and dusty"}.
 
-Leave the floor in the foreground and the middle clear: the game draws the characters who come along with Paul there. No people, text, frame, border, logo or interface.
+Leave the floor in the foreground clear: the game may draw people standing there. No people, text, frame, border, logo or interface.
 
 Wide landscape format (${size.width}×${size.height}, about 1.75:1), with nothing cropped.`;
 }
