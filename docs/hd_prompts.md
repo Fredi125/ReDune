@@ -347,6 +347,8 @@ camped). Paint the characters first and the meetings will match them.
 | A smuggler's spice cache | `HD/EVENT/SPICECACHE.PNG` | DN32 | sealed jars half buried where a dune slid, one spilling spice; no people |
 | A wrecked ornithopter | `HD/EVENT/WRECK.PNG` | DN29 | a Harkonnen ornithopter half buried, wings broken, weapons rack whole; no fire |
 | A Harkonnen patrol | `HD/EVENT/SCOUTS.PNG` | DN35 | a patrol camped in the hollow below, by their ornithopter; paint them in |
+| Market day | `HD/EVENT/MARKET<n>.PNG` | VIL1–6 (one per village) | awnings of spice-cloth, blankets of dates, stillsuit patches and waterskins, a row of krys knives; the smuggler between two Fremen; villagers |
+| A sick child | `HD/EVENT/SICKCHILD<n>.PNG` | VIL1–6 (one per village) | a village woman (Harah's look) hurrying out with a feverish child, a dry cistern, neighbours in a doorway |
 
 The prompt, for the spice cache (📋 fills in each meeting's scene):
 

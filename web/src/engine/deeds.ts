@@ -19,8 +19,8 @@ import type { GameMemory } from "./memory";
 import { charismaDown, charismaUp } from "./troopWork";
 import { characters } from "./world";
 
-export type Deed = "water" | "passBy" | "rescue" | "patrol" | "test" | "cistern" | "botanists" | "deserters";
-export const DEED_NAMES: Deed[] = ["water", "passBy", "rescue", "patrol", "test", "cistern", "botanists", "deserters"];
+export type Deed = "water" | "passBy" | "rescue" | "patrol" | "test" | "cistern" | "botanists" | "deserters" | "child";
+export const DEED_NAMES: Deed[] = ["water", "passBy", "rescue", "patrol", "test", "cistern", "botanists", "deserters", "child"];
 
 /** What each deed is, and its raw charisma by default (the game shows half). */
 export const DEEDS: Record<Deed, { label: string; def: number }> = {
@@ -32,6 +32,7 @@ export const DEEDS: Record<Deed, { label: string; def: number }> = {
   cistern: { label: "bringing a cistern's water to a sietch", def: 2 },
   botanists: { label: "trading water with the botanists", def: 2 },
   deserters: { label: "taking in Harkonnen deserters who were telling the truth", def: 2 },
+  child: { label: "giving water to a sick child in a village", def: 2 },
 };
 export const MAX_DEED = 20;
 
@@ -66,11 +67,11 @@ export const HARAH = 0x08;
 
 export const COMPANION_HELP: Record<number, string> = {
   [GURNEY]: "a patrol fight: your Fremen fight one army level better",
-  [STILGAR]: "a patrol fight one level better too; half as many stray Fremen again join; at a spice blow the worm comes half as often",
+  [STILGAR]: "a patrol fight one level better too; half as many stray Fremen again join; at a spice blow the worm comes half as often; a troop the Reverend Mothers raise after the Water of Life: a quarter more men",
   [THUFIR]: "stealing laser guns: the sentries see you half as often; he tells a deserter's lie",
-  [DUNCAN]: "the traders: a quarter more water from the water trader, a quarter more spice from the crashed trader",
-  [CHANI]: "the Reverend Mothers' test: she strikes out one wrong answer",
-  [JESSICA]: "the Reverend Mothers' test: a wrong answer costs half as much power",
+  [DUNCAN]: "the traders: a quarter more water from the water trader, a quarter more spice from the crashed trader, a fifth off the village market's prices",
+  [CHANI]: "the Reverend Mothers' test: she strikes out one wrong answer; a sick child in a village needs half the water",
+  [JESSICA]: "the Reverend Mothers' test: a wrong answer costs half as much power; after the Water of Life, their training half as much again; a sick child in a village needs half the water",
   [HARAH]: "a cistern: half as much water again",
 };
 

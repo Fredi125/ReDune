@@ -316,6 +316,24 @@ export function parseSpotKey(key: string): { kind: SpotKind; homeN: number; regi
   return { kind: p[1], homeN, region, lon, latF };
 }
 
+/**
+ * The village square (V) by a village you walked out of, one step south:
+ * where its people meet you (villages.ts villageNow, encounters.ts
+ * villageMeeting).
+ */
+export interface VillageMark {
+  s: Square;
+  /** the village's close view, VIL1..VIL6 */
+  view: number;
+  /** what's up there now and its key in the quest log (null: a quiet day) */
+  kind: string | null;
+  key: string | null;
+  /** as the map's line says it ("market day") */
+  name: string | null;
+  /** the next one coming when nothing's up (null: no meeting is on) */
+  next: { name: string; days: number } | null;
+}
+
 /** What you know of the desert around a place you walked out of. */
 export interface FootMap<K extends string = string> {
   /** the place (S) and where it is */
@@ -357,6 +375,10 @@ export interface FootMap<K extends string = string> {
   spots: SpotMark[];
   /** the spot the last reading stepped onto (null: none) */
   atSpot: SpotMark | null;
+  /** walked out of a village: its square (V), set by the caller each time (encounters.ts footMapNow) */
+  village: VillageMark | null;
+  /** the last reading stepped onto V */
+  atVillage: boolean;
   /** a quest that doesn't wait: the day it's gone (null: it waits until the next) */
   ends: number | null;
   /** it didn't wait: gone before you came */
@@ -397,6 +419,8 @@ export function newFootMap<K extends string>(
     nearest: null,
     spots: [],
     atSpot: null,
+    village: null,
+    atVillage: false,
     ends: null,
     gone: false,
     follow: null,
@@ -443,6 +467,7 @@ function stepOne<K extends string>(fm: FootMap<K>, s: Square): boolean {
     fm.atSpot = spot;
     spot.seen = true;
   }
+  if (fm.village && s.x === fm.village.s.x && s.y === fm.village.s.y) fm.atVillage = true;
   const p = fm.path;
   if (!p) return false;
   const t = trailAfter(p, fm, s);
@@ -545,6 +570,7 @@ export function leftPlace(mem: GameMemory): LocationRec | null {
 export function footStepTo<K extends string>(fm: FootMap<K>, dx: number, bx: number, out = false): boolean {
   const you = stepSquare(dx, bx, fm.lon, fm.lat);
   fm.atSpot = null;
+  fm.atVillage = false;
   if (out) {
     // out of the place: you're on S, next to whatever is next to it
     fm.you = { x: 0, y: 0 };
@@ -613,7 +639,7 @@ export function trailClue(fm: FootMap, green: boolean): TrailClue | null {
   return { phase, kind: kinds[at.k], index: i, seed: at.seed };
 }
 
-export type SquareKind = "S" | "X" | "B" | "-" | "Q" | "F" | "M" | "C" | "*";
+export type SquareKind = "S" | "X" | "B" | "-" | "Q" | "F" | "M" | "C" | "*" | "V";
 
 /** A spot shows on the map: found, or sensed. */
 export const spotShown = (c: SpotMark) => c.state.found || c.seen;
@@ -623,6 +649,7 @@ export const spotHere = (fm: FootMap): SpotMark | null => fm.spots.find((c) => f
 /** What a square shows: S, a permanent spot, a path square you've seen, a square you've walked, or nothing yet. */
 export function squareAt(fm: FootMap, s: Square): SquareKind | null {
   if (s.x === 0 && s.y === 0) return "S";
+  if (fm.village && s.x === fm.village.s.x && s.y === fm.village.s.y) return "V";
   const spot = fm.spots.find((c) => spotShown(c) && s.x === c.s.x && s.y === c.s.y);
   if (spot) return SPOT_LETTER[spot.kind];
   const p = fm.path;
@@ -654,6 +681,7 @@ export function knownSquares(fm: FootMap): { s: Square; k: SquareKind }[] {
     const k = squareAt(fm, s);
     if (k) out.push({ s, k });
   };
+  if (fm.village) add(fm.village.s);
   for (const c of fm.spots) if (spotShown(c)) add(c.s);
   if (!pathBecameSpot(fm)) fm.path?.squares.forEach((q, i) => fm.shown.has(i) && add(q));
   for (const key of fm.walked) {
@@ -692,8 +720,24 @@ export function spotsHint(fm: FootMap): string {
   return fm.spots.map((c) => spotLine(fm, c)).filter(Boolean).join(" ");
 }
 
+/** What the map says of the village square ("" when there's none). */
+export function villageHint(fm: FootMap): string {
+  const v = fm.village;
+  if (!v || fm.waiting) return "";
+  const next = v.next ? `${v.next.name[0].toUpperCase()}${v.next.name.slice(1)} ${days(v.next.days)}.` : "";
+  if (fm.you.x === v.s.x && fm.you.y === v.s.y) return v.kind ? `The village square (V): ${v.name} today.` : `The village square (V): a quiet day.${next ? ` ${next}` : ""}`;
+  if (v.kind) return `V, south of ${fm.place.name}: the village square, ${v.name} today.`;
+  return `V, south of ${fm.place.name}: the village square, a quiet day.${next ? ` ${next}` : ""}`;
+}
+
 /** The line under the map: what you know, and where to go (and the permanent spots). */
 export function footHint(fm: FootMap, meetingsOn: boolean): string {
+  const village = villageHint(fm);
+  if (village) {
+    const spots = spotsHint(fm);
+    const near = fm.nearest ? ` The nearest sietch with a quest now: ${fm.nearest}.` : "";
+    return `${village}${near}${spots ? ` ${spots}` : ""}`;
+  }
   const main = questHint(fm, meetingsOn);
   const spots = spotsHint(fm);
   return spots ? `${main} ${spots}` : main;

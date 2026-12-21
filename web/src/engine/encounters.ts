@@ -71,7 +71,7 @@
  * `{hours}` are filled in).
  */
 import type { DesertStep, DesertWalk } from "./desert";
-import { cellsTo, compass, hasStillsuits, onFoot, passHours, position, telepathy } from "./desert";
+import { cellsTo, compass, drankWaterOfLife, hasStillsuits, onFoot, passHours, position, telepathy } from "./desert";
 import type { Ctx } from "./lines";
 import type { GameMemory } from "./memory";
 import { random } from "./random";
@@ -79,8 +79,9 @@ import type { ViewFigure } from "./scene";
 import { addPopulation, allTroops, isFremen, MAX_POPULATION, type Troop, TROOP_BASE, TROOP_COUNT, TROOP_SIZE } from "./troops";
 import { currentRecord, enterPlace, freeEquipment, headingTo, isPackPlace, type TravelNote, type WorldMap } from "./travel";
 import { locations, type LocationRec } from "./world";
-import { kg } from "./smuggler";
+import { kg, smugglers } from "./smuggler";
 import { choosePatrol, copyPatrol, DEFAULT_PATROL, makePatrol, MAX_LEVEL, MAX_PATROL_SHARE, type Patrol, type PatrolAid, type PatrolChoiceId, PATROL_REWARDS, PATROL_TEXT, patrolOptions, type PatrolReward, type PatrolRules, type PatrolText, squadAt } from "./patrol";
+import { type AfterWaterRules, copyAfterWater, DEFAULT_AFTER_WATER, raisePlan, raiseTroop, trainable, trainTroops } from "./council";
 import { CHANI, companions, DEED_NAMES, type DeedRules, DEFAULT_DEEDS, doDeed, DUNCAN, GURNEY, HARAH, JESSICA, MAX_DEED, STILGAR, THUFIR } from "./deeds";
 import {
   DEFAULT_QUESTS,
@@ -96,6 +97,7 @@ import {
   MAX_PATH_LENGTH,
   MAX_WEIGHT,
   parseSpotKey,
+  questsUp,
   type QuestLog,
   type QuestRules,
   seeded,
@@ -106,17 +108,35 @@ import {
   type SpotMark,
 } from "./footMap";
 
+import {
+  DEFAULT_MARKET,
+  DEFAULT_SICK_CHILD,
+  isVillageKind,
+  MARKET_TEXT,
+  type MarketRules,
+  type MarketText,
+  MAX_VILLAGE_EVERY,
+  SICK_CHILD_TEXT,
+  type SickChildRules,
+  type SickChildText,
+  VILLAGE_KINDS,
+  villageNow,
+  villageViewFile,
+  type VillageKind,
+  type VillageRule,
+} from "./villages";
+
 export const EVENTS_PATH = "WORLD/EVENTS.JSON";
 
 /** Meetings that come by chance on longer walks (the Play tab), and at quests. */
 type RolledKind = "strayFremen" | "tracks";
 /** Meetings only at a quest's end (Q): something found or someone met, one choice. */
 export type QuestFindKind = "spiceCache" | "wreck" | "scouts" | "cistern" | "trader" | "crashedTrader" | "reverendMothers" | "spiceBlow" | "deserters";
-/** One-choice meetings: the quests' finds, the botanists at their camp, and the crashed trader coming back (a follow-up). */
-export type FindKind = QuestFindKind | "botanists" | "traderReturns";
+/** One-choice meetings: the quests' finds, the botanists at their camp, the crashed trader coming back (a follow-up), and the villages' (villages.ts). */
+export type FindKind = QuestFindKind | "botanists" | "traderReturns" | VillageKind;
 export type EventKind = RolledKind | FindKind;
 export const QUEST_FINDS: QuestFindKind[] = ["spiceCache", "wreck", "scouts", "cistern", "trader", "crashedTrader", "reverendMothers", "spiceBlow", "deserters"];
-export const FIND_KINDS: FindKind[] = [...QUEST_FINDS, "botanists", "traderReturns"];
+export const FIND_KINDS: FindKind[] = [...QUEST_FINDS, "botanists", "traderReturns", ...VILLAGE_KINDS];
 /** Meetings that only come as a later quest's follow-up (footMap.ts FollowUp), never picked for a path. */
 export const FOLLOW_ONLY: EventKind[] = ["traderReturns"];
 export const EVENT_KINDS: EventKind[] = ["strayFremen", "tracks", ...FIND_KINDS];
@@ -303,14 +323,39 @@ export interface MothersText extends FindText {
   asked: string;
   wrong: string;
   refused: string;
+  /** after the Water of Life (council.ts): the cave serves Paul */
+  council: string;
+  /** a new troop at the sietch ({men}, {troop}, {place}) */
+  raised: string;
+  /** a lost troop's record gathered again at the sietch */
+  regathered: string;
+  /** no spare record: the nearest troop on your map not working for you yet is called */
+  called: string;
+  /** no troop to be had: the Fremen who come join your troop at the sietch ({before} → {men}) */
+  reinforced: string;
+  /** your troops at the sietch trained ({place}, {skill}) */
+  trained: string;
 }
-/** The Reverend Mothers' test (once Paul's powers have woken, DS:0x1176 ≥ 2): `amount` = the power won (right) or lost (wrong), from..to. */
+/**
+ * The Reverend Mothers' test (once Paul's powers have woken, DS:0x1176 ≥ 2):
+ * `amount` = the power won (right) or lost (wrong), from..to. After the
+ * Water of Life, `afterWater` (council.ts): no test, a troop raised or the
+ * sietch's Fremen trained, every afterWater.every days.
+ */
 export interface MothersRules extends FindRules {
   questions: TrialQuestion[];
+  afterWater: AfterWaterRules;
   text: MothersText;
 }
 /** Paul's power (DS:0x1176) never drops below this from the test: his powers stay woken. */
 export const MIN_POWER = 2;
+
+/** What the Reverend Mothers do after the Water of Life, for the Rooms tab's card. */
+export function afterWaterLabel(w: AfterWaterRules | undefined): string {
+  if (!w) return "";
+  if (!w.on) return "; after the Water of Life the test goes on";
+  return `; after the Water of Life no test: every ${w.every} day${w.every === 1 ? "" : "s"} they raise a new troop of ${w.men[0]}–${w.men[1]} at the sietch once it has a wind-trap, or train your Fremen there (army skill +${w.train[0]}–${w.train[1]})`;
+}
 
 /**
  * The spice blow's lines: `done` = the harvester worked the fresh field,
@@ -591,17 +636,40 @@ export const FIND_INFO: Record<FindKind, { key: string; lo: number; hi: number; 
       return `Harkonnen deserters from the nearest garrison: ${d.amount[0]}–${d.amount[1]} men for the nearest Fremen troop, who teach it their drill (army skill +${d.train[0]}–${d.train[1]}); a spy among them ${d.spies}% of the time, whose raid costs the troop ${d.raid[0]}–${d.raid[1]}% of its men; Paul's powers or Thufir can tell`;
     },
   },
+  market: {
+    key: "water",
+    lo: 1,
+    hi: WATER_MAX,
+    action: "BUY A KRYS KNIFE",
+    label: (r) => {
+      const m = r as MarketRules;
+      return `market day in the villages every ${m.every} days, on the square south of the village: a krys knife at ${m.krys}% of the village smuggler's price for the nearest sietch on your map, or ${m.amount[0]}–${m.amount[1]} water for the nearest wind-trap for ${m.waterPrice} kg of spice; one deal a market day`;
+    },
+  },
+  sickChild: {
+    key: "water",
+    lo: 1,
+    hi: WATER_MAX,
+    action: "GIVE THEM WATER",
+    label: (r) => {
+      const c = r as SickChildRules;
+      return `a sick child in a village every ${c.every} days (for ${c.lasts} ${c.lasts === 1 ? "day" : "days"}), on the square south of it: ${c.amount[0]}–${c.amount[1]} water from the nearest wind-trap that has it (half with Jessica or Chani with you), charisma, and word of a sietch where a quest waits`;
+    },
+  },
   reverendMothers: {
     key: "power",
     lo: 1,
     hi: 100,
     action: "FACE THEIR TEST",
     label: (r) =>
-      `the Reverend Mothers' test in a cave, once Paul's powers have woken: a question of Fremen lore (${((r as MothersRules).questions ?? TRIAL_QUESTIONS).length} of them), Paul's power (DS:0x1176) +${r.amount[0]}–${r.amount[1]} for a right answer, −${r.amount[0]}–${r.amount[1]} for a wrong one`,
+      `the Reverend Mothers' test in a cave, once Paul's powers have woken: a question of Fremen lore (${((r as MothersRules).questions ?? TRIAL_QUESTIONS).length} of them), Paul's power (DS:0x1176) +${r.amount[0]}–${r.amount[1]} for a right answer, −${r.amount[0]}–${r.amount[1]} for a wrong one` +
+      afterWaterLabel((r as MothersRules).afterWater),
   },
 };
 
-export const FIND_TEXT: Record<Exclude<FindKind, "scouts" | "crashedTrader" | "reverendMothers" | "spiceBlow" | "deserters" | "traderReturns">, FindText> & {
+export const FIND_TEXT: Record<Exclude<FindKind, "scouts" | "crashedTrader" | "reverendMothers" | "spiceBlow" | "deserters" | "traderReturns" | VillageKind>, FindText> & {
+  market: MarketText;
+  sickChild: SickChildText;
   traderReturns: ReturnText;
   scouts: FindText & PatrolText;
   crashedTrader: CrashText;
@@ -609,6 +677,8 @@ export const FIND_TEXT: Record<Exclude<FindKind, "scouts" | "crashedTrader" | "r
   spiceBlow: SpiceBlowText;
   deserters: DesertersText;
 } = {
+  market: MARKET_TEXT,
+  sickChild: SICK_CHILD_TEXT,
   spiceCache: {
     meet: "Where a dune has slid, the wind has bared a cache: sealed jars with a smuggler's mark scratched on the lids. They're full of spice.",
     done: "You carry the jars back: {kg} of spice for your stock ({before} → {after}).",
@@ -661,6 +731,16 @@ export const FIND_TEXT: Record<Exclude<FindKind, "scouts" | "crashedTrader" | "r
     nothing: "The cave is empty.",
     left: "You walk past the cave.",
     busy: "The cave is empty: the Reverend Mother and her Sayyadinas are away among the sietches. They'll be back {days}.",
+    council:
+      "The Reverend Mother rises as Paul walks in, and the Sayyadinas bow their heads. \"You have drunk the Water of Life and lived, Muad'Dib. We test you no more: the sietches are yours to call on. Tell us what you need.\"",
+    raised:
+      "Word goes out from the cave along the sietches. Over the days that follow, Fremen of the deep desert walk in to {place}, where the wind-trap gives water: a new troop of {men} that works for you, waiting for your orders (troop {troop}).",
+    regathered:
+      "The Sayyadinas call back the scattered survivors of a troop lost in battle; with Fremen of the deep desert they gather at {place}, where the wind-trap gives water: {men} men who work for you, waiting for your orders (troop {troop}).",
+    called: "The Reverend Mother sends word to {place}: its troop of {men} Fremen will work for you now, waiting for your orders (troop {troop}).",
+    reinforced:
+      "Word goes out from the cave along the sietches, but every troop of Dune is already in the field: the Fremen who answer walk in to {place} and join your troop there, {before} → {men} men (troop {troop}).",
+    trained: "The Sayyadinas go down to {place} and teach its Fremen the weirding way: {skill}.",
   },
   traderReturns: {
     meet: "An ornithopter circles low over the dunes and lands near you: the trader you helped. \"I don't forget a debt,\" he calls, and climbs down with a crate on his shoulder.",
@@ -711,6 +791,8 @@ export interface EventRules {
   spiceBlow: SpiceBlowRules;
   deserters: DesertersRules;
   traderReturns: ReturnRules;
+  market: MarketRules;
+  sickChild: SickChildRules;
   /** where the meetings wait with the original's steps: quests at some sietches */
   quests: QuestRules;
   /** the meetings that stay where they were found: how many a game, how often they can be used */
@@ -771,10 +853,12 @@ export const DEFAULT_EVENTS: EventRules = {
   trader: { on: true, amount: [25, 50], offers: DEFAULT_TRADER_OFFERS, text: FIND_TEXT.trader },
   botanists: { on: true, amount: [15, 25], place: "", square: null, every: 3, spice: [300, 500], harvester: 25, text: FIND_TEXT.botanists },
   crashedTrader: { on: true, amount: [2000, 2500], repair: 500, text: FIND_TEXT.crashedTrader },
-  reverendMothers: { on: true, amount: [1, 10], questions: TRIAL_QUESTIONS, text: FIND_TEXT.reverendMothers },
+  reverendMothers: { on: true, amount: [1, 10], questions: TRIAL_QUESTIONS, afterWater: DEFAULT_AFTER_WATER, text: FIND_TEXT.reverendMothers },
   spiceBlow: { on: true, amount: [20, 60], spice: [100, 300], worm: 35, text: FIND_TEXT.spiceBlow },
   deserters: { on: true, amount: [5, 15], spies: 35, raid: [10, 25], train: [4, 12], text: FIND_TEXT.deserters },
   traderReturns: { on: true, amount: [3, 5], text: FIND_TEXT.traderReturns },
+  market: DEFAULT_MARKET,
+  sickChild: DEFAULT_SICK_CHILD,
   quests: DEFAULT_QUESTS,
   spots: DEFAULT_SPOTS,
   charisma: DEFAULT_DEEDS,
@@ -824,7 +908,13 @@ export function parseEventRules(text: string): { rules: EventRules; problems: st
     trader: { ...DEFAULT_EVENTS.trader, amount: [...DEFAULT_EVENTS.trader.amount], offers: DEFAULT_TRADER_OFFERS.map((o) => ({ ...o })), text: { ...FIND_TEXT.trader } },
     botanists: { ...DEFAULT_EVENTS.botanists, amount: [...DEFAULT_EVENTS.botanists.amount], spice: [...DEFAULT_EVENTS.botanists.spice], text: { ...FIND_TEXT.botanists } },
     crashedTrader: { ...DEFAULT_EVENTS.crashedTrader, amount: [...DEFAULT_EVENTS.crashedTrader.amount], text: { ...FIND_TEXT.crashedTrader } },
-    reverendMothers: { ...DEFAULT_EVENTS.reverendMothers, amount: [...DEFAULT_EVENTS.reverendMothers.amount], questions: copyQuestions(TRIAL_QUESTIONS), text: { ...FIND_TEXT.reverendMothers } },
+    reverendMothers: {
+      ...DEFAULT_EVENTS.reverendMothers,
+      amount: [...DEFAULT_EVENTS.reverendMothers.amount],
+      questions: copyQuestions(TRIAL_QUESTIONS),
+      afterWater: copyAfterWater(DEFAULT_AFTER_WATER),
+      text: { ...FIND_TEXT.reverendMothers },
+    },
     spiceBlow: { ...DEFAULT_EVENTS.spiceBlow, amount: [...DEFAULT_EVENTS.spiceBlow.amount], spice: [...DEFAULT_EVENTS.spiceBlow.spice], text: { ...FIND_TEXT.spiceBlow } },
     traderReturns: { ...DEFAULT_EVENTS.traderReturns, amount: [...DEFAULT_EVENTS.traderReturns.amount], text: { ...FIND_TEXT.traderReturns } },
     deserters: {
@@ -834,6 +924,8 @@ export function parseEventRules(text: string): { rules: EventRules; problems: st
       train: [...DEFAULT_EVENTS.deserters.train],
       text: { ...FIND_TEXT.deserters },
     },
+    market: { ...DEFAULT_MARKET, amount: [...DEFAULT_MARKET.amount], text: { ...MARKET_TEXT } },
+    sickChild: { ...DEFAULT_SICK_CHILD, amount: [...DEFAULT_SICK_CHILD.amount], text: { ...SICK_CHILD_TEXT } },
     quests: { ...DEFAULT_QUESTS, every: [...DEFAULT_QUESTS.every], length: [...DEFAULT_QUESTS.length], lasts: [...DEFAULT_QUESTS.lasts], weights: { ...DEFAULT_QUESTS.weights } },
     spots: copySpots(DEFAULT_SPOTS),
     charisma: { ...DEFAULT_DEEDS },
@@ -984,12 +1076,16 @@ export function parseEventRules(text: string): { rules: EventRules; problems: st
               : kind === "crashedTrader"
                 ? ["on", info.key, "repair", "text"]
                 : kind === "reverendMothers"
-                  ? ["on", info.key, "questions", "text"]
+                  ? ["on", info.key, "questions", "afterWater", "text"]
                   : kind === "spiceBlow"
                     ? ["on", info.key, "spice", "worm", "text"]
                     : kind === "deserters"
                       ? ["on", info.key, "spies", "raid", "train", "text"]
-                      : ["on", info.key, "text"];
+                      : kind === "market"
+                        ? ["on", info.key, "every", "lasts", "krys", "waterPrice", "text"]
+                        : kind === "sickChild"
+                          ? ["on", info.key, "every", "lasts", "text"]
+                          : ["on", info.key, "text"];
     const pair = (k: string, lo: number, hi: number, what: string): [number, number] | null => {
       const v = o[k];
       if (v === undefined) return null;
@@ -1009,6 +1105,23 @@ export function parseEventRules(text: string): { rules: EventRules; problems: st
       b.spice = pair("spice", 10, 10000, "kg of spice gathered by hand") ?? b.spice;
       b.worm = percent("worm", "how often the worm comes") ?? b.worm;
     }
+    if (isVillageKind(kind)) {
+      const v = r as VillageRule;
+      for (const k of ["every", "lasts"] as const) {
+        const x = o[k];
+        if (x === undefined) continue;
+        if (Number.isInteger(x) && (x as number) >= 1 && (x as number) <= MAX_VILLAGE_EVERY) v[k] = x as number;
+        else problems.push(`${kind}.${k} should be a whole number of days from 1 to ${MAX_VILLAGE_EVERY}`);
+      }
+      if (kind === "market") {
+        const m = r as MarketRules;
+        m.krys = percent("krys", "the krys knife's price against the village smuggler's") ?? m.krys;
+        if (o.waterPrice !== undefined) {
+          if (Number.isInteger(o.waterPrice) && (o.waterPrice as number) >= 0 && (o.waterPrice as number) <= 10000) m.waterPrice = o.waterPrice as number;
+          else problems.push("market.waterPrice should be a whole number of kg of spice from 0 to 10000");
+        }
+      }
+    }
     if (kind === "deserters") {
       const d = r as DesertersRules;
       d.spies = percent("spies", "how often a spy is among them") ?? d.spies;
@@ -1018,6 +1131,31 @@ export function parseEventRules(text: string): { rules: EventRules; problems: st
     if (kind === "crashedTrader" && o.repair !== undefined) {
       if (Number.isInteger(o.repair) && (o.repair as number) >= 10 && (o.repair as number) <= 10000) (r as CrashRules).repair = o.repair as number;
       else problems.push("crashedTrader.repair should be a whole number of kg of spice from 10 to 10000 (what he pays for your Fremen mending his ornithopter)");
+    }
+    if (kind === "reverendMothers" && o.afterWater !== undefined) {
+      const w = (r as MothersRules).afterWater;
+      const x = o.afterWater;
+      if (!x || typeof x !== "object" || Array.isArray(x)) problems.push('reverendMothers.afterWater should be an object like { "on": true, "every": 2, "men": [100, 227], "train": [4, 10] }');
+      else {
+        const a = x as Record<string, unknown>;
+        for (const f of Object.keys(a)) if (!["on", "every", "men", "train"].includes(f)) problems.push(`reverendMothers.afterWater: unknown setting "${f}" (known: on, every, men, train)`);
+        if (a.on !== undefined) {
+          if (typeof a.on === "boolean") w.on = a.on;
+          else problems.push("reverendMothers.afterWater.on should be true or false (false: the test goes on after the Water of Life)");
+        }
+        if (a.every !== undefined) {
+          if (Number.isInteger(a.every) && (a.every as number) >= 1 && (a.every as number) <= MAX_EVERY) w.every = a.every as number;
+          else problems.push(`reverendMothers.afterWater.every should be a whole number of days from 1 to ${MAX_EVERY}`);
+        }
+        const two = (k: "men" | "train", lo: number, hi: number, what: string) => {
+          const v = a[k];
+          if (v === undefined) return;
+          if (Array.isArray(v) && v.length === 2 && v.every((n) => Number.isInteger(n) && n >= lo && n <= hi) && (v[0] as number) <= (v[1] as number)) w[k] = [v[0] as number, v[1] as number];
+          else problems.push(`reverendMothers.afterWater.${k} should be [from, to], whole numbers from ${lo} to ${hi} (${what})`);
+        };
+        two("men", 1, MAX_POPULATION, "the new troop's people");
+        two("train", 0, TRAIN_MAX, "army skill each of your troops at the sietch learns");
+      }
     }
     if (kind === "reverendMothers" && o.questions !== undefined) {
       const read = readQuestions(o.questions);
@@ -1231,13 +1369,18 @@ export function eventRulesJson(r: EventRules): string {
                   ? {
                       on: r.reverendMothers.on,
                       power: r.reverendMothers.amount,
+                      afterWater: { ...r.reverendMothers.afterWater },
                       ...(JSON.stringify(r.reverendMothers.questions) !== JSON.stringify(TRIAL_QUESTIONS) ? { questions: r.reverendMothers.questions } : {}),
                     }
                   : k === "spiceBlow"
                     ? { on: r.spiceBlow.on, density: r.spiceBlow.amount, spice: r.spiceBlow.spice, worm: r.spiceBlow.worm }
                     : k === "deserters"
                       ? { on: r.deserters.on, men: r.deserters.amount, spies: r.deserters.spies, raid: r.deserters.raid, train: r.deserters.train }
-                      : { on: r[k].on, [FIND_INFO[k].key]: r[k].amount };
+                      : k === "market"
+                        ? { on: r.market.on, every: r.market.every, lasts: r.market.lasts, krys: r.market.krys, water: r.market.amount, waterPrice: r.market.waterPrice }
+                        : k === "sickChild"
+                          ? { on: r.sickChild.on, every: r.sickChild.every, lasts: r.sickChild.lasts, water: r.sickChild.amount }
+                          : { on: r[k].on, [FIND_INFO[k].key]: r[k].amount };
     const ft = changed(r[k].text, FIND_TEXT[k]);
     if (Object.keys(ft).length) f.text = ft;
     finds[k] = f;
@@ -1328,6 +1471,8 @@ export interface FindEncounter {
   taken?: boolean;
   /** the Harkonnen patrol: the troop it's from, how many */
   patrol?: Patrol;
+  /** the Reverend Mothers after the Water of Life (council.ts): no test, a troop raised or the sietch's Fremen trained; who with you helps */
+  council?: { stilgar: string | null; jessica: string | null };
   /** the Reverend Mothers' question: its answers in the order shown, which is right, what she says to a wrong one; one Chani struck out, a wrong answer softened by Jessica */
   trial?: { q: string; answers: string[]; right: number; why: string; struck?: string; softened?: boolean };
   /** what the crashed trader pays for the repair (Duncan's quarter on it) */
@@ -1357,11 +1502,17 @@ export interface FindEncounter {
   again?: boolean;
   /** a spice blow's field come back to: the levels a harvester of `place` (its home) renews */
   renew?: { levels: number };
+  /** at a village's square (villages.ts): the village, its close view (1..6), the meeting's key in the quest log (a use: villageUsed) */
+  village?: { n: number; name: string; view: number; key: string };
+  /** market day: the krys knife's price (kg) and the sietch it goes to; the water's price (kg; `amount` measures for `place`) */
+  market?: { krys: number; krysTo: LocationRec | null; waterPrice: number };
+  /** the sick child's mother: a sietch where a quest waits (null: none she knows of) */
+  rumour?: string | null;
 }
 
 /** A find's choices (each a menu line): one for most, three for the patrol (patrol.ts); `blocked` says why one can't be made. */
 export interface FindChoice {
-  id: "take" | PatrolChoiceId | "orni" | "repair" | "test" | "decline" | "answer0" | "answer1" | "answer2" | "answer3" | "harvest" | "gather" | "probe" | "others";
+  id: "take" | PatrolChoiceId | "orni" | "repair" | "test" | "decline" | "answer0" | "answer1" | "answer2" | "answer3" | "harvest" | "gather" | "probe" | "others" | "raise" | "train" | "buyKrys" | "buyWater";
   action: string;
   blocked: string | null;
   info: string;
@@ -1390,13 +1541,23 @@ function findVars(e: FindEncounter): Record<string, string | number> {
   if (e.kind === "crashedTrader") v.spice = `${e.amount.toLocaleString("en")} kg of spice`;
   if (e.trial) Object.assign(v, { q: e.trial.q, why: e.trial.why });
   if (e.deserters) Object.assign(v, { from: e.deserters.from, place: e.deserters.named ? e.place?.name ?? "your sietch" : "a sietch you haven't found yet" });
+  if (e.village) v.village = e.village.name;
   return v;
 }
 
 /** A meeting's first line, what you see. */
 export function meetText(e: Encounter, rules: EventRules): string {
   const first = isFind(e)
-    ? fill(e.renew ? rules.spiceBlow.text.renew : e.again ? (rules[e.kind].text.again ?? rules[e.kind].text.meet) : rules[e.kind].text.meet, findVars(e))
+    ? fill(
+        e.renew
+          ? rules.spiceBlow.text.renew
+          : e.council
+            ? rules.reverendMothers.text.council
+            : e.again
+              ? (rules[e.kind].text.again ?? rules[e.kind].text.meet)
+              : rules[e.kind].text.meet,
+        findVars(e),
+      )
     : e.kind === "strayFremen"
       ? rules.strayFremen.text.meet
       : fill(e.survivors ? rules.tracks.text.survivors : e.ruts ? rules.tracks.text.meetRuts : rules.tracks.text.meet, { direction: compass(e.heading) });
@@ -1477,7 +1638,8 @@ export const storyPlace = (mem: GameMemory, l: LocationRec) => mem.u16(l.ds) ===
 export function pathKinds(mem: GameMemory, rules: EventRules, map?: WorldMap, skip?: (l: LocationRec) => boolean): EventKind[] {
   return EVENT_KINDS.filter((k) => {
     // the trader comes back only after you helped him
-    if (!rules[k].on || FOLLOW_ONLY.includes(k)) return false;
+    // (the villages' meetings are on their own square: villages.ts)
+    if (!rules[k].on || FOLLOW_ONLY.includes(k) || isVillageKind(k)) return false;
     if (k === "tracks") return !!map && !!tracksTarget(mem, map, rules.tracks.range, skip);
     if (k === "scouts") return !!map && !!nearestHarkonnenTroop(mem, map);
     if (k === "cistern") {
@@ -1487,7 +1649,7 @@ export function pathKinds(mem: GameMemory, rules: EventRules, map?: WorldMap, sk
     if (k === "trader") return !!map && !!traderDeal(mem, map, rules.trader, { rand: () => 0 });
     // once Paul can ride a worm (CALL A WORM: panel.ts), and once his powers have woken
     if (k === "crashedTrader") return mem.u8(0x2a) >= WORM_STAGE;
-    if (k === "reverendMothers") return mem.u16(0x1176) >= MIN_POWER && rules.reverendMothers.questions.length > 0;
+    if (k === "reverendMothers") return mem.u16(0x1176) >= MIN_POWER && ((drankWaterOfLife(mem) && rules.reverendMothers.afterWater.on) || rules.reverendMothers.questions.length > 0);
     if (k === "spiceBlow") return mem.u8(0x2a) >= WORM_STAGE;
     if (k === "deserters") return !!map && !!nearestHarkonnenTroop(mem, map) && !!nearestFremenTroop(mem, map);
     return true;
@@ -1507,10 +1669,15 @@ const hasRoom = (mem: GameMemory) => (l: LocationRec) => mem.u8(l.ds + WATER) < 
  * save is reopened).
  */
 export function nearestWindtrap(mem: GameMemory, map: WorldMap, ok: (l: LocationRec) => boolean = () => true): { place: LocationRec; cells: number } | null {
+  return nearestSietch(mem, map, (l) => hasWindtrap(mem, l) && ok(l));
+}
+
+/** The nearest sietch on your map that `ok` (not a pack place), null: none. */
+export function nearestSietch(mem: GameMemory, map: WorldMap, ok: (l: LocationRec) => boolean = () => true): { place: LocationRec; cells: number } | null {
   const { lon, lat } = position(mem);
   let best: { place: LocationRec; cells: number } | null = null;
   for (const l of locations(mem)) {
-    if (l.kind >= 0x20 || isPackPlace(l) || l.status & 0x80 || !hasWindtrap(mem, l) || !ok(l)) continue;
+    if (l.kind >= 0x20 || isPackPlace(l) || l.status & 0x80 || !ok(l)) continue;
     const cells = cellsTo(mem, map, l, lon, lat);
     if (!best || cells < best.cells || (cells === best.cells && l.n < best.place.n)) best = { place: l, cells };
   }
@@ -1609,6 +1776,15 @@ function findMeeting(
     if (duncan) e.aid = [`${duncan} knows his kind: he gets him to pay a quarter more.`];
     return e;
   }
+  if (kind === "reverendMothers" && drankWaterOfLife(mem) && rules.reverendMothers.afterWater.on) {
+    const council = { stilgar: h.get(STILGAR) ?? null, jessica: h.get(JESSICA) ?? null };
+    const aid: string[] = [];
+    if (council.stilgar) aid.push(`${council.stilgar} is with you: the Fremen he calls come in greater numbers.`);
+    if (council.jessica) aid.push(`${council.jessica} is with you: she taught the Fremen the weirding way first, and teaches with the Sayyadinas.`);
+    const e: FindEncounter = { kind, stage: "met", amount: 0, place: from ?? null, figures: mothersFigures(), council, view: MOTHERS_VIEW };
+    if (aid.length) e.aid = aid;
+    return e;
+  }
   if (kind === "reverendMothers") {
     const qs = rules.reverendMothers.questions;
     if (!qs.length) return null;
@@ -1688,6 +1864,28 @@ export function crashFigures(): ViewFigure[] {
   return [{ look: 0x0d, x: 238, feet: 130, flags: 0x02 }];
 }
 
+/**
+ * Market day on the village square: a trader (the smuggler's look 0x0D)
+ * between two villagers (the Fremen chief's and troop leader's looks, the
+ * nearest the game has to the people of the pans), on the open ground in
+ * front of every close view VIL1..6.
+ */
+export function marketFigures(): ViewFigure[] {
+  return [
+    { look: 0x0d, x: 176, feet: 147, flags: 0x00 },
+    { look: 0x0e, x: 118, feet: 141, flags: 0x12 },
+    { look: 0x0f, x: 238, feet: 139, flags: 0x03 },
+  ];
+}
+
+/** The sick child's mother (Harah's look 0x08, her arms full) and a villager behind her, on the village square. */
+export function childFigures(): ViewFigure[] {
+  return [
+    { look: 0x08, x: 150, feet: 147, flags: 0x00 },
+    { look: 0x0e, x: 214, feet: 140, flags: 0x13 },
+  ];
+}
+
 /** The rock with a cave in it (a sietch's near view, DS0) where the Reverend Mothers wait. */
 export const MOTHERS_VIEW = "DS0.HSQ";
 
@@ -1748,6 +1946,9 @@ export function findChoices(mem: GameMemory, e: FindEncounter, rules: EventRules
   if (e.kind === "spiceBlow" && e.renew) return renewChoices(mem, e);
   if (e.kind === "spiceBlow" && e.blow) return blowChoices(mem, e);
   if (e.kind === "deserters" && e.deserters) return deserterChoices(mem, e, rules);
+  if (e.kind === "reverendMothers" && e.council) return councilChoices(mem, e, rules.reverendMothers.afterWater);
+  if (e.kind === "market") return marketChoices(mem, e);
+  if (e.kind === "sickChild") return childChoices(mem, e);
   if (e.kind === "reverendMothers" && e.trial) {
     if (e.stage === "asked") return e.trial.answers.map((a, i) => ({ id: `answer${i}` as FindChoice["id"], action: a.toUpperCase(), blocked: null, info: "" }));
     const [lo, hi] = rules.reverendMothers.amount;
@@ -1760,6 +1961,65 @@ export function findChoices(mem: GameMemory, e: FindEncounter, rules: EventRules
 }
 
 const powerText = (mem: GameMemory) => String(Math.min(mem.u16(0x1176), 999));
+
+/** The Reverend Mothers' two services after the Water of Life (council.ts), at the sietch the cave belongs to. */
+function councilChoices(mem: GameMemory, e: FindEncounter, w: AfterWaterRules): FindChoice[] {
+  const at = e.place && !(e.place.status & 0x80) ? e.place.name : "the sietch";
+  const { plan, blocked } = raisePlan(mem, e.place, w, !!e.council?.stilgar);
+  const men = plan ? (plan.men[0] === plan.men[1] ? `${plan.men[0]}` : `${plan.men[0]}–${plan.men[1]}`) : "";
+  const raise: FindChoice = {
+    id: "raise",
+    action: "RAISE A NEW TROOP",
+    blocked,
+    info: !plan
+      ? ""
+      : plan.how === "called"
+        ? `no troop is free to be raised at ${at}: the troop at ${plan.at.name} (${men} Fremen) is called to work for you instead`
+        : plan.how === "reinforce"
+          ? `every troop on Dune is in the field: ${men} Fremen come to join your troop at ${at} (${mem.u8(plan.t + 0x1a)} now)`
+          : `Fremen of the deep desert come to ${at}: a new troop of ${men}, waiting for your orders (charisma +1, as a troop that joins)`,
+  };
+  const ts = trainable(mem, e.place);
+  const [lo, hi] = w.train.map((n) => Math.round(n * (e.council?.jessica ? 1.5 : 1)));
+  const train: FindChoice = {
+    id: "train",
+    action: "TRAIN THE FREMEN",
+    blocked: ts.length ? null : `no troop of yours at ${at} to train`,
+    info: ts.length ? `the Sayyadinas teach your ${ts.length === 1 ? "troop" : `${ts.length} troops`} at ${at} the weirding way: army skill +${lo}–${hi}` : "",
+  };
+  return [raise, train];
+}
+
+/** RAISE A NEW TROOP / TRAIN THE FREMEN: one a visit, then the cave is empty for afterWater.every days. */
+function councilStep(mem: GameMemory, map: WorldMap | undefined, e: FindEncounter, r: MothersRules, choice: FindChoice["id"], rng: { rand(): number }): string {
+  const t = r.text;
+  const c = councilChoices(mem, e, r.afterWater).find((x) => x.id === choice);
+  if (!c) return "";
+  if (c.blocked) return `${c.action}: ${c.blocked}.`;
+  if (c.id === "raise") {
+    const { plan } = raisePlan(mem, e.place, r.afterWater, !!e.council?.stilgar);
+    if (!plan) return t.nothing;
+    const charisma = mem.u8(0x29) >> 1;
+    const got = raiseTroop(mem, map ?? null, plan, rng);
+    e.stage = "done";
+    e.taken = true;
+    const said = fill(plan.how === "called" ? t.called : plan.how === "reinforce" ? t.reinforced : plan.how === "lost" ? t.regathered : t.raised, {
+      ...findVars(e),
+      place: plan.at.name,
+      men: got.men,
+      before: got.before,
+      troop: got.id,
+    });
+    const story = got.story ? " (with this one, enough troops work for you for the story to move on: it does when the next one joins you in a sietch)" : "";
+    const now = mem.u8(0x29) >> 1;
+    return `${said}${story}${now !== charisma ? ` Charisma ${charisma} → ${now}.` : ""}`;
+  }
+  const done = trainTroops(mem, e.place, r.afterWater, !!e.council?.jessica, rng);
+  e.stage = "done";
+  e.taken = true;
+  const skill = done.map((d) => `troop ${d.id} ${d.before} → ${d.after}`).join(", ");
+  return fill(t.trained, { ...findVars(e), skill: `army skill ${skill}` });
+}
 
 /** The crashed trader's two offers: an ornithopter of the sietch you left, or its Fremen to mend his. */
 function crashChoices(mem: GameMemory, e: FindEncounter): FindChoice[] {
@@ -1922,10 +2182,13 @@ function addSpice(mem: GameMemory, kgs: number): number {
  */
 export function takeFind(mem: GameMemory, _map: WorldMap | undefined, e: FindEncounter, rules: EventRules, choice: FindChoice["id"] = "take", rng: { rand(): number } = random): string {
   if (e.stage === "done") return "";
+  if (e.kind === "reverendMothers" && e.council) return councilStep(mem, _map, e, rules.reverendMothers, choice, rng);
   if (e.kind === "reverendMothers") return trialStep(mem, e, rules.reverendMothers, choice, rng, rules.charisma);
   if (e.kind === "deserters" && e.deserters) return desertersStep(mem, e, rules, choice === "take" || choice === "fremen" ? "take" : choice);
   if (e.kind === "spiceBlow" && e.renew) return renewStep(mem, e, rules.spiceBlow.text);
   if (e.kind === "spiceBlow" && e.blow) return blowStep(mem, e, rules.spiceBlow.text, choice === "take" ? "harvest" : choice, rng);
+  if (e.kind === "market") return marketStep(mem, e, rules.market.text, choice === "take" ? "buyKrys" : choice);
+  if (e.kind === "sickChild") return childStep(mem, e, rules);
   const deed = (d: Parameters<typeof doDeed>[2]) => doDeed(mem, rules.charisma, d);
   if (e.kind === "crashedTrader") {
     const c = crashChoices(mem, e).find((x) => x.id === (choice === "take" ? "orni" : choice));
@@ -2392,8 +2655,13 @@ export function campSpot(mem: GameMemory, r: BotanistRules): Spot | null {
   return home ? campAt(mem, home, r, r.square) : null;
 }
 
-/** Days a spot is busy after a use. */
-export const spotEvery = (rules: EventRules, kind: SpotKind) => (kind === "botanists" ? rules.botanists.every : rules.spots[kind].every);
+/** A spot's days between uses (the botanists: botanists.every; the Reverend Mothers after the Water of Life: afterWater.every). */
+export const spotEvery = (rules: EventRules, kind: SpotKind, mem?: GameMemory) =>
+  kind === "botanists"
+    ? rules.botanists.every
+    : kind === "reverendMothers" && mem && drankWaterOfLife(mem) && rules.reverendMothers.afterWater.on
+      ? rules.reverendMothers.afterWater.every
+      : rules.spots[kind].every;
 
 /**
  * The permanent spots of this game by `time` on the game's clock (default: now):
@@ -2418,7 +2686,7 @@ export function spotsNow(mem: GameMemory, rules: EventRules, done: QuestLog, tim
     const p = parseSpotKey(key);
     if (p) {
       const home = byN.get(p.homeN);
-      if (home) add({ key, kind: p.kind, home: home.name, homeN: home.n, region: p.region, lon: p.lon, latF: p.latF, every: spotEvery(rules, p.kind) });
+      if (home) add({ key, kind: p.kind, home: home.name, homeN: home.n, region: p.region, lon: p.lon, latF: p.latF, every: spotEvery(rules, p.kind, mem) });
       continue;
     }
     const old = /^camp:(\d+):found$/.exec(key);
@@ -2467,7 +2735,8 @@ export function spotMeeting(
   }
   // the Reverend Mothers, the cistern, the blow found: their meetings, from the sietch you left
   const e = findMeeting(mem, map, c.kind, rules, rng, fm.place);
-  if (e && c.kind === "spiceBlow") e.place = home ?? e.place;
+  // the blow's field and the Mothers' service belong to the sietch the spot was found from
+  if (e && (c.kind === "spiceBlow" || (c.kind === "reverendMothers" && e.council))) e.place = home ?? e.place;
   return { e: tag(e), busy: e ? null : spotIdleText(c) };
 }
 
@@ -2502,7 +2771,7 @@ export function questMeeting(
   const kind = fm.path?.kind;
   if (!kind) return null;
   if (isSpotKind(kind) && !fm.follow && spotOpen(kind, spotsNow(mem, rules, maps.done), fm.place.region, rules)) {
-    const c = maps.spotFound(fm, kind, spotEvery(rules, kind));
+    const c = maps.spotFound(fm, kind, spotEvery(rules, kind, mem));
     if (c) return spotMeeting(mem, map, rules, fm, c, rng, true).e;
   }
   return pathEncounter(mem, kind, rules, state, map, rng, skip, fm.place, fm.follow?.data);
@@ -2542,12 +2811,166 @@ export function campBusyText(fm: FootMap, rules: EventRules): string {
   return fill(t, { days: inDays((c?.state.next ?? fm.day + 1) - fm.day) });
 }
 
-/** Your map on foot now: the path laid for the meetings that can come now, and the permanent spots near (footMap.ts FootMaps.at). */
+/** Your map on foot now: the path laid for the meetings that can come now, the permanent spots near, and a village's square (footMap.ts FootMaps.at). */
 export function footMapNow(maps: FootMaps<EventKind>, mem: GameMemory, rules: EventRules, map?: WorldMap, skip?: (l: LocationRec) => boolean): FootMap<EventKind> | null {
   const follows = (["traderReturns", "tracks"] as EventKind[]).filter((k) => rules[k].on);
   const from = onFoot(mem) ? leftPlace(mem) : null;
   const spots = from ? spotsNow(mem, rules, maps.done) : [];
   // a meeting that stays comes no more once this game has its share of them (or one in this region)
   const kinds = pathKinds(mem, rules, map, skip).filter((k) => !from || spotOpen(k, spots, from.region, rules));
-  return maps.at(mem, kinds, rules.quests, map, spots, follows);
+  const fm = maps.at(mem, kinds, rules.quests, map, spots, follows);
+  if (fm) fm.village = fm.waiting ? null : villageNow(fm.place, fm.day, gameTime(mem), maps.done, rules);
+  return fm;
+}
+
+/** A krys knife's price when the village has no smuggler selling them (kg): his usual 20 units. */
+export const KRYS_KG = 200;
+
+/**
+ * At a village's square (FootMap.atVillage): the meeting up there today
+ * (the sick child first, then market day), or `busy`: a quiet day, and
+ * when the next one comes. The meeting carries the village and its key,
+ * for villageUsed.
+ */
+export function villageMeeting(
+  mem: GameMemory,
+  map: WorldMap | undefined,
+  rules: EventRules,
+  maps: FootMaps<EventKind>,
+  fm: FootMap,
+  rng: { rand(): number } = random,
+): { e: FindEncounter | null; busy: string | null } {
+  const v = fm.village;
+  if (!v || fm.waiting) return { e: null, busy: null };
+  const name = fm.place.name;
+  if (!v.kind || !v.key || !isVillageKind(v.kind) || !rules[v.kind].on) {
+    const next = v.next ? ` ${v.next.name[0].toUpperCase()}${v.next.name.slice(1)} comes ${inDays(v.next.days)}.` : "";
+    return { e: null, busy: `${fill(rules.market.text.quiet, { village: name })}${next}` };
+  }
+  const village = { n: fm.place.n, name, view: v.view, key: v.key };
+  const h = helpers(mem, rules);
+  const pick = ([lo, hi]: [number, number]) => lo + (rng.rand() % (hi - lo + 1));
+  if (v.kind === "sickChild") {
+    const nurse = h.get(JESSICA) ?? h.get(CHANI);
+    const n = nurse ? Math.max(1, Math.round(pick(rules.sickChild.amount) / 2)) : pick(rules.sickChild.amount);
+    const w = map ? (nearestWindtrap(mem, map, (l) => mem.u8(l.ds + WATER) >= n) ?? nearestWindtrap(mem, map)) : null;
+    const quest = questsUp(mem, rules.quests, maps.done, map)[0]?.place.name ?? null;
+    const e: FindEncounter = { kind: "sickChild", stage: "met", amount: n, place: w?.place ?? null, figures: childFigures(), village, rumour: quest, view: villageViewFile(v.view) };
+    if (nurse) e.aid = [`${nurse} kneels by the child: she knows this fever and how to cool it. Half the water will do.`];
+    return { e, busy: null };
+  }
+  const r = rules.market;
+  const duncan = h.get(DUNCAN);
+  const rate = duncan ? 0.8 : 1;
+  const tens = (n: number) => Math.max(10, Math.round(n / 10) * 10);
+  const sm = smugglers(mem).find((x) => x.region === fm.place.region);
+  const base = sm?.prices[2] ? sm.prices[2] * 10 : KRYS_KG;
+  const w = map ? nearestWindtrap(mem, map, hasRoom(mem)) : null;
+  const k = map ? nearestSietch(mem, map, (l) => mem.has(l.ds + 0x1b) && mem.u8(l.ds + 0x16) < 255) : null;
+  const e: FindEncounter = {
+    kind: "market",
+    stage: "met",
+    amount: pick(r.amount),
+    place: w?.place ?? null,
+    figures: marketFigures(),
+    village,
+    market: { krys: tens(((base * r.krys) / 100) * rate), krysTo: k?.place ?? null, waterPrice: r.waterPrice ? tens(r.waterPrice * rate) : 0 },
+    view: villageViewFile(v.view),
+  };
+  if (duncan) e.aid = [`${duncan} knows the traders of the pans: he gets a fifth off every price.`];
+  return { e, busy: null };
+}
+
+/** A village meeting done (something changed hands): it's done for its time, and the square shows what's next. */
+export function villageUsed(maps: FootMaps<EventKind>, fm: FootMap, mem: GameMemory, rules: EventRules, key: string): void {
+  maps.done.addAt(key, gameTime(mem));
+  fm.village = fm.waiting ? null : villageNow(fm.place, fm.day, gameTime(mem), maps.done, rules);
+}
+
+const kgText = (n: number) => `${n.toLocaleString("en")} kg of spice`;
+
+/** Market day's two deals: a krys knife for the nearest sietch, or water for the nearest wind-trap with room. */
+function marketChoices(mem: GameMemory, e: FindEncounter): FindChoice[] {
+  const m = e.market!;
+  const stock = mem.u16(0xa0) * 10;
+  const short = (price: number) => `it costs ${kgText(price)}, you have ${stock.toLocaleString("en")} kg`;
+  const k = m.krysTo;
+  const krys: FindChoice = !k
+    ? { id: "buyKrys", action: "BUY A KRYS KNIFE", blocked: "no sietch on your map to send it to", info: "" }
+    : stock < m.krys
+      ? { id: "buyKrys", action: "BUY A KRYS KNIFE", blocked: short(m.krys), info: "" }
+      : { id: "buyKrys", action: "BUY A KRYS KNIFE", blocked: null, info: `${kgText(m.krys)} from your stock (${stock.toLocaleString("en")} kg); for ${k.name} (${mem.u8(k.ds + 0x16)} krys knives there)` };
+  const l = e.place;
+  const water: FindChoice = !l
+    ? { id: "buyWater", action: "BUY WATER", blocked: "no wind-trap of yours has room for it", info: "" }
+    : stock < m.waterPrice
+      ? { id: "buyWater", action: "BUY WATER", blocked: short(m.waterPrice), info: "" }
+      : {
+          id: "buyWater",
+          action: "BUY WATER",
+          blocked: null,
+          info: `${e.amount} measures for ${m.waterPrice ? kgText(m.waterPrice) : "nothing"}, to the wind-trap at ${l.name} (${mem.u8(l.ds + WATER)} there)`,
+        };
+  return [krys, water];
+}
+
+/** One deal on market day: the spice from your stock (DS:0xA0), the knife to its sietch (+0x16) or the water to its wind-trap (+0x1B). */
+function marketStep(mem: GameMemory, e: FindEncounter, t: MarketText, choice: FindChoice["id"]): string {
+  const c = marketChoices(mem, e).find((x) => x.id === choice);
+  if (!c) return "";
+  if (c.blocked) return `${c.action}: ${c.blocked}.`;
+  const m = e.market!;
+  const v = findVars(e);
+  const before = mem.u16(0xa0) * 10;
+  const pay = (price: number) => mem.set16(0xa0, Math.max(0, mem.u16(0xa0) - Math.round(price / 10)));
+  e.stage = "done";
+  e.taken = true;
+  if (c.id === "buyKrys") {
+    const l = m.krysTo!;
+    pay(m.krys);
+    const kb = mem.u8(l.ds + 0x16);
+    mem.set8(l.ds + 0x16, Math.min(255, kb + 1));
+    return fill(t.krys, { ...v, price: kgText(m.krys), before: before.toLocaleString("en"), after: (mem.u16(0xa0) * 10).toLocaleString("en"), place: l.name, kBefore: kb, kAfter: mem.u8(l.ds + 0x16) });
+  }
+  const l = e.place!;
+  pay(m.waterPrice);
+  const wb = mem.u8(l.ds + WATER);
+  const wa = Math.min(WATER_MAX, wb + e.amount);
+  mem.set8(l.ds + WATER, wa);
+  return fill(t.water, {
+    ...v,
+    water: wa - wb,
+    price: m.waterPrice ? kgText(m.waterPrice) : "nothing",
+    before: before.toLocaleString("en"),
+    after: (mem.u16(0xa0) * 10).toLocaleString("en"),
+    place: l.name,
+    wBefore: wb,
+    wAfter: wa,
+  });
+}
+
+/** The sick child: water from the nearest wind-trap that has it. */
+function childChoices(mem: GameMemory, e: FindEncounter): FindChoice[] {
+  const l = e.place;
+  const action = FIND_INFO.sickChild.action;
+  if (!l) return [{ id: "take", action, blocked: "you have no wind-trap to draw water from", info: "" }];
+  const have = mem.u8(l.ds + WATER);
+  if (have < e.amount) return [{ id: "take", action, blocked: `no wind-trap of yours has ${e.amount} measures to spare (${l.name}: ${have})`, info: "" }];
+  return [{ id: "take", action, blocked: null, info: `${e.amount} measures from the wind-trap at ${l.name} (${have} there); the Fremen will hear of it` }];
+}
+
+/** The water given (+0x1B − n), the deed "child", and the mother's word of a sietch where a quest waits. */
+function childStep(mem: GameMemory, e: FindEncounter, rules: EventRules): string {
+  const t = rules.sickChild.text;
+  const c = childChoices(mem, e)[0];
+  if (c.blocked) return fill(t.nothing, findVars(e));
+  const l = e.place!;
+  const before = mem.u8(l.ds + WATER);
+  const after = before - e.amount;
+  mem.set8(l.ds + WATER, after);
+  e.stage = "done";
+  e.taken = true;
+  const said = fill(t.done, { ...findVars(e), n: e.amount, before, after, place: l.name });
+  const word = e.rumour && t.rumour ? ` ${fill(t.rumour, { quest: e.rumour })}` : "";
+  return plus(`${said}${word}`, doDeed(mem, rules.charisma, "child"));
 }

@@ -228,6 +228,34 @@ export function joinPlace(mem: GameMemory, t: number): number {
   return slot;
 }
 
+/**
+ * loc_066CE (@0x9620, the Fremen chief's "come with me"): a Fremen troop
+ * that doesn't work for you yet (+3 bit 0x80) joins you. One more troop
+ * (DS:0x28; at DS:0x1178 the story moves to 0x4C, which needs the talk's
+ * context: the caller's, told by the result), charisma + 1, its job
+ * "waiting for orders" (+3 = (+3 & 0x20) | 2), its time restarted
+ * (loc_06B25), +0x14 = today (get_ingame_day_q); the first troop at its
+ * place claims the area round it for the Fremen (+0x0B 0 → 2, loc_0644E).
+ * Returns false when the troop isn't one that can join, else whether
+ * DS:0x28 reached DS:0x1178.
+ */
+export function recruitTroop(mem: GameMemory, map: WorldMap | null, t: number): { joined: boolean; story: boolean } {
+  if (!(mem.u8(t + 3) & 0x80) || mem.u8(t + 0x10) & 0x80) return { joined: false, story: false };
+  const n = (mem.u8(0x28) + 1) & 0xff;
+  mem.set8(0x28, n);
+  const story = n >= mem.u8(0x1178);
+  charismaUp(mem, 1);
+  mem.set8(t + 3, (mem.u8(t + 3) & 0x20) | 2);
+  restartJob(mem, t);
+  mem.set8(t + 0x14, (mem.u16(2) >> 4) & 0xff);
+  const di = mem.u16(t + 4);
+  if (mem.has(di, 0x1c) && !mem.u8(di + 0x0b)) {
+    mem.set8(di + 0x0b, 2);
+    claimArea(mem, map, di, 0x20, 2);
+  }
+  return { joined: true, story };
+}
+
 /** loc_066B1: the troop is gone (out of its list, +4 = 0xFBC, +3 = 0xA0, no one left). */
 export function removeTroop(mem: GameMemory, t: number): void {
   leavePlace(mem, t);

@@ -664,7 +664,7 @@ meetings stay on the square where a quest ended and can be met again:
 | Spot | Letter | A game has | Again after | On a revisit |
 | --- | --- | --- | --- | --- |
 | the botanists' camp | F | 2 | `botanists.every` (3) days | the camp's next trade; it grows a look each time |
-| the Reverend Mothers' cave | M | 1 | 5 days | another question |
+| the Reverend Mothers' cave | M | 1 | 5 days (`afterWater.every` = 2 after the Water of Life) | another question; after the Water of Life RAISE A NEW TROOP / TRAIN THE FREMEN (below) |
 | a spice blow | `*` | 4, one per region | 2 days | SEND A HARVESTER: a harvester of the sietch the quest started from (+0x14 − 1) renews its field by 2 or 3 levels (`RENEW_LEVELS`, a level = `DENSITY_LEVEL` 16 of +0x12, at most 250); dimmed without a harvester ("no harvester at X") or when the field is full |
 | a cistern | C | 4, one per region | 3 days | its water again for the nearest wind-trap |
 
@@ -687,6 +687,58 @@ are `spots` in WORLD/EVENTS.JSON (`max` 0–12, 0 = the meeting never stays;
 ```json
 { "spots": { "botanists": { "max": 2 }, "reverendMothers": { "max": 1, "every": 5 },
              "spiceBlow": { "max": 4, "every": 2 }, "cistern": { "max": 4, "every": 3 } } }
+```
+
+**The Reverend Mothers after the Water of Life** (`engine/council.ts`;
+DS:0x0A bit 1, set by loc_02CCF): the cave stops testing Paul. Its Reverend
+Mother speaks to him as Muad'Dib and offers two services, one a visit, then
+the cave is empty for `afterWater.every` (2) days. Both work at the sietch
+the cave belongs to (the one its quest started from):
+
+* **RAISE A NEW TROOP**: only once that sietch has a wind-trap (+0x0A bit
+  0x20; dimmed until then: "no wind-trap at X yet: there's no water there
+  for more mouths"), and only while it is still a Fremen sietch. The game
+  has 67 troop records and every sample save uses all of them, so a new
+  troop needs a free one (`raisePlan`, in this order):
+  1. a lost Fremen troop already at the sietch (+3 bit 0x20) is gathered
+     again;
+  2. with fewer than 8 Fremen troops there (loc_085CC's limit), a record
+     left by a removed troop (+4 = 0xFBC, a Harkonnen troop wiped out or
+     merged) or a lost Fremen troop elsewhere becomes a new troop at the
+     sietch: its map spot +6/+8 the sietch's, the stats of loc_075EA's troop
+     changing sides (motivation 0x14 + 0..15, spice and army skill 0x0A +
+     0..31, no equipment), `men` (100–227, Stilgar with you a quarter more)
+     Fremen;
+  3. else the nearest troop on your map not working for you yet (+3 & 0xE0
+     = 0x80, at a place you've found) is called to work for you where it is
+     (with none, the reason says how many wait in sietches you haven't found);
+  4. else the Fremen who come join the smallest of your troops at the
+     sietch (at most 255 men a troop).
+
+  Every troop raised is hired through **loc_066CE**, the routine the
+  Fremen chief's "come with me" calls (@0x9620 from loc_0961B, the chief's
+  troop = DS:0x4756; `recruitTroop`, troopWork.ts): only a troop with +3
+  bit 0x80 that isn't Harkonnen (+0x10 bit 0x80); DS:0x28 + 1 (troops
+  working for you; at DS:0x1178, 255 until chapter 0x48 sets it to DS:0x28
+  + 2, `set_game_phase(0x4C)`); charisma + 1 (@0x6F78); +3 = (+3 & 0x20) |
+  2 (waiting for orders), loc_06B25; +0x14 = the day (DS:2 >> 4); a place
+  not claimed yet (+0x0B = 0) gets +0x0B = 2 and its area (loc_0644E,
+  `claimArea` 0x20). loc_0961B then gives the prospectors (troop 3, DS:0x8E0)
+  +0x15 and DS:0x36 + 0x18 and seats the room again. The Play tab's chief
+  now hires his troop this way (`Talk.follow`).
+* **TRAIN THE FREMEN**: the Sayyadinas teach your troops at the sietch the
+  weirding way: army skill (+0x17) + `train` (4–10, Jessica with you half as
+  much again) for each of them not on the move (`skillUp`); dimmed with no
+  troop of yours there.
+
+`reverendMothers.afterWater` in WORLD/EVENTS.JSON: `on` (false: the test
+goes on after the Water of Life), `every` (1–60 days), `men` (1–255),
+`train` (0–80); the Rooms tab's Desert meetings card has a switch for it.
+The new lines are `council`, `raised`, `regathered`, `called`,
+`reinforced`, `trained` in `text`.
+
+```json
+{ "reverendMothers": { "afterWater": { "on": true, "every": 2, "men": [100, 227], "train": [4, 10] } } }
 ```
 
 **The botanists' camp** (`campEncounter`): each trade grows the camp, five
@@ -751,6 +803,47 @@ is a fortress not on your map leaves survivors' tracks the next day
 (`tracks` with data `survivors:<location>`), to follow there. The browser
 keeps them with the quests (`QuestLog`: `follow|<place>|<kind>|<day>|<data>`,
 met = `…|met`).
+
+**Village meetings** (`engine/villages.ts`; the meetings in
+`encounters.ts`, `villageMeeting` / `villageUsed`; rebuilt game and the Game
+tab): the six villages (location kind 0x21, regions 1/3/5/6/9/11) have a
+square **V** one step south of their own (0, +1), where the village's life
+goes on. It shows on your map as soon as you're out with stillsuits
+(GameStage ≥ 0x04, no V while you wait out the sun), and stepping out of a
+village southwards lands on it. Two meetings come there on the village's
+own days: a phase seeded per village and meeting, `start = day − ((day +
+phase) mod every)`, up while `day − start < min(lasts, every)` and its key
+`village|<n>|<kind>|<start>` isn't done by the hour (DS:2) in the quest
+log, so an older save brings it back like any quest. When both are up the
+sick child comes first; on other days V says what's next ("Market day
+comes in 2 days") and the quiet text.
+
+* **Market day** (`market`, every 3 days for 1): one deal, paid from your
+  spice (DS:0xA0, 10 kg a unit). BUY A KRYS KNIFE: the village smuggler's
+  krys price (his record's prices[2] × 10 kg; 200 kg without one) × `krys`
+  (70 %), to the nearest sietch on your map that can keep it (+0x16 + 1,
+  at most 255). BUY WATER: `water` (20–30) measures for `waterPrice`
+  (150 kg) to the nearest wind-trap with room (+0x1B, at most 0xFA).
+  Duncan with you takes a fifth off both prices. A choice you can't make is
+  dimmed with why (the price and your stock, no sietch, no wind-trap).
+* **A sick child** (`sickChild`, every 5 days for 2): GIVE THEM WATER
+  takes `water` (5–15) measures from the nearest wind-trap that has them
+  (half with Jessica or Chani: they know the fever); charisma +2 (the deed
+  `child`); the mother names the nearest sietch where a quest waits
+  (`questsUp`). Walking on costs nothing.
+
+Neither ever ends a quest's path (`pathKinds` leaves them out). Pictures:
+`HD/EVENT/MARKET<n>.PNG` / `SICKCHILD<n>.PNG` for village view n (VIL1–6:
+Arrakeen, Carthag, Oxtyn, Haga, Ergsun, Sihaya), else the plain
+`MARKET.PNG`, never another village's; the Rooms tab's 🏜 Desert meetings
+has a 🏘 Village meetings grid, a card per village with its template (the
+village view with the figures: the smuggler between two Fremen at the
+market, Harah's look as the mother) and a prompt for that village.
+
+```json
+{ "market": { "on": true, "every": 3, "lasts": 1, "krys": 70, "water": [20, 30], "waterPrice": 150 },
+  "sickChild": { "on": true, "every": 5, "lasts": 2, "water": [5, 15] } }
+```
 
 ### The status panel
 

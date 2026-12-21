@@ -17,6 +17,10 @@ import { runAction } from "./actions";
 import { characterRecord, type Ctx, DIALOGUE_ENTRIES, type Effect, entryPtr, type Line, newTalkState, sayLine, scanLines, SMUGGLER, type TalkState } from "./lines";
 import type { GameMemory } from "./memory";
 import { ensureMet, smugglerAnswer } from "./smuggler";
+import { setGamePhase } from "./story";
+import type { WorldMap } from "./travel";
+import { recruitTroop } from "./troopWork";
+import { roomSeating, seatCharacters } from "./world";
 
 export { conditionHolds, DIALOGUE_ENTRIES, entryPtr, PHRASE_SPLIT_ENTRY, SMUGGLER, bookPages, type BookPage, type Effect, type Line, type TalkState } from "./lines";
 export { ACTION_NAMES } from "./actions";
@@ -166,8 +170,13 @@ export class Talk {
    * "Come with me" (loc_095C1 @0x95C1): their answer is entry id*8+5; unless
    * it says no they follow you (flag 0x40, DS:0x10). DS:0x23 is 2 while they
    * answer if your army is 1000 strong and your charisma too low for it.
+   * The Fremen chief's yes hires his troop instead (loc_0961B: the troop of
+   * the room, DS:0x4756, joins you through loc_066CE; the prospectors,
+   * troop 3, get motivation + 0x18 and DS:0x36 + 0x18; then the room is
+   * seated again, where the chief now stands as its leader). `map` takes
+   * the area round a sietch whose first troop it is.
    */
-  follow(): { line: Line | null; yes: boolean; note?: string } {
+  follow(map: WorldMap | null = null): { line: Line | null; yes: boolean; note?: string } {
     const { mem, state } = this.ctx;
     let ah = 0;
     if (mem.u16(0xac) >= 0x3e8) {
@@ -180,7 +189,7 @@ export class Talk {
     mem.set8(0x1b, mem.u8(0x1b) + 1);
     mem.set8(0x23, 0);
     if (state.answer !== 0xff) return { line, yes: false };
-    if (this.id === CHIEF) return { line, yes: true, note: "his troop would now join you (troops aren't rebuilt yet)" };
+    if (this.id === CHIEF) return { line, yes: true, note: hireTroop(this.ctx, map) };
     const si = characterRecord(this.id);
     mem.set8(si + 0x0f, mem.u8(si + 0x0f) | 0x40);
     stamp(mem, this.id, false);
@@ -208,6 +217,24 @@ export class Talk {
     mem.set16(0x10, mem.u16(0x10) & ~((1 << this.id) & 0xffff) & 0xffff);
     return { line, yes: true, note };
   }
+}
+
+/** loc_0961B: the chief's troop joins you; what changed, for the talk's log. */
+function hireTroop(ctx: Ctx, map: WorldMap | null): string {
+  const { mem } = ctx;
+  const si = roomSeating(mem).chief;
+  if (si === null) return "no troop waits for you here";
+  const id = mem.u8(si);
+  const charisma = mem.u8(0x29);
+  const r = recruitTroop(mem, map, si);
+  if (!r.joined) return `troop ${id} already works for you`;
+  if (si === 0x8e0) {
+    mem.set8(si + 0x15, (mem.u8(si + 0x15) + 0x18) & 0xff);
+    mem.set8(0x36, (mem.u8(0x36) + 0x18) & 0xff);
+  }
+  if (r.story) setGamePhase(ctx, 0x4c);
+  seatCharacters(mem);
+  return `his troop (troop ${id}, ${mem.u8(si + 0x1a)} Fremen) works for you now, waiting for orders: troops ${mem.u8(0x28)}, charisma ${charisma >> 1} → ${mem.u8(0x29) >> 1}`;
 }
 
 /** loc_01E01 @0x1E01 (carry = true). */

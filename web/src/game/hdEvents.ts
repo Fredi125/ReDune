@@ -18,11 +18,13 @@
 import {
   botanistFigures,
   CAMP_LOOKS,
+  childFigures,
   crashFigures,
   CRASH_ORNI,
   deserterFigures,
   type EventKind,
   EVENT_KINDS,
+  marketFigures,
   mothersFigures,
   MOTHERS_VIEW,
   scoutFigures,
@@ -30,6 +32,7 @@ import {
   traderFigures,
 } from "../engine/encounters";
 import { OWNER_FIGURE } from "../engine/scene";
+import { VILLAGE_VIEWS, villageViewFile } from "../engine/villages";
 import { type CampLook, drawCamp } from "./campDraw";
 import { DS_SAVED, GameMemory } from "../engine/memory";
 import { renderView, sceneRgba, type Scene, type SceneFiles, type ViewFigure } from "../engine/scene";
@@ -65,7 +68,28 @@ export interface EventPictureInfo {
    * for a look without its own picture.
    */
   stages?: string[];
+  /**
+   * A meeting met in several places (the villages, engine/villages.ts): a
+   * picture per place, `HD/EVENT/<KIND><n>.PNG` (n = the village's close
+   * view, VIL1..6), each painted over its own view; `HD/EVENT/<KIND>.PNG`
+   * stands in for a place without its own (never another place's).
+   */
+  places?: { view: string; name: string; text: string }[];
+  /** Where it happens, for the prompt (default: a meeting in the deep desert). */
+  setting?: string;
 }
+
+/** What each village's close view shows (VIL1..6), for the prompts. */
+export const VILLAGE_LOOKS = [
+  "a row of slender domed towers joined by arches, a great round tower on the right",
+  "a walled hill town of terraced houses and towers round a great arch, a ramp of sand leading up to it",
+  "a great round house under a wide mushroom-shaped roof, a smaller domed house in front and a domed tower on the left",
+  "a tall town of stacked houses and towers on a rock, a sweeping curved roof reaching out over the sand, a low domed house on the right",
+  "two domed towers joined by an arch, a great round wall with a doorway on the left",
+  "a great round house under a wide mushroom-shaped roof, a row of low domed houses running off to the right",
+];
+const VILLAGE_PLACES = VILLAGE_VIEWS.map((v) => ({ view: villageViewFile(v.view), name: v.name, text: VILLAGE_LOOKS[v.view - 1] }));
+const VILLAGE_SETTING = "a day in one of the villages of the pans on Arrakis, where the townsfolk and the smugglers live";
 
 export const EVENT_PICTURES: EventPictureInfo[] = [
   {
@@ -227,9 +251,54 @@ export const EVENT_PICTURES: EventPictureInfo[] = [
       state: "Show him pleased to see you, a hooded travelling cloak thrown over his clothes",
     },
   },
+  {
+    kind: "market",
+    name: "Market day",
+    view: VILLAGE_PLACES[0].view,
+    figures: marketFigures(),
+    places: VILLAGE_PLACES,
+    setting: VILLAGE_SETTING,
+    scene:
+      "market day in {place}. On the open ground in front of the houses, where the attachment's figures stand, the village has set up its market: awnings of faded spice-cloth on poles, blankets spread on the sand with dates, stillsuit patches and sealed waterskins, one with a row of krys knives, a dew collector on a trestle. A trader in a long dark robe stands in the middle behind his goods, two villagers in hooded desert robes haggle with him. Around them village life goes on: children running between the stalls, women carrying water jars on their shoulders, cloth drying on a line between two houses, a thin smoke from a cooking fire, doorways shaded with hanging cloth. Paint the people in: the game draws nothing on top of this picture",
+    people: {
+      looks: [
+        { look: 0x0d, as: "the trader" },
+        { look: 0x0e, as: "the villager on the left" },
+        { look: 0x0f, as: "the villager on the right" },
+      ],
+      who: "smuggler and Fremen (the trader has the smuggler's look, the villagers the Fremen's)",
+      scene:
+        "market day in {place}. On the open ground in front of the houses, where the attachment's figures stand, the village has set up its market: awnings of faded spice-cloth on poles, blankets spread on the sand with dates, stillsuit patches and sealed waterskins, one with a row of krys knives, a dew collector on a trestle; the trader stands in the middle behind his goods, two villagers haggle with him. Around them village life goes on: children running between the stalls, women carrying water jars on their shoulders, cloth drying on a line between two houses, a thin smoke from a cooking fire, doorways shaded with hanging cloth",
+      state: "Show the two villagers as townsfolk of the pans, hooded desert robes thrown over their clothes, haggling; the trader proud of his goods",
+    },
+  },
+  {
+    kind: "sickChild",
+    name: "A sick child",
+    view: VILLAGE_PLACES[0].view,
+    figures: childFigures(),
+    places: VILLAGE_PLACES,
+    setting: VILLAGE_SETTING,
+    scene:
+      "at the edge of {place}, on the open ground in front of the houses where the attachment's figures stand: a young village woman in a hooded desert robe hurries out holding a small feverish child wrapped in cloth in her arms, an older villager behind her; by a wall a stone cistern gone dry with an empty bucket beside it, a water-seller's empty jars, doorways shaded with hanging cloth, a few neighbours watching from a doorway. Paint the people in: the game draws nothing on top of this picture",
+    people: {
+      looks: [
+        { look: 0x08, as: "the mother" },
+        { look: 0x0e, as: "the villager behind her" },
+      ],
+      who: "Fremen (the mother has Harah's look)",
+      scene:
+        "at the edge of {place}, on the open ground in front of the houses where the attachment's figures stand: the mother hurries out with her child, the villager behind her; by a wall a stone cistern gone dry with an empty bucket beside it, a water-seller's empty jars, doorways shaded with hanging cloth, a few neighbours watching from a doorway",
+      state: "Show the mother holding a small feverish child wrapped in cloth in her arms, worried, a hooded desert robe thrown over her clothes; the villager behind her in a hooded desert robe",
+    },
+  },
 ];
 
 export const eventInfo = (kind: EventKind) => EVENT_PICTURES.find((e) => e.kind === kind)!;
+/** How many pictures of its own a meeting's looks or places can have (0: one picture). */
+export const stageCount = (info: EventPictureInfo) => info.stages?.length ?? info.places?.length ?? 0;
+/** The view a meeting is drawn on: a place's own (the villages), else its one view. */
+export const eventView = (info: EventPictureInfo, stage?: number | null) => (info.places && stage ? (info.places[stage - 1]?.view ?? info.view) : info.view);
 
 /** `HD/EVENT/SPICECACHE.PNG`; with a look of a place that grows, `HD/EVENT/BOTANISTS3.PNG` */
 export const hdEventPath = (kind: EventKind, ext = "PNG", stage?: number | null) =>
@@ -242,7 +311,8 @@ export function parseEventFile(path: string): { kind: EventKind; stage: number |
   const kind = EVENT_KINDS.find((k) => k.toUpperCase() === m[1]);
   if (!kind) return null;
   const stage = m[2] ? Number(m[2]) : null;
-  const n = EVENT_PICTURES.find((e) => e.kind === kind)?.stages?.length ?? 0;
+  const info = EVENT_PICTURES.find((e) => e.kind === kind);
+  const n = info ? stageCount(info) : 0;
   if (stage !== null && stage > n) return null;
   return { kind, stage };
 }
@@ -263,8 +333,9 @@ export function eventFiles<F extends { path: string }>(files: readonly F[]): Map
   return out;
 }
 
-/** The picture for a meeting (at a look of a place that grows: that look's, else the nearest look before it, else the plain one). */
+/** The picture for a meeting (at a look of a place that grows: that look's, else the nearest look before it, else the plain one; in a village: its own, else the plain one). */
 export function eventPictureFor<F>(pics: ReadonlyMap<string, F>, kind: EventKind, stage?: number | null): F | null {
+  if (eventInfo(kind)?.places) return (stage ? pics.get(eventKey(kind, stage)) : undefined) ?? pics.get(kind) ?? null;
   for (let s = stage ?? 0; s >= 1; s--) {
     const f = pics.get(eventKey(kind, s));
     if (f) return f;
@@ -273,7 +344,7 @@ export function eventPictureFor<F>(pics: ReadonlyMap<string, F>, kind: EventKind
 }
 
 /** How many pictures a meeting can have (a place that grows: one per look, the plain one not counted). */
-export const eventSlots = () => EVENT_PICTURES.reduce((n, e) => n + (e.stages?.length ?? 1), 0);
+export const eventSlots = () => EVENT_PICTURES.reduce((n, e) => n + (stageCount(e) || 1), 0);
 
 /** A memory with nothing in it but the hour (day 1): for templates and previews. */
 export function memoryAt(hour: number, day = 0): GameMemory {
@@ -282,10 +353,10 @@ export function memoryAt(hour: number, day = 0): GameMemory {
   return m;
 }
 
-/** The meeting's desert view at the memory's hour (with its figures for the template). */
-export function eventScene(mem: GameMemory, files: SceneFiles, kind: EventKind, withFigures = false): Promise<Scene> {
+/** The meeting's desert view at the memory's hour (with its figures for the template); `stage`: a village's own view. */
+export function eventScene(mem: GameMemory, files: SceneFiles, kind: EventKind, withFigures = false, stage?: number | null): Promise<Scene> {
   const info = eventInfo(kind);
-  return renderView(mem, files, info.view, withFigures ? info.figures : [], { orniAt: withFigures ? info.ornis : null });
+  return renderView(mem, files, eventView(info, stage), withFigures ? info.figures : [], { orniAt: withFigures ? info.ornis : null });
 }
 
 /**
@@ -393,14 +464,17 @@ function lookOf(look: number): string | null {
 export function eventScenePrompt(kind: EventKind, hdPeople = false, stage?: number | null): string {
   const info = eventInfo(kind);
   const camp = info.stages ? info.stages[Math.max(1, Math.min(info.stages.length, stage ?? 1)) - 1] : "";
+  const pl = info.places?.[Math.max(1, Math.min(info.places.length, stage ?? 1)) - 1];
+  const place = pl ? `${pl.name}, ${pl.text}` : "";
+  const fillIn = (t: string) => t.replace("{camp}", camp).replace("{place}", place);
   const p = hdPeople ? info.people : undefined;
   const looks = p ? p.looks.map((l) => ({ ...l, text: lookOf(l.look) })).filter((l) => l.text) : [];
-  if (!p || !looks.length) return info.scene.replace("{camp}", camp);
+  if (!p || !looks.length) return fillIn(info.scene);
   const keep =
     looks.length === 1
       ? `keep their look (${looks[0].text}) so they match the rest of the game`
-      : `there are ${looks.length === 2 ? "two" : looks.length} kinds of them, keep each one's look so they match the rest of the game: ${looks.map((l) => `${l.as} (${l.text})`).join(" and ")}. Keep both kinds where the attachment has them`;
-  return `${p.scene.replace("{camp}", camp)}. The people in the attachment are this remaster's own ${p.who}, already painted for it: ${keep}. ${p.state}. Paint the people in: the game draws nothing on top of this picture`;
+      : `there are ${looks.length === 2 ? "two" : looks.length} kinds of them, keep each one's look so they match the rest of the game: ${looks.map((l) => `${l.as} (${l.text})`).join(" and ")}. Keep ${looks.length === 2 ? "both" : "all"} kinds where the attachment has them`;
+  return `${fillIn(p.scene)}. The people in the attachment are this remaster's own ${p.who}, already painted for it: ${keep}. ${p.state}. Paint the people in: the game draws nothing on top of this picture`;
 }
 
 /** For a place that grows: how this look differs from the others (the prompt keeps the camp the same place from look to look). */
@@ -419,9 +493,13 @@ This is look ${n} of ${st.length} of the same camp: it grows each time you trade
  * HD character pictures.
  */
 export function eventPrompt(kind: EventKind, size = { w: 1920, h: 1094 }, hdPeople = false, stage?: number | null): string {
-  return `Paint a high-resolution picture of a meeting in the deep desert of Arrakis, for a remastered version of the 1992 Dune video game by Cryo: ${eventScenePrompt(kind, hdPeople, stage)}.${stageNote(kind, stage)}
+  const info = eventInfo(kind);
+  const guide = info.places
+    ? "The attached picture is the game's own view of that village, as a guide: keep its camera, its horizon line, its wide view and its buildings where they are (their shapes can gain detail), so the picture sits in the game like the game's other views of the village."
+    : "The attached picture is the game's own desert at that spot, as a guide: keep its camera, its horizon line and its wide view, so the picture sits in the game like the game's other desert views. The dunes and the details can change.";
+  return `Paint a high-resolution picture of ${info.setting ?? "a meeting in the deep desert of Arrakis"}, for a remastered version of the 1992 Dune video game by Cryo: ${eventScenePrompt(kind, hdPeople, stage)}.${stageNote(kind, stage)}
 
-The attached picture is the game's own desert at that spot, as a guide: keep its camera, its horizon line and its wide view, so the picture sits in the game like the game's other desert views. The dunes and the details can change.
+${guide}
 
 Style: the same as the remastered rooms and views of the game: detailed painted concept art in the spirit of the original, wind-rippled sand with fine texture, soft haze toward the horizon, warm rose and ochre sand under a deep blue sky. Paint it in full daylight: the game recolours it for mornings, sunsets and nights by height (sky at the top, sand at the bottom), so keep the sky above and the sand below, and the light even.
 

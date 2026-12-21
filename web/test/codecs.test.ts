@@ -50,7 +50,7 @@ import { loadDialogue, encodeDialogue, conditEntry, phrasePart, phraseRef, phras
 import { GameMemory } from "../src/engine/memory";
 import { parsePortrait, portraitImage } from "../src/codecs/portrait";
 import { charBackground, CHAR_INFO, charPrompt, desertViewPrompt, portraitOf } from "../src/game/hdPrompts";
-import { EVENT_PICTURES, EVENT_TINT, softenTint, eventFiles, eventKey, eventPictureFor, eventPrompt, eventScene, eventSlots, eventTint, hdEventPath, memoryAt, parseEventFile, parseEventPath } from "../src/game/hdEvents";
+import { EVENT_PICTURES, EVENT_TINT, softenTint, eventFiles, eventInfo, eventKey, eventPictureFor, eventPrompt, eventScene, eventSlots, eventTint, eventView, hdEventPath, memoryAt, parseEventFile, parseEventPath, stageCount } from "../src/game/hdEvents";
 import { MemLink } from "../src/game/memLink";
 import { characters, fremenLook, inRoom, location, locations, markPresent, place, roomRecord, roomSeating, troopLook, walk } from "../src/engine/world";
 import {
@@ -144,7 +144,14 @@ import {
   spotOpen,
   DEFAULT_SPOTS,
   DENSITY_LEVEL,
+  spotEvery,
+  afterWaterLabel,
+  villageMeeting,
+  villageUsed,
+  nearestSietch,
+  KRYS_KG,
 } from "../src/engine/encounters";
+import { isVillage, VILLAGE_SQUARE, VILLAGE_VIEWS, villageKey, villageNow, villageStart, villageView } from "../src/engine/villages";
 import { fightOdds, squadAt } from "../src/engine/patrol";
 import {
   DEFAULT_QUESTS,
@@ -330,7 +337,8 @@ import {
   takeFrom,
   troopStep,
 } from "../src/engine/troopOrders";
-import { applyJob, disc, GONE, greenDrift, joinPlace, leavePlace, newLog, placeName, sendTroop } from "../src/engine/troopWork";
+import { applyJob, disc, GONE, greenDrift, joinPlace, leavePlace, newLog, placeName, PROSPECTORS_DS, recruitTroop, removeTroop, sendTroop } from "../src/engine/troopWork";
+import { DEFAULT_AFTER_WATER, raisePlan, trainable, trainTroops } from "../src/engine/council";
 import { bindWorld, harkonnensGrow, passHours, reportText, roomsStillThere } from "../src/engine/hourly";
 import { closeMessage, emperorHour, gameDay as emperorDay, messageList, moodLevel, readMessage, sendShipment, shipmentDue, shipmentsCanStart, startShipments } from "../src/engine/emperor";
 import { clearEnd, endCommand, gameEnd } from "../src/engine/ending";
@@ -5035,6 +5043,193 @@ console.log("\nMeetings in the desert:");
           qbad.problems.join(" | "),
         );
       }
+      // The Reverend Mothers after the Water of Life (council.ts): no test; RAISE A NEW TROOP once the sietch has a wind-trap,
+      // TRAIN THE FREMEN; one a visit, every 2 days. A raised troop is hired through the chief's routine (loc_066CE).
+      if (savs[1]) {
+        const RC = parseEventRules("{}").rules;
+        const drink = (m: ReturnType<typeof fresh>) => {
+          m.mem.set8(0x0a, m.mem.u8(0x0a) | 2);
+          m.mem.set16(0x1176, 30);
+          return m;
+        };
+        const homeOf = (m: ReturnType<typeof fresh>) => location(m.mem, place(m.mem).location)!;
+        const meetC = (m: ReturnType<typeof fresh>, r = RC) => pathEncounter(m.mem, "reverendMothers", r, newEventState(), m.map, undefined, undefined, homeOf(m)) as FindEncounter;
+        const windtrap = (m: ReturnType<typeof fresh>, on: boolean) => {
+          const h = homeOf(m);
+          m.mem.set8(h.ds + 0x0a, on ? m.mem.u8(h.ds + 0x0a) | 0x20 : m.mem.u8(h.ds + 0x0a) & ~0x20);
+        };
+        /** every troop in exactly one place's list, its +4 that place; the gone ones in none */
+        const chains = (m: ReturnType<typeof fresh>) => {
+          const seen = new Map<number, number>();
+          let wrongPlace = 0;
+          for (const l of locations(m.mem))
+            for (const t of troopsAt(m.mem, l)) {
+              seen.set(t.ds, (seen.get(t.ds) ?? 0) + 1);
+              if (m.mem.u16(t.ds + 4) !== l.ds) wrongPlace++;
+            }
+          // the table itself (allTroops reads the lists): records 1–67 with their id, not removed, not on the move (in no list)
+          let live = 0;
+          for (let id = 1; id <= 67; id++) {
+            const t = 0x8aa + 27 * (id - 1);
+            if (m.mem.u8(t) === id && m.mem.u16(t + 4) !== GONE && !(m.mem.u8(t + 3) & 0x40)) live++;
+          }
+          return { listed: seen.size, live, ok: wrongPlace === 0 && [...seen.values()].every((n) => n === 1) && seen.size === live };
+        };
+        const isHark = (m: ReturnType<typeof fresh>, t: number) => (m.mem.u8(t + 0x10) & 0x80) !== 0;
+
+        // the meeting: no test, two services; without a wind-trap RAISE is dimmed and changes nothing
+        setSeed(21);
+        const A = drink(fresh(savs[1]));
+        const home = homeOf(A);
+        windtrap(A, false);
+        const ea = meetC(A);
+        const ca = findChoices(A.mem, ea, RC);
+        const sa = A.mem.clone();
+        const ta = takeFind(A.mem, A.map, ea, RC, "raise");
+        const plain = drink(fresh(savs[1]));
+        plain.mem.set8(0x0a, plain.mem.u8(0x0a) & ~2);
+        const before = meetC(plain);
+        ok(
+          `the Reverend Mothers after the Water of Life at ${home.name}: no test (before it: ${before.trial ? "the test" : "?"}), ${ca.map((c) => c.action + (c.blocked ? " (dimmed)" : "")).join(" / ")}; without a wind-trap: "${ta}"`,
+          !!ea.council && !ea.trial && ea.view === MOTHERS_VIEW && ea.figures.length === 3 && !!before.trial && !before.council &&
+            ca.map((c) => c.id).join() === "raise,train" && !!ca[0].blocked?.includes("wind-trap") && !ca[1].blocked && ca[1].info.includes("army skill") &&
+            ta.startsWith("RAISE A NEW TROOP:") && ea.stage === "met" && !ea.taken && sa.data.every((b, i) => b === A.mem.data[i]) &&
+            meetText(ea, RC).includes("We test you no more"),
+          ca[0].blocked ?? "",
+        );
+
+        // a free record (a Harkonnen troop removed): a new Fremen troop at the sietch, hired like the chief's (loc_066CE)
+        const B = drink(fresh(savs[1]));
+        windtrap(B, true);
+        const hk = allTroops(B.mem).find((t) => isHark(B, t.ds) && t.ds !== PROSPECTORS_DS)!;
+        removeTroop(B.mem, hk.ds);
+        const eb = meetC(B);
+        const stilgar = !!eb.council?.stilgar;
+        const cb = findChoices(B.mem, eb, RC);
+        const n28 = B.mem.u8(0x28);
+        const ch = B.mem.u8(0x29);
+        const tb = takeFind(B.mem, B.map, eb, RC, "raise");
+        const nt = hk.ds;
+        const hb = homeOf(B);
+        const [lo, hi] = stilgar ? DEFAULT_AFTER_WATER.men.map((n) => Math.min(255, Math.round(n * 1.25))) : DEFAULT_AFTER_WATER.men;
+        const chB = chains(B);
+        const again = takeFind(B.mem, B.map, eb, RC, "train");
+        ok(
+          `a free record: troop ${B.mem.u8(nt)} raised at ${hb.name} (${B.mem.u8(nt + 0x1a)} Fremen, ${lo}–${hi}${stilgar ? " with Stilgar" : ""}), job ${B.mem.u8(nt + 3) & 15}; troops working for you ${n28} → ${B.mem.u8(0x28)}, charisma ${ch} → ${B.mem.u8(0x29)}; chains ${chB.listed}/${chB.live}; "${tb}"`,
+          !cb[0].blocked && cb[0].info.includes("a new troop") && eb.stage === "done" && !!eb.taken && again === "" &&
+            B.mem.u16(nt + 4) === hb.ds && troopsAt(B.mem, hb).some((t) => t.ds === nt) && B.mem.u8(nt + 3) === 2 && !isHark(B, nt) &&
+            B.mem.u16(nt + 6) === B.mem.u16(hb.ds + 2) && B.mem.u16(nt + 8) === B.mem.u16(hb.ds + 4) &&
+            B.mem.u8(nt + 0x1a) >= lo && B.mem.u8(nt + 0x1a) <= hi && B.mem.u8(nt + 0x19) === 0 &&
+            B.mem.u8(nt + 0x15) >= 0x14 && B.mem.u8(nt + 0x15) <= 0x23 && B.mem.u8(nt + 0x17) >= 0x0a && B.mem.u8(nt + 0x17) <= 0x29 &&
+            B.mem.u8(0x28) === n28 + 1 && B.mem.u8(0x29) === Math.min(0xff, ch + 1) && chB.ok && tb.includes(`troop ${B.mem.u8(nt)}`),
+          tb,
+        );
+
+        // a lost troop elsewhere is gathered again at the sietch; with no free record, a troop on your map not working
+        // for you yet is called where it is; with none, the Fremen who come join your troop there
+        const C = drink(fresh(savs[1]));
+        windtrap(C, true);
+        const hc = homeOf(C);
+        const lostT = allTroops(C.mem).find(
+          (t) => !isHark(C, t.ds) && t.ds !== PROSPECTORS_DS && C.mem.u16(t.ds + 4) !== hc.ds && !(C.mem.u8(t.ds + 3) & 0xe0),
+        )!;
+        C.mem.set8(lostT.ds + 3, C.mem.u8(lostT.ds + 3) | 0x20);
+        const pc = raisePlan(C.mem, hc, RC.reverendMothers.afterWater).plan;
+        const ec = meetC(C);
+        takeFind(C.mem, C.map, ec, RC, "raise");
+        const chC = chains(C);
+
+        const D = drink(fresh(savs[1]));
+        windtrap(D, true);
+        const waiting = locations(D.mem).find((l) => l.kind < 0x28 && l.status & 0x80 && troopsAt(D.mem, l).some((t) => !isHark(D, t.ds) && (D.mem.u8(t.ds + 3) & 0xe0) === 0x80))!;
+        const wt = troopsAt(D.mem, waiting).find((t) => !isHark(D, t.ds) && (D.mem.u8(t.ds + 3) & 0xe0) === 0x80)!;
+        const reinf = raisePlan(D.mem, homeOf(D), RC.reverendMothers.afterWater).plan;
+        const reinfT = reinf ? reinf.t : 0;
+        const popBefore = reinf ? D.mem.u8(reinfT + 0x1a) : 0;
+        D.mem.set8(waiting.ds + 0x0a, D.mem.u8(waiting.ds + 0x0a) & 0x7f);
+        const pd = raisePlan(D.mem, homeOf(D), RC.reverendMothers.afterWater).plan;
+        const pop = D.mem.u8(wt.ds + 0x1a);
+        const n28d = D.mem.u8(0x28);
+        const ed = meetC(D);
+        const td = takeFind(D.mem, D.map, ed, RC, "raise");
+
+        const E = drink(fresh(savs[1]));
+        windtrap(E, true);
+        const ee = meetC(E);
+        const te = takeFind(E.mem, E.map, ee, RC, "raise");
+        ok(
+          `lost troop ${C.mem.u8(lostT.ds)} gathered again at ${hc.name} (${pc?.how}); a waiting troop at ${waiting.name} once found: ${pd?.how}, hired there (${pop} Fremen, troops ${n28d} → ${D.mem.u8(0x28)}); none free: ${reinf?.how}, troop ${reinf ? E.mem.u8(reinfT) : "?"} ${popBefore} → ${E.mem.u8(reinfT + 0x1a)}`,
+          pc?.how === "lost" && pc.t === lostT.ds && C.mem.u16(lostT.ds + 4) === hc.ds && C.mem.u8(lostT.ds + 3) === 2 && chC.ok &&
+            reinf?.how === "reinforce" && pd?.how === "called" && pd.t === wt.ds && D.mem.u16(wt.ds + 4) === waiting.ds && (D.mem.u8(wt.ds + 3) & 0xef) === 2 &&
+            D.mem.u8(wt.ds + 0x1a) === pop && D.mem.u8(0x28) === n28d + 1 && td.includes(waiting.name) &&
+            E.mem.u8(reinfT + 0x1a) > popBefore && E.mem.u8(reinfT + 0x1a) <= 255 && E.mem.u8(0x28) === D.mem.u8(0x28) - 1 && te.includes(`${popBefore} → ${E.mem.u8(reinfT + 0x1a)}`),
+          te,
+        );
+
+        // training: army skill + 4–10 for each of your troops there, Jessica half as much again; nobody to train: dimmed
+        const F = drink(fresh(savs[1]));
+        const hf = homeOf(F);
+        const ts = trainable(F.mem, hf);
+        const sk = ts.map((t) => F.mem.u8(t + 0x17));
+        const ef = meetC(F);
+        const tf = takeFind(F.mem, F.map, ef, RC, "train");
+        const gain = ts.map((t, i) => F.mem.u8(t + 0x17) - sk[i]);
+        const jg = new Set<number>();
+        const pg = new Set<number>();
+        for (let k = 0; k < 60; k++) {
+          const G = drink(fresh(savs[1]));
+          const t0 = trainable(G.mem, homeOf(G))[0];
+          G.mem.set8(t0 + 0x17, 0x10);
+          const out = trainTroops(G.mem, homeOf(G), RC.reverendMothers.afterWater, k % 2 === 1);
+          (k % 2 ? jg : pg).add(out[0].after - out[0].before);
+        }
+        const H = drink(fresh(savs[1]));
+        for (const t of trainable(H.mem, homeOf(H))) H.mem.set8(t + 3, H.mem.u8(t + 3) | 0x40);
+        const ch2 = findChoices(H.mem, meetC(H), RC);
+        ok(
+          `TRAIN THE FREMEN at ${hf.name}: troops ${ts.map((t) => F.mem.u8(t)).join(", ")} +${gain.join(", +")}; alone +${Math.min(...pg)}…+${Math.max(...pg)}, with Jessica +${Math.min(...jg)}…+${Math.max(...jg)}; nobody there: "${ch2[1].blocked}"`,
+          ts.length > 0 && gain.every((g, i) => (g >= 4 && g <= 10) || F.mem.u8(ts[i] + 0x17) === 0xff) && ef.stage === "done" && tf.includes("army skill") &&
+            Math.min(...pg) >= 4 && Math.max(...pg) <= 10 && Math.min(...jg) >= 6 && Math.max(...jg) <= 15 && Math.max(...jg) > 10 &&
+            !!ch2[1].blocked?.includes("no troop of yours"),
+        );
+
+        // every 2 days after the Water of Life (the spot's own days before); afterWater.on false: the test goes on;
+        // EVENTS.JSON reads, writes back and reports bad values
+        const off = parseEventRules('{"reverendMothers": {"afterWater": {"on": false}}}');
+        const O = drink(fresh(savs[1]));
+        const eo = meetC(O, off.rules);
+        const custom = parseEventRules('{"reverendMothers": {"afterWater": {"every": 3, "men": [50, 60], "train": [1, 2]}}}');
+        const back = parseEventRules(eventRulesJson(custom.rules));
+        const bad = parseEventRules('{"reverendMothers": {"afterWater": {"every": 0, "men": [5, 900], "when": 1}}}');
+        ok(
+          `every ${spotEvery(RC, "reverendMothers", A.mem)} days after the Water of Life (${spotEvery(RC, "reverendMothers", plain.mem)} before, ${spotEvery(off.rules, "reverendMothers", O.mem)} with it off: the test); EVENTS.JSON afterWater read and written back; ${bad.problems.length} problems: ${bad.problems.join(" | ")}`,
+          spotEvery(RC, "reverendMothers", A.mem) === 2 && spotEvery(RC, "reverendMothers", plain.mem) === RC.spots.reverendMothers.every &&
+            spotEvery(off.rules, "reverendMothers", O.mem) === RC.spots.reverendMothers.every && !!eo.trial && !eo.council && off.problems.length === 0 &&
+            custom.problems.length === 0 && custom.rules.reverendMothers.afterWater.every === 3 && custom.rules.reverendMothers.afterWater.men.join() === "50,60" &&
+            JSON.stringify(back.rules.reverendMothers.afterWater) === JSON.stringify(custom.rules.reverendMothers.afterWater) &&
+            JSON.stringify(DEFAULT_EVENTS.reverendMothers.afterWater) === JSON.stringify(DEFAULT_AFTER_WATER) &&
+            bad.problems.length === 3 && bad.rules.reverendMothers.afterWater.every === 2 && afterWaterLabel(DEFAULT_AFTER_WATER).includes("every 2 days"),
+        );
+
+        // the chief's recruit (loc_066CE) on its own: only a troop not working for you yet; the story's count; an unclaimed place claimed
+        const R = fresh(savs[1]);
+        const w = allTroops(R.mem).find((t) => !isHark(R, t.ds) && (R.mem.u8(t.ds + 3) & 0xe0) === 0x80)!;
+        const wl = R.mem.u16(w.ds + 4);
+        R.mem.set8(wl + 0x0b, 0);
+        R.mem.set8(0x1178, R.mem.u8(0x28) + 1);
+        const mine = allTroops(R.mem).find((t) => !isHark(R, t.ds) && !(R.mem.u8(t.ds + 3) & 0xe0))!;
+        const hark = allTroops(R.mem).find((t) => isHark(R, t.ds))!;
+        const rs = R.mem.clone();
+        const r1 = recruitTroop(R.mem, R.map, mine.ds);
+        const r2 = recruitTroop(R.mem, R.map, hark.ds);
+        const same = rs.data.every((b, i) => b === R.mem.data[i]);
+        const r3 = recruitTroop(R.mem, R.map, w.ds);
+        ok(
+          `recruitTroop: yours already ${r1.joined}, a Harkonnen troop ${r2.joined} (nothing changes: ${same}); troop ${w.id} joins: ${r3.joined}, the story's count reached ${r3.story}, job ${R.mem.u8(w.ds + 3) & 15}, its place's area claimed (+0x0B ${R.mem.u8(wl + 0x0b)}), day ${R.mem.u8(w.ds + 0x14)}`,
+          !r1.joined && !r2.joined && same && r3.joined && r3.story && (R.mem.u8(w.ds + 3) & 0xef) === 2 && R.mem.u8(wl + 0x0b) === 2 &&
+            R.mem.u8(w.ds + 0x14) === ((R.mem.u16(2) >> 4) & 0xff),
+        );
+      }
       // The wreck's loot: a laser gun 40%, two 10%, two krys knives 30%, a knife and a gun 20% (the default); a profile can change it.
       {
         setSeed(7);
@@ -5621,6 +5816,138 @@ console.log("\nMeetings in the desert:");
       );
     }
 
+    // Village meetings: the square south of a village (V), market day and a sick child by the village's own days; done until a later hour.
+    {
+      const { mem, map, ctx } = fresh(savs[0]);
+      const vil = locations(mem).find((l) => isVillage(l))!;
+      mem.set8(vil.ds + 0x0a, mem.u8(vil.ds + 0x0a) & 0x7f);
+      if (mem.u8(0x2a) < 0x04) mem.set8(0x2a, 0x04);
+      for (let i = 0; i < 16; i++) mem.set8(0xfd8 + i * 16 + 0x0f, mem.u8(0xfd8 + i * 16 + 0x0f) & ~0x40);
+      // a wind-trap with room near by, and spice to pay with
+      const trap = nearestSietch(mem, map, (l) => mem.has(l.ds + 0x1b))!;
+      mem.set8(trap.place.ds + 0x0a, mem.u8(trap.place.ds + 0x0a) | 0x20);
+      mem.set8(trap.place.ds + WATER, 100);
+      mem.set16(0xa0, 1000);
+      enterPlace(ctx, vil);
+      const R = parseEventRules('{"sickChild": {"on": false}, "market": {"every": 1, "lasts": 1}, "quests": {"on": false}, "spots": {"on": false}}').rules;
+      const store = new Map<string, number>();
+      const maps = new FootMaps<EventKind>({ load: () => [...store], save: (e) => (store.clear(), e.forEach(([k, v]) => store.set(k, v))) });
+      const w = newDesertWalk();
+      stepOut(ctx, map, 0xff, w);
+      let fm = footMapNow(maps, mem, R, map)!;
+      footStepTo(fm, mem.u16(4), mem.u16(6));
+      const shown = fm.village?.kind === "market" && fm.village.view === villageView(vil) && squareAt(fm, VILLAGE_SQUARE) === "V" && knownSquares(fm).some((k) => k.k === "V");
+      // walk onto V (round S: stepping on the village's own cell takes you in)
+      const dirTo = (dx: number, dy: number) => (SQUARE_DIRS.findIndex((d) => d.x === dx && d.y === dy) + 1) as 1 | 2 | 3 | 4;
+      const go = (dx: number, dy: number) => {
+        walkDesert(ctx, map, dirTo(dx, dy), w);
+        footStepTo(fm, mem.u16(4), mem.u16(6));
+      };
+      const start = { ...fm.you };
+      if (start.x === 0) go(start.y < 0 ? 1 : 1, 0);
+      while (fm.you.y < 1) go(0, 1);
+      while (fm.you.y > 1) go(0, -1);
+      while (fm.you.x > 0) go(-1, 0);
+      while (fm.you.x < 0) go(1, 0);
+      const onV = fm.atVillage && fm.you.x === 0 && fm.you.y === 1;
+      const zero = { rand: () => 0 };
+      const met = villageMeeting(mem, map, R, maps, fm, zero);
+      const e = met.e!;
+      const sm = smugglers(mem).find((x) => x.region === vil.region);
+      const base = sm?.prices[2] ? sm.prices[2] * 10 : KRYS_KG;
+      const price = Math.max(10, Math.round((base * 0.7) / 10) * 10);
+      const choices = findChoices(mem, e, R);
+      const kTo = e.market?.krysTo;
+      const k0 = kTo ? mem.u8(kTo.ds + 0x16) : -1;
+      const a0 = mem.u16(0xa0);
+      const kText = takeFind(mem, map, e, R, "buyKrys");
+      const bought = !!kTo && mem.u8(kTo.ds + 0x16) === k0 + 1 && mem.u16(0xa0) === a0 - price / 10 && e.taken === true;
+      villageUsed(maps, fm, mem, R, e.village!.key);
+      const after = villageMeeting(mem, map, R, maps, fm, zero);
+      const doneToday = fm.village?.kind === null && fm.village.next?.days === 1 && after.e === null && !!after.busy?.includes("tomorrow");
+      // the next day: market again; no spice, no water deal; then 20 measures for 150 kg
+      const t0 = mem.u16(2);
+      mem.set16(2, t0 + 16);
+      fm = footMapNow(maps, mem, R, map)!;
+      fm.atVillage = true;
+      const e2 = villageMeeting(mem, map, R, maps, fm, zero).e!;
+      mem.set16(0xa0, 0);
+      const poor = findChoices(mem, e2, R).every((c) => !!c.blocked && c.blocked.includes("it costs"));
+      mem.set16(0xa0, 1000);
+      const w0 = e2.place ? mem.u8(e2.place.ds + WATER) : -1;
+      const wText = takeFind(mem, map, e2, R, "buyWater");
+      const watered = e2.amount === 20 && e2.market?.waterPrice === 150 && !!e2.place && mem.u8(e2.place.ds + WATER) === Math.min(WATER_MAX, w0 + 20) && mem.u16(0xa0) === 1000 - 15;
+      // an older save (an hour before the first deal) has the first market back
+      mem.set16(2, t0 - 1);
+      const older = footMapNow(new FootMaps<EventKind>({ load: () => [...store], save: () => {} }), mem, R, map)!;
+      mem.set16(2, t0);
+      const same = footMapNow(new FootMaps<EventKind>({ load: () => [...store], save: () => {} }), mem, R, map)!;
+      ok(
+        `village meetings: V south of ${vil.name} (view VIL${villageView(vil)}); market day there: a krys knife for ${price} kg (70 % of ${base}) to ${kTo?.name} (${k0} → ${k0 + 1}), done for the day; next day 20 water for 150 kg (blocked with no spice); an older save has the market back`,
+        shown && onV && e.kind === "market" && e.view === `VIL${villageView(vil)}.HSQ` && e.market?.krys === price && choices.map((c) => c.id).join() === "buyKrys,buyWater" &&
+          choices.every((c) => !c.blocked) && bought && kText.includes(kTo!.name) && doneToday && e2.kind === "market" && e2.village!.key !== e.village!.key && poor && watered && wText.includes(e2.place!.name) &&
+          older.village?.kind === "market" && older.village.key === e.village!.key && same.village?.kind === null,
+        `${kText} | ${wText} | ${after.busy} | start ${start.x},${start.y}`,
+      );
+
+      // The sick child: water from the nearest wind-trap, charisma, a sietch where a quest waits; Jessica halves it.
+      const RC = parseEventRules('{"market": {"on": false}, "sickChild": {"every": 1, "lasts": 1}}').rules;
+      fm = footMapNow(maps, mem, RC, map)!;
+      fm.atVillage = true;
+      const hi = { rand: () => 1e9 };
+      const c1 = villageMeeting(mem, map, RC, maps, fm, zero).e!;
+      const c0 = mem.u8(0x29);
+      const wb = c1.place ? mem.u8(c1.place.ds + WATER) : -1;
+      const cText = takeFind(mem, map, c1, RC);
+      const quest = questsUp(mem, RC.quests, maps.done, map)[0]?.place.name ?? null;
+      const given = c1.kind === "sickChild" && c1.amount === 5 && !!c1.place && mem.u8(c1.place.ds + WATER) === wb - 5 && mem.u8(0x29) > c0 && c1.rumour === quest && (!quest || cText.includes(quest));
+      const jess = characters(mem).findIndex((c) => c.id === JESSICA);
+      if (jess >= 0) mem.set8(0xfd8 + jess * 16 + 0x0f, mem.u8(0xfd8 + jess * 16 + 0x0f) | 0x40);
+      const c2 = villageMeeting(mem, map, RC, maps, fm, { rand: () => 10 }).e!;
+      const halved = jess < 0 || (c2.amount === 8 && !!c2.aid?.[0]?.includes("Half"));
+      // no wind-trap with that much: blocked, nothing taken
+      for (const l of locations(mem)) if (l.kind < 0x20 && mem.has(l.ds + WATER)) mem.set8(l.ds + WATER, 2);
+      const c3 = villageMeeting(mem, map, RC, maps, fm, hi).e!;
+      const dry = findChoices(mem, c3, RC)[0];
+      ok(
+        `village meetings: a sick child takes ${c1.amount} measures from ${c1.place?.name} (${wb} → ${wb - 5}), charisma ${c0} → ${mem.u8(0x29)}, and the mother names ${quest ?? "no quest"}; with Jessica half (${c2.amount}); with too little water the choice is dimmed`,
+        given && halved && c3.amount === (jess >= 0 ? 8 : 15) && !!dry.blocked && dry.blocked.includes(`${c3.amount} measures`),
+        `${cText} | ${dry.blocked}`,
+      );
+      // the days: every village has its own, both meetings only every few days, never on a path
+      const days = Array.from({ length: 30 }, (_, d) => villageNow(vil, d, d * 16, new QuestLog(), DEFAULT_EVENTS));
+      const upDays = days.filter((v) => v?.kind === "market").length;
+      const childDays = days.filter((v) => v?.kind === "sickChild").length;
+      const starts = [0, 1, 2, 3, 4, 5].map((n) => villageStart(n, "market", 10, 3));
+      const notVillage = villageNow({ ...vil, kind: 0x10 }, 0, 0, new QuestLog(), DEFAULT_EVENTS) === null;
+      ok(
+        `village meetings: market day 1 day in 3 (${upDays}/30), a sick child 2 days in 5 (${childDays}/30, first when both are up), each village on its own days; none at a sietch; never a quest's end`,
+        upDays >= 6 && upDays <= 10 && childDays === 12 && starts.every((d) => d <= 10 && d > 7) && new Set(starts).size > 1 && notVillage &&
+          !pathKinds(mem, DEFAULT_EVENTS, map).some((k) => k === "market" || k === "sickChild") && villageKey(3, "market", 12) === "village|3|market|12",
+        `starts ${starts.join()}`,
+      );
+      const p = parseEventRules('{"market": {"every": 4, "lasts": 2, "krys": 50, "waterPrice": 90, "water": [10, 12]}, "sickChild": {"every": 6, "lasts": 1, "water": [3, 4]}}');
+      const back = parseEventRules(eventRulesJson(p.rules));
+      const bad = parseEventRules('{"market": {"every": 0, "krys": 300, "waterPrice": -1}, "sickChild": {"lasts": 99}}');
+      ok(
+        "WORLD/EVENTS.JSON market and sickChild: every, lasts, krys %, water price, water read and written back; bad values reported",
+        p.problems.length === 0 && p.rules.market.every === 4 && p.rules.market.lasts === 2 && p.rules.market.krys === 50 && p.rules.market.waterPrice === 90 && p.rules.market.amount.join() === "10,12" &&
+          p.rules.sickChild.every === 6 && p.rules.sickChild.amount.join() === "3,4" && JSON.stringify(back.rules.market) === JSON.stringify(p.rules.market) &&
+          JSON.stringify(back.rules.sickChild) === JSON.stringify(p.rules.sickChild) && bad.problems.length === 4 && JSON.stringify(bad.rules.market) === JSON.stringify(DEFAULT_EVENTS.market),
+        bad.problems.join(" | "),
+      );
+      // their pictures: one per village view, the plain one for all, never another village's
+      const pics = new Map([["market", "plain"], [eventKey("market", 3), "three"]]);
+      ok(
+        "village meeting pictures: HD/EVENT/MARKET<1–6>.PNG and SICKCHILD<n>.PNG per village view, else the plain one; the template draws VIL<n>",
+        JSON.stringify(parseEventFile("HD/EVENT/MARKET3.PNG")) === JSON.stringify({ kind: "market", stage: 3 }) && parseEventFile("HD/EVENT/MARKET7.PNG") === null &&
+          parseEventFile("HD/EVENT/SICKCHILD6.PNG")?.stage === 6 && eventPictureFor(pics, "market", 3) === "three" && eventPictureFor(pics, "market", 2) === "plain" &&
+          eventPictureFor(new Map([[eventKey("market", 3), "three"]]), "market", 2) === null && eventView(eventInfo("market"), 3) === "VIL3.HSQ" && eventView(eventInfo("sickChild"), 1) === "VIL1.HSQ" &&
+          stageCount(eventInfo("market")) === 6,
+        `${eventView(eventInfo("market"), 3)}`,
+      );
+    }
+
     // Permanent spots: a spice blow's quest end stays on the map (*), a harvester renews the field there two days later; caps, regions, the rules file.
     {
       type Sq = { x: number; y: number };
@@ -5996,7 +6323,7 @@ console.log("\nClose-ups, character prompts, meeting pictures, quests remembered
       hdEventPath("botanists", "png", 3) === "HD/EVENT/BOTANISTS3.PNG" && parseEventFile("HD/EVENT/BOTANISTS3.PNG")?.stage === 3 && parseEventFile("HD/EVENT/BOTANISTS9.PNG") === null &&
         parseEventFile("HD/EVENT/WRECK2.PNG") === null && camp.size === 3 && camp.has(eventKey("botanists", 2)) &&
         pick(1) === "HD/EVENT/BOTANISTS.PNG" && pick(2) === "HD/EVENT/BOTANISTS2.WEBP" && pick(3) === "HD/EVENT/BOTANISTS2.WEBP" && pick(5) === "HD/EVENT/BOTANISTS4.PNG" &&
-        eventSlots() === EVENT_KINDS.length - 1 + CAMP_LOOKS.length && [1, 2, 3, 4].every((n) => pieces(n + 1) > pieces(n)) && pieces(1) >= 4,
+        eventSlots() === EVENT_KINDS.length - 3 + CAMP_LOOKS.length + 2 * VILLAGE_VIEWS.length && [1, 2, 3, 4].every((n) => pieces(n + 1) > pieces(n)) && pieces(1) >= 4,
       `${[1, 2, 3, 4, 5].map(pieces).join(" ")}`,
     );
     const p3 = eventPrompt("botanists", undefined, false, 3);
@@ -6011,7 +6338,7 @@ console.log("\nClose-ups, character prompts, meeting pictures, quests remembered
     EVENT_PICTURES.length === EVENT_KINDS.length &&
       EVENT_PICTURES.every((e) => {
         const t = eventPrompt(e.kind);
-        return t.includes(e.scene.replace("{camp}", e.stages?.[0] ?? "")) && !t.includes("{camp}") && t.includes("daylight") && t.includes("1920×1094");
+        return e.scene.replace("{camp}", e.stages?.[0] ?? "").split("{place}").every((part) => t.includes(part)) && !t.includes("{camp}") && !t.includes("{place}") && t.includes("daylight") && t.includes("1920×1094");
       }),
   );
   {
@@ -6020,7 +6347,7 @@ console.log("\nClose-ups, character prompts, meeting pictures, quests remembered
     const patrol = eventPrompt("scouts", undefined, true);
     ok(
       "meeting prompts with the remaster's own people: stray Fremen keep the chief's and the troop leader's looks, the patrol the captain's; meetings without people don't change",
-      people === "strayFremen:14+15,scouts:12,trader:13,botanists:14+15,crashedTrader:13,deserters:12,traderReturns:13" &&
+      people === "strayFremen:14+15,scouts:12,trader:13,botanists:14+15,crashedTrader:13,deserters:12,traderReturns:13,market:13+14+15,sickChild:8+14" &&
         /already painted/.test(fremen) && /two kinds/.test(fremen) && fremen.includes(`the chief (${CHAR_INFO[0x0e].quirks}; a fitted blue stillsuit (with a huge ribbed blue collar))`) &&
         fremen.includes(CHAR_INFO[0x0f].quirks) && fremen.includes(CHAR_INFO[0x0f].clothes) && !fremen.includes("sand-coloured stillsuits") && !fremen.includes("in the close-up") &&
         !/two kinds/.test(patrol) &&
