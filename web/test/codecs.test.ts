@@ -121,6 +121,15 @@ import {
   findChoices,
   scoutFigures,
   patrolRules,
+  crashFigures,
+  CRASH_ORNI,
+  mothersFigures,
+  MOTHERS_VIEW,
+  TRIAL_QUESTIONS,
+  MAX_ANSWER,
+  MIN_POWER,
+  WORM_STAGE,
+  freeOrnis,
 } from "../src/engine/encounters";
 import { fightOdds, squadAt } from "../src/engine/patrol";
 import {
@@ -4413,6 +4422,157 @@ console.log("\nMeetings in the desert:");
           [...old.problems, ...badp.problems].join(" | "),
         );
       }
+      // The crashed trader: once Paul can ride a worm; an ornithopter of the sietch you left for 2000–2500 kg, or its Fremen mend his for 500 kg.
+      {
+        setSeed(9);
+        const R3 = parseEventRules("{}").rules;
+        const C = fresh(savs[0]);
+        const at = location(C.mem, place(C.mem).location)!;
+        const stage0 = C.mem.u8(0x2a);
+        const before0 = pathKinds(C.mem, R3, C.map).includes("crashedTrader");
+        C.mem.set8(0x2a, WORM_STAGE);
+        const after0 = pathKinds(C.mem, R3, C.map).includes("crashedTrader");
+        const meetC = (m = C) => pathEncounter(m.mem, "crashedTrader", R3, newEventState(), m.map, undefined, undefined, at) as FindEncounter;
+        const offers = Array.from({ length: 300 }, () => meetC().amount);
+        const e = meetC();
+        ok(
+          `the crashed trader: only from GameStage 0x4F (Paul rides worms; this save is at 0x${stage0.toString(16)}), offers ${Math.min(...offers)}–${Math.max(...offers)} kg in tens, the trader beside his ornithopter`,
+          !before0 && after0 && stage0 < WORM_STAGE && offers.every((n) => n >= 2000 && n <= 2500 && n % 10 === 0) && Math.min(...offers) <= 2020 && Math.max(...offers) >= 2480 &&
+            e.place?.n === at.n && e.figures.length === 1 && e.figures[0].look === 0x0d && e.ornis?.length === 1 && e.ornis[0].x === CRASH_ORNI.x && meetText(e, R3).includes(`${e.amount.toLocaleString("en")} kg of spice`),
+          meetText(e, R3),
+        );
+        // the choices: an ornithopter only if one at the sietch is free of its troops; the repair only with a troop of yours there
+        const t = squadAt(C.mem, at)!;
+        C.mem.set8(at.ds + 0x15, 0);
+        const none = findChoices(C.mem, e, R3);
+        C.mem.set8(at.ds + 0x15, 1);
+        C.mem.set8(t.ds + 0x19, C.mem.u8(t.ds + 0x19) | 0x40);
+        const used = findChoices(C.mem, e, R3);
+        const usedFree = freeOrnis(C.mem, at);
+        C.mem.set8(at.ds + 0x15, 3);
+        const ok3 = findChoices(C.mem, e, R3);
+        const spice0 = C.mem.u16(0xa0);
+        const blockedRepair = (() => {
+          const N = fresh(savs[0]);
+          for (const tr of troopsAt(N.mem, at)) N.mem.set8(tr.ds + 3, N.mem.u8(tr.ds + 3) | 0x80);
+          return findChoices(N.mem, meetC(N), R3)[1];
+        })();
+        const text = takeFind(C.mem, C.map, e, R3, "orni");
+        ok(
+          `the trader's choices: ${none[0].blocked} · ${used[0].blocked} · ${ok3[0].info}; ${blockedRepair.blocked}; giving one: +0x15 3 → ${C.mem.u8(at.ds + 0x15)}, spice ${spice0 * 10} → ${C.mem.u16(0xa0) * 10} kg`,
+          none.map((c) => c.id).join() === "orni,repair" && none[0].blocked === `no ornithopter at ${at.name}` && !!used[0].blocked?.includes("used by its troops") && usedFree === 0 &&
+            !ok3[0].blocked && ok3[0].info.includes("one of the 2 free") && !ok3[1].blocked && ok3[1].info.includes("500 kg") && blockedRepair.blocked === `no troop of yours at ${at.name} to send` &&
+            C.mem.u8(at.ds + 0x15) === 2 && C.mem.u16(0xa0) === spice0 + e.amount / 10 && e.stage === "done" && text.includes(`${at.name} (3 → 2 there)`) && text.includes(`${e.amount.toLocaleString("en")} kg`),
+          text,
+        );
+        // the repair: 500 kg, no ornithopter given; a full stock takes what fits
+        const M = fresh(savs[0]);
+        M.mem.set8(0x2a, WORM_STAGE);
+        const em = meetC(M);
+        const o0 = M.mem.u8(at.ds + 0x15);
+        const s0 = M.mem.u16(0xa0);
+        const rt = takeFind(M.mem, M.map, em, R3, "repair");
+        const F = fresh(savs[0]);
+        F.mem.set8(at.ds + 0x15, 1);
+        F.mem.set16(0xa0, 0xffff - 10);
+        const ef = meetC(F);
+        const ft = takeFind(F.mem, F.map, ef, R3, "orni");
+        const cj = parseEventRules('{"crashedTrader": {"spice": [1000, 1200], "repair": 300, "text": {"left": "Bye."}}}');
+        const cback = parseEventRules(eventRulesJson(cj.rules));
+        const cbad = parseEventRules('{"crashedTrader": {"spice": [0, 1], "repair": 5, "wings": 2}}');
+        ok(
+          `the repair: ${rt} · a full stock: ${ft} · WORLD/EVENTS.JSON spice/repair read and written back, bad values reported`,
+          M.mem.u8(at.ds + 0x15) === o0 && M.mem.u16(0xa0) === s0 + 50 && rt.includes("500 kg") && em.stage === "done" &&
+            F.mem.u16(0xa0) === 0xffff && ft.includes("100 kg") && F.mem.u8(at.ds + 0x15) === 0 &&
+            cj.problems.length === 0 && cj.rules.crashedTrader.amount.join() === "1000,1200" && cj.rules.crashedTrader.repair === 300 && cj.rules.crashedTrader.text.left === "Bye." &&
+            JSON.stringify(cback.rules.crashedTrader) === JSON.stringify(cj.rules.crashedTrader) && cbad.problems.length === 3,
+          cbad.problems.join(" | "),
+        );
+      }
+      // The Reverend Mothers' test: once Paul's powers have woken; a question of Fremen lore, power ± 1–10 (never below 2).
+      {
+        setSeed(13);
+        const R4 = parseEventRules("{}").rules;
+        const T = fresh(savs[0]);
+        const at = location(T.mem, place(T.mem).location)!;
+        const noPowers = pathKinds(T.mem, R4, T.map).includes("reverendMothers");
+        T.mem.set16(0x1176, 30);
+        const withPowers = pathKinds(T.mem, R4, T.map).includes("reverendMothers");
+        const meetT = (m = T) => pathEncounter(m.mem, "reverendMothers", R4, newEventState(), m.map, undefined, undefined, at) as FindEncounter;
+        const e = meetT();
+        const first = findChoices(T.mem, e, R4);
+        const snap = T.mem.clone();
+        const asked = takeFind(T.mem, T.map, e, R4, "test");
+        const answers = findChoices(T.mem, e, R4);
+        const unchanged = snap.data.every((b, i) => b === T.mem.data[i]);
+        const p0 = T.mem.u16(0x1176);
+        const said = takeFind(T.mem, T.map, e, R4, `answer${e.trial!.right}` as never);
+        const p1 = T.mem.u16(0x1176);
+        ok(
+          `the Reverend Mothers: only with Paul's powers (${noPowers} → ${withPowers}), in the cave (${e.view}), three women; FACE THEIR TEST / REFUSE, then "${e.trial!.q}" ${answers.map((c) => c.action).join(" / ")}; right: power ${p0} → ${p1}`,
+          !noPowers && withPowers && e.view === MOTHERS_VIEW && e.figures.length === 3 && e.figures.every((f) => f.look === 0x08) &&
+            first.map((c) => c.id).join() === "test,decline" && first[0].info.includes("power 30") && e.stage === "done" && unchanged && asked.includes(e.trial!.q) &&
+            answers.length === 3 && answers.every((c, i) => c.id === `answer${i}` && c.action === e.trial!.answers[i].toUpperCase()) &&
+            p1 > p0 && p1 <= p0 + 10 && said.includes(`${p0} → ${p1}`),
+          asked,
+        );
+        // refusing changes nothing; a wrong answer costs 1–10, never below 2; both ways 1–10 (a profile can change it)
+        const R0 = fresh(savs[0]);
+        R0.mem.set16(0x1176, 30);
+        const er = meetT(R0);
+        const rs = R0.mem.clone();
+        const rt = takeFind(R0.mem, R0.map, er, R4, "decline");
+        const gains = new Set<number>();
+        const losses = new Set<number>();
+        let floor = true;
+        const where = [0, 0, 0, 0];
+        for (let k = 0; k < 400; k++) {
+          const m = fresh(savs[0]);
+          const start = k % 2 ? 30 : 5;
+          m.mem.set16(0x1176, start);
+          const ee = meetT(m);
+          where[ee.trial!.right]++;
+          takeFind(m.mem, m.map, ee, R4, "test");
+          const pick = k % 2 ? ee.trial!.right : (ee.trial!.right + 1) % ee.trial!.answers.length;
+          takeFind(m.mem, m.map, ee, R4, `answer${pick}` as never);
+          const d = m.mem.u16(0x1176) - start;
+          if (k % 2) gains.add(d);
+          else {
+            losses.add(d);
+            floor &&= m.mem.u16(0x1176) >= MIN_POWER;
+          }
+        }
+        const W = fresh(savs[0]);
+        W.mem.set16(0x1176, 0xfffa);
+        const ew = meetT(W);
+        takeFind(W.mem, W.map, ew, R4, "test");
+        takeFind(W.mem, W.map, ew, R4, `answer${ew.trial!.right}` as never);
+        ok(
+          `refusing: "${rt}" (nothing changes); right answers +${Math.min(...gains)}…+${Math.max(...gains)}, wrong ones ${Math.min(...losses)}…${Math.max(...losses)} (from 5: never below ${MIN_POWER}); the right answer first/second/third ${where.slice(0, 3).join("/")}; capped at 0xFFFF`,
+          rt === R4.reverendMothers.text.refused && er.stage === "done" && !er.taken && rs.data.every((b, i) => b === R0.mem.data[i]) &&
+            Math.min(...gains) === 1 && Math.max(...gains) === 10 && Math.max(...losses) <= -1 && Math.min(...losses) >= -3 && floor && where.slice(0, 3).every((n) => n > 40) && W.mem.u16(0x1176) === 0xffff,
+        );
+        // the questions: every answer a short menu line; EVENTS.JSON can replace them
+        const fonts = dncharFonts(read(join(GD, "DNCHAR.BIN")));
+        const widest = Math.max(...TRIAL_QUESTIONS.flatMap((q) => [q.right, ...q.wrong]).map((a) => textWidth(fonts.small, gameCodes(a.toUpperCase()))));
+        const qj = parseEventRules('{"reverendMothers": {"power": [2, 5], "questions": [{"q": "What is fear?", "right": "the mind-killer", "wrong": ["a friend"]}]}}');
+        const qback = parseEventRules(eventRulesJson(qj.rules));
+        const defJson = JSON.parse(eventRulesJson(DEFAULT_EVENTS)).reverendMothers;
+        const qbad = parseEventRules('{"reverendMothers": {"power": [0, 5], "questions": [{"q": "Long?", "right": "an answer far too long for a menu line", "wrong": ["no"]}]}}');
+        const Q = fresh(savs[0]);
+        Q.mem.set16(0x1176, 30);
+        const eq = pathEncounter(Q.mem, "reverendMothers", qj.rules, newEventState(), Q.map, undefined, undefined, at) as FindEncounter;
+        takeFind(Q.mem, Q.map, eq, qj.rules, "test");
+        takeFind(Q.mem, Q.map, eq, qj.rules, `answer${1 - eq.trial!.right}` as never);
+        ok(
+          `the ${TRIAL_QUESTIONS.length} questions: answers at most ${MAX_ANSWER} characters, the widest ${widest} px of the menu's 130; WORLD/EVENTS.JSON questions read, written back (not the default ones), a wrong one's "why" defaults to the answer`,
+          TRIAL_QUESTIONS.every((q) => [q.right, ...q.wrong].every((a) => a.length <= MAX_ANSWER) && q.why) && widest <= 125 &&
+            qj.problems.length === 0 && qj.rules.reverendMothers.questions.length === 1 && qj.rules.reverendMothers.amount.join() === "2,5" &&
+            JSON.stringify(qback.rules.reverendMothers) === JSON.stringify(qj.rules.reverendMothers) && defJson.questions === undefined && defJson.power.join() === "1,10" &&
+            eq.trial!.answers.length === 2 && eq.trial!.why === "The answer is the mind-killer." && qbad.problems.length === 2 && qbad.rules.reverendMothers.questions.length === TRIAL_QUESTIONS.length,
+          qbad.problems.join(" | "),
+        );
+      }
       // The wreck's loot: a laser gun 40%, two 10%, two krys knives 30%, a knife and a gun 20% (the default); a profile can change it.
       {
         setSeed(7);
@@ -4834,7 +4994,7 @@ console.log("\nClose-ups, character prompts, meeting pictures, quests remembered
     const patrol = eventPrompt("scouts", undefined, true);
     ok(
       "meeting prompts with the remaster's own people: stray Fremen keep the chief's and the troop leader's looks, the patrol the captain's; meetings without people don't change",
-      people === "strayFremen:14+15,scouts:12,trader:13,botanists:14+15" &&
+      people === "strayFremen:14+15,scouts:12,trader:13,botanists:14+15,crashedTrader:13" &&
         /already painted/.test(fremen) && /two kinds/.test(fremen) && fremen.includes(`the chief (${CHAR_INFO[0x0e].quirks}; a fitted blue stillsuit (with a huge ribbed blue collar))`) &&
         fremen.includes(CHAR_INFO[0x0f].quirks) && fremen.includes(CHAR_INFO[0x0f].clothes) && !fremen.includes("sand-coloured stillsuits") && !fremen.includes("in the close-up") &&
         !/two kinds/.test(patrol) &&
@@ -4848,8 +5008,9 @@ console.log("\nClose-ups, character prompts, meeting pictures, quests remembered
     const files = new SceneFiles(async (n) => (existsSync(join(GD, n)) ? read(join(GD, n)) : null));
     const day = await Promise.all(EVENT_PICTURES.map((e) => eventScene(memoryAt(6), files, e.kind, true)));
     ok(
-      "meeting pictures: each template draws its desert view, the stray Fremen and the patrol with their figures",
-      day.every((sc, i) => !sc.missing.length && sc.figures.length === EVENT_PICTURES[i].figures.length) && day[0].figures.length === 4 && day[4].figures.length === 3,
+      "meeting pictures: each template draws its desert view, the stray Fremen and the patrol with their figures (the crashed trader his ornithopter too)",
+      day.every((sc, i) => !sc.missing.length && sc.figures.length === EVENT_PICTURES[i].figures.length + (EVENT_PICTURES[i].ornis?.length ?? 0)) && day[0].figures.length === 4 && day[4].figures.length === 3 &&
+        day[EVENT_PICTURES.findIndex((e) => e.kind === "crashedTrader")].figures.length === 2,
       day.map((sc) => sc.figures.length).join(" "),
     );
     const noon = eventTint(day[0]);
@@ -4880,6 +5041,11 @@ console.log("\nClose-ups, character prompts, meeting pictures, quests remembered
   } else skip("meeting picture templates", "needs the dune views, PERS.HSQ and SKYDN.HSQ");
   const scouts = scoutFigures();
   ok("the Harkonnen patrol is seen in the Play tab (three soldiers in the hollow)", scouts.length === 3 && scouts.every((f) => f.look === 0x0c));
+  ok(
+    "the crashed trader stands by his ornithopter (the smuggler's look), the Reverend Mother and two Sayyadinas at the cave's mouth (Harah's look, the two beside her smaller)",
+    crashFigures().length === 1 && crashFigures()[0].look === 0x0d && crashFigures()[0].x > CRASH_ORNI.x + 100 &&
+      mothersFigures().length === 3 && mothersFigures().every((f) => f.look === 0x08) && mothersFigures().slice(1).every((f) => (f.flags & 7) > (mothersFigures()[0].flags & 7)),
+  );
 
   // Quests done, kept between visits.
   let kept: [string, number][] = [];

@@ -412,6 +412,8 @@ export async function renderView(
     harvester?: { k: number; working: boolean } | null;
     /** Ornithopters parked in front of a place's first view (as its first room draws them). */
     ornithopters?: { count: number; sietch: boolean } | null;
+    /** Ornithopters at these anchors (a meeting's: the crashed trader's), as draw_orni places them. */
+    orniAt?: { x: number; y: number }[] | null;
   } = {},
 ): Promise<Scene> {
   const missing: string[] = [];
@@ -480,14 +482,12 @@ export async function renderView(
     figPix = null;
     return got;
   };
-  if (opts.ornithopters?.count) {
+  const anchors = [...(opts.ornithopters?.count ? ornyAnchors(opts.ornithopters.sietch, opts.ornithopters.count) : []), ...(opts.orniAt ?? [])];
+  if (anchors.length) {
     const orny = await files.sheet(vehicleInfo("ORNY").sheet);
     if (!orny) missing.push(vehicleInfo("ORNY").sheet);
     const art = orny ? vehicleArtOf("ORNY", orny.file) : null;
-    if (art)
-      ornyAnchors(opts.ornithopters.sietch, opts.ornithopters.count).forEach((a, n) =>
-        shown.push(drawVehicle(art, 0, a.x, a.y, vehicleInfo("ORNY").key, OWNER_VEHICLE - n, sinkAs)),
-      );
+    if (art) anchors.slice(0, 16).forEach((a, n) => shown.push(drawVehicle(art, 0, a.x, a.y, vehicleInfo("ORNY").key, OWNER_VEHICLE - n, sinkAs)));
   }
   // the harvester near the place you left (loc_04D06), its dust plume behind it while it works
   const hv = opts.harvester;

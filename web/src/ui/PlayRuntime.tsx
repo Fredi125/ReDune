@@ -117,6 +117,8 @@ const MEETING_WHO: Partial<Record<EventKind, string>> = {
   trader: "On the dunes",
   cistern: "In the green",
   botanists: "The botanists",
+  crashedTrader: "In the dunes",
+  reverendMothers: "In the cave",
 };
 
 interface Said {
@@ -457,7 +459,9 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
     const here = fm?.camp && onCamp(fm) && campShown(fm) ? fm.camp : null;
     const c = fm && !meeting && !here ? trailClue(fm, dv!.green) : null;
     const harvester = dv && !meeting && !here ? harvesterShown(mem, dv, isOriginalDesert(rules)) : null;
-    const job = dv ? renderView(mem, files, dv.file, meeting?.figures ?? (here ? botanistFigures() : []), { harvester }) : renderScene(mem, files);
+    // a meeting can bring its own view (the Reverend Mothers' rock) and ornithopters (the crashed trader's)
+    const own = meeting && isFind(meeting) ? meeting : null;
+    const job = dv ? renderView(mem, files, own?.view ?? dv.file, meeting?.figures ?? (here ? botanistFigures() : []), { harvester, orniAt: own?.ornis }) : renderScene(mem, files);
     job.then((s) => {
       if (!live) return;
       if (harvester) audio.sound(SFX.harvester);
@@ -940,9 +944,13 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
       // a trade at the camp: it grows, and they're busy for a few days (kept in the browser, like the quests done)
       const fm = meeting.kind === "botanists" && meeting.taken ? footMapOf(mem) : null;
       if (fm) footMaps.current.campTraded(fm);
+      // the botanists' and the Reverend Mothers' lines change nothing until a trade / an answer
+      const kept = meeting.kind === "botanists" || meeting.kind === "reverendMothers" ? !!meeting.taken : true;
       add.push(
         { who: "Paul", text: "", you: true, note: choice.action.toLowerCase() },
-        { who: "Paul", text: "", you: true, note: result.replace(/\.$/, "") + (meeting.taken || meeting.kind !== "botanists" ? " (the save keeps it)." : ".") },
+        meeting.kind === "reverendMothers"
+          ? { who: "Reverend Mother", text: "", note: kept ? `${result.replace(/\.$/, "")} (the save keeps it).` : result }
+          : { who: "Paul", text: "", you: true, note: result.replace(/\.$/, "") + (kept ? " (the save keeps it)." : ".") },
       );
     } else if (meeting.kind === "tracks") {
       if (c !== "follow") return;
@@ -1555,7 +1563,7 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
               {meeting && meeting.stage !== "done" && (
                 <div className="small muted" data-testid="meeting">
                   The choices are in the menu under the picture.
-                  {mem && isFind(meeting) && meeting.kind === "scouts" && (
+                  {mem && isFind(meeting) && findChoices(mem, meeting, events.rules).some((c) => c.info || c.blocked) && (
                     <ul style={{ margin: "4px 0 0", paddingLeft: 18 }} data-testid="meeting-choices">
                       {findChoices(mem, meeting, events.rules).map((c) => (
                         <li key={c.id} style={{ color: c.blocked ? "var(--dim)" : undefined }} data-blocked={c.blocked ? "1" : undefined}>

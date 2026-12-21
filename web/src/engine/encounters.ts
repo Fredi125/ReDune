@@ -70,10 +70,10 @@ import type { GameMemory } from "./memory";
 import { random } from "./random";
 import type { ViewFigure } from "./scene";
 import { addPopulation, allTroops, isFremen, MAX_POPULATION, type Troop, TROOP_BASE, TROOP_COUNT, TROOP_SIZE } from "./troops";
-import { currentRecord, enterPlace, headingTo, isPackPlace, type TravelNote, type WorldMap } from "./travel";
+import { currentRecord, enterPlace, freeEquipment, headingTo, isPackPlace, type TravelNote, type WorldMap } from "./travel";
 import { locations, type LocationRec } from "./world";
 import { kg } from "./smuggler";
-import { choosePatrol, copyPatrol, DEFAULT_PATROL, makePatrol, MAX_LEVEL, MAX_PATROL_SHARE, type Patrol, type PatrolChoiceId, PATROL_REWARDS, PATROL_TEXT, patrolOptions, type PatrolReward, type PatrolRules, type PatrolText } from "./patrol";
+import { choosePatrol, copyPatrol, DEFAULT_PATROL, makePatrol, MAX_LEVEL, MAX_PATROL_SHARE, type Patrol, type PatrolChoiceId, PATROL_REWARDS, PATROL_TEXT, patrolOptions, type PatrolReward, type PatrolRules, type PatrolText, squadAt } from "./patrol";
 import { type CampSpot, DEFAULT_QUESTS, type FootMap, type FootMaps, MAX_EVERY, MAX_NEAR, MAX_PATH_LENGTH, type QuestRules, seeded } from "./footMap";
 
 export const EVENTS_PATH = "WORLD/EVENTS.JSON";
@@ -81,11 +81,11 @@ export const EVENTS_PATH = "WORLD/EVENTS.JSON";
 /** Meetings that come by chance on longer walks (the Play tab), and at quests. */
 type RolledKind = "strayFremen" | "tracks";
 /** Meetings only at a quest's end (Q): something found or someone met, one choice. */
-export type QuestFindKind = "spiceCache" | "wreck" | "scouts" | "cistern" | "trader";
+export type QuestFindKind = "spiceCache" | "wreck" | "scouts" | "cistern" | "trader" | "crashedTrader" | "reverendMothers";
 /** One-choice meetings: the quests' finds, and the botanists at their camp. */
 export type FindKind = QuestFindKind | "botanists";
 export type EventKind = RolledKind | FindKind;
-export const QUEST_FINDS: QuestFindKind[] = ["spiceCache", "wreck", "scouts", "cistern", "trader"];
+export const QUEST_FINDS: QuestFindKind[] = ["spiceCache", "wreck", "scouts", "cistern", "trader", "crashedTrader", "reverendMothers"];
 export const FIND_KINDS: FindKind[] = [...QUEST_FINDS, "botanists"];
 export const EVENT_KINDS: EventKind[] = ["strayFremen", "tracks", ...FIND_KINDS];
 
@@ -225,6 +225,132 @@ export interface TraderRules extends FindRules {
   offers: TradeOffer[];
 }
 
+/** The crashed trader's lines: `done` = he flies home in your ornithopter, `repaired` = your Fremen mend his. */
+export interface CrashText extends FindText {
+  repaired: string;
+}
+/** The crashed trader (from GameStage 0x4F, when Paul can ride a worm): `amount` = kg of spice for an ornithopter, `repair` = kg for mending his. */
+export interface CrashRules extends FindRules {
+  repair: number;
+  text: CrashText;
+}
+/** Where the crashed trader's ornithopter lies in the view (draw_orni's anchor) and where he stands. */
+export const CRASH_ORNI = { x: 60, y: 70 };
+
+/**
+ * One of the Reverend Mothers' questions: the right answer, the wrong ones
+ * (1 to 3) and what she says when Paul is wrong (else "The answer is …").
+ * Answers are menu lines: at most MAX_ANSWER characters.
+ */
+export interface TrialQuestion {
+  q: string;
+  right: string;
+  wrong: string[];
+  why?: string;
+}
+export const MAX_ANSWER = 24;
+/** The Reverend Mothers' lines: `asked` = her question, `done` = a right answer, `wrong`, `refused`. */
+export interface MothersText extends FindText {
+  asked: string;
+  wrong: string;
+  refused: string;
+}
+/** The Reverend Mothers' test (once Paul's powers have woken, DS:0x1176 ≥ 2): `amount` = the power won (right) or lost (wrong), from..to. */
+export interface MothersRules extends FindRules {
+  questions: TrialQuestion[];
+  text: MothersText;
+}
+/** Paul's power (DS:0x1176) never drops below this from the test: his powers stay woken. */
+export const MIN_POWER = 2;
+
+/** Questions of Fremen lore, as the novel tells it (the game follows it). */
+export const TRIAL_QUESTIONS: TrialQuestion[] = [
+  {
+    q: "A Fremen spits on the ground before you. What has he given you?",
+    right: "the water of his body",
+    wrong: ["an insult", "a warning"],
+    why: "To spend the water of one's body before another is the greatest honour among us.",
+  },
+  {
+    q: "A crysknife is drawn from its sheath. When may it go back?",
+    right: "after it draws blood",
+    wrong: ["when it is cleaned", "at the sun's setting"],
+    why: "A crysknife once unsheathed must draw blood before it is sheathed again.",
+  },
+  {
+    q: "How do you cross the open sand?",
+    right: "without rhythm",
+    wrong: ["in a steady stride", "as fast as you can"],
+    why: "Steps in a rhythm call the worm. We walk the sand in a broken pace.",
+  },
+  {
+    q: "Who is the Old Man of the Desert?",
+    right: "Shai-Hulud, the worm",
+    wrong: ["the planetologist", "the Emperor"],
+    why: "Shai-Hulud, the great worm, is the Old Man of the Desert, the grandfather of the desert.",
+  },
+  {
+    q: "To whom does the water of the dead belong?",
+    right: "to the tribe",
+    wrong: ["to his family", "to the desert"],
+    why: "A man's flesh is his own; his water belongs to the tribe.",
+  },
+  {
+    q: "What is fear?",
+    right: "the mind-killer",
+    wrong: ["a teacher", "a friend of the wise"],
+    why: "Fear is the mind-killer, the little death that brings total obliteration.",
+  },
+  {
+    q: "What is the muad'dib?",
+    right: "the desert mouse",
+    wrong: ["the desert hawk", "a young sandworm"],
+    why: "Muad'dib is the little mouse of the desert, who is wise in the ways of the sand.",
+  },
+  {
+    q: "What comes when a lasgun's beam strikes a shield?",
+    right: "an atomic blast",
+    wrong: ["the beam bends away", "nothing at all"],
+    why: "Lasgun and shield together burst like an atomic: both are destroyed, and all around them.",
+  },
+  {
+    q: "Why do the Fremen carry no shields in the deep desert?",
+    right: "they draw the worm",
+    wrong: ["they are too heavy", "the sand jams them"],
+    why: "A shield's hum calls every worm within reach and drives it to fury.",
+  },
+  {
+    q: "What does a stillsuit keep?",
+    right: "the body's water",
+    wrong: ["the body's warmth", "the spice in the air"],
+    why: "The stillsuit keeps the body's water, so that a man loses no more than a thimbleful a day.",
+  },
+  {
+    q: "Who changes the poison of the Water of Life?",
+    right: "a Reverend Mother",
+    wrong: ["the Naib of the sietch", "the oldest worm"],
+    why: "Only a Reverend Mother can change the poison within her, so that the tribe may share it.",
+  },
+  {
+    q: "What is the Lisan al-Gaib?",
+    right: "the voice from outside",
+    wrong: ["a sietch elder", "a Guild navigator"],
+    why: "The Lisan al-Gaib is the voice from the outer world, whom the legends promised us.",
+  },
+  {
+    q: "What do the Fremen hope Arrakis will become?",
+    right: "a green world",
+    wrong: ["a world of spice", "a world of cities"],
+    why: "Water in the open, plants on the dunes: that is the dream Liet-Kynes gave us.",
+  },
+  {
+    q: "What colour are the eyes of one long fed on spice?",
+    right: "blue within blue",
+    wrong: ["gold as the sand", "grey as ashes"],
+    why: "The spice turns the eyes blue within blue, the eyes of Ibad.",
+  },
+];
+
 /** "300 kg of spice", "2 krys knives", "a weirding module" */
 export function priceText(o: { item: TradeItem; n: number }): string {
   const t = TRADE_ITEMS[o.item];
@@ -319,9 +445,29 @@ export const FIND_INFO: Record<FindKind, { key: string; lo: number; hi: number; 
       return `the botanists' camp near ${b.place}: ${b.amount[0]}–${b.amount[1]} water from the nearest wind-trap for ${b.spice[0]}–${b.spice[1]} kg of spice (a harvester ${b.harvester}% of the time once it's grown), every ${b.every} days; the camp grows with each trade`;
     },
   },
+  crashedTrader: {
+    key: "spice",
+    lo: 10,
+    hi: 10000,
+    action: "GIVE HIM AN ORNITHOPTER",
+    label: (r) =>
+      `a crashed trader, once Paul can ride a worm (GameStage 0x4F): ${r.amount[0]}–${r.amount[1]} kg of spice for a free ornithopter of the sietch you left (+0x15), or ${(r as CrashRules).repair ?? 500} kg for its Fremen mending his`,
+  },
+  reverendMothers: {
+    key: "power",
+    lo: 1,
+    hi: 100,
+    action: "FACE THEIR TEST",
+    label: (r) =>
+      `the Reverend Mothers' test in a cave, once Paul's powers have woken: a question of Fremen lore (${((r as MothersRules).questions ?? TRIAL_QUESTIONS).length} of them), Paul's power (DS:0x1176) +${r.amount[0]}–${r.amount[1]} for a right answer, −${r.amount[0]}–${r.amount[1]} for a wrong one`,
+  },
 };
 
-export const FIND_TEXT: Record<Exclude<FindKind, "scouts">, FindText> & { scouts: FindText & PatrolText } = {
+export const FIND_TEXT: Record<Exclude<FindKind, "scouts" | "crashedTrader" | "reverendMothers">, FindText> & {
+  scouts: FindText & PatrolText;
+  crashedTrader: CrashText;
+  reverendMothers: MothersText;
+} = {
   spiceCache: {
     meet: "Where a dune has slid, the wind has bared a cache: sealed jars with a smuggler's mark scratched on the lids. They're full of spice.",
     done: "You carry the jars back: {kg} of spice for your stock ({before} → {after}).",
@@ -356,6 +502,22 @@ export const FIND_TEXT: Record<Exclude<FindKind, "scouts">, FindText> & { scouts
     busy: "The botanists are busy in their beds: they'll have more to trade {days}.",
     grown: "With the water their camp grows: {camp}.",
   },
+  crashedTrader: {
+    meet: "Beyond a dune an ornithopter lies tilted in the sand, a leg folded under it and a wing torn. Its pilot, a trader from a village of the pans, waits beside it: he offers {spice} for an ornithopter to fly home in.",
+    done: "Your Fremen bring him an ornithopter from {place} ({before} → {after} there). He flies home and pays {spice} for your stock.",
+    repaired: "Fremen from {place} come out to mend his ornithopter: by evening the wing is patched and the engine turns. He flies home and pays {repair} for their work.",
+    nothing: "{place} has no ornithopter to spare: he'll wait for another caravan.",
+    left: "You leave him to wait for another caravan.",
+  },
+  reverendMothers: {
+    meet: "In the shade of the rock a small cave opens. Inside, by the light of one glowglobe, sit a Fremen Reverend Mother and her Sayyadinas, old women of the sietches. \"The one whose mind reaches across the sand,\" says the Reverend Mother. \"Will you be tested? Answer truly and your power grows; answer falsely and it fades.\"",
+    asked: "\"Then hear me,\" says the Reverend Mother. \"{q}\"",
+    done: "\"So the desert has taught you.\" The Sayyadinas touch his hands, and Paul feels his mind reach further: power {before} → {after}.",
+    wrong: "\"No. {why}\" The old women turn away, and Paul feels his power dim: {before} → {after}.",
+    refused: "\"Go, then. The desert will test you in its own time.\"",
+    nothing: "The cave is empty.",
+    left: "You walk past the cave.",
+  },
 };
 
 export interface EventRules {
@@ -367,6 +529,8 @@ export interface EventRules {
   cistern: FindRules;
   trader: TraderRules;
   botanists: BotanistRules;
+  crashedTrader: CrashRules;
+  reverendMothers: MothersRules;
   /** where the meetings wait with the original's steps: quests at some sietches */
   quests: QuestRules;
 }
@@ -397,6 +561,8 @@ export const DEFAULT_EVENTS: EventRules = {
   cistern: { on: true, amount: [20, 50], text: FIND_TEXT.cistern },
   trader: { on: true, amount: [25, 50], offers: DEFAULT_TRADER_OFFERS, text: FIND_TEXT.trader },
   botanists: { on: true, amount: [15, 25], place: "Tuono-Tabr", square: null, every: 3, spice: [300, 500], harvester: 25, text: FIND_TEXT.botanists },
+  crashedTrader: { on: true, amount: [2000, 2500], repair: 500, text: FIND_TEXT.crashedTrader },
+  reverendMothers: { on: true, amount: [1, 10], questions: TRIAL_QUESTIONS, text: FIND_TEXT.reverendMothers },
   quests: DEFAULT_QUESTS,
 };
 
@@ -408,6 +574,24 @@ export const MAX_SENSE = 20;
 /** The rules the Play tab's switches write: one meeting on or off, everything else kept. */
 export const withEvent = (r: EventRules, kind: EventKind, on: boolean): EventRules => ({ ...r, [kind]: { ...r[kind], on } });
 export const withStrayFremen = (r: EventRules, on: boolean): EventRules => withEvent(r, "strayFremen", on);
+
+export const copyQuestions = (qs: readonly TrialQuestion[]): TrialQuestion[] => qs.map((x) => ({ ...x, wrong: [...x.wrong] }));
+
+/** reverendMothers.questions from a file: null if anything in it is wrong. */
+function readQuestions(v: unknown): TrialQuestion[] | null {
+  if (!Array.isArray(v) || !v.length) return null;
+  const answer = (a: unknown) => typeof a === "string" && !!a.trim() && a.trim().length <= MAX_ANSWER;
+  const out: TrialQuestion[] = [];
+  for (const row of v) {
+    const x = row && typeof row === "object" && !Array.isArray(row) ? (row as Record<string, unknown>) : null;
+    if (!x || Object.keys(x).some((k) => !["q", "right", "wrong", "why"].includes(k))) return null;
+    if (typeof x.q !== "string" || !x.q.trim() || !answer(x.right)) return null;
+    if (!Array.isArray(x.wrong) || x.wrong.length < 1 || x.wrong.length > 3 || !x.wrong.every(answer)) return null;
+    if (x.why !== undefined && (typeof x.why !== "string" || !x.why.trim())) return null;
+    out.push({ q: x.q.trim(), right: (x.right as string).trim(), wrong: (x.wrong as string[]).map((w) => w.trim()), ...(x.why ? { why: (x.why as string).trim() } : {}) });
+  }
+  return out;
+}
 
 /** Read WORLD/EVENTS.JSON; what's wrong in it is reported and left at the default. */
 export function parseEventRules(text: string): { rules: EventRules; problems: string[] } {
@@ -424,6 +608,8 @@ export function parseEventRules(text: string): { rules: EventRules; problems: st
     cistern: { ...DEFAULT_EVENTS.cistern, amount: [...DEFAULT_EVENTS.cistern.amount], text: { ...FIND_TEXT.cistern } },
     trader: { ...DEFAULT_EVENTS.trader, amount: [...DEFAULT_EVENTS.trader.amount], offers: DEFAULT_TRADER_OFFERS.map((o) => ({ ...o })), text: { ...FIND_TEXT.trader } },
     botanists: { ...DEFAULT_EVENTS.botanists, amount: [...DEFAULT_EVENTS.botanists.amount], spice: [...DEFAULT_EVENTS.botanists.spice], text: { ...FIND_TEXT.botanists } },
+    crashedTrader: { ...DEFAULT_EVENTS.crashedTrader, amount: [...DEFAULT_EVENTS.crashedTrader.amount], text: { ...FIND_TEXT.crashedTrader } },
+    reverendMothers: { ...DEFAULT_EVENTS.reverendMothers, amount: [...DEFAULT_EVENTS.reverendMothers.amount], questions: copyQuestions(TRIAL_QUESTIONS), text: { ...FIND_TEXT.reverendMothers } },
     quests: { ...DEFAULT_QUESTS, every: [...DEFAULT_QUESTS.every], length: [...DEFAULT_QUESTS.length] },
   });
   let json: unknown;
@@ -509,7 +695,23 @@ export function parseEventRules(text: string): { rules: EventRules; problems: st
             ? ["on", info.key, "place", "square", "every", "spice", "harvester", "text"]
             : kind === "scouts"
               ? ["on", info.key, "safeAt", "risk", "seen", "rewards", "text"]
-              : ["on", info.key, "text"];
+              : kind === "crashedTrader"
+                ? ["on", info.key, "repair", "text"]
+                : kind === "reverendMothers"
+                  ? ["on", info.key, "questions", "text"]
+                  : ["on", info.key, "text"];
+    if (kind === "crashedTrader" && o.repair !== undefined) {
+      if (Number.isInteger(o.repair) && (o.repair as number) >= 10 && (o.repair as number) <= 10000) (r as CrashRules).repair = o.repair as number;
+      else problems.push("crashedTrader.repair should be a whole number of kg of spice from 10 to 10000 (what he pays for your Fremen mending his ornithopter)");
+    }
+    if (kind === "reverendMothers" && o.questions !== undefined) {
+      const read = readQuestions(o.questions);
+      if (read) (r as MothersRules).questions = read;
+      else
+        problems.push(
+          `reverendMothers.questions should be a list like [{"q": "What is fear?", "right": "the mind-killer", "wrong": ["a teacher", "a friend"], "why": "Fear is the mind-killer."}]: a question, its right answer, 1 to 3 wrong ones (each at most ${MAX_ANSWER} characters: they're menu lines), "why" optional`,
+        );
+    }
     if (kind === "scouts") {
       const sc = r as ScoutRules;
       // an older file's "men": [from, to] (Dec 2026, before the patrol's choices)
@@ -708,7 +910,15 @@ export function eventRulesJson(r: EventRules): string {
             ? { on: b.on, place: b.place, ...(b.square ? { square: b.square } : {}), every: b.every, water: b.amount, spice: b.spice, harvester: b.harvester }
             : k === "scouts"
               ? { on: r.scouts.on, share: r.scouts.amount, safeAt: r.scouts.safeAt, risk: r.scouts.risk, seen: r.scouts.seen, rewards: r.scouts.rewards }
-              : { on: r[k].on, [FIND_INFO[k].key]: r[k].amount };
+              : k === "crashedTrader"
+                ? { on: r.crashedTrader.on, spice: r.crashedTrader.amount, repair: r.crashedTrader.repair }
+                : k === "reverendMothers"
+                  ? {
+                      on: r.reverendMothers.on,
+                      power: r.reverendMothers.amount,
+                      ...(JSON.stringify(r.reverendMothers.questions) !== JSON.stringify(TRIAL_QUESTIONS) ? { questions: r.reverendMothers.questions } : {}),
+                    }
+                  : { on: r[k].on, [FIND_INFO[k].key]: r[k].amount };
     const ft = changed(r[k].text, FIND_TEXT[k]);
     if (Object.keys(ft).length) f.text = ft;
     finds[k] = f;
@@ -760,7 +970,8 @@ export interface TracksEncounter {
 /** A find at a quest's end, or the botanists: one choice (FIND_INFO action) or walking on. */
 export interface FindEncounter {
   kind: FindKind;
-  stage: "met" | "done";
+  /** met: the first choice · asked: the Reverend Mothers' question is put · done */
+  stage: "met" | "asked" | "done";
   /** kg of spice, laser guns (the wreck), Harkonnen men; water (the cistern, the trader, what the botanists ask) */
   amount: number;
   /** the wreck's krys knives */
@@ -777,11 +988,17 @@ export interface FindEncounter {
   taken?: boolean;
   /** the Harkonnen patrol: the troop it's from, how many */
   patrol?: Patrol;
+  /** the Reverend Mothers' question: its answers in the order shown, which is right, what she says to a wrong one */
+  trial?: { q: string; answers: string[]; right: number; why: string };
+  /** the meeting's own desert view (the Reverend Mothers' rock), else the square's */
+  view?: string;
+  /** ornithopters in the view (the crashed trader's), at draw_orni anchors */
+  ornis?: { x: number; y: number }[];
 }
 
 /** A find's choices (each a menu line): one for most, three for the patrol (patrol.ts); `blocked` says why one can't be made. */
 export interface FindChoice {
-  id: "take" | PatrolChoiceId;
+  id: "take" | PatrolChoiceId | "orni" | "repair" | "test" | "decline" | "answer0" | "answer1" | "answer2" | "answer3";
   action: string;
   blocked: string | null;
   info: string;
@@ -807,6 +1024,8 @@ function findVars(e: FindEncounter): Record<string, string | number> {
   if (e.patrol) Object.assign(v, { men: e.patrol.men, from: e.patrol.from });
   if (e.offer) v.price = priceText(e.offer);
   if (e.camp) Object.assign(v, { camp: CAMP_LOOKS[e.camp.stage - 1] }, giftText(e));
+  if (e.kind === "crashedTrader") v.spice = `${e.amount.toLocaleString("en")} kg of spice`;
+  if (e.trial) Object.assign(v, { q: e.trial.q, why: e.trial.why });
   return v;
 }
 
@@ -883,9 +1102,15 @@ export function pathKinds(mem: GameMemory, rules: EventRules, map?: WorldMap, sk
       return !!map && !!from && mem.has(from + 0x0a) && greenAround(mem, map, from) && !!nearestWindtrap(mem, map, hasRoom(mem));
     }
     if (k === "trader") return !!map && !!traderDeal(mem, map, rules.trader, { rand: () => 0 });
+    // once Paul can ride a worm (CALL A WORM: panel.ts), and once his powers have woken
+    if (k === "crashedTrader") return mem.u8(0x2a) >= WORM_STAGE;
+    if (k === "reverendMothers") return mem.u16(0x1176) >= MIN_POWER && rules.reverendMothers.questions.length > 0;
     return true;
   });
 }
+
+/** The GameStage from which Paul can ride a worm (CALL A WORM is offered: panel.ts). */
+export const WORM_STAGE = 0x4f;
 
 /** A place can take more water (its wind-trap's reserve is below 250). */
 const hasRoom = (mem: GameMemory) => (l: LocationRec) => mem.u8(l.ds + WATER) < WATER_MAX;
@@ -968,6 +1193,17 @@ function findMeeting(mem: GameMemory, map: WorldMap | undefined, kind: QuestFind
     const patrol = makePatrol(h.troop, patrolRules(rules.scouts), rng);
     return { kind, stage: "met", amount: patrol.men, place: from ?? null, figures: scoutFigures(), patrol };
   }
+  if (kind === "crashedTrader") {
+    const [lo, hi] = rules.crashedTrader.amount;
+    const amount = Math.max(10, Math.round((lo + (rng.rand() % (hi - lo + 1))) / 10) * 10);
+    return { kind, stage: "met", amount, place: from ?? null, figures: crashFigures(), ornis: [{ ...CRASH_ORNI }] };
+  }
+  if (kind === "reverendMothers") {
+    const qs = rules.reverendMothers.questions;
+    if (!qs.length) return null;
+    const trial = askTrial(qs[rng.rand() % qs.length], rng);
+    return { kind, stage: "met", amount: 0, place: from ?? null, figures: mothersFigures(), trial, view: MOTHERS_VIEW };
+  }
   const [lo, hi] = rules[kind].amount;
   let amount = lo + (rng.rand() % (hi - lo + 1));
   if (kind === "spiceCache") amount = Math.max(10, Math.round(amount / 10) * 10);
@@ -987,6 +1223,36 @@ export function botanistFigures(): ViewFigure[] {
   ];
 }
 
+/** The crashed trader beside his ornithopter (CRASH_ORNI): the smuggler's look, as the water trader. */
+export function crashFigures(): ViewFigure[] {
+  return [{ look: 0x0d, x: 238, feet: 130, flags: 0x02 }];
+}
+
+/** The rock with a cave in it (a sietch's near view, DS0) where the Reverend Mothers wait. */
+export const MOTHERS_VIEW = "DS0.HSQ";
+
+/** The Reverend Mother in front of the cave's mouth, two Sayyadinas beside her (Harah's look 0x08, the only Fremen woman among the figures). */
+export function mothersFigures(): ViewFigure[] {
+  return [
+    { look: 0x08, x: 80, feet: 118, flags: 0x02 },
+    { look: 0x08, x: 112, feet: 114, flags: 0x14 },
+    { look: 0x08, x: 50, feet: 114, flags: 0x04 },
+  ];
+}
+
+/** A question with its answers shuffled (the right one anywhere). */
+export function askTrial(t: TrialQuestion, rng: { rand(): number }): NonNullable<FindEncounter["trial"]> {
+  const answers = [t.right, ...t.wrong];
+  for (let i = answers.length - 1; i > 0; i--) {
+    const j = rng.rand() % (i + 1);
+    [answers[i], answers[j]] = [answers[j], answers[i]];
+  }
+  return { q: t.q, answers, right: answers.indexOf(t.right), why: t.why ?? `The answer is ${t.right}.` };
+}
+
+/** The ornithopters at a place that its troops don't use (travel.ts freeEquipment, loc_07F27). */
+export const freeOrnis = (mem: GameMemory, l: LocationRec) => (mem.has(l.ds + 0x1b) ? freeEquipment(mem, l.ds)[1] : 0);
+
 /** The patrol seen from the crest of a dune: Harkonnen soldiers (the captain's look) small in the hollow below. */
 export function scoutFigures(): ViewFigure[] {
   return [
@@ -999,7 +1265,44 @@ export function scoutFigures(): ViewFigure[] {
 /** The find's choices now (the patrol's depend on your troop at the sietch and Paul's powers). */
 export function findChoices(mem: GameMemory, e: FindEncounter, rules: EventRules): FindChoice[] {
   if (e.kind === "scouts" && e.patrol) return patrolOptions(mem, e.place, e.patrol, patrolRules(rules.scouts));
+  if (e.kind === "crashedTrader") return crashChoices(mem, e, rules.crashedTrader);
+  if (e.kind === "reverendMothers" && e.trial) {
+    if (e.stage === "asked") return e.trial.answers.map((a, i) => ({ id: `answer${i}` as FindChoice["id"], action: a.toUpperCase(), blocked: null, info: "" }));
+    const [lo, hi] = rules.reverendMothers.amount;
+    return [
+      { id: "test", action: "FACE THEIR TEST", blocked: null, info: `a question of Fremen lore: Paul's power ${powerText(mem)} grows by ${lo}–${hi} for the right answer, fades by as much for a wrong one` },
+      { id: "decline", action: "REFUSE THE TEST", blocked: null, info: "nothing changes" },
+    ];
+  }
   return [{ id: "take", action: FIND_INFO[e.kind].action, blocked: null, info: "" }];
+}
+
+const powerText = (mem: GameMemory) => String(Math.min(mem.u16(0x1176), 999));
+
+/** The crashed trader's two offers: an ornithopter of the sietch you left, or its Fremen to mend his. */
+function crashChoices(mem: GameMemory, e: FindEncounter, r: CrashRules): FindChoice[] {
+  const l = e.place;
+  const at = l && !(l.status & 0x80) ? l.name : "the sietch";
+  const kgText = (n: number) => `${n.toLocaleString("en")} kg of spice`;
+  const out: FindChoice[] = [];
+  const all = l && mem.has(l.ds + 0x1b) ? mem.u8(l.ds + 0x15) : 0;
+  const free = l ? freeOrnis(mem, l) : 0;
+  if (!l) out.push({ id: "orni", action: FIND_INFO.crashedTrader.action, blocked: "no sietch to bring an ornithopter from", info: "" });
+  else if (!all) out.push({ id: "orni", action: FIND_INFO.crashedTrader.action, blocked: `no ornithopter at ${at}`, info: "" });
+  else if (!free) out.push({ id: "orni", action: FIND_INFO.crashedTrader.action, blocked: `${at}'s ${all === 1 ? "ornithopter is" : `${all} ornithopters are`} used by its troops`, info: "" });
+  else out.push({ id: "orni", action: FIND_INFO.crashedTrader.action, blocked: null, info: `one of the ${free} free at ${at} (${all} there); he pays ${kgText(e.amount)}` });
+  const t = squadAt(mem, l);
+  if (!t) out.push({ id: "repair", action: "SEND FREMEN TO REPAIR IT", blocked: `no troop of yours at ${at} to send`, info: "" });
+  else out.push({ id: "repair", action: "SEND FREMEN TO REPAIR IT", blocked: null, info: `the troop at ${at} (${t.population} Fremen) mends his ornithopter; he pays ${kgText(r.repair)}` });
+  return out;
+}
+
+/** Spice into your stock (DS:0xA0, tens of kg, at most 0xFFFF): the kg that went in. */
+function addSpice(mem: GameMemory, kgs: number): number {
+  const before = mem.u16(0xa0);
+  const after = Math.min(0xffff, before + Math.round(kgs / 10));
+  mem.set16(0xa0, after);
+  return (after - before) * 10;
 }
 
 /**
@@ -1010,9 +1313,26 @@ export function findChoices(mem: GameMemory, e: FindEncounter, rules: EventRules
  * A choice that's blocked changes nothing (the meeting stays).
  */
 export function takeFind(mem: GameMemory, _map: WorldMap | undefined, e: FindEncounter, rules: EventRules, choice: FindChoice["id"] = "take", rng: { rand(): number } = random): string {
-  if (e.stage !== "met") return "";
+  if (e.stage === "done") return "";
+  if (e.kind === "reverendMothers") return trialStep(mem, e, rules.reverendMothers, choice, rng);
+  if (e.kind === "crashedTrader") {
+    const c = crashChoices(mem, e, rules.crashedTrader).find((x) => x.id === (choice === "take" ? "orni" : choice));
+    const t = rules.crashedTrader.text;
+    const l = e.place;
+    if (!c || c.blocked || !l) return fill(t.nothing, findVars(e));
+    e.stage = "done";
+    e.taken = true;
+    if (c.id === "repair") {
+      const got = addSpice(mem, rules.crashedTrader.repair);
+      return fill(t.repaired, { ...findVars(e), repair: `${got.toLocaleString("en")} kg of spice` });
+    }
+    const before = mem.u8(l.ds + 0x15);
+    mem.set8(l.ds + 0x15, before - 1);
+    const got = addSpice(mem, e.amount);
+    return fill(t.done, { ...findVars(e), before, after: before - 1, spice: `${got.toLocaleString("en")} kg of spice` });
+  }
   if (e.kind === "scouts" && e.patrol) {
-    const r = choosePatrol(mem, e.place, e.patrol, choice === "take" ? "fremen" : choice, patrolRules(rules.scouts), rules.scouts.text, rng);
+    const r = choosePatrol(mem, e.place, e.patrol, (choice === "take" ? "fremen" : choice) as PatrolChoiceId, patrolRules(rules.scouts), rules.scouts.text, rng);
     if (r.done) {
       e.stage = "done";
       e.taken = true;
@@ -1080,6 +1400,35 @@ export function takeFind(mem: GameMemory, _map: WorldMap | undefined, e: FindEnc
   }
   // a patrol met before it had choices (no troop recorded): nothing to do
   return t.nothing;
+}
+
+/**
+ * The Reverend Mothers' test: "test" puts the question (stage "asked"),
+ * "decline" ends it, an answer changes Paul's power (DS:0x1176) by
+ * `amount` either way, never below MIN_POWER (nor above 0xFFFF).
+ */
+function trialStep(mem: GameMemory, e: FindEncounter, r: MothersRules, choice: FindChoice["id"], rng: { rand(): number }): string {
+  const t = r.text;
+  if (!e.trial) return t.nothing;
+  if (e.stage === "met") {
+    if (choice === "decline") {
+      e.stage = "done";
+      return t.refused;
+    }
+    e.stage = "asked";
+    return fill(t.asked, findVars(e));
+  }
+  const n = /^answer(\d)$/.exec(choice);
+  if (!n || +n[1] >= e.trial.answers.length) return "";
+  e.stage = "done";
+  e.taken = true;
+  const right = +n[1] === e.trial.right;
+  const [lo, hi] = r.amount;
+  const d = lo + (rng.rand() % (hi - lo + 1));
+  const before = mem.u16(0x1176);
+  const after = right ? Math.min(0xffff, before + d) : Math.max(Math.min(before, MIN_POWER), before - d);
+  mem.set16(0x1176, after);
+  return fill(right ? t.done : t.wrong, { ...findVars(e), before, after });
 }
 
 /** At a path's end (Q): its meeting, or null if it can't come now (tracks with nowhere left to lead). */

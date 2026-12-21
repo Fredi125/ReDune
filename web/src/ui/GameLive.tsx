@@ -559,7 +559,7 @@ export function GameLive(props: {
       eventState.current.seen = eventState.current.seen.filter((s) => s.place !== e.place.n);
       lines.push(walkOn(e, rules));
     }
-    setMeeting({ e: { ...e } as Encounter, lines, choices: isFind(e) && e.stage === "met" ? findChoices(mem, e, rules) : undefined });
+    setMeeting({ e: { ...e } as Encounter, lines, choices: isFind(e) && e.stage !== "done" ? findChoices(mem, e, rules) : undefined });
   };
 
   if (!link && !on) return null;
@@ -594,7 +594,7 @@ export function GameLive(props: {
             {meeting.lines.map((l, i) => (
               <p key={i}>{l}</p>
             ))}
-            {meeting.e.kind === "scouts" && meeting.e.stage === "met" && !!meeting.choices?.length && (
+            {isFind(meeting.e) && meeting.e.stage !== "done" && !!meeting.choices?.some((c) => c.info || c.blocked) && (
               <ul className="game-meeting-choices" data-testid="game-meeting-choices">
                 {meeting.choices.map((c) => (
                   <li key={c.id} className={c.blocked ? "blocked" : undefined}>
@@ -634,7 +634,7 @@ export function GameLive(props: {
                   </button>
                 </>
               )}
-              {isFind(meeting.e) && meeting.e.stage === "met" && (
+              {isFind(meeting.e) && meeting.e.stage !== "done" && (
                 <>
                   {(meeting.choices ?? []).map((c, i) => (
                     <button

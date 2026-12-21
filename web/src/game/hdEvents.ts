@@ -15,7 +15,7 @@
  * download and remove for each.
  */
 
-import { botanistFigures, CAMP_LOOKS, type EventKind, EVENT_KINDS, scoutFigures, strayFigures, traderFigures } from "../engine/encounters";
+import { botanistFigures, CAMP_LOOKS, crashFigures, CRASH_ORNI, type EventKind, EVENT_KINDS, mothersFigures, MOTHERS_VIEW, scoutFigures, strayFigures, traderFigures } from "../engine/encounters";
 import { OWNER_FIGURE } from "../engine/scene";
 import { type CampLook, drawCamp } from "./campDraw";
 import { DS_SAVED, GameMemory } from "../engine/memory";
@@ -34,6 +34,8 @@ export interface EventPictureInfo {
   view: string;
   /** The figures the Play tab draws there (the template shows them). */
   figures: ViewFigure[];
+  /** Ornithopters the Play tab draws there (the crashed trader's), at draw_orni anchors. */
+  ornis?: { x: number; y: number }[];
   /** What to paint. */
   scene: string;
   /**
@@ -150,6 +152,30 @@ export const EVENT_PICTURES: EventPictureInfo[] = [
     },
     stages: CAMP_LOOKS,
   },
+  {
+    kind: "crashedTrader",
+    name: "A crashed trader",
+    view: "DN33.HSQ",
+    figures: crashFigures(),
+    ornis: [CRASH_ORNI],
+    scene:
+      "a crashed ornithopter tilted on the sand where the attachment's ornithopter stands: one landing leg folded under it, a wing torn and hanging, scorch marks along the hull, a thin trail of smoke rising from its engine; its pilot, a trader from a village of the pans, stands beside it where the attachment's figure stands, his goods tied in bundles at his feet. He wears a hooded travelling cloak over a worn stillsuit. Paint the man in: the game draws nothing on top of this picture",
+    people: {
+      looks: [{ look: 0x0d, as: "the trader" }],
+      who: "smuggler (the trader has his look)",
+      scene:
+        "a crashed ornithopter tilted on the sand where the attachment's ornithopter stands: one landing leg folded under it, a wing torn and hanging, scorch marks along the hull, a thin trail of smoke rising from its engine; its pilot, a trader from a village of the pans, stands beside it where the attachment's figure stands, his goods tied in bundles at his feet",
+      state: "Show him dusty and shaken from the crash, a hooded travelling cloak thrown over his clothes",
+    },
+  },
+  {
+    kind: "reverendMothers",
+    name: "The Reverend Mothers' test",
+    view: MOTHERS_VIEW,
+    figures: mothersFigures(),
+    scene:
+      "a rock outcrop rising from the sand with a small cave in its foot where the attachment has its dark mouth. In the cave's mouth, lit from inside by the soft yellow light of a single glowglobe, three old Fremen women stand where the attachment's figures stand: a Fremen Reverend Mother in the middle, ancient, small and straight-backed, her eyes blue within blue from a lifetime of spice, in a black aba robe with its hood thrown back, and two Sayyadinas beside her in dark desert robes, their faces deeply lined, their hands folded. The figures in the attachment only mark where they stand: paint them as old women, not as the young woman shown. Paint the people in: the game draws nothing on top of this picture",
+  },
 ];
 
 export const eventInfo = (kind: EventKind) => EVENT_PICTURES.find((e) => e.kind === kind)!;
@@ -208,7 +234,7 @@ export function memoryAt(hour: number, day = 0): GameMemory {
 /** The meeting's desert view at the memory's hour (with its figures for the template). */
 export function eventScene(mem: GameMemory, files: SceneFiles, kind: EventKind, withFigures = false): Promise<Scene> {
   const info = eventInfo(kind);
-  return renderView(mem, files, info.view, withFigures ? info.figures : []);
+  return renderView(mem, files, info.view, withFigures ? info.figures : [], { orniAt: withFigures ? info.ornis : null });
 }
 
 /**

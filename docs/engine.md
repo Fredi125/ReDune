@@ -491,9 +491,9 @@ editor: 👣 only on foot) is never spotted from the air, only found by its
 tracks or by walking onto it. When they last met you and the tracks you've
 seen aren't saved: reopening a save starts afresh.
 
-Five **finds** at quests' ends (`QUEST_FINDS`, `takeFind`) and the
-botanists' camp, each one choice or WALK ON; the save (or the running game)
-keeps what they change:
+Seven **finds** at quests' ends (`QUEST_FINDS`, `takeFind`) and the
+botanists' camp, each with its choices (`findChoices`) or WALK ON; the save
+(or the running game) keeps what they change:
 
 | Meeting | Choice | What it changes |
 |---|---|---|
@@ -502,6 +502,8 @@ keeps what they change:
 | `scouts`: a Harkonnen patrol | SEND YOUR FREMEN / BEND A SOLDIER'S MIND / STEAL THEIR LASER GUNS | `share` (8–20 %, at most a fifth) of the nearest Harkonnen troop with more than 20 men; three choices, each dimmed with its reason when it can't be made (below) |
 | `cistern`: an old Fremen cistern under the plants | CARRY THE WATER HOME | the nearest sietch on your map with a wind-trap (+0x0A bit 0x20) and room gets `water` (20–50) in its reserve +0x1B (at most 0xFA); only where the desert round the sietch you left (DS:0x1150) is green: its +0x0A bit 0, or a green cell by it (`greenAround`, desert.ts's test) |
 | `trader`: a wanderer with a water tank on his crawler | TRADE WITH HIM | water for the nearest wind-trap with room, for one of `offers` that place (or your stock) can pay: 300 kg of spice / 30 water, 2 krys knives / 25, a laser gun / 30, a weirding module / 50 (+0x16 / +0x17 / +0x18 at that sietch, spice from DS:0xA0) |
+| `crashedTrader`: a trader's crashed ornithopter (only from GameStage 0x4F, when Paul can ride a worm: CALL A WORM, `WORM_STAGE`) | GIVE HIM AN ORNITHOPTER / SEND FREMEN TO REPAIR IT | an ornithopter of the sietch you left (+0x15 − 1; only one its troops don't use, `freeOrnis` = travel.ts `freeEquipment`, else dimmed: "no ornithopter at X" / "X's ornithopter is used by its troops") for `spice` (2000–2500 kg in tens, to DS:0xA0); or, with a troop of yours there (`squadAt`, else dimmed), its Fremen mend his for `repair` (500 kg); a full stock takes what fits. Drawn: his ornithopter at `CRASH_ORNI` (renderView `orniAt`) and the trader (the smuggler's look 0x0D) beside it |
+| `reverendMothers`: a Fremen Reverend Mother and her Sayyadinas in a small cave (only once Paul's powers have woken, DS:0x1176 ≥ 2) | FACE THEIR TEST / REFUSE THE TEST, then the answers | in their own view (`MOTHERS_VIEW` = DS0, a rock with a cave; Harah's look 0x08 three times): one of `questions` (14 of Fremen lore, `TRIAL_QUESTIONS`), its answers shuffled as menu lines (at most `MAX_ANSWER` = 24 characters; the widest default is 109 px of the menu's 130); a right answer adds `power` (1–10) to DS:0x1176, a wrong one takes as much away (never below `MIN_POWER` 2, never above 0xFFFF) and she says its `why`; refusing changes nothing |
 | `botanists`: Fremen botanists who answer to no sietch | GIVE THEM WATER | always on the same square near `place` (default Tuono-Tabr; `square` [x east, y south] in steps, else 5–7 squares out, seeded by the place), F on your map once found; they ask `water` (15–25) from the nearest wind-trap that has it and give `spice` (300–500 kg), or once the camp has grown a spare harvester `harvester` % of the time (+0x14); both grow a quarter with each look; then they're busy `every` (3) days |
 
 ```json
@@ -515,7 +517,20 @@ keeps what they change:
   "trader": { "on": true, "offers": [{ "spice": 300, "water": 30 }, { "krys": 2, "water": 25 },
                                      { "lasers": 1, "water": 30 }, { "weirding": 1, "water": 50 }] },
   "botanists": { "on": true, "place": "Tuono-Tabr", "square": [2, 1], "every": 3, "water": [15, 25], "spice": [300, 500], "harvester": 25 } }
+{ "crashedTrader": { "on": true, "spice": [2000, 2500], "repair": 500 },
+  "reverendMothers": { "on": true, "power": [1, 10],
+    "questions": [{ "q": "What is fear?", "right": "the mind-killer", "wrong": ["a teacher", "a friend of the wise"],
+                    "why": "Fear is the mind-killer, the little death that brings total obliteration." }] } }
 ```
+
+A meeting can bring its own view (`FindEncounter.view`: the Reverend
+Mothers' rock) and ornithopters (`ornis`: the crash); the Play tab draws
+them in place of the square's view. The test has two steps: stage `met`
+(FACE / REFUSE), `asked` (the answers), `done`; the Game tab's buttons
+follow (`findChoices` again after each step). `questions` replaces the
+whole list (the default ones aren't written back); a question's `why` is
+optional ("The answer is …"). DS:0xD5, which Jessica's lessons set from the
+power, is left alone.
 
 **The Harkonnen patrol** (`engine/patrol.ts`; `findChoices` lists the
 choices with what blocks them, the Play tab dims those menu lines and lists
@@ -1239,7 +1254,8 @@ sprite apart (`figures`: slot, look, box, mirrored or flipped).
   figures aren't drawn on top). Painted in daylight; `eventTint` recolours
   it by height from the meeting's desert view (DN20 stray Fremen, DN26
   tracks, DN32 spice cache, DN29 wreck, DN35 patrol, VG06 cistern, DN30
-  trader, DN25 botanists) in daylight to the
+  trader, DN25 botanists, DN33 crashed trader, DS0 the Reverend Mothers'
+  cave) in daylight to the
   same view now (`bandTransfer`, nothing to do in daytime). The Game tab
   draws it over the paused game's room area (`GameLive`, the renderer's
   view rect), the meeting's text and choices below.

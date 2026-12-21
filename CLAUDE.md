@@ -425,7 +425,11 @@ python3 tools/condit_decompiler.py samples/CONDIT.HSQ --chains
   troop; send the troop at the sietch, its losses by army level, none from
   Average; bend a soldier's mind with Paul's powers; steal laser guns;
   dimmed choices say why; a broken patrol's camp may give guns, spice, an
-  ornithopter or cost its garrison), a cistern under the
+  ornithopter or cost its garrison), a crashed trader (from
+  GameStage 0x4F: a free ornithopter of the sietch for 2000–2500 kg, or
+  its Fremen mend his for 500), the Reverend Mothers' test (with Paul's
+  powers: a Fremen lore question in a cave, DS0; power ±1–10, never
+  below 2), a cistern under the
   plants (only where it's green: water +0x1B for the nearest wind-trap), a
   water trader (water for spice / krys / lasers / weirding from the
   nearest wind-trap's sietch); and **the botanists' camp** (fixed square
