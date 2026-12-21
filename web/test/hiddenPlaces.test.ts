@@ -1,7 +1,7 @@
 /**
  * Places the game never reveals (codecs/constants.ts NEVER_FOUND): every
  * chapter's routine run on a save from the start, what is still hidden
- * after it and why, and the Save editor's reveal (DuneSave.revealPlace,
+ * after it and why, and the Save editor's reveal (story.ts revealPlace,
  * loc_0425B) with the place then entered by the rebuilt game.
  *
  * Run: npm test   (from web/)

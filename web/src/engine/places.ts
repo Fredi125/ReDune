@@ -14,15 +14,18 @@
  *                                         // when you fly near with someone from that chapter on (default 0)
  *         "onFoot": true,                 // only found by walking onto it in the desert, not
  *                                         // spotted from the air
- *         "ornithopters": 1               // equipment there (also harvesters, knives, guns,
+ *         "ornithopters": 1,              // equipment there (also harvesters, knives, guns,
  *                                         // weirdingModules, atomics, bulbs)
+ *         "gameName": "Arrakeen-Pyort"    // its name in the original game, where the ones with a
+ *                                         // sietch's rooms come one at a time in Celimyn-Tuek's record
+ *                                         // (engine/spareSlot.ts; default: a name free in its region)
  *       }
  *     ]
  *   }
  */
 import { EXTRA_DS, EXTRA_FIRST, type GameMemory } from "./memory";
 import type { WorldMap } from "./travel";
-import { locations, LOCATION_SIZE } from "./world";
+import { LOCATION_BASE, locations, LOCATION_SIZE } from "./world";
 
 export const PLACES_PATH = "WORLD/PLACES.JSON";
 export const MAX_PLACES = 256 - EXTRA_FIRST;
@@ -41,6 +44,10 @@ export interface PackPlace {
   onFoot?: boolean;
   /** Its pictures' folder, HD/PLACE/<art>/ (default: from its name; set it to keep them when renaming). */
   art?: string;
+  /** Its name in the original game, one of the game's own pairs ("Arrakeen-Pyort"): the moving sietch (engine/spareSlot.ts) gives it one free in its region otherwise. */
+  gameName?: string;
+  /** Its spice density (0–250, default: the place it's like): the original game only. */
+  density?: number;
   harvesters?: number;
   ornithopters?: number;
   knives?: number;
@@ -111,6 +118,8 @@ export function installPlaces(mem: GameMemory, map: WorldMap, places: PackPlace[
   mem.extraArt = [];
   const taken = new Map<number, string>();
   for (const l of locations(mem)) taken.set(mem.u16(l.ds + 6), l.name);
+  // a save from the original with the moving sietch there: Celimyn-Tuek's record is this place already (engine/spareSlot.ts)
+  const slotCell = mem.u16(LOCATION_BASE + LOCATION_SIZE * 69 + 6);
   const byName = new Map(locations(mem).map((l) => [l.name.toLowerCase(), l]));
   for (const p of places) {
     const like = p.like ? byName.get(p.like.toLowerCase()) : undefined;
@@ -123,6 +132,10 @@ export function installPlaces(mem: GameMemory, map: WorldMap, places: PackPlace[
     const lon = map.snap(p.lon, p.lat);
     const cell = map.cell(lon, p.lat);
     const clash = taken.get(cell);
+    if (clash && cell === slotCell && mem.u16(LOCATION_BASE + LOCATION_SIZE * 69 + 2) === lon) {
+      problems.push(`${p.name}: in this save it's in Celimyn-Tuek's record (the moving sietch brought it there in the original), as ${clash}`);
+      continue;
+    }
     if (clash) {
       problems.push(`${p.name}: on the same map cell as ${clash}; move it a little`);
       continue;

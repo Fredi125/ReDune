@@ -2031,8 +2031,8 @@ running program's memory (`game/memLink.ts`, `ui/GameLive.tsx`).
   dev server or build). The worker's hello is taken whenever it comes, and
   one that hasn't said it 3 s after the boot is asked once. The emulator
   files are served with `Cache-Control: no-cache`.
-* **Not here:** new places (the original has its 70 location records) and
-  longer walks. Those stay in the Play tab.
+* **Not here:** longer walks (Play tab only). New places come one at a
+  time, through the moving sietch (below).
 
 Checked in headless Chromium with a stand-in DNCDPRG.EXE (a COM program that
 loads a data segment built from SampleSave.SAV and replays the engine's own
@@ -2041,6 +2041,81 @@ out onto (1,0), round to B, along the path, the meeting at Q, ACCEPT → 37
 Fremen in the program's memory (190 → 227), no second meeting. With the real
 game (CD 3.7, Dec 2026): the link finds it and stays linked; the desert map
 and meetings there not checked yet.
+
+### The moving sietch: new places in the original
+
+The original's location table can't grow (see [New places](#new-places)),
+but it has one record nothing uses: Celimyn-Tuek, location 69 (DS:0x870,
+see [Map and flying](#map-and-flying)). The live link lends that record to
+the profile's new places (`WORLD/PLACES.JSON`), one at a time
+(`engine/spareSlot.ts`, `game/spareLive.ts`, panel in `ui/GameLive.tsx`).
+
+* **What makes a place there.** The record's +0/+1 name (draw_location_name
+  @0x62A6: COMMAND string +0, "-", string +1 + 0x0C, so only the game's own
+  pairs: 12 regions × second names 3–11 = Tabr…Pyort), +2/+4 the position
+  snapped to its cell (loc_0B5C5), +6 the cell (the offset in the map's
+  segment, `map_func` @0xB58B), +8 a sietch look (< 0x20: fortresses,
+  palaces and villages have rooms and people the record can't bring),
+  +0x0A/+0x0B found / stage gate, +0x10 the spice field under it in MAP2 and
+  +0x11 that field's size, +0x12 density, +0x14…0x1A equipment. Start-up
+  (@0x0169, once, never after loading a save) fills +6, +0x10 and +0x11 for
+  every location: +0x11 = (the field's cells in MAP2's first 0xC5F9 bytes
+  + 7) >> 4, the counts starting at 7 @0x0175 (checked on all 70 records of
+  3 saves). It also sets bit 0x40 on each location's cell @0x01A1, and that
+  bit is what landing and walking in (loc_04002 @0x400C), spotting from the
+  air (loc_04101 @0x4118) and the outside views (loc_04E12 @0x4E29) look for
+  before they look up the record by its cell (loc_0409A). A save doesn't
+  bring it back (restore_from_save_memory @0xB473 keeps the bits outside
+  0x30), so the link writes the record **and** the bit: the new cell's on
+  first, then the record, then the old cell's off (unless another location
+  is there). The map's segment comes from its far pointer DS:0xDCFE / 0xDD00
+  (offset = 0x62FC, the equator row; any other offset and the link leaves
+  the record alone). Every 2 s the bits are checked again (a save loaded in
+  the game has its own record but the map keeps the bits of before).
+* **Which place.** Each new place in the pack that has a sietch's rooms and
+  a cell of its own gets a record: the name the pack gives it (`gameName`,
+  e.g. `"Habbanya-Pyort"`, the Play tab's 📍 New places has a list of the
+  free ones), else the first free second name in the region of the real
+  location nearest to it; `found: "start"` = found with gate 0, a GameStage
+  = undiscovered with that gate (spotted from the air with someone along,
+  as loc_04101), `onFoot` = gate 0xFF. The record goes to the nearest place
+  that's found or whose chapter has come (Celimyn-Tuek's own included once
+  found), and stays where it is while the one it holds is no more than 3
+  cells further than the nearest. On the map screen (DS:0x46EB bit 0x80) the
+  new places are marked over the game's map, and pointing at one brings it
+  there, so it can be clicked and flown to like the others.
+* **What holds it** (`slotPins`): you're in it (DS:6 = 69 << 8 | 0x80, or
+  DS:0x114E = 69), based at it (DS:0x1150, unless flying), flying to it
+  (DS:0x11C5), a troop there or on its way (+4), a character there (+2 of
+  their record), a battle there (+0x0A bit 0x02), or the game's box for it
+  open (DS:0x46F8). So a troop stationed at a new place keeps the record
+  there, and from a new place you fly to a real one before another new
+  place can come.
+* **Kept between visits.** The record a place leaves (spice, equipment,
+  found, water) is kept in the browser by its picture folder and the game's
+  hour (DS:2, localStorage `redune.spare.stash`, 32 a place); coming back,
+  the latest one at or before the hour now is written back (an older save
+  gets the place as it was then, a first visit the pack's record). Bytes
+  0–7 (name, position, cell, look) always come from the pack.
+* **A save made with the record moved** keeps the place in record 69. In
+  the Game tab the link puts the bit back within 2 s of loading it. The
+  original on its own doesn't: start-up marks the cells of the EXE's own
+  records before any save is loaded, so the place shows on the map but you
+  can't land or walk in, and Celimyn-Tuek's old cell keeps a bit with no
+  record (harmless: loc_0409A then reports none, and its callers go on as
+  for plain desert). The Play tab knows the record from the pack (a place's
+  clash says "in this save it's in Celimyn-Tuek's record").
+
+Checked with `test/spareSlot.test.ts` (25: names, the field size rule on
+210 records, the choice, the stash, the pins; with the rebuilt engine:
+taking off to the record pins it, flying there lands in its first room,
+a place spotted from the air on the way to Arrakeen-Tabr, a save written
+with it moved) and in headless Chromium with a stand-in DNCDPRG.EXE (a COM
+program holding Stilgar.SAV's data segment and MAP.HSQ at the game's far
+pointer, dumping the record and both cells on a key): the record moved to
+"Oasis East" (Habbanya-Tsymyn) next to you, the bit on its cell set and
+Celimyn-Tuek's cleared; on the map screen pointing at "West Spring" moved
+it there (Habbanya-Pyort, look 5). Not yet checked with the real game.
 
 ## Not rebuilt yet
 

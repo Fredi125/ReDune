@@ -478,7 +478,14 @@ python3 tools/condit_decompiler.py samples/CONDIT.HSQ --chains
   over the game screen + in full below; meetings pause the game and write
   the troop's population back. Checked with a stand-in DNCDPRG.EXE; with
   the real game the link finds it and stays linked (the desert map and
-  meetings there not checked yet); new places stay Play-tab only. `WORLD/` files keep
+  meetings there not checked yet). **New places in the original**: the
+  moving sietch (`engine/spareSlot.ts`, `game/spareLive.ts`): the live link
+  lends Celimyn-Tuek's unused record 69 to the profile's PLACES.JSON places,
+  one at a time (the nearest; on the map screen the one you point at; held
+  while you're there, a troop or a character is): record + the cell's bit
+  0x40 (set at start-up only), names from the game's pairs (`gameName`),
+  sietch looks only, a place's record kept in the browser by game hour
+  between visits; checked with a stand-in EXE, not the real game yet. `WORLD/` files keep
   their folder in shared profiles and packs, never go on the game's drive.
   **The game's screen and sound in the Play tab** (Dec 2026,
   `game/panelRender.ts`, `engine/panel.ts`, `engine/music.ts`,

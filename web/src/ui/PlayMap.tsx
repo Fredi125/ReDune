@@ -30,7 +30,8 @@ import type { SceneFiles } from "../engine/scene";
 import { keyOf } from "../game/files";
 import { PlacePictures } from "./PlacePictures";
 import { useProfiles } from "./ProfileContext";
-import { GAME_STAGES } from "../codecs/constants";
+import { GAME_STAGES, locationName } from "../codecs/constants";
+import { SLOT, slotPlaces } from "../engine/spareSlot";
 import { hex, Tag } from "./shared";
 
 const W = 398;
@@ -362,6 +363,7 @@ export function TravelMap(props: TravelProps) {
       {!flyingNow && (
         <PlacesEditor
           mem={mem}
+          map={props.map}
           files={props.files}
           places={props.places}
           names={all.filter((l) => !isPackPlace(l)).map((l) => l.name)}
@@ -389,6 +391,7 @@ export function TravelMap(props: TravelProps) {
 /** The profile's new places: name, where, which rooms, when they're found. */
 function PlacesEditor(props: {
   mem: GameMemory;
+  map: WorldMap;
   files: SceneFiles;
   places: PackPlace[];
   names: string[];
@@ -403,6 +406,14 @@ function PlacesEditor(props: {
   const profiles = useProfiles();
   const hasPictures = (p: PackPlace) => !!profiles.active?.files.some((f) => keyOf(f.path).startsWith(`HD/PLACE/${placeFolder(p)}/`));
   const numberOf = (p: PackPlace) => locations(props.mem).find((l) => isPackPlace(l) && l.name === p.name)?.n ?? null;
+  // In the original game (the Game tab) they come one at a time in Celimyn-Tuek's record, with a name of the game's own (engine/spareSlot.ts)
+  const forOriginal = useMemo(() => slotPlaces(props.mem, props.map, null, places), [props.mem, props.map, places]);
+  const freeNames = useMemo(() => {
+    const used = new Set(locations(props.mem).filter((l) => l.n !== SLOT && !isPackPlace(l)).map((l) => `${l.region}:${l.subregion}`));
+    const out: string[] = [];
+    for (let r = 1; r <= 12; r++) for (let sub = 3; sub <= 11; sub++) if (!used.has(`${r}:${sub}`) && !(r === 12 && sub === 5)) out.push(locationName(r, sub));
+    return out;
+  }, [props.mem]);
   return (
     <div className="panel" style={{ padding: 8 }} data-testid="places-editor">
       <div className="row small" style={{ gap: 8, alignItems: "center" }}>
@@ -473,6 +484,26 @@ function PlacesEditor(props: {
             >
               🖼 pictures{hasPictures(p) ? " ✓" : ""}
             </button>
+            {(() => {
+              const sp = forOriginal.list.find((q) => q.name === p.name);
+              const why = forOriginal.problems.find((x) => x.startsWith(`${p.name}:`));
+              const gn = p.gameName;
+              return sp ? (
+                <label className="row muted" style={{ gap: 3 }} title="Its name in the original game (the Game tab): the moving sietch brings it there in Celimyn-Tuek's record, under one of the game's own names" data-testid="place-game-name">
+                  in the original
+                  <select value={gn ?? ""} onChange={(e) => set(i, { gameName: e.target.value || undefined })}>
+                    <option value="">{gn ? "auto" : `${sp.gameName} (auto)`}</option>
+                    {freeNames.map((n) => (
+                      <option key={n} value={n}>{n}</option>
+                    ))}
+                  </select>
+                </label>
+              ) : (
+                <span className="muted" title={why ?? ""} data-testid="place-game-name">
+                  not in the original{why ? `: ${why.slice(p.name.length + 2)}` : ""}
+                </span>
+              );
+            })()}
             <button className="btn small" title="Remove it" onClick={() => props.save(places.filter((_, k) => k !== i))}>🗑</button>
             {pics === i && (
               <div style={{ flexBasis: "100%" }}>
@@ -485,7 +516,9 @@ function PlacesEditor(props: {
         <div className="small muted" style={{ marginTop: 6 }}>
           “Spotted” places appear when you fly near them with someone along once the story reaches that chapter, as the game's own sietches do;
           “👣 only on foot” ones only when you walk onto them in the desert. They
-          use the rooms (and HD pictures) of the location they're like; nobody lives there yet. A save made at one won't open there in the original.
+          use the rooms (and HD pictures) of the location they're like; nobody lives there yet. In the original game (the Game tab, its live link) the ones
+          with a sietch's rooms come one at a time in Celimyn-Tuek's record, the sietch the game never uses: the one nearest you, or the one you point at on its
+          map screen, under one of the game's own names.
         </div>
       )}
     </div>
