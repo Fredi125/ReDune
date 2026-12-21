@@ -34,6 +34,8 @@ import type { RGB, SpriteFile } from "../codecs/sprite";
 import { hsqDecompress } from "../codecs/compression";
 import type { GameMemory } from "../engine/memory";
 import { mapPosition, type WorldMap } from "../engine/travel";
+import { composeOverlay, invertOutline, overlayBases, WIDE_H, WIDE_S, WIDE_W, WideMap, wideScroll } from "../game/mapWide";
+import { MapZoomBar, stepZoom, useMapZoom } from "./MapZoomBar";
 import {
   GLOBE_CONTROLS,
   GLOBE_HOVER_MENU,
@@ -273,6 +275,8 @@ export function PlayGlobe(props: PlayGlobeProps) {
   const tab = useMemo(() => new GameTablat(props.tablat), [props.tablat]);
   /** DS:0x197C / 0x197E */
   const [view, setView] = useState<MapView>(() => mapViewAt(mem));
+  /** ours: the map sharper and wider (game/mapWide.ts), null = the game's picture */
+  const [zoom, setZoom] = useMapZoom();
   const [hoverName, setHoverName] = useState<string | null>(null);
   /** SEE SPICE DENSITY's window (DS:0x46EB & 0x40), and what the pointer is on in it */
   const [density, setDensity] = useState<DensityWindow | null>(null);
@@ -315,18 +319,40 @@ export function PlayGlobe(props: PlayGlobeProps) {
     drawMapScreen(fb, mapArt, map.cells, tab, view, markers);
     return fb;
   }, [mapArt, map, tab, view, markers, cellsRev]); // eslint-disable-line react-hooks/exhaustive-deps
+  // ours: the wider map (its places and you in its units, and its ground, green and markers drawn)
+  const wideMap = useMemo(() => (screen === "map" && zoom ? new WideMap(map, view, zoom) : null), [screen, zoom, map, view]);
+  const wideMarkers = useMemo(() => (wideMap ? wideMap.markers(mem) : []), [wideMap, mem, props.rev]); // eslint-disable-line react-hooks/exhaustive-deps
+  const wideBase = useMemo(() => {
+    if (!wideMap) return null;
+    const rgba = wideMap.terrain(mapPal);
+    wideMap.green(rgba, assets.onmap, mapPal);
+    wideMap.drawMarkers(rgba, wideMarkers, mapArt, mapPal);
+    return rgba;
+  }, [wideMap, wideMarkers, mapPal, mapArt, assets, cellsRev]); // eslint-disable-line react-hooks/exhaustive-deps
   // loc_06715: the troops' figures, put up again with the map
   const figures = useMemo(() => {
-    const spots = markers.filter((m) => m.place).map((m) => ({ place: m.place!, x: m.x, y: m.y }));
-    return new MapFigures(assets.onmap, troopMarkers(mem, map, view, spots));
-  }, [assets, mem, map, view, markers]);
+    const spots = (wideMap ? wideMarkers : markers).filter((m) => m.place).map((m) => ({ place: m.place!, x: m.x, y: m.y }));
+    return new MapFigures(assets.onmap, wideMap ? troopMarkers(mem, map, view, spots, undefined, wideMap.proj) : troopMarkers(mem, map, view, spots));
+  }, [assets, mem, map, view, markers, wideMap, wideMarkers]);
   /** The troops' figures for a view (to pick a troop right after the map moved). */
   const figuresFor = (v: MapView) => {
-    const spots = mapMarkers(mem, map, v)
+    const w = wideMap ? new WideMap(map, v, wideMap.zoom) : null;
+    const spots = (w ? w.markers(mem) : mapMarkers(mem, map, v))
       .filter((m) => m.place)
       .map((m) => ({ place: m.place!, x: m.x, y: m.y }));
-    return troopMarkers(mem, map, v, spots);
+    return w ? troopMarkers(mem, map, v, spots, undefined, w.proj) : troopMarkers(mem, map, v, spots);
   };
+  /** Where each troop's figure is centred, on the game's screen (for tests: "id:x,y"). */
+  const figureSpots = () =>
+    figures.list
+      .map((f) => {
+        const s = assets.onmap.size(f.sprite) ?? { w: 0, h: 0 };
+        const k = wideMap ? wideMap.m / WIDE_S : 1;
+        return `${mem.u8(f.troop)}:${Math.floor((f.x + s.w / 2) * k)},${Math.floor((f.y + s.h / 2) * k)}`;
+      })
+      .join(" ");
+  /** A click on the game's screen where the map's markers and figures are (units on the wider map). */
+  const mapPoint = (x: number, y: number) => (wideMap ? wideMap.unitsAt(x, y) : { x, y });
   // loc_0697C: the marker over the picked troop (0x1916, slower, out of reach)
   useEffect(() => {
     figures.setMarker(contact ? contact.troop : null, contact ? (contact.far ? MARKER_FAR : MARKER_NEAR) : null);
@@ -450,7 +476,7 @@ export function PlayGlobe(props: PlayGlobeProps) {
     // with the density window open: under it while a destination is picked, over it after an answer
     if (density && !prompt && !boxOver) return null;
     const f = figures.figureOf(contact.troop);
-    const box = talkBox(f ? f.y : null, boxAt.current);
+    const box = talkBox(f ? (wideMap ? wideMap.gameY(f.y) : f.y) : null, boxAt.current);
     boxAt.current = { y0: box.y0 };
     if (prompt) {
       // loc_080DF: the words cleared, the prompt lower down when the box is low (y ≥ 0x32), 0x19 high
@@ -504,21 +530,46 @@ export function PlayGlobe(props: PlayGlobeProps) {
       fb = gs.screen;
       pal = globePal;
     } else {
+      // the boxes over the map, in the order the game puts them up
+      const boxes = (fb: Uint8Array) => {
+        const windowUp = !!(density && assets.map2);
+        if (talkView && !(windowUp && boxOver)) drawTroopTalk(fb, assets.onmap, assets.tall, talkView);
+        if (density && assets.map2) {
+          const troop = contact ? { t: contact.troop, route: routeOf(contact.troop) } : undefined;
+          windowPlaces.current = drawDensityWindow(fb, { ...mapArt, small: assets.small, map2: assets.map2 }, tab, mem, map, density, wideMap ? wideMap.view : view, caption(), troop, wideMap?.k ?? 1);
+          c.dataset.windowPlaces = windowPlaces.current.map((m) => `${m.x},${m.y}`).join(" ");
+          if (dHover.shade !== null && density.mode === "spice" && !dHover.place) xorLegendBox(fb, density, dHover.shade);
+          if (drag) xorOutline(fb, drag.x, drag.y, DENSITY_SIZE.w, DENSITY_SIZE.h);
+        }
+        if (talkView && windowUp && boxOver) drawTroopTalk(fb, assets.onmap, assets.tall, talkView);
+        if (equipView) drawEquipmentPanels(fb, assets.onmap, assets.tall, equipView);
+        if (!talkView && !windowUp && st.current.info > 0 && infoCodes) drawMapInfo(fb, assets.tall, infoCodes);
+      };
+      pal = mapPal;
+      if (wideMap && wideBase) {
+        // ours: the sharper, wider map; the boxes drawn by the game's routines and blown up over it
+        const [a, b] = overlayBases();
+        boxes(a);
+        boxes(b);
+        const rgba = wideBase.slice();
+        wideMap.drawFigures(rgba, figures, assets.onmap, mapPal);
+        composeOverlay(rgba, a, b, mapPal);
+        if (drag && density) {
+          const o = new Uint8Array(VIEW_W * VIEW_H);
+          xorOutline(o, drag.x, drag.y, DENSITY_SIZE.w, DENSITY_SIZE.h);
+          invertOutline(rgba, o, a, b);
+        }
+        shown.current = a;
+        if (talkView && props.leaderFace) {
+          const under = density && !boxOver ? { x0: density.x, y0: density.y, x1: density.x + DENSITY_SIZE.w, y1: density.y + DENSITY_SIZE.h } : null;
+          drawFace(rgba, props.leaderFace, talkView.box.face, under, WIDE_S);
+        }
+        c.getContext("2d")!.putImageData(new ImageData(rgba, WIDE_W, WIDE_H), 0, 0);
+        return;
+      }
       fb = mapFb.slice();
       figures.draw(fb);
-      const windowUp = !!(density && assets.map2);
-      if (talkView && !(windowUp && boxOver)) drawTroopTalk(fb, assets.onmap, assets.tall, talkView);
-      if (density && assets.map2) {
-        const troop = contact ? { t: contact.troop, route: routeOf(contact.troop) } : undefined;
-        windowPlaces.current = drawDensityWindow(fb, { ...mapArt, small: assets.small, map2: assets.map2 }, tab, mem, map, density, view, caption(), troop);
-        c.dataset.windowPlaces = windowPlaces.current.map((m) => `${m.x},${m.y}`).join(" ");
-        if (dHover.shade !== null && density.mode === "spice" && !dHover.place) xorLegendBox(fb, density, dHover.shade);
-        if (drag) xorOutline(fb, drag.x, drag.y, DENSITY_SIZE.w, DENSITY_SIZE.h);
-      }
-      if (talkView && windowUp && boxOver) drawTroopTalk(fb, assets.onmap, assets.tall, talkView);
-      if (equipView) drawEquipmentPanels(fb, assets.onmap, assets.tall, equipView);
-      if (!talkView && !windowUp && st.current.info > 0 && infoCodes) drawMapInfo(fb, assets.tall, infoCodes);
-      pal = mapPal;
+      boxes(fb);
     }
     shown.current = fb;
     const rgba = viewRgba(fb, pal);
@@ -560,7 +611,7 @@ export function PlayGlobe(props: PlayGlobeProps) {
       setCellsRev((r) => r + 1);
       props.onChange();
     }
-    setDensity(openDensity(view, lastSpot.current));
+    setDensity(openDensity(wideMap ? wideMap.view : view, lastSpot.current));
     setDHover({ place: null, strip: false, shade: null });
     setBoxOver(false);
     return true;
@@ -582,7 +633,7 @@ export function PlayGlobe(props: PlayGlobeProps) {
       setDensity((d) => (d ? scrollDensity(d, MAP_SCROLL[dir]) : d));
       setBoxOver(false);
     } else {
-      setView((v) => scrollMapView(v, dir));
+      setView((v) => (zoom ? wideScroll(v, dir, zoom.k) : scrollMapView(v, dir)));
       // the map drawn again: a troop sent off keeps its marker, its leader's box goes
       if (released) setContact((c) => (c ? { ...c, line: null, equipment: null } : c));
     }
@@ -947,6 +998,10 @@ export function PlayGlobe(props: PlayGlobeProps) {
         else if (screen === "map" && contact) letGo();
         else if (screen === "map") backToRoom();
         else globeCommand("exit");
+      } else if (screen === "map" && (e.key === "+" || e.key === "=" || e.key === "-")) {
+        // ours: "-" shows more of Dune, "+" less (down to the game's own picture)
+        e.preventDefault();
+        setZoom(stepZoom(zoom, e.key === "-" ? 1 : -1));
       }
     };
     window.addEventListener("keydown", onKey);
@@ -957,10 +1012,14 @@ export function PlayGlobe(props: PlayGlobeProps) {
     const r = e.currentTarget.getBoundingClientRect();
     return { x: Math.floor(((e.clientX - r.left) / r.width) * VIEW_W), y: Math.floor(((e.clientY - r.top) / r.height) * VIEW_H) };
   };
-  const placeAt = (x: number, y: number) => markerAt(markers, x, y, (m) => (m.sheet === "ONMAP" ? assets.onmap : assets.icones).size(m.sprite))?.place ?? null;
+  const placeAt = (x: number, y: number) => {
+    const p = mapPoint(x, y);
+    return markerAt(wideMap ? wideMarkers : markers, p.x, p.y, (m) => (m.sheet === "ONMAP" ? assets.onmap : assets.icones).size(m.sprite))?.place ?? null;
+  };
   /** Ours: what a troop's figure is (its occupation, COMMAND 0x24 + job, and how many). */
   const troopAt = (x: number, y: number): string | null => {
-    const f = figures.at(x, y);
+    const p = mapPoint(x, y);
+    const f = figures.at(p.x, p.y);
     if (!f) return null;
     const occ = mem.u8(f.troop + 3);
     const who = mem.u8(f.troop + 0x10) & 0x80 ? "Harkonnen troop" : occ & 0x80 ? "Fremen troop (not with you yet)" : "Fremen troop";
@@ -976,7 +1035,8 @@ export function PlayGlobe(props: PlayGlobeProps) {
    * troop picked is let go (loc_08763).
    */
   const mapClick = (x: number, y: number) => {
-    const f = figures.at(x, y);
+    const p = mapPoint(x, y);
+    const f = figures.at(p.x, p.y);
     if (f && mem.u8(f.troop + 3) < 0x80) {
       if (powers(mem) < 2 && mem.u16(f.troop + 4) !== mem.u16(0x114e)) return;
       const id = mem.u8(f.troop);
@@ -1075,12 +1135,14 @@ export function PlayGlobe(props: PlayGlobeProps) {
       <div style={{ position: "relative", width: 960, maxWidth: "100%" }}>
         <canvas
           ref={canvas}
-          width={VIEW_W}
-          height={VIEW_H}
+          width={wideMap ? WIDE_W : VIEW_W}
+          height={wideMap ? WIDE_H : VIEW_H}
           data-testid={screen === "map" ? "play-map-screen" : "play-globe"}
           data-view={`${view.lon},${view.lat}`}
+          data-zoom={wideMap ? wideMap.zoom.label : "game"}
           data-density={density ? `${density.mode},${density.x},${density.y},${density.view.lon},${density.view.lat}` : ""}
           data-figures={screen === "map" ? figures.list.length : ""}
+          data-figure-spots={screen === "map" ? figureSpots() : ""}
           data-contact={contact ? `${contact.id},${contact.far ? "far" : "near"}` : ""}
           data-line={contact?.line?.text ?? ""}
           data-order={order ? (order.kind === "move" ? `move:${order.pick.route.filter(Boolean).length}` : order.kind) : released ? "released" : ""}
@@ -1117,6 +1179,7 @@ export function PlayGlobe(props: PlayGlobeProps) {
             {hoverName}
           </div>
         )}
+        {screen === "map" && <MapZoomBar zoom={zoom} onZoom={setZoom} />}
       </div>
       <div style={{ width: 960, maxWidth: "100%" }}>
         <PlayPanel
@@ -1180,7 +1243,14 @@ function talkLines(font: GameFont, codes: number[], width: number): number[][] {
  * from his close-up isn't decoded): the top of the close-up, a square
  * round his head, scaled to the square inside the edge.
  */
-function drawFace(rgba: Uint8ClampedArray, img: CloseUpImage, r: { x0: number; y0: number; x1: number; y1: number }, under: { x0: number; y0: number; x1: number; y1: number } | null = null): void {
+function drawFace(
+  rgba: Uint8ClampedArray,
+  img: CloseUpImage,
+  r: { x0: number; y0: number; x1: number; y1: number },
+  under: { x0: number; y0: number; x1: number; y1: number } | null = null,
+  /** ours: canvas pixels a pixel of the game's screen (the wider map's canvas) */
+  scale = 1,
+): void {
   let top = img.height;
   let sum = 0;
   let n = 0;
@@ -1198,18 +1268,19 @@ function drawFace(rgba: Uint8ClampedArray, img: CloseUpImage, r: { x0: number; y
   const cx = Math.round(sum / n);
   const sx0 = Math.max(0, Math.min(img.width - side, cx - (side >> 1)));
   const sy0 = Math.max(0, Math.min(img.height - side, top));
-  const w = r.x1 - r.x0 - 2;
-  const h = r.y1 - r.y0 - 2;
+  const w = (r.x1 - r.x0 - 2) * scale;
+  const h = (r.y1 - r.y0 - 2) * scale;
+  const stride = VIEW_W * scale;
   for (let y = 0; y < h; y++)
     for (let x = 0; x < w; x++) {
       const sx = sx0 + Math.floor((x * side) / w);
       const sy = sy0 + Math.floor((y * side) / h);
       const i = (sy * img.width + sx) * 4;
       if (!img.data[i + 3]) continue;
-      const px = r.x0 + 1 + x;
-      const py = r.y0 + 1 + y;
-      if (under && px >= under.x0 && px < under.x1 && py >= under.y0 && py < under.y1) continue;
-      const o = (py * VIEW_W + px) * 4;
+      const px = (r.x0 + 1) * scale + x;
+      const py = (r.y0 + 1) * scale + y;
+      if (under && px >= under.x0 * scale && px < under.x1 * scale && py >= under.y0 * scale && py < under.y1 * scale) continue;
+      const o = (py * stride + px) * 4;
       rgba[o] = img.data[i];
       rgba[o + 1] = img.data[i + 1];
       rgba[o + 2] = img.data[i + 2];

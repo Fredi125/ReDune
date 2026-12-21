@@ -142,6 +142,12 @@ export interface TroopMarker {
   start: number;
 }
 
+/** Ours: a map screen other than the game's (signed positions, no 16-bit wrap). */
+export interface MapProjection {
+  pos(lon: number, lat: number): { x: number; y: number };
+  near(x: number, y: number): boolean;
+}
+
 /** A place on the map screen and where its marker is (DS:0xA5C0). */
 export interface PlaceSpot {
   place: LocationRec;
@@ -154,7 +160,15 @@ export interface PlaceSpot {
  * the list's order) and every troop on the move whose spot is near the view
  * (−16 < x < 328, −16 < y < 160).
  */
-export function troopMarkers(mem: GameMemory, map: WorldMap, view: MapView, places: PlaceSpot[], rng: GameRandom = random): TroopMarker[] {
+export function troopMarkers(
+  mem: GameMemory,
+  map: WorldMap,
+  view: MapView,
+  places: PlaceSpot[],
+  rng: GameRandom = random,
+  /** ours: another projection (game/mapWide.ts): where a position goes, and the area round the view a walking troop is put up in */
+  proj?: MapProjection,
+): TroopMarker[] {
   const out: TroopMarker[] = [];
   const add = (t: number, x: number, y: number) => {
     const anim = troopAnim(mem, t);
@@ -164,6 +178,11 @@ export function troopMarkers(mem: GameMemory, map: WorldMap, view: MapView, plac
     out.push({ troop: t, anim, frames, x, y, start: frames.length > 1 ? rng.upTo(frames.length - 1) : 0 });
   };
   const moving = (t: number) => {
+    if (proj) {
+      const p = proj.pos(mem.u16(t + 6), mem.u16(t + 8));
+      if (proj.near(p.x, p.y)) add(t, p.x, p.y);
+      return;
+    }
     const p = mapScreenPos(map, view, mem.u16(t + 6), mem.u16(t + 8));
     const x = s16(p.x);
     const y = s16(p.y);
@@ -180,7 +199,7 @@ export function troopMarkers(mem: GameMemory, map: WorldMap, view: MapView, plac
         let slot = mem.u8(t + 2) - 1;
         if (mem.u8(p.place.ds + 0x0a) & 2) slot ^= 8;
         const [dx, dy] = SLOTS[slot & 0x0f];
-        add(t, p.x + dx, (p.y & 0xff) + dy);
+        add(t, p.x + dx, (proj ? p.y : p.y & 0xff) + dy);
       }
       id = mem.u8(t + 1);
     }

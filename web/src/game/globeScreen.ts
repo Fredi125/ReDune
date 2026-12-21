@@ -203,10 +203,15 @@ export interface MapArt {
  * bits) round `view`, and the markers (engine/globe.ts `mapMarkers`).
  */
 export function drawMapScreen(fb: Uint8Array, art: MapArt, cells: Uint8Array, tab: GameTablat, view: MapView, markers: MapMarker[]): void {
-  fb.fill(0);
-  for (const [x0, y0, x1, y1, c] of MAP_FRAME) outline(fb, x0, y0, x1, y1, c);
+  drawMapFrame(fb);
   drawMapView(fb, cells, tab, view.lon, view.lat - MAP_VIEW_ROWS_ABOVE);
   drawMarkers(fb, art, markers, MAP_CLIP);
+}
+
+/** The screen cleared to colour 0 and the frame round the view (loc_05B69). */
+export function drawMapFrame(fb: Uint8Array): void {
+  fb.fill(0);
+  for (const [x0, y0, x1, y1, c] of MAP_FRAME) outline(fb, x0, y0, x1, y1, c);
 }
 
 function drawMarkers(fb: Uint8Array, art: MapArt, markers: MapMarker[], clip: Rect): void {
@@ -376,6 +381,8 @@ export function drawDensityWindow(
   main: MapView,
   caption: DensityCaption,
   troop?: { t: number; route: readonly number[] | null },
+  /** ours: how many times more of Dune the map screen shows (the dotted box grows with it) */
+  zoom = 1,
 ): MapMarker[] {
   blit(fb, art.onmap.sprite(DENSITY_FRAME), w.x, w.y);
   const vx = w.x + DENSITY_VIEW.dx;
@@ -388,7 +395,7 @@ export function drawDensityWindow(
   if (troop)
     for (const l of routeLines(mem, map, w, troop.t, troop.route)) patternLine(fb, VIEW_W, l.x1, l.y1, l.x2, l.y2, ROUTE_LINE.colour, ROUTE_LINE.pattern, clip);
   drawDensityCaption(fb, art, w, caption);
-  const box = mainViewBox(map, w, main);
+  const box = mainViewBox(map, w, main, zoom);
   if (box) {
     const c = MAIN_VIEW_BOX.colour;
     const p = MAIN_VIEW_BOX.pattern;

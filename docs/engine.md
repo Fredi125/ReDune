@@ -679,6 +679,42 @@ globe, turning, results, a click on the planet, back).
 turning back (12 ticks a step): the game draws them as fast as the machine
 goes.
 
+**Ours: the map sharper and wider** (`game/mapWide.ts`, buttons
+`ui/MapZoomBar.tsx` over the map's top right, `-` / `+` keys, kept in the
+browser; 2× to start with). "Game" is the game's own 320 × 152 picture
+above. The others draw SEE DUNE MAP on a 960 × 456 canvas (3 pixels for
+each of the game's), 1×, 1.5×, 2×, 3× as many cells each way or "All" of
+Dune (every row in view, the map's sinusoidal shape, black past a row's
+end or a pole):
+
+* The ground: per canvas pixel the height blended between the four cells
+  round it, then the nearest of the shades 0x10 + height, as entry 29's
+  pixels are (index 0x10 + (16h + 8) / 16), so its bands and rings stay
+  with smooth edges. Entry 29 ramps each cell's 4 pixels in from the cell
+  before (loc 0x1EF4: the first pixel is the last cell's shade), so a
+  cell's own shade shows a cell east of its longitude; kept, so the ground
+  sits under the places as in the game. At 1× the middle of each 3 × 3
+  block is the game's pixel: 93 % the same shade, the rest one off (the
+  game's fractions are quarters of a cell, ours exact).
+* The green cells (loc_0633B), shrunk with the cells; the places and you
+  (loc_05DCE, loc_06314) and the troops' figures (loc_06715) 3, 2, 2, 1.5
+  and 1 times their size, in units of that many canvas pixels, so the
+  game's slots round a place and walk cycles keep their look (no `y &
+  0xFF` there: the units go past 255). Clicks and hovering find them in the
+  same units. A layer laid over the canvas in the game's 320 × 152
+  coordinates places things with `WideMap.gamePos` (fractions kept).
+* The boxes (the frame, the leader's box with his face drawn at the
+  canvas's resolution, SEE SPICE DENSITY's window, the equipment panels,
+  the rallied-troops box) are drawn by the game's routines into the 320 ×
+  152 picture twice, over the frame with the view cleared to 0 and to
+  0x80: the pixels the same in both are a box's and go over the map 3×.
+  The window's dragged outline (XOR 0x0F over the map) is the canvas's
+  colours turned round instead.
+* The view's centre stays within ±75 at 1× like the game's, nearer the
+  equator the wider (its bottom row at 92 or less; on the equator for
+  "All"); a scroll goes k times the game's step; the density window's
+  dotted box of the map's view is k times 80 × 40 cells.
+
 ### The troops on the map
 
 `engine/mapTroops.ts`, drawn by `MapFigures` in `game/globeScreen.ts`.

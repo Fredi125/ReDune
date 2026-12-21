@@ -322,18 +322,21 @@ const s16w = (v: number) => ((v & 0xffff) ^ 0x8000) - 0x8000;
 
 /**
  * loc_054AD: the dotted box of what the map screen shows (80 × 40 cells
- * round its centre), kept inside the window's view; null when it's flat.
+ * round its centre, `zoom` times that on our wider map), kept inside the
+ * window's view; null when it's flat.
  */
-export function mainViewBox(map: WorldMap, w: DensityWindow, main: MapView): { x1: number; y1: number; x2: number; y2: number } | null {
+export function mainViewBox(map: WorldMap, w: DensityWindow, main: MapView, zoom = 1): { x1: number; y1: number; x2: number; y2: number } | null {
   const p = densityPos(map, w, main.lon, main.lat);
   const sx = (v: number) => ((v & 0xffff) << 16) >> 16;
   const X = sx(p.x);
   const Y = sx(p.y);
   const b = MAIN_VIEW_BOX;
-  let x1 = X - b.left;
-  let x2 = X + b.right;
-  let y1 = Y - b.up;
-  let y2 = Y + b.down;
+  // ours: a wider map screen (zoom > 1) shows that many times as much round its centre
+  const z = (v: number) => Math.round(v * zoom);
+  let x1 = X - z(b.left);
+  let x2 = X + z(b.right);
+  let y1 = Y - z(b.up);
+  let y2 = Y + z(b.down);
   // signed against the left / top, unsigned against the right / bottom
   const lo = w.x + DENSITY_VIEW.dx;
   const hi = lo + DENSITY_VIEW.w - 1;
