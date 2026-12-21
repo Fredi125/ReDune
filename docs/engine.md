@@ -633,7 +633,7 @@ meetings stay on the square where a quest ended and can be met again:
 | Spot | Letter | A game has | Again after | On a revisit |
 | --- | --- | --- | --- | --- |
 | the botanists' camp | F | 2 | `botanists.every` (3) days | the camp's next trade; it grows a look each time |
-| the Reverend Mothers' cave | M | 1 | 5 days | another question |
+| the Reverend Mothers' cave | M | 1 | 5 days (`afterWater.every` = 2 after the Water of Life) | another question; after the Water of Life RAISE A NEW TROOP / TRAIN THE FREMEN (below) |
 | a spice blow | `*` | 4, one per region | 2 days | SEND A HARVESTER: a harvester of the sietch the quest started from (+0x14 − 1) renews its field by 2 or 3 levels (`RENEW_LEVELS`, a level = `DENSITY_LEVEL` 16 of +0x12, at most 250); dimmed without a harvester ("no harvester at X") or when the field is full |
 | a cistern | C | 4, one per region | 3 days | its water again for the nearest wind-trap |
 
@@ -656,6 +656,58 @@ are `spots` in WORLD/EVENTS.JSON (`max` 0–12, 0 = the meeting never stays;
 ```json
 { "spots": { "botanists": { "max": 2 }, "reverendMothers": { "max": 1, "every": 5 },
              "spiceBlow": { "max": 4, "every": 2 }, "cistern": { "max": 4, "every": 3 } } }
+```
+
+**The Reverend Mothers after the Water of Life** (`engine/council.ts`;
+DS:0x0A bit 1, set by loc_02CCF): the cave stops testing Paul. Its Reverend
+Mother speaks to him as Muad'Dib and offers two services, one a visit, then
+the cave is empty for `afterWater.every` (2) days. Both work at the sietch
+the cave belongs to (the one its quest started from):
+
+* **RAISE A NEW TROOP**: only once that sietch has a wind-trap (+0x0A bit
+  0x20; dimmed until then: "no wind-trap at X yet: there's no water there
+  for more mouths"), and only while it is still a Fremen sietch. The game
+  has 67 troop records and every sample save uses all of them, so a new
+  troop needs a free one (`raisePlan`, in this order):
+  1. a lost Fremen troop already at the sietch (+3 bit 0x20) is gathered
+     again;
+  2. with fewer than 8 Fremen troops there (loc_085CC's limit), a record
+     left by a removed troop (+4 = 0xFBC, a Harkonnen troop wiped out or
+     merged) or a lost Fremen troop elsewhere becomes a new troop at the
+     sietch: its map spot +6/+8 the sietch's, the stats of loc_075EA's troop
+     changing sides (motivation 0x14 + 0..15, spice and army skill 0x0A +
+     0..31, no equipment), `men` (100–227, Stilgar with you a quarter more)
+     Fremen;
+  3. else the nearest troop on your map not working for you yet (+3 & 0xE0
+     = 0x80, at a place you've found) is called to work for you where it is
+     (with none, the reason says how many wait in sietches you haven't found);
+  4. else the Fremen who come join the smallest of your troops at the
+     sietch (at most 255 men a troop).
+
+  Every troop raised is hired through **loc_066CE**, the routine the
+  Fremen chief's "come with me" calls (@0x9620 from loc_0961B, the chief's
+  troop = DS:0x4756; `recruitTroop`, troopWork.ts): only a troop with +3
+  bit 0x80 that isn't Harkonnen (+0x10 bit 0x80); DS:0x28 + 1 (troops
+  working for you; at DS:0x1178, 255 until chapter 0x48 sets it to DS:0x28
+  + 2, `set_game_phase(0x4C)`); charisma + 1 (@0x6F78); +3 = (+3 & 0x20) |
+  2 (waiting for orders), loc_06B25; +0x14 = the day (DS:2 >> 4); a place
+  not claimed yet (+0x0B = 0) gets +0x0B = 2 and its area (loc_0644E,
+  `claimArea` 0x20). loc_0961B then gives the prospectors (troop 3, DS:0x8E0)
+  +0x15 and DS:0x36 + 0x18 and seats the room again. The Play tab's chief
+  now hires his troop this way (`Talk.follow`).
+* **TRAIN THE FREMEN**: the Sayyadinas teach your troops at the sietch the
+  weirding way: army skill (+0x17) + `train` (4–10, Jessica with you half as
+  much again) for each of them not on the move (`skillUp`); dimmed with no
+  troop of yours there.
+
+`reverendMothers.afterWater` in WORLD/EVENTS.JSON: `on` (false: the test
+goes on after the Water of Life), `every` (1–60 days), `men` (1–255),
+`train` (0–80); the Rooms tab's Desert meetings card has a switch for it.
+The new lines are `council`, `raised`, `regathered`, `called`,
+`reinforced`, `trained` in `text`.
+
+```json
+{ "reverendMothers": { "afterWater": { "on": true, "every": 2, "men": [100, 227], "train": [4, 10] } } }
 ```
 
 **The botanists' camp** (`campEncounter`): each trade grows the camp, five

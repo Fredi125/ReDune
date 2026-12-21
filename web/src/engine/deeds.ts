@@ -66,11 +66,11 @@ export const HARAH = 0x08;
 
 export const COMPANION_HELP: Record<number, string> = {
   [GURNEY]: "a patrol fight: your Fremen fight one army level better",
-  [STILGAR]: "a patrol fight one level better too; half as many stray Fremen again join; at a spice blow the worm comes half as often",
+  [STILGAR]: "a patrol fight one level better too; half as many stray Fremen again join; at a spice blow the worm comes half as often; a troop the Reverend Mothers raise after the Water of Life: a quarter more men",
   [THUFIR]: "stealing laser guns: the sentries see you half as often; he tells a deserter's lie",
   [DUNCAN]: "the traders: a quarter more water from the water trader, a quarter more spice from the crashed trader",
   [CHANI]: "the Reverend Mothers' test: she strikes out one wrong answer",
-  [JESSICA]: "the Reverend Mothers' test: a wrong answer costs half as much power",
+  [JESSICA]: "the Reverend Mothers' test: a wrong answer costs half as much power; after the Water of Life, their training half as much again",
   [HARAH]: "a cistern: half as much water again",
 };
 

@@ -144,6 +144,8 @@ import {
   spotOpen,
   DEFAULT_SPOTS,
   DENSITY_LEVEL,
+  spotEvery,
+  afterWaterLabel,
 } from "../src/engine/encounters";
 import { fightOdds, squadAt } from "../src/engine/patrol";
 import {
@@ -330,7 +332,8 @@ import {
   takeFrom,
   troopStep,
 } from "../src/engine/troopOrders";
-import { applyJob, disc, GONE, greenDrift, joinPlace, leavePlace, newLog, placeName, sendTroop } from "../src/engine/troopWork";
+import { applyJob, disc, GONE, greenDrift, joinPlace, leavePlace, newLog, placeName, PROSPECTORS_DS, recruitTroop, removeTroop, sendTroop } from "../src/engine/troopWork";
+import { DEFAULT_AFTER_WATER, raisePlan, trainable, trainTroops } from "../src/engine/council";
 import { bindWorld, harkonnensGrow, passHours, reportText, roomsStillThere } from "../src/engine/hourly";
 import { closeMessage, emperorHour, gameDay as emperorDay, messageList, moodLevel, readMessage, sendShipment, shipmentDue, shipmentsCanStart, startShipments } from "../src/engine/emperor";
 import { clearEnd, endCommand, gameEnd } from "../src/engine/ending";
@@ -5033,6 +5036,193 @@ console.log("\nMeetings in the desert:");
             JSON.stringify(qback.rules.reverendMothers) === JSON.stringify(qj.rules.reverendMothers) && defJson.questions === undefined && defJson.power.join() === "1,10" &&
             eq.trial!.answers.length === 2 && eq.trial!.why === "The answer is the mind-killer." && qbad.problems.length === 2 && qbad.rules.reverendMothers.questions.length === TRIAL_QUESTIONS.length,
           qbad.problems.join(" | "),
+        );
+      }
+      // The Reverend Mothers after the Water of Life (council.ts): no test; RAISE A NEW TROOP once the sietch has a wind-trap,
+      // TRAIN THE FREMEN; one a visit, every 2 days. A raised troop is hired through the chief's routine (loc_066CE).
+      if (savs[1]) {
+        const RC = parseEventRules("{}").rules;
+        const drink = (m: ReturnType<typeof fresh>) => {
+          m.mem.set8(0x0a, m.mem.u8(0x0a) | 2);
+          m.mem.set16(0x1176, 30);
+          return m;
+        };
+        const homeOf = (m: ReturnType<typeof fresh>) => location(m.mem, place(m.mem).location)!;
+        const meetC = (m: ReturnType<typeof fresh>, r = RC) => pathEncounter(m.mem, "reverendMothers", r, newEventState(), m.map, undefined, undefined, homeOf(m)) as FindEncounter;
+        const windtrap = (m: ReturnType<typeof fresh>, on: boolean) => {
+          const h = homeOf(m);
+          m.mem.set8(h.ds + 0x0a, on ? m.mem.u8(h.ds + 0x0a) | 0x20 : m.mem.u8(h.ds + 0x0a) & ~0x20);
+        };
+        /** every troop in exactly one place's list, its +4 that place; the gone ones in none */
+        const chains = (m: ReturnType<typeof fresh>) => {
+          const seen = new Map<number, number>();
+          let wrongPlace = 0;
+          for (const l of locations(m.mem))
+            for (const t of troopsAt(m.mem, l)) {
+              seen.set(t.ds, (seen.get(t.ds) ?? 0) + 1);
+              if (m.mem.u16(t.ds + 4) !== l.ds) wrongPlace++;
+            }
+          // the table itself (allTroops reads the lists): records 1–67 with their id, not removed, not on the move (in no list)
+          let live = 0;
+          for (let id = 1; id <= 67; id++) {
+            const t = 0x8aa + 27 * (id - 1);
+            if (m.mem.u8(t) === id && m.mem.u16(t + 4) !== GONE && !(m.mem.u8(t + 3) & 0x40)) live++;
+          }
+          return { listed: seen.size, live, ok: wrongPlace === 0 && [...seen.values()].every((n) => n === 1) && seen.size === live };
+        };
+        const isHark = (m: ReturnType<typeof fresh>, t: number) => (m.mem.u8(t + 0x10) & 0x80) !== 0;
+
+        // the meeting: no test, two services; without a wind-trap RAISE is dimmed and changes nothing
+        setSeed(21);
+        const A = drink(fresh(savs[1]));
+        const home = homeOf(A);
+        windtrap(A, false);
+        const ea = meetC(A);
+        const ca = findChoices(A.mem, ea, RC);
+        const sa = A.mem.clone();
+        const ta = takeFind(A.mem, A.map, ea, RC, "raise");
+        const plain = drink(fresh(savs[1]));
+        plain.mem.set8(0x0a, plain.mem.u8(0x0a) & ~2);
+        const before = meetC(plain);
+        ok(
+          `the Reverend Mothers after the Water of Life at ${home.name}: no test (before it: ${before.trial ? "the test" : "?"}), ${ca.map((c) => c.action + (c.blocked ? " (dimmed)" : "")).join(" / ")}; without a wind-trap: "${ta}"`,
+          !!ea.council && !ea.trial && ea.view === MOTHERS_VIEW && ea.figures.length === 3 && !!before.trial && !before.council &&
+            ca.map((c) => c.id).join() === "raise,train" && !!ca[0].blocked?.includes("wind-trap") && !ca[1].blocked && ca[1].info.includes("army skill") &&
+            ta.startsWith("RAISE A NEW TROOP:") && ea.stage === "met" && !ea.taken && sa.data.every((b, i) => b === A.mem.data[i]) &&
+            meetText(ea, RC).includes("We test you no more"),
+          ca[0].blocked ?? "",
+        );
+
+        // a free record (a Harkonnen troop removed): a new Fremen troop at the sietch, hired like the chief's (loc_066CE)
+        const B = drink(fresh(savs[1]));
+        windtrap(B, true);
+        const hk = allTroops(B.mem).find((t) => isHark(B, t.ds) && t.ds !== PROSPECTORS_DS)!;
+        removeTroop(B.mem, hk.ds);
+        const eb = meetC(B);
+        const stilgar = !!eb.council?.stilgar;
+        const cb = findChoices(B.mem, eb, RC);
+        const n28 = B.mem.u8(0x28);
+        const ch = B.mem.u8(0x29);
+        const tb = takeFind(B.mem, B.map, eb, RC, "raise");
+        const nt = hk.ds;
+        const hb = homeOf(B);
+        const [lo, hi] = stilgar ? DEFAULT_AFTER_WATER.men.map((n) => Math.min(255, Math.round(n * 1.25))) : DEFAULT_AFTER_WATER.men;
+        const chB = chains(B);
+        const again = takeFind(B.mem, B.map, eb, RC, "train");
+        ok(
+          `a free record: troop ${B.mem.u8(nt)} raised at ${hb.name} (${B.mem.u8(nt + 0x1a)} Fremen, ${lo}–${hi}${stilgar ? " with Stilgar" : ""}), job ${B.mem.u8(nt + 3) & 15}; troops working for you ${n28} → ${B.mem.u8(0x28)}, charisma ${ch} → ${B.mem.u8(0x29)}; chains ${chB.listed}/${chB.live}; "${tb}"`,
+          !cb[0].blocked && cb[0].info.includes("a new troop") && eb.stage === "done" && !!eb.taken && again === "" &&
+            B.mem.u16(nt + 4) === hb.ds && troopsAt(B.mem, hb).some((t) => t.ds === nt) && B.mem.u8(nt + 3) === 2 && !isHark(B, nt) &&
+            B.mem.u16(nt + 6) === B.mem.u16(hb.ds + 2) && B.mem.u16(nt + 8) === B.mem.u16(hb.ds + 4) &&
+            B.mem.u8(nt + 0x1a) >= lo && B.mem.u8(nt + 0x1a) <= hi && B.mem.u8(nt + 0x19) === 0 &&
+            B.mem.u8(nt + 0x15) >= 0x14 && B.mem.u8(nt + 0x15) <= 0x23 && B.mem.u8(nt + 0x17) >= 0x0a && B.mem.u8(nt + 0x17) <= 0x29 &&
+            B.mem.u8(0x28) === n28 + 1 && B.mem.u8(0x29) === Math.min(0xff, ch + 1) && chB.ok && tb.includes(`troop ${B.mem.u8(nt)}`),
+          tb,
+        );
+
+        // a lost troop elsewhere is gathered again at the sietch; with no free record, a troop on your map not working
+        // for you yet is called where it is; with none, the Fremen who come join your troop there
+        const C = drink(fresh(savs[1]));
+        windtrap(C, true);
+        const hc = homeOf(C);
+        const lostT = allTroops(C.mem).find(
+          (t) => !isHark(C, t.ds) && t.ds !== PROSPECTORS_DS && C.mem.u16(t.ds + 4) !== hc.ds && !(C.mem.u8(t.ds + 3) & 0xe0),
+        )!;
+        C.mem.set8(lostT.ds + 3, C.mem.u8(lostT.ds + 3) | 0x20);
+        const pc = raisePlan(C.mem, hc, RC.reverendMothers.afterWater).plan;
+        const ec = meetC(C);
+        takeFind(C.mem, C.map, ec, RC, "raise");
+        const chC = chains(C);
+
+        const D = drink(fresh(savs[1]));
+        windtrap(D, true);
+        const waiting = locations(D.mem).find((l) => l.kind < 0x28 && l.status & 0x80 && troopsAt(D.mem, l).some((t) => !isHark(D, t.ds) && (D.mem.u8(t.ds + 3) & 0xe0) === 0x80))!;
+        const wt = troopsAt(D.mem, waiting).find((t) => !isHark(D, t.ds) && (D.mem.u8(t.ds + 3) & 0xe0) === 0x80)!;
+        const reinf = raisePlan(D.mem, homeOf(D), RC.reverendMothers.afterWater).plan;
+        const reinfT = reinf ? reinf.t : 0;
+        const popBefore = reinf ? D.mem.u8(reinfT + 0x1a) : 0;
+        D.mem.set8(waiting.ds + 0x0a, D.mem.u8(waiting.ds + 0x0a) & 0x7f);
+        const pd = raisePlan(D.mem, homeOf(D), RC.reverendMothers.afterWater).plan;
+        const pop = D.mem.u8(wt.ds + 0x1a);
+        const n28d = D.mem.u8(0x28);
+        const ed = meetC(D);
+        const td = takeFind(D.mem, D.map, ed, RC, "raise");
+
+        const E = drink(fresh(savs[1]));
+        windtrap(E, true);
+        const ee = meetC(E);
+        const te = takeFind(E.mem, E.map, ee, RC, "raise");
+        ok(
+          `lost troop ${C.mem.u8(lostT.ds)} gathered again at ${hc.name} (${pc?.how}); a waiting troop at ${waiting.name} once found: ${pd?.how}, hired there (${pop} Fremen, troops ${n28d} → ${D.mem.u8(0x28)}); none free: ${reinf?.how}, troop ${reinf ? E.mem.u8(reinfT) : "?"} ${popBefore} → ${E.mem.u8(reinfT + 0x1a)}`,
+          pc?.how === "lost" && pc.t === lostT.ds && C.mem.u16(lostT.ds + 4) === hc.ds && C.mem.u8(lostT.ds + 3) === 2 && chC.ok &&
+            reinf?.how === "reinforce" && pd?.how === "called" && pd.t === wt.ds && D.mem.u16(wt.ds + 4) === waiting.ds && (D.mem.u8(wt.ds + 3) & 0xef) === 2 &&
+            D.mem.u8(wt.ds + 0x1a) === pop && D.mem.u8(0x28) === n28d + 1 && td.includes(waiting.name) &&
+            E.mem.u8(reinfT + 0x1a) > popBefore && E.mem.u8(reinfT + 0x1a) <= 255 && E.mem.u8(0x28) === D.mem.u8(0x28) - 1 && te.includes(`${popBefore} → ${E.mem.u8(reinfT + 0x1a)}`),
+          te,
+        );
+
+        // training: army skill + 4–10 for each of your troops there, Jessica half as much again; nobody to train: dimmed
+        const F = drink(fresh(savs[1]));
+        const hf = homeOf(F);
+        const ts = trainable(F.mem, hf);
+        const sk = ts.map((t) => F.mem.u8(t + 0x17));
+        const ef = meetC(F);
+        const tf = takeFind(F.mem, F.map, ef, RC, "train");
+        const gain = ts.map((t, i) => F.mem.u8(t + 0x17) - sk[i]);
+        const jg = new Set<number>();
+        const pg = new Set<number>();
+        for (let k = 0; k < 60; k++) {
+          const G = drink(fresh(savs[1]));
+          const t0 = trainable(G.mem, homeOf(G))[0];
+          G.mem.set8(t0 + 0x17, 0x10);
+          const out = trainTroops(G.mem, homeOf(G), RC.reverendMothers.afterWater, k % 2 === 1);
+          (k % 2 ? jg : pg).add(out[0].after - out[0].before);
+        }
+        const H = drink(fresh(savs[1]));
+        for (const t of trainable(H.mem, homeOf(H))) H.mem.set8(t + 3, H.mem.u8(t + 3) | 0x40);
+        const ch2 = findChoices(H.mem, meetC(H), RC);
+        ok(
+          `TRAIN THE FREMEN at ${hf.name}: troops ${ts.map((t) => F.mem.u8(t)).join(", ")} +${gain.join(", +")}; alone +${Math.min(...pg)}…+${Math.max(...pg)}, with Jessica +${Math.min(...jg)}…+${Math.max(...jg)}; nobody there: "${ch2[1].blocked}"`,
+          ts.length > 0 && gain.every((g, i) => (g >= 4 && g <= 10) || F.mem.u8(ts[i] + 0x17) === 0xff) && ef.stage === "done" && tf.includes("army skill") &&
+            Math.min(...pg) >= 4 && Math.max(...pg) <= 10 && Math.min(...jg) >= 6 && Math.max(...jg) <= 15 && Math.max(...jg) > 10 &&
+            !!ch2[1].blocked?.includes("no troop of yours"),
+        );
+
+        // every 2 days after the Water of Life (the spot's own days before); afterWater.on false: the test goes on;
+        // EVENTS.JSON reads, writes back and reports bad values
+        const off = parseEventRules('{"reverendMothers": {"afterWater": {"on": false}}}');
+        const O = drink(fresh(savs[1]));
+        const eo = meetC(O, off.rules);
+        const custom = parseEventRules('{"reverendMothers": {"afterWater": {"every": 3, "men": [50, 60], "train": [1, 2]}}}');
+        const back = parseEventRules(eventRulesJson(custom.rules));
+        const bad = parseEventRules('{"reverendMothers": {"afterWater": {"every": 0, "men": [5, 900], "when": 1}}}');
+        ok(
+          `every ${spotEvery(RC, "reverendMothers", A.mem)} days after the Water of Life (${spotEvery(RC, "reverendMothers", plain.mem)} before, ${spotEvery(off.rules, "reverendMothers", O.mem)} with it off: the test); EVENTS.JSON afterWater read and written back; ${bad.problems.length} problems: ${bad.problems.join(" | ")}`,
+          spotEvery(RC, "reverendMothers", A.mem) === 2 && spotEvery(RC, "reverendMothers", plain.mem) === RC.spots.reverendMothers.every &&
+            spotEvery(off.rules, "reverendMothers", O.mem) === RC.spots.reverendMothers.every && !!eo.trial && !eo.council && off.problems.length === 0 &&
+            custom.problems.length === 0 && custom.rules.reverendMothers.afterWater.every === 3 && custom.rules.reverendMothers.afterWater.men.join() === "50,60" &&
+            JSON.stringify(back.rules.reverendMothers.afterWater) === JSON.stringify(custom.rules.reverendMothers.afterWater) &&
+            JSON.stringify(DEFAULT_EVENTS.reverendMothers.afterWater) === JSON.stringify(DEFAULT_AFTER_WATER) &&
+            bad.problems.length === 3 && bad.rules.reverendMothers.afterWater.every === 2 && afterWaterLabel(DEFAULT_AFTER_WATER).includes("every 2 days"),
+        );
+
+        // the chief's recruit (loc_066CE) on its own: only a troop not working for you yet; the story's count; an unclaimed place claimed
+        const R = fresh(savs[1]);
+        const w = allTroops(R.mem).find((t) => !isHark(R, t.ds) && (R.mem.u8(t.ds + 3) & 0xe0) === 0x80)!;
+        const wl = R.mem.u16(w.ds + 4);
+        R.mem.set8(wl + 0x0b, 0);
+        R.mem.set8(0x1178, R.mem.u8(0x28) + 1);
+        const mine = allTroops(R.mem).find((t) => !isHark(R, t.ds) && !(R.mem.u8(t.ds + 3) & 0xe0))!;
+        const hark = allTroops(R.mem).find((t) => isHark(R, t.ds))!;
+        const rs = R.mem.clone();
+        const r1 = recruitTroop(R.mem, R.map, mine.ds);
+        const r2 = recruitTroop(R.mem, R.map, hark.ds);
+        const same = rs.data.every((b, i) => b === R.mem.data[i]);
+        const r3 = recruitTroop(R.mem, R.map, w.ds);
+        ok(
+          `recruitTroop: yours already ${r1.joined}, a Harkonnen troop ${r2.joined} (nothing changes: ${same}); troop ${w.id} joins: ${r3.joined}, the story's count reached ${r3.story}, job ${R.mem.u8(w.ds + 3) & 15}, its place's area claimed (+0x0B ${R.mem.u8(wl + 0x0b)}), day ${R.mem.u8(w.ds + 0x14)}`,
+          !r1.joined && !r2.joined && same && r3.joined && r3.story && (R.mem.u8(w.ds + 3) & 0xef) === 2 && R.mem.u8(wl + 0x0b) === 2 &&
+            R.mem.u8(w.ds + 0x14) === ((R.mem.u16(2) >> 4) & 0xff),
         );
       }
       // The wreck's loot: a laser gun 40%, two 10%, two krys knives 30%, a knife and a gun 20% (the default); a profile can change it.

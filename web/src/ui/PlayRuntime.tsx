@@ -741,7 +741,7 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
       setTalk(null);
     }
     setScript(id);
-    const r = follow ? t.follow() : t.stay();
+    const r = follow ? t.follow(travel?.map ?? null) : t.stay();
     const who = nameOf(t.id);
     const result = follow ? (r.yes ? `${who} comes with you` : `${who} stays`) : r.yes ? `${who} stays here` : `${who} keeps following you`;
     setLog((g) => [

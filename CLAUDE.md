@@ -431,7 +431,11 @@ python3 tools/condit_decompiler.py samples/CONDIT.HSQ --chains
   GameStage 0x4F: a free ornithopter of the sietch for 2000–2500 kg, or
   its Fremen mend his for 500), the Reverend Mothers' test (with Paul's
   powers: a Fremen lore question in a cave, DS0; power ±1–10, never
-  below 2), a cistern under the
+  below 2; **after the Water of Life** no test, every 2 days RAISE A NEW
+  TROOP once the sietch has a wind-trap, from a free record, a lost troop,
+  the nearest waiting one or more men for yours, hired through the chief's
+  "come with me" routine loc_066CE, now ported, or TRAIN THE FREMEN: army
+  skill +4–10, `engine/council.ts`), a cistern under the
   plants (only where it's green: water +0x1B for the nearest wind-trap), a
   water trader (water for spice / krys / lasers / weirding from the
   nearest wind-trap's sietch); and **the botanists' camp** (met at a

@@ -90,6 +90,23 @@ export function EventPictures(props: { source: AssetSource }) {
         : "Couldn't save the switch.",
     );
   };
+  // the Reverend Mothers after the Water of Life (council.ts): their own switch, saved the same way
+  const [afterPending, setAfterPending] = useState<boolean | null>(null);
+  const afterOn = afterPending ?? events.rules.reverendMothers.afterWater.on;
+  useEffect(() => {
+    if (afterPending !== null && events.rules.reverendMothers.afterWater.on === afterPending) setAfterPending(null);
+  }, [events.rules, afterPending]);
+  const toggleAfter = async (on: boolean) => {
+    setAfterPending(on);
+    const r = events.rules;
+    const saved = await events.save({ ...r, reverendMothers: { ...r.reverendMothers, afterWater: { ...r.reverendMothers.afterWater, on } } });
+    if (!saved) setAfterPending(null);
+    setMsg(
+      saved
+        ? `The Reverend Mothers after the Water of Life: ${on ? "they raise troops and train your Fremen (no test)" : "the test goes on"}, in “${saved.profile.name}” (WORLD/EVENTS.JSON).`
+        : "Couldn't save the switch.",
+    );
+  };
   const [msg, setMsg] = useState("");
   const [busy, setBusy] = useState<string | null>(null);
   const input = useRef<HTMLInputElement>(null);
@@ -266,6 +283,16 @@ export function EventPictures(props: { source: AssetSource }) {
                     onChange={(ev) => void toggle(e.kind, ev.currentTarget.checked)}
                   />
                   {isOn(e.kind) ? "on in the game" : <span className="muted">off: never met</span>}
+                </label>
+              )}
+              {e.kind === "reverendMothers" && isOn(e.kind) && (
+                <label
+                  className="row small"
+                  style={{ gap: 6, alignItems: "center" }}
+                  title={`After Paul drinks the Water of Life the cave stops testing him: every ${events.rules.reverendMothers.afterWater.every} days it raises a new troop at its sietch (once that has a wind-trap) or trains your Fremen there`}
+                >
+                  <input type="checkbox" checked={afterOn} data-testid="event-after-water" onChange={(ev) => void toggleAfter(ev.currentTarget.checked)} />
+                  {afterOn ? "after the Water of Life: troops raised, Fremen trained" : <span className="muted">after the Water of Life: the test goes on</span>}
                 </label>
               )}
               <div className="row" style={{ gap: 6, alignItems: "center", flexWrap: "wrap" }}>
