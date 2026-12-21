@@ -15,7 +15,20 @@
  * download and remove for each.
  */
 
-import { botanistFigures, CAMP_LOOKS, crashFigures, CRASH_ORNI, type EventKind, EVENT_KINDS, mothersFigures, MOTHERS_VIEW, scoutFigures, strayFigures, traderFigures } from "../engine/encounters";
+import {
+  botanistFigures,
+  CAMP_LOOKS,
+  crashFigures,
+  CRASH_ORNI,
+  deserterFigures,
+  type EventKind,
+  EVENT_KINDS,
+  mothersFigures,
+  MOTHERS_VIEW,
+  scoutFigures,
+  strayFigures,
+  traderFigures,
+} from "../engine/encounters";
 import { OWNER_FIGURE } from "../engine/scene";
 import { type CampLook, drawCamp } from "./campDraw";
 import { DS_SAVED, GameMemory } from "../engine/memory";
@@ -175,6 +188,28 @@ export const EVENT_PICTURES: EventPictureInfo[] = [
     figures: mothersFigures(),
     scene:
       "a rock outcrop rising from the sand with a small cave in its foot where the attachment has its dark mouth. In the cave's mouth, lit from inside by the soft yellow light of a single glowglobe, three old Fremen women stand where the attachment's figures stand: a Fremen Reverend Mother in the middle, ancient, small and straight-backed, her eyes blue within blue from a lifetime of spice, in a black aba robe with its hood thrown back, and two Sayyadinas beside her in dark desert robes, their faces deeply lined, their hands folded. The figures in the attachment only mark where they stand: paint them as old women, not as the young woman shown. Paint the people in: the game draws nothing on top of this picture",
+  },
+  {
+    kind: "spiceBlow",
+    name: "A spice blow",
+    view: "DN28.HSQ",
+    figures: [],
+    scene:
+      "a spice blow in the middle distance: a dune has burst open and a great column of rust-orange dust and spice rises from it into the sky, spreading at the top like a slow cloud, the sand all round it stained deep rust-red and purple where the fresh spice has spilled, small clods still falling. In the foreground the dunes as they were, pale and untouched. Far off on the right, a faint ripple running across the sand towards the blow: the first wormsign. No people, no machines",
+  },
+  {
+    kind: "deserters",
+    name: "Harkonnen deserters",
+    view: "DN22.HSQ",
+    figures: deserterFigures(15),
+    scene:
+      "close up on the sand in the foreground, where the attachment's figures stand: four Harkonnen soldiers who have deserted, walking towards you with their hands raised and empty: black quilted armour torn and scorched, rust-red shoulder guards, no weapons, helmets gone, faces burnt by the sun and drawn with thirst and fear. Behind them their footprints run back over the dunes. Paint the people in: the game draws nothing on top of this picture",
+    people: {
+      looks: [{ look: 0x0c, as: "the deserters" }],
+      who: "Harkonnen soldiers",
+      scene: "close up on the sand in the foreground, where the attachment's figures stand, walking towards you with their hands raised and empty, their footprints running back over the dunes behind them",
+      state: "Show them as deserters: no weapons, their armour torn and scorched, helmets gone, faces burnt by the sun and drawn with thirst and fear",
+    },
   },
 ];
 

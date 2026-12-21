@@ -121,6 +121,8 @@ const MEETING_WHO: Partial<Record<EventKind, string>> = {
   botanists: "The botanists",
   crashedTrader: "In the dunes",
   reverendMothers: "In the cave",
+  spiceBlow: "In the dunes",
+  deserters: "On the dunes",
 };
 
 interface Said {
@@ -962,8 +964,8 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
       // a trade at the camp: it grows, and they're busy for a few days (kept in the browser, like the quests done)
       const fm = meeting.kind === "botanists" && meeting.taken ? footMapOf(mem) : null;
       if (fm) footMaps.current.campTraded(fm);
-      // the botanists' and the Reverend Mothers' lines change nothing until a trade / an answer
-      const kept = meeting.kind === "botanists" || meeting.kind === "reverendMothers" ? !!meeting.taken : true;
+      // the botanists', the Reverend Mothers' and the deserters' lines change nothing until a trade / an answer / taking them in
+      const kept = meeting.kind === "botanists" || meeting.kind === "reverendMothers" || meeting.kind === "deserters" ? !!meeting.taken : true;
       add.push(
         { who: "Paul", text: "", you: true, note: choice.action.toLowerCase() },
         meeting.kind === "reverendMothers"

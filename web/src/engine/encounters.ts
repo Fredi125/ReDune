@@ -82,11 +82,11 @@ export const EVENTS_PATH = "WORLD/EVENTS.JSON";
 /** Meetings that come by chance on longer walks (the Play tab), and at quests. */
 type RolledKind = "strayFremen" | "tracks";
 /** Meetings only at a quest's end (Q): something found or someone met, one choice. */
-export type QuestFindKind = "spiceCache" | "wreck" | "scouts" | "cistern" | "trader" | "crashedTrader" | "reverendMothers";
+export type QuestFindKind = "spiceCache" | "wreck" | "scouts" | "cistern" | "trader" | "crashedTrader" | "reverendMothers" | "spiceBlow" | "deserters";
 /** One-choice meetings: the quests' finds, and the botanists at their camp. */
 export type FindKind = QuestFindKind | "botanists";
 export type EventKind = RolledKind | FindKind;
-export const QUEST_FINDS: QuestFindKind[] = ["spiceCache", "wreck", "scouts", "cistern", "trader", "crashedTrader", "reverendMothers"];
+export const QUEST_FINDS: QuestFindKind[] = ["spiceCache", "wreck", "scouts", "cistern", "trader", "crashedTrader", "reverendMothers", "spiceBlow", "deserters"];
 export const FIND_KINDS: FindKind[] = [...QUEST_FINDS, "botanists"];
 export const EVENT_KINDS: EventKind[] = ["strayFremen", "tracks", ...FIND_KINDS];
 
@@ -263,6 +263,63 @@ export interface MothersRules extends FindRules {
 }
 /** Paul's power (DS:0x1176) never drops below this from the test: his powers stay woken. */
 export const MIN_POWER = 2;
+
+/**
+ * The spice blow's lines: `done` = the harvester worked the fresh field,
+ * then `eaten` (the worm took it) or `lifted` (an ornithopter carried it
+ * clear); `gathered` / `fled` = gathering by hand, with or without the worm.
+ */
+export interface SpiceBlowText extends FindText {
+  eaten: string;
+  lifted: string;
+  gathered: string;
+  fled: string;
+}
+/**
+ * A spice blow (from GameStage 0x4F, when Paul can ride a worm):
+ * `amount` = how much a harvester raises the field's density (+0x12, at
+ * most 250), `spice` = kg gathered by hand, `worm` = the percent chance the
+ * worm comes (half that while gathering, half again with Stilgar).
+ */
+export interface SpiceBlowRules extends FindRules {
+  spice: [number, number];
+  worm: number;
+  text: SpiceBlowText;
+}
+/** A sietch's spice density (+0x12; save +0x13), what mining yields (0..250). */
+export const DENSITY = 0x12;
+export const DENSITY_MAX = 0xfa;
+
+/**
+ * The deserters' lines: `done` = taken in (no spy, or you knew there was
+ * none), `spied` = taken in with a spy among them, `others` = the spy
+ * held, the others taken; what Paul (`probed…`) or Thufir (`questioned…`)
+ * finds out; `refused` = sent away.
+ */
+export interface DesertersText extends FindText {
+  spied: string;
+  others: string;
+  probed: string;
+  probedSpy: string;
+  questioned: string;
+  questionedSpy: string;
+  refused: string;
+}
+/**
+ * Harkonnen deserters (whenever there's a Harkonnen troop they could come
+ * from and a Fremen troop for them to join): `amount` = how many, `spies`
+ * = the percent chance one of them is a spy, `raid` = what his raid costs
+ * the troop (percent of its men, from..to), `train` = the army skill
+ * (+0x17, never past 0x50) the honest ones teach.
+ */
+export interface DesertersRules extends FindRules {
+  spies: number;
+  raid: [number, number];
+  train: [number, number];
+  text: DesertersText;
+}
+/** The army skill deserters train a troop up to at most (+0x17; 0x50 = level 5, Expert). */
+export const TRAIN_MAX = 0x50;
 
 /** Questions of Fremen lore, as the novel tells it (the game follows it). */
 export const TRIAL_QUESTIONS: TrialQuestion[] = [
@@ -454,6 +511,26 @@ export const FIND_INFO: Record<FindKind, { key: string; lo: number; hi: number; 
     label: (r) =>
       `a crashed trader, once Paul can ride a worm (GameStage 0x4F): ${r.amount[0]}–${r.amount[1]} kg of spice for a free ornithopter of the sietch you left (+0x15), or ${(r as CrashRules).repair ?? 500} kg for its Fremen mending his`,
   },
+  spiceBlow: {
+    key: "density",
+    lo: 1,
+    hi: DENSITY_MAX,
+    action: "SEND A HARVESTER",
+    label: (r) => {
+      const b = r as SpiceBlowRules;
+      return `a spice blow, once Paul can ride a worm (GameStage 0x4F): a harvester of the sietch you left raises its field's spice density (+0x12) by ${b.amount[0]}–${b.amount[1]}, or you gather ${b.spice[0]}–${b.spice[1]} kg by hand; a worm comes ${b.worm}% of the time (half that while gathering) and takes the harvester unless a free ornithopter lifts it`;
+    },
+  },
+  deserters: {
+    key: "men",
+    lo: 1,
+    hi: 100,
+    action: "TAKE THEM IN",
+    label: (r) => {
+      const d = r as DesertersRules;
+      return `Harkonnen deserters from the nearest garrison: ${d.amount[0]}–${d.amount[1]} men for the nearest Fremen troop, who teach it their drill (army skill +${d.train[0]}–${d.train[1]}); a spy among them ${d.spies}% of the time, whose raid costs the troop ${d.raid[0]}–${d.raid[1]}% of its men; Paul's powers or Thufir can tell`;
+    },
+  },
   reverendMothers: {
     key: "power",
     lo: 1,
@@ -464,10 +541,12 @@ export const FIND_INFO: Record<FindKind, { key: string; lo: number; hi: number; 
   },
 };
 
-export const FIND_TEXT: Record<Exclude<FindKind, "scouts" | "crashedTrader" | "reverendMothers">, FindText> & {
+export const FIND_TEXT: Record<Exclude<FindKind, "scouts" | "crashedTrader" | "reverendMothers" | "spiceBlow" | "deserters">, FindText> & {
   scouts: FindText & PatrolText;
   crashedTrader: CrashText;
   reverendMothers: MothersText;
+  spiceBlow: SpiceBlowText;
+  deserters: DesertersText;
 } = {
   spiceCache: {
     meet: "Where a dune has slid, the wind has bared a cache: sealed jars with a smuggler's mark scratched on the lids. They're full of spice.",
@@ -519,6 +598,29 @@ export const FIND_TEXT: Record<Exclude<FindKind, "scouts" | "crashedTrader" | "r
     nothing: "The cave is empty.",
     left: "You walk past the cave.",
   },
+  spiceBlow: {
+    meet: "The sand trembles underfoot. Ahead, a dune bursts open in a column of orange dust: a spice blow. Where it settles the sand lies rust-red and rich, a fresh field breathing spice, and the smell of it carries for miles. Where there is spice, the worm will come.",
+    done: "A harvester rolls out from {place} and works the fresh sand until dusk: the field round {place} is richer now, spice density {before} → {after}.",
+    eaten: "Then the wormsign: a ripple runs towards it under the sand, and the worm takes the harvester ({hBefore} → {hAfter} at {place}).",
+    lifted: "Then the wormsign: a ripple runs towards it under the sand, but an ornithopter from {place} lifts the harvester clear just in time.",
+    gathered: "You fill everything you carry with the fresh spice: {kg} for your stock ({kgBefore} → {kgAfter}).",
+    fled: "You've barely begun when the wormsign comes: you run for the rocks and leave the spice to the worm.",
+    nothing: "{place} has no harvester to send: you leave the spice to the worm.",
+    left: "You leave the spice to the worm.",
+  },
+  deserters: {
+    meet: "Over the crest of a dune come {n} men in torn Harkonnen uniforms, their hands raised and empty: deserters from the garrison at {from}. \"We've had enough of the Baron,\" says the eldest. \"Take us in, and we'll fight him at your side.\"",
+    done: "{n} deserters join the troop at {place} ({before} → {after}) and teach your Fremen the Harkonnens' drill: army skill {skillBefore} → {skillAfter}.",
+    spied: "{n} deserters join the troop at {place}. Two nights later one of them slips away to {from}, and the Harkonnens come back with him: the troop loses {lost} men ({before} → {after}), and the deserters are gone.",
+    others: "The spy is held at {place} for the Fremen to judge. The other {n} join the troop there ({before} → {after}) and teach your Fremen the Harkonnens' drill: army skill {skillBefore} → {skillAfter}.",
+    probed: "Paul reaches into their minds: there is fear in them, and anger at the Baron, but no lie. They're telling the truth.",
+    probedSpy: "Paul reaches into their minds: one of them hides something cold under his fear. He's a spy, sent to learn where your sietches lie.",
+    questioned: "{thufir} questions them one by one, in the flat voice of a Mentat: their stories hold. They're telling the truth.",
+    questionedSpy: "{thufir} questions them one by one, in the flat voice of a Mentat: one story doesn't hold. That one is a spy.",
+    refused: "You send them away. They walk off into the dunes, towards nowhere.",
+    nothing: "There's no Fremen troop of yours for them to join: you send them away.",
+    left: "You walk on and leave them to the desert.",
+  },
 };
 
 export interface EventRules {
@@ -532,6 +634,8 @@ export interface EventRules {
   botanists: BotanistRules;
   crashedTrader: CrashRules;
   reverendMothers: MothersRules;
+  spiceBlow: SpiceBlowRules;
+  deserters: DesertersRules;
   /** where the meetings wait with the original's steps: quests at some sietches */
   quests: QuestRules;
   /** raw charisma (DS:0x29, shown halved) for each deed (deeds.ts); 0 = none */
@@ -568,6 +672,8 @@ export const DEFAULT_EVENTS: EventRules = {
   botanists: { on: true, amount: [15, 25], place: "Tuono-Tabr", square: null, every: 3, spice: [300, 500], harvester: 25, text: FIND_TEXT.botanists },
   crashedTrader: { on: true, amount: [2000, 2500], repair: 500, text: FIND_TEXT.crashedTrader },
   reverendMothers: { on: true, amount: [1, 10], questions: TRIAL_QUESTIONS, text: FIND_TEXT.reverendMothers },
+  spiceBlow: { on: true, amount: [20, 60], spice: [100, 300], worm: 35, text: FIND_TEXT.spiceBlow },
+  deserters: { on: true, amount: [5, 15], spies: 35, raid: [10, 25], train: [4, 12], text: FIND_TEXT.deserters },
   quests: DEFAULT_QUESTS,
   charisma: DEFAULT_DEEDS,
   companions: true,
@@ -617,6 +723,14 @@ export function parseEventRules(text: string): { rules: EventRules; problems: st
     botanists: { ...DEFAULT_EVENTS.botanists, amount: [...DEFAULT_EVENTS.botanists.amount], spice: [...DEFAULT_EVENTS.botanists.spice], text: { ...FIND_TEXT.botanists } },
     crashedTrader: { ...DEFAULT_EVENTS.crashedTrader, amount: [...DEFAULT_EVENTS.crashedTrader.amount], text: { ...FIND_TEXT.crashedTrader } },
     reverendMothers: { ...DEFAULT_EVENTS.reverendMothers, amount: [...DEFAULT_EVENTS.reverendMothers.amount], questions: copyQuestions(TRIAL_QUESTIONS), text: { ...FIND_TEXT.reverendMothers } },
+    spiceBlow: { ...DEFAULT_EVENTS.spiceBlow, amount: [...DEFAULT_EVENTS.spiceBlow.amount], spice: [...DEFAULT_EVENTS.spiceBlow.spice], text: { ...FIND_TEXT.spiceBlow } },
+    deserters: {
+      ...DEFAULT_EVENTS.deserters,
+      amount: [...DEFAULT_EVENTS.deserters.amount],
+      raid: [...DEFAULT_EVENTS.deserters.raid],
+      train: [...DEFAULT_EVENTS.deserters.train],
+      text: { ...FIND_TEXT.deserters },
+    },
     quests: { ...DEFAULT_QUESTS, every: [...DEFAULT_QUESTS.every], length: [...DEFAULT_QUESTS.length] },
     charisma: { ...DEFAULT_DEEDS },
     companions: true,
@@ -723,7 +837,36 @@ export function parseEventRules(text: string): { rules: EventRules; problems: st
                 ? ["on", info.key, "repair", "text"]
                 : kind === "reverendMothers"
                   ? ["on", info.key, "questions", "text"]
-                  : ["on", info.key, "text"];
+                  : kind === "spiceBlow"
+                    ? ["on", info.key, "spice", "worm", "text"]
+                    : kind === "deserters"
+                      ? ["on", info.key, "spies", "raid", "train", "text"]
+                      : ["on", info.key, "text"];
+    const pair = (k: string, lo: number, hi: number, what: string): [number, number] | null => {
+      const v = o[k];
+      if (v === undefined) return null;
+      if (Array.isArray(v) && v.length === 2 && v.every((x) => Number.isInteger(x) && x >= lo && x <= hi) && (v[0] as number) <= (v[1] as number)) return [v[0] as number, v[1] as number];
+      problems.push(`${kind}.${k} should be [from, to], whole numbers from ${lo} to ${hi} (${what})`);
+      return null;
+    };
+    const percent = (k: string, what: string): number | null => {
+      const v = o[k];
+      if (v === undefined) return null;
+      if (typeof v === "number" && v >= 0 && v <= 100) return v;
+      problems.push(`${kind}.${k} should be a percent from 0 to 100 (${what})`);
+      return null;
+    };
+    if (kind === "spiceBlow") {
+      const b = r as SpiceBlowRules;
+      b.spice = pair("spice", 10, 10000, "kg of spice gathered by hand") ?? b.spice;
+      b.worm = percent("worm", "how often the worm comes") ?? b.worm;
+    }
+    if (kind === "deserters") {
+      const d = r as DesertersRules;
+      d.spies = percent("spies", "how often a spy is among them") ?? d.spies;
+      d.raid = pair("raid", 0, 100, "percent of the troop's men the spy's raid costs") ?? d.raid;
+      d.train = pair("train", 0, TRAIN_MAX, "army skill the honest ones teach") ?? d.train;
+    }
     if (kind === "crashedTrader" && o.repair !== undefined) {
       if (Number.isInteger(o.repair) && (o.repair as number) >= 10 && (o.repair as number) <= 10000) (r as CrashRules).repair = o.repair as number;
       else problems.push("crashedTrader.repair should be a whole number of kg of spice from 10 to 10000 (what he pays for your Fremen mending his ornithopter)");
@@ -942,7 +1085,11 @@ export function eventRulesJson(r: EventRules): string {
                       power: r.reverendMothers.amount,
                       ...(JSON.stringify(r.reverendMothers.questions) !== JSON.stringify(TRIAL_QUESTIONS) ? { questions: r.reverendMothers.questions } : {}),
                     }
-                  : { on: r[k].on, [FIND_INFO[k].key]: r[k].amount };
+                  : k === "spiceBlow"
+                    ? { on: r.spiceBlow.on, density: r.spiceBlow.amount, spice: r.spiceBlow.spice, worm: r.spiceBlow.worm }
+                    : k === "deserters"
+                      ? { on: r.deserters.on, men: r.deserters.amount, spies: r.deserters.spies, raid: r.deserters.raid, train: r.deserters.train }
+                      : { on: r[k].on, [FIND_INFO[k].key]: r[k].amount };
     const ft = changed(r[k].text, FIND_TEXT[k]);
     if (Object.keys(ft).length) f.text = ft;
     finds[k] = f;
@@ -1025,6 +1172,15 @@ export interface FindEncounter {
   trial?: { q: string; answers: string[]; right: number; why: string; struck?: string; softened?: boolean };
   /** what the crashed trader pays for the repair (Duncan's quarter on it) */
   repair?: number;
+  /** the spice blow: the density a harvester adds, the kg gathered by hand, the worm's percent (Stilgar halves it) */
+  blow?: { density: number; spice: number; worm: number };
+  /**
+   * the deserters (`amount` = how many): the garrison they come from (its
+   * troop), the Fremen troop they'd join (its place is `place`, named when
+   * it's on your map), whether one is a spy, who found out (Paul's powers,
+   * Thufir), the army skill they'd teach, what a spy's raid would cost
+   */
+  deserters?: { from: string; harkonnen: number; troop: number; named: boolean; spy: boolean; probed?: "paul" | "thufir"; train: number; raid: number };
   /** what the characters with you add (shown after the first line) */
   aid?: string[];
   /** the meeting's own desert view (the Reverend Mothers' rock), else the square's */
@@ -1035,7 +1191,7 @@ export interface FindEncounter {
 
 /** A find's choices (each a menu line): one for most, three for the patrol (patrol.ts); `blocked` says why one can't be made. */
 export interface FindChoice {
-  id: "take" | PatrolChoiceId | "orni" | "repair" | "test" | "decline" | "answer0" | "answer1" | "answer2" | "answer3";
+  id: "take" | PatrolChoiceId | "orni" | "repair" | "test" | "decline" | "answer0" | "answer1" | "answer2" | "answer3" | "harvest" | "gather" | "probe" | "others";
   action: string;
   blocked: string | null;
   info: string;
@@ -1063,6 +1219,7 @@ function findVars(e: FindEncounter): Record<string, string | number> {
   if (e.camp) Object.assign(v, { camp: CAMP_LOOKS[e.camp.stage - 1] }, giftText(e));
   if (e.kind === "crashedTrader") v.spice = `${e.amount.toLocaleString("en")} kg of spice`;
   if (e.trial) Object.assign(v, { q: e.trial.q, why: e.trial.why });
+  if (e.deserters) Object.assign(v, { from: e.deserters.from, place: e.deserters.named ? e.place?.name ?? "your sietch" : "a sietch you haven't found yet" });
   return v;
 }
 
@@ -1161,6 +1318,8 @@ export function pathKinds(mem: GameMemory, rules: EventRules, map?: WorldMap, sk
     // once Paul can ride a worm (CALL A WORM: panel.ts), and once his powers have woken
     if (k === "crashedTrader") return mem.u8(0x2a) >= WORM_STAGE;
     if (k === "reverendMothers") return mem.u16(0x1176) >= MIN_POWER && rules.reverendMothers.questions.length > 0;
+    if (k === "spiceBlow") return mem.u8(0x2a) >= WORM_STAGE;
+    if (k === "deserters") return !!map && !!nearestHarkonnenTroop(mem, map) && !!nearestFremenTroop(mem, map);
     return true;
   });
 }
@@ -1293,6 +1452,37 @@ function findMeeting(mem: GameMemory, map: WorldMap | undefined, kind: QuestFind
     if (aid.length) e.aid = aid;
     return e;
   }
+  if (kind === "spiceBlow") {
+    const r = rules.spiceBlow;
+    const pick = ([lo, hi]: [number, number]) => lo + (rng.rand() % (hi - lo + 1));
+    const density = pick(r.amount);
+    const spice = Math.max(10, Math.round(pick(r.spice) / 10) * 10);
+    const st = h.get(STILGAR);
+    const e: FindEncounter = { kind, stage: "met", amount: density, place: from ?? null, figures: [], blow: { density, spice, worm: st ? Math.round(r.worm / 2) : r.worm } };
+    if (st) e.aid = [`${st} posts watchers on the dunes: they'll see the wormsign in time, and the worm comes half as often.`];
+    return e;
+  }
+  if (kind === "deserters") {
+    const hk = map ? nearestHarkonnenTroop(mem, map) : null;
+    const fr = map ? nearestFremenTroop(mem, map) : null;
+    if (!hk || !fr) return null;
+    const r = rules.deserters;
+    const pick = ([lo, hi]: [number, number]) => lo + (rng.rand() % (hi - lo + 1));
+    // never more than the garrison has
+    const men = Math.max(1, Math.min(pick(r.amount), hk.troop.population - 1));
+    const spy = rng.rand() % 100 < r.spies;
+    const train = pick(r.train);
+    const raid = pick(r.raid);
+    const garrison = hk.troop.location && !(hk.troop.location.status & 0x80) ? hk.troop.location.name : "a Harkonnen fortress";
+    return {
+      kind,
+      stage: "met",
+      amount: men,
+      place: fr.troop.location,
+      figures: deserterFigures(men),
+      deserters: { from: garrison, harkonnen: hk.troop.id, troop: fr.troop.id, named: fr.named, spy, train, raid },
+    };
+  }
   const [lo, hi] = rules[kind].amount;
   let amount = lo + (rng.rand() % (hi - lo + 1));
   if (kind === "spiceCache") amount = Math.max(10, Math.round(amount / 10) * 10);
@@ -1351,10 +1541,26 @@ export function scoutFigures(): ViewFigure[] {
   ];
 }
 
+/** The deserters close by, hands raised: Harkonnen soldiers (the captain's look), two to four by how many came. */
+export function deserterFigures(men: number): ViewFigure[] {
+  const all: ViewFigure[] = [
+    { look: 0x0c, x: 132, feet: 140, flags: 0x01 },
+    { look: 0x0c, x: 176, feet: 143, flags: 0x10 },
+    { look: 0x0c, x: 214, feet: 137, flags: 0x12 },
+    { look: 0x0c, x: 100, feet: 135, flags: 0x03 },
+  ];
+  return all.slice(0, men >= 12 ? 4 : men >= 8 ? 3 : 2);
+}
+
+/** A troop by its id (1..68), as it is now. */
+const troopById = (mem: GameMemory, id: number) => allTroops(mem).find((t) => t.id === id) ?? null;
+
 /** The find's choices now (the patrol's depend on your troop at the sietch and Paul's powers). */
 export function findChoices(mem: GameMemory, e: FindEncounter, rules: EventRules): FindChoice[] {
   if (e.kind === "scouts" && e.patrol) return patrolOptions(mem, e.place, e.patrol, patrolRules(rules.scouts), patrolAid(mem, rules));
   if (e.kind === "crashedTrader") return crashChoices(mem, e);
+  if (e.kind === "spiceBlow" && e.blow) return blowChoices(mem, e);
+  if (e.kind === "deserters" && e.deserters) return deserterChoices(mem, e, rules);
   if (e.kind === "reverendMothers" && e.trial) {
     if (e.stage === "asked") return e.trial.answers.map((a, i) => ({ id: `answer${i}` as FindChoice["id"], action: a.toUpperCase(), blocked: null, info: "" }));
     const [lo, hi] = rules.reverendMothers.amount;
@@ -1386,6 +1592,104 @@ function crashChoices(mem: GameMemory, e: FindEncounter): FindChoice[] {
   return out;
 }
 
+/** The spice blow's choices: a harvester of the sietch you left to the fresh field, or gathering by hand. */
+function blowChoices(mem: GameMemory, e: FindEncounter): FindChoice[] {
+  const b = e.blow!;
+  const l = e.place;
+  const at = l && !(l.status & 0x80) ? l.name : "the sietch";
+  const out: FindChoice[] = [];
+  const harv = l && mem.has(l.ds + 0x1b) ? mem.u8(l.ds + 0x14) : 0;
+  if (!l || !mem.has(l.ds + 0x1b)) out.push({ id: "harvest", action: FIND_INFO.spiceBlow.action, blocked: "no sietch to send a harvester from", info: "" });
+  else if (!harv) out.push({ id: "harvest", action: FIND_INFO.spiceBlow.action, blocked: `no harvester at ${at}`, info: "" });
+  else {
+    const d = mem.u8(l.ds + DENSITY);
+    const lift = freeOrnis(mem, l) > 0;
+    out.push({
+      id: "harvest",
+      action: FIND_INFO.spiceBlow.action,
+      blocked: null,
+      info: `${at}'s field: spice density ${d} → ${Math.min(DENSITY_MAX, d + b.density)}; a worm comes ${b.worm}% of the time: ${lift ? `a free ornithopter of ${at} would lift the harvester clear` : `it would take the harvester (${harv} at ${at}), no free ornithopter there to lift it`}`,
+    });
+  }
+  out.push({ id: "gather", action: "GATHER IT BY HAND", blocked: null, info: `${b.spice.toLocaleString("en")} kg of spice for your stock; a worm comes ${Math.round(b.worm / 2)}% of the time: you'd run with nothing` });
+  return out;
+}
+
+/** Paul's powers woken, or Thufir with you: who can tell a deserter's lie (null: nobody). */
+function whoProbes(mem: GameMemory, rules: EventRules): { by: "paul" | "thufir"; name: string } | null {
+  if (mem.u16(0x1176) >= MIN_POWER) return { by: "paul", name: "Paul" };
+  const t = helpers(mem, rules).get(THUFIR);
+  return t ? { by: "thufir", name: t } : null;
+}
+
+/** The deserters' choices: take them in, find out first (Paul's powers or Thufir), send them away; once you know, take the honest ones. */
+function deserterChoices(mem: GameMemory, e: FindEncounter, rules: EventRules): FindChoice[] {
+  const d = e.deserters!;
+  const t = troopById(mem, d.troop);
+  const at = d.named ? e.place?.name ?? "your sietch" : "a sietch you haven't found yet";
+  const send: FindChoice = { id: "decline", action: "SEND THEM AWAY", blocked: null, info: "nothing changes" };
+  const join = (n: number): Omit<FindChoice, "id" | "action"> => {
+    if (!t || !t.location) return { blocked: "no Fremen troop of yours for them to join", info: "" };
+    const s = mem.u8(t.ds + 0x17);
+    const known = e.stage === "asked" ? "no spy among them" : "a spy may be among them";
+    return { blocked: null, info: `${n} men for the troop at ${at} (${t.population} Fremen), its army skill ${s} → ${Math.max(s, Math.min(TRAIN_MAX, s + d.train))}; ${known}` };
+  };
+  if (e.stage === "asked") {
+    if (!d.spy) return [{ id: "take", action: "TAKE THEM IN", ...join(e.amount) }, send];
+    return e.amount > 1 ? [{ id: "others", action: "TAKE THE OTHERS IN", ...join(e.amount - 1) }, send] : [send];
+  }
+  const who = whoProbes(mem, rules);
+  const probe: FindChoice = who
+    ? { id: "probe", action: who.by === "paul" ? "READ THEIR MINDS" : `LET ${who.name.toUpperCase()} QUESTION THEM`, blocked: null, info: "learn whether a spy is among them first" }
+    : { id: "probe", action: "READ THEIR MINDS", blocked: "Paul's powers haven't woken, and Thufir isn't with you", info: "" };
+  return [{ id: "take", action: FIND_INFO.deserters.action, ...join(e.amount) }, probe, send];
+}
+
+/**
+ * The deserters, a choice made: they leave their garrison (its troop's
+ * +0x1A), join the Fremen troop and teach it their drill (+0x17); with an
+ * unknown spy among them, his raid costs the troop `raid` percent of its men
+ * and the deserters themselves instead.
+ */
+function desertersStep(mem: GameMemory, e: FindEncounter, rules: EventRules, choice: FindChoice["id"]): string {
+  const d = e.deserters!;
+  const t = rules.deserters.text;
+  const c = deserterChoices(mem, e, rules).find((x) => x.id === choice);
+  if (!c || c.blocked) return c ? fill(t.nothing, findVars(e)) : "";
+  const v = findVars(e);
+  if (c.id === "decline") {
+    e.stage = "done";
+    return t.refused;
+  }
+  if (c.id === "probe") {
+    const who = whoProbes(mem, rules)!;
+    d.probed = who.by;
+    e.stage = "asked";
+    return fill(who.by === "paul" ? (d.spy ? t.probedSpy : t.probed) : d.spy ? t.questionedSpy : t.questioned, { ...v, thufir: who.name });
+  }
+  const troop = troopById(mem, d.troop)!;
+  const n = c.id === "others" ? e.amount - 1 : e.amount;
+  e.stage = "done";
+  e.taken = true;
+  // they've left the garrison
+  const hk = troopById(mem, d.harkonnen);
+  if (hk) addPopulation(mem, hk, -e.amount);
+  const joined = addPopulation(mem, troop, n);
+  if (d.spy && c.id === "take") {
+    // the spy's raid: the troop loses its share and the deserters
+    const lost = Math.min(joined.after - 1, joined.added + Math.round((joined.before * d.raid) / 100));
+    const after = addPopulation(mem, troop, -lost);
+    refreshPopulations(mem);
+    return fill(t.spied, { ...v, n: joined.added, before: joined.before, after: after.after, lost: joined.before - after.after });
+  }
+  const s0 = mem.u8(troop.ds + 0x17);
+  const s1 = Math.max(s0, Math.min(TRAIN_MAX, s0 + d.train));
+  mem.set8(troop.ds + 0x17, s1);
+  refreshPopulations(mem);
+  const said = fill(c.id === "others" ? t.others : t.done, { ...v, n: joined.added, before: joined.before, after: joined.after, skillBefore: s0, skillAfter: s1 });
+  return plus(said, doDeed(mem, rules.charisma, "deserters"));
+}
+
 /** Spice into your stock (DS:0xA0, tens of kg, at most 0xFFFF): the kg that went in. */
 function addSpice(mem: GameMemory, kgs: number): number {
   const before = mem.u16(0xa0);
@@ -1404,6 +1708,8 @@ function addSpice(mem: GameMemory, kgs: number): number {
 export function takeFind(mem: GameMemory, _map: WorldMap | undefined, e: FindEncounter, rules: EventRules, choice: FindChoice["id"] = "take", rng: { rand(): number } = random): string {
   if (e.stage === "done") return "";
   if (e.kind === "reverendMothers") return trialStep(mem, e, rules.reverendMothers, choice, rng, rules.charisma);
+  if (e.kind === "deserters" && e.deserters) return desertersStep(mem, e, rules, choice === "take" || choice === "fremen" ? "take" : choice);
+  if (e.kind === "spiceBlow" && e.blow) return blowStep(mem, e, rules.spiceBlow.text, choice === "take" ? "harvest" : choice, rng);
   const deed = (d: Parameters<typeof doDeed>[2]) => doDeed(mem, rules.charisma, d);
   if (e.kind === "crashedTrader") {
     const c = crashChoices(mem, e).find((x) => x.id === (choice === "take" ? "orni" : choice));
@@ -1490,6 +1796,38 @@ export function takeFind(mem: GameMemory, _map: WorldMap | undefined, e: FindEnc
   }
   // a patrol met before it had choices (no troop recorded): nothing to do
   return t.nothing;
+}
+
+/**
+ * The spice blow, a choice made: the harvester raises the sietch's field
+ * (+0x12, at most 250), then the worm may come and take it (+0x14 − 1)
+ * unless a free ornithopter of the sietch lifts it clear; gathering by hand
+ * puts the spice in your stock (DS:0xA0) unless the worm comes first.
+ */
+function blowStep(mem: GameMemory, e: FindEncounter, t: SpiceBlowText, choice: FindChoice["id"], rng: { rand(): number }): string {
+  const b = e.blow!;
+  const c = blowChoices(mem, e).find((x) => x.id === choice);
+  if (!c) return "";
+  if (c.blocked) return fill(t.nothing, findVars(e));
+  e.stage = "done";
+  e.taken = true;
+  const l = e.place;
+  if (c.id === "gather") {
+    if (rng.rand() % 100 < Math.round(b.worm / 2)) return t.fled;
+    const before = mem.u16(0xa0);
+    const got = addSpice(mem, b.spice);
+    return fill(t.gathered, { kg: `${got.toLocaleString("en")} kg of spice`, kgBefore: kg(before), kgAfter: kg(mem.u16(0xa0)) });
+  }
+  const before = mem.u8(l!.ds + DENSITY);
+  const after = Math.max(before, Math.min(DENSITY_MAX, before + b.density));
+  mem.set8(l!.ds + DENSITY, after);
+  const v = { ...findVars(e), place: l!.name, before, after };
+  const done = fill(t.done, v);
+  if (rng.rand() % 100 >= b.worm) return done;
+  if (freeOrnis(mem, l!) > 0) return `${done} ${fill(t.lifted, v)}`;
+  const h = mem.u8(l!.ds + 0x14);
+  mem.set8(l!.ds + 0x14, h - 1);
+  return `${done} ${fill(t.eaten, { ...v, hBefore: h, hAfter: h - 1 })}`;
 }
 
 /**

@@ -130,6 +130,9 @@ import {
   MIN_POWER,
   WORM_STAGE,
   freeOrnis,
+  DENSITY,
+  DENSITY_MAX,
+  TRAIN_MAX,
 } from "../src/engine/encounters";
 import { fightOdds, squadAt } from "../src/engine/patrol";
 import {
@@ -4766,6 +4769,120 @@ console.log("\nMeetings in the desert:");
       }
     }
 
+    // The spice blow (from worm riding): a harvester raises the sietch's field, the worm may take it; gathering by hand.
+    {
+      const blowRules = (worm: number) => parseEventRules(`{"spiceBlow": {"worm": ${worm}, "density": [40, 40], "spice": [200, 200]}, "companions": false, "charisma": {"water": 0}}`).rules;
+      const meet = (worm: number, harv: number, orni: number, density = 100) => {
+        const B = fresh(savs[0]);
+        const at = location(B.mem, place(B.mem).location)!;
+        B.mem.set8(at.ds + 0x14, harv);
+        B.mem.set8(at.ds + 0x15, orni);
+        B.mem.set8(at.ds + DENSITY, density);
+        B.mem.set8(0x2a, WORM_STAGE);
+        const rules = blowRules(worm);
+        setSeed(31);
+        const e = pathEncounter(B.mem, "spiceBlow", rules, newEventState(), B.map, random, undefined, at) as FindEncounter;
+        return { ...B, at, e, rules };
+      };
+      const before = fresh(savs[0]);
+      before.mem.set8(0x2a, WORM_STAGE - 1);
+      const early = pathKinds(before.mem, DEFAULT_EVENTS, before.map).includes("spiceBlow");
+      before.mem.set8(0x2a, WORM_STAGE);
+      const later = pathKinds(before.mem, DEFAULT_EVENTS, before.map).includes("spiceBlow");
+      const calm = meet(0, 2, 0);
+      const said0 = takeFind(calm.mem, calm.map, calm.e, calm.rules, "harvest");
+      const eaten = meet(100, 2, 0);
+      const said1 = takeFind(eaten.mem, eaten.map, eaten.e, eaten.rules, "harvest");
+      const lifted = meet(100, 2, 4);
+      const free = freeOrnis(lifted.mem, lifted.at);
+      const said2 = takeFind(lifted.mem, lifted.map, lifted.e, lifted.rules, "harvest");
+      const none = meet(0, 0, 0);
+      const blocked = findChoices(none.mem, none.e, none.rules).find((c) => c.id === "harvest")!;
+      const top = meet(0, 1, 0, 230);
+      takeFind(top.mem, top.map, top.e, top.rules, "harvest");
+      const gather = meet(0, 0, 0);
+      const k0 = gather.mem.u16(0xa0);
+      const said3 = takeFind(gather.mem, gather.map, gather.e, gather.rules, "gather");
+      ok(
+        `the spice blow: only from worm riding (${early} → ${later}); a harvester raises ${calm.at.name}'s density 100 → ${calm.mem.u8(calm.at.ds + DENSITY)}; the worm takes it (2 → ${eaten.mem.u8(eaten.at.ds + 0x14)}) unless a free ornithopter lifts it (${free} free: ${lifted.mem.u8(lifted.at.ds + 0x14)} kept); never past ${DENSITY_MAX}; no harvester: "${blocked.blocked}"; by hand: +${(gather.mem.u16(0xa0) - k0) * 10} kg`,
+          !early && later && calm.mem.u8(calm.at.ds + DENSITY) === 140 && calm.mem.u8(calm.at.ds + 0x14) === 2 && !said0.includes("wormsign") &&
+            eaten.mem.u8(eaten.at.ds + DENSITY) === 140 && eaten.mem.u8(eaten.at.ds + 0x14) === 1 && said1.includes("the worm takes the harvester (2 → 1") &&
+            free > 0 && lifted.mem.u8(lifted.at.ds + 0x14) === 2 && said2.includes("lifts the harvester clear") &&
+            blocked.blocked === `no harvester at ${none.at.name}` && top.mem.u8(top.at.ds + DENSITY) === DENSITY_MAX && gather.mem.u16(0xa0) - k0 === 20 && said3.includes("200 kg of spice"),
+        `${said1} | ${said2}`,
+      );
+      // Stilgar halves the worm's chance; gathering risks half of it
+      const S = fresh(savs[0]);
+      const at = location(S.mem, place(S.mem).location)!;
+      S.mem.set8(0x2a, WORM_STAGE);
+      for (const c of characters(S.mem)) if (c.id === STILGAR) S.mem.set8(c.ds + 0x0f, c.flags | 0x40);
+      const R40 = parseEventRules('{"spiceBlow": {"worm": 40}}').rules;
+      const es = pathEncounter(S.mem, "spiceBlow", R40, newEventState(), S.map, random, undefined, at) as FindEncounter;
+      const gch = findChoices(S.mem, es, R40).find((c) => c.id === "gather")!;
+      ok(`the spice blow with Stilgar: the worm comes ${es.blow!.worm}% of the time (40 without him), gathering ${gch.info.split("; ")[1]}`, es.blow!.worm === 20 && gch.info.includes("10% of the time") && meetText(es, R40).includes("Stilgar posts watchers"));
+    }
+    // Harkonnen deserters: they leave their garrison, join the nearest Fremen troop and teach it; a spy's raid; Paul or Thufir can tell.
+    {
+      const desRules = (spies: number, more = "") =>
+        parseEventRules(`{"deserters": {"spies": ${spies}, "men": [10, 10], "train": [8, 8], "raid": [20, 20]}, "companions": ${more ? "true" : "false"}, "charisma": {"deserters": 2}}`).rules;
+      const meet = (spies: number, power = 0, thufir = false) => {
+        const D = fresh(savs[0]);
+        for (const c of characters(D.mem)) D.mem.set8(c.ds + 0x0f, (c.flags & ~0x40) | (thufir && c.id === THUFIR ? 0x40 : 0));
+        D.mem.set16(0x1176, power);
+        D.mem.set8(0x29, 20);
+        const rules = desRules(spies, thufir ? "thufir" : "");
+        setSeed(33);
+        const e = pathEncounter(D.mem, "deserters", rules, newEventState(), D.map, random) as FindEncounter;
+        const hk = allTroops(D.mem).find((t) => t.id === e.deserters!.harkonnen)!;
+        const fr = allTroops(D.mem).find((t) => t.id === e.deserters!.troop)!;
+        return { ...D, e, rules, hk, fr, hk0: hk.population, fr0: fr.population, s0: D.mem.u8(fr.ds + 0x17), aa0: refreshPopulations(D.mem.clone()).yours };
+      };
+      const honest = meet(0);
+      const said0 = takeFind(honest.mem, honest.map, honest.e, honest.rules, "take");
+      const pop = (m: GameMemory, id: number) => allTroops(m).find((t) => t.id === id)!.population;
+      const spy = meet(100);
+      const choices1 = findChoices(spy.mem, spy.e, spy.rules);
+      const said1 = takeFind(spy.mem, spy.map, spy.e, spy.rules, "take");
+      const lost = spy.fr0 - pop(spy.mem, spy.fr.id);
+      ok(
+        `deserters: ${honest.e.amount} leave the garrison at ${honest.e.deserters!.from} (${honest.hk0} → ${pop(honest.mem, honest.hk.id)}) and join troop ${honest.fr.id} (${honest.fr0} → ${pop(honest.mem, honest.fr.id)}), army skill ${honest.s0} → ${honest.mem.u8(honest.fr.ds + 0x17)}, charisma ${20 >> 1} → ${honest.mem.u8(0x29) >> 1}; with a spy unknown, his raid costs the troop ${lost} men and no drill is taught; without Paul's powers or Thufir: "${choices1[1].blocked}"`,
+        pop(honest.mem, honest.hk.id) === honest.hk0 - 10 && pop(honest.mem, honest.fr.id) === Math.min(255, honest.fr0 + 10) && honest.mem.u8(honest.fr.ds + 0x17) === Math.min(TRAIN_MAX, Math.max(honest.s0, honest.s0 + 8)) &&
+          said0.includes("charisma 10 → 11") && honest.mem.u16(0xaa) === honest.aa0 + 10 &&
+          lost === Math.round((spy.fr0 * 20) / 100) && spy.mem.u8(spy.fr.ds + 0x17) === spy.s0 && said1.includes("slips away") && !said1.includes("charisma") &&
+          choices1[1].blocked === "Paul's powers haven't woken, and Thufir isn't with you" && pop(spy.mem, spy.hk.id) === spy.hk0 - 10,
+        `${said0} | ${said1}`,
+      );
+      const read = meet(100, 30);
+      const probe = findChoices(read.mem, read.e, read.rules).find((c) => c.id === "probe")!;
+      const said2 = takeFind(read.mem, read.map, read.e, read.rules, "probe");
+      const after = findChoices(read.mem, read.e, read.rules);
+      const said3 = takeFind(read.mem, read.map, read.e, read.rules, "others");
+      const thufir = meet(0, 0, true);
+      const tprobe = findChoices(thufir.mem, thufir.e, thufir.rules).find((c) => c.id === "probe")!;
+      const said4 = takeFind(thufir.mem, thufir.map, thufir.e, thufir.rules, "probe");
+      const safe = findChoices(thufir.mem, thufir.e, thufir.rules).map((c) => c.id).join(",");
+      const away = meet(100);
+      const snap = away.mem.clone();
+      const said5 = takeFind(away.mem, away.map, away.e, away.rules, "decline");
+      ok(
+        `deserters found out: ${probe.action} → "${said2.slice(0, 60)}…", then ${after.map((c) => c.action).join(" / ")}: ${read.e.amount - 1} join safely (${read.fr0} → ${pop(read.mem, read.fr.id)}); ${tprobe.action} → ${safe}; SEND THEM AWAY changes nothing`,
+        probe.action === "READ THEIR MINDS" && !probe.blocked && said2.includes("spy") && read.e.stage === "done" && after.map((c) => c.id).join(",") === "others,decline" &&
+          pop(read.mem, read.fr.id) === Math.min(255, read.fr0 + 9) && said3.includes("The spy is held") && read.mem.u8(read.fr.ds + 0x17) > read.s0 - 1 &&
+          tprobe.action === "LET THUFIR QUESTION THEM" && said4.includes("Thufir questions them") && safe === "take,decline" && said5.includes("You send them away") &&
+          away.mem.data.every((b, i) => b === snap.data[i]),
+        said3,
+      );
+      const custom = parseEventRules('{"spiceBlow": {"density": [10, 20], "spice": [50, 60], "worm": 5}, "deserters": {"men": [2, 3], "spies": 0, "raid": [5, 6], "train": [1, 2]}}');
+      const back = parseEventRules(eventRulesJson(custom.rules));
+      const bad = parseEventRules('{"spiceBlow": {"worm": 120, "spice": [5, 1]}, "deserters": {"train": [0, 200], "spies": -1, "raid": "lots"}}');
+      ok(
+        "the spice blow's and the deserters' settings read from WORLD/EVENTS.JSON and written back; bad ones reported",
+        custom.problems.length === 0 && JSON.stringify(back.rules.spiceBlow) === JSON.stringify(custom.rules.spiceBlow) && JSON.stringify(back.rules.deserters) === JSON.stringify(custom.rules.deserters) &&
+          back.rules.deserters.train[1] === 2 && bad.problems.length === 5 && bad.rules.spiceBlow.worm === 35 && bad.rules.deserters.spies === 35,
+        bad.problems.join(" | "),
+      );
+    }
+
     // The cistern (only where it's green) and the water trader: water for the nearest wind-trap (+0x1B, 250 at most).
     {
       const { mem, map } = fresh(savs[0]);
@@ -5161,7 +5278,7 @@ console.log("\nClose-ups, character prompts, meeting pictures, quests remembered
     const patrol = eventPrompt("scouts", undefined, true);
     ok(
       "meeting prompts with the remaster's own people: stray Fremen keep the chief's and the troop leader's looks, the patrol the captain's; meetings without people don't change",
-      people === "strayFremen:14+15,scouts:12,trader:13,botanists:14+15,crashedTrader:13" &&
+      people === "strayFremen:14+15,scouts:12,trader:13,botanists:14+15,crashedTrader:13,deserters:12" &&
         /already painted/.test(fremen) && /two kinds/.test(fremen) && fremen.includes(`the chief (${CHAR_INFO[0x0e].quirks}; a fitted blue stillsuit (with a huge ribbed blue collar))`) &&
         fremen.includes(CHAR_INFO[0x0f].quirks) && fremen.includes(CHAR_INFO[0x0f].clothes) && !fremen.includes("sand-coloured stillsuits") && !fremen.includes("in the close-up") &&
         !/two kinds/.test(patrol) &&
