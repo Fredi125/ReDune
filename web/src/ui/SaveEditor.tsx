@@ -1,8 +1,11 @@
 import { useRef, useState } from "react";
 import { DuneSave, NPC_FIELD } from "../codecs/save";
-import { CHARACTER_NAMES, EQUIPMENT_FLAGS, GAME_STAGES, SIETCH_STATUS_FLAGS, TROOP_JOBS, TROOP_OCCUPATION_FLAGS } from "../codecs/constants";
+import { CHARACTER_NAMES, EQUIPMENT_FLAGS, GAME_STAGES, NEVER_FOUND, SIETCH_STATUS_FLAGS, TROOP_JOBS, TROOP_OCCUPATION_FLAGS } from "../codecs/constants";
 import type { Troop } from "../codecs/save";
 import { downloadBytes, hex, LoadBar, NumberField, Panel, Tag } from "./shared";
+import { GameMemory } from "../engine/memory";
+import { location } from "../engine/world";
+import { revealPlace, storyPlace } from "../engine/encounters";
 import { useIncoming, useOpenIn } from "./routing";
 
 const sideOf = (t: Troop) => (t.harkonnen ? "harkonnen" : t.yours ? "yours" : "fremen");
@@ -264,6 +267,44 @@ export function SaveEditor() {
                             ))}
                           </div>
                         </div>
+                        {NEVER_FOUND[sietchSel] && (
+                          <div className="small" style={{ border: "1px solid var(--amber)", borderRadius: 4, padding: "4px 6px" }} data-testid="save-never-found">
+                            {NEVER_FOUND[sietchSel]}
+                          </div>
+                        )}
+                        {!s.discovered &&
+                          (() => {
+                            // the place as the rebuilt game reads it (the record is one byte later than the editor's offsets)
+                            const place = (sv: DuneSave) => {
+                              const m = new GameMemory(sv.data);
+                              const l = location(m, sietchSel + 1);
+                              return l ? { m, l } : null;
+                            };
+                            const p = place(sav);
+                            const story = !!p && storyPlace(p.m, p.l);
+                            return (
+                              <div className="col" style={{ gap: 2 }}>
+                                <button
+                                  className="btn"
+                                  disabled={!p || story}
+                                  onClick={() =>
+                                    edit((sv) => {
+                                      const q = place(sv);
+                                      if (q) revealPlace(q.m, q.l);
+                                    })
+                                  }
+                                  data-testid="save-reveal-place"
+                                >
+                                  Reveal on the map
+                                </button>
+                                <span className="small muted">
+                                  {story
+                                    ? "Finding this sietch moves the story on (chapter 0x10), which only the game does: untick Undiscovered by hand to show it anyway."
+                                    : `As the game does when you find it (loc_0425B): Undiscovered off, stage gate 0${s.appearance < 0x20 ? ", one more sietch found (DS:0x27)" : ""}.`}
+                                </span>
+                              </div>
+                            );
+                          })()}
                         <div className="row">
                           <NumberField label="Spice amt" value={s.spice_amount} max={255} onChange={(v) => edit((sv) => sv.setSietchField(sietchSel, "spice_amount", v))} style={{ width: 100 }} />
                           <NumberField label="Density" value={s.spice_density} max={255} onChange={(v) => edit((sv) => sv.setSietchField(sietchSel, "spice_density", v))} style={{ width: 100 }} />

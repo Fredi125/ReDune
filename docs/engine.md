@@ -293,6 +293,23 @@ is spotted if it's within ±0x60 of the heading: it's found (loc_0425B) and
 becomes the destination (loc_04101). That's how Stilgar.SAV's flights end at
 places nobody asked for.
 
+**Celimyn-Tuek, the place nobody finds.** Record 69 (DS:0x870, lon 16886,
+lat 39, 16 from Habbanya-Tabr and Habbanya-Tuek) starts undiscovered with
+stage gate 0xFF, so it is never spotted from the air (GameStage stops at
+0xC8), and no chapter's list (loc_0105B's tables) names it. Its neighbour
+Celimyn-Harg, also 0xFF, is found at chapter 0x48. The code never reads its
+address, it's no fortress (espionage, troops arriving and the green find
+only those) and on foot you only reach your own place, so in the original
+it stays hidden for good; everything else about it is a working sietch
+(look 3, spice field 0x35 at density 140, a harvester, an ornithopter,
+3 krys knives, no troop, no water). The Save editor's SIETCHES panel says
+so and, for any undiscovered place, has **Reveal on the map**: the engine's
+`revealPlace` (loc_0425B: +0x0A bit 0x80 off, +0x0B = 0, a sietch counts in
+DS:0x27) on the save's bytes; Tuono-Harg is left to the game, since finding
+it moves the story to chapter 0x10. Once revealed, the original and the
+Play tab fly there and walk into its cave like any other
+(`test/hiddenPlaces.test.ts`).
+
 You land when the cell under you is the destination's (+6): a new random byte
 DS:0xC5 (where people stand), the ornithopter stays there (+0x15 + 1), and
 loc_04002 walks you in: DS:0x114E = DS:0x1150 = the record, DS:0x9A = DS:0x98

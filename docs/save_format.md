@@ -237,7 +237,10 @@ Offset  Size  Field
 +0x09   1     ★ Appearance byte ★ (selects SAL file + sprite set; see below)
 +0x0A   1     Housed troop ID (0-67; 0 = no troop)
 +0x0B   1     ★ Status bitfield ★ (see below)
-+0x0C   1     GameStage discovery threshold (0xFF = always available)
++0x0C   1     GameStage discovery threshold: spotted from the air once it's ≤ GameStage
+              (loc_04101); 0 once found (loc_0425B). 0xFF = never by stage: only a
+              chapter's list can find it (palaces, fortresses, Celimyn-Harg at 0x48);
+              Celimyn-Tuek (record 69) is in no list, so the game never finds it
 +0x0D   1     Reserved (always 0)
 +0x0E   1     Reserved (always 0)
 +0x0F   1     Reserved (always 0)

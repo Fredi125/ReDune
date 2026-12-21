@@ -98,7 +98,7 @@ dune1992-re/
 | +0x09 | Appearance | ★ SAL file selector (see Room Layout below) |
 | +0x0A | Troop ID | Housed troop (0-67) |
 | +0x0B | Status | Bitfield: 0x10=inventory, 0x20=windtrap, 0x40=prospected, 0x80=undiscovered |
-| +0x0C | Stage gate | GameStage threshold for discovery (0xFF=always) |
+| +0x0C | Stage gate | GameStage threshold for discovery from the air; 0xFF = never by stage (only a chapter's list; Celimyn-Tuek is in none: never found, Save editor → Reveal on the map) |
 | +0x11 | Spice field | Unique spice field ID (1-76) |
 | +0x12 | Spice amount | Stockpile at sietch |
 | +0x13 | Spice density | Mining yield (0-250) |

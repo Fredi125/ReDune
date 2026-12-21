@@ -178,6 +178,23 @@ export function locationName(region: number, subregion: number): string {
   return subregion <= 2 ? `${first} ${second}` : `${first}-${second}`;
 }
 
+/**
+ * Places the game never reveals, by save index (location number − 1): no
+ * chapter's list names them (loc_0105B's tables, run for every chapter in
+ * test/hiddenPlaces.test.ts) and their stage gate is 0xFF, so they're never
+ * spotted from the air (loc_04101: GameStage ≥ +0x0B, at most 0xC8) nor
+ * pointed at by a troop leader (loc_05274); a sietch isn't found by the
+ * green spreading or by espionage either (fortresses only). No code names
+ * the record (DS:0x870) at all.
+ */
+export const NEVER_FOUND: Record<number, string> = {
+  68:
+    "No event in the game reveals Celimyn-Tuek: its stage gate is 0xFF and no chapter's list names it " +
+    "(its neighbour Celimyn-Harg, also 0xFF, is revealed by chapter 0x48). It's a complete sietch otherwise: " +
+    "look 3, spice field 0x35 at density 140, 1 harvester, 1 ornithopter and 3 krys knives, no troop, no water. " +
+    "It lies 16 from Habbanya-Tabr and Habbanya-Tuek, far from the other Celimyn sietches.",
+};
+
 export const SIETCH_STATUS_FLAGS: [number, string][] = [
   [0x01, "Vegetation"],
   [0x02, "InBattle"],
