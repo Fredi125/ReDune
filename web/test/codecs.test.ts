@@ -3840,7 +3840,7 @@ console.log("\nMeetings in the desert:");
       );
 
       // Quests: some sietches have them, a new one every few days (each its own pace), never at a village or fortress.
-      const Q = { sietches: 0.5, every: [2, 4] as [number, number], near: 4, length: [6, 12] as [number, number] };
+      const Q = { sietches: 0.5, every: [2, 4] as [number, number], near: 4, length: [6, 12] as [number, number], timed: 0, lasts: [1, 2] as [number, number] };
       let withQuests = 0;
       let paceBad = 0;
       const paces = new Set<number>();
@@ -4085,7 +4085,7 @@ console.log("\nMeetings in the desert:");
       const dirOf = (a: Sq, b: Sq) => (SQUARE_DIRS.findIndex((d) => d.x === b.x - a.x && d.y === b.y - a.y) + 1) as 1 | 2 | 3 | 4;
       const { mem, map, ctx } = fresh(savs[0]);
       const home = location(mem, place(mem).location)!;
-      const R = parseEventRules('{"tracks": {"on": false}, "spiceCache": {"on": false}, "wreck": {"on": false}, "scouts": {"on": false}, "quests": {"sietches": 1, "length": [5, 5]}}').rules;
+      const R = parseEventRules('{"tracks": {"on": false}, "spiceCache": {"on": false}, "wreck": {"on": false}, "scouts": {"on": false}, "quests": {"sietches": 1, "length": [5, 5], "timed": 0}}').rules;
       const st = newEventState();
       const maps = new FootMaps<EventKind>();
       const kinds = pathKinds(mem, R, map);
@@ -4883,6 +4883,131 @@ console.log("\nMeetings in the desert:");
       );
     }
 
+    // Quests that don't wait, and meetings that come back (follow-ups), at a sietch's later quest.
+    {
+      const QT = { ...DEFAULT_QUESTS, sietches: 1, timed: 1, lasts: [1, 1] as [number, number] };
+      const Q0 = { ...QT, timed: 0 };
+      let same = true;
+      let timedSeen = 0;
+      let waits = 0;
+      for (let n = 1; n <= 60; n++)
+        for (let day = 0; day < 30; day++) {
+          const a = questTime({ n, kind: 0 }, day, QT)!;
+          const b = questTime({ n, kind: 0 }, day, Q0)!;
+          if (a.k !== b.k || a.next !== b.next || a.start !== b.start || b.ends !== null) same = false;
+          if (a.ends !== null) {
+            timedSeen++;
+            if (a.ends !== a.start! + 1 || a.ends >= a.next) same = false;
+          } else if (a.next - a.start! > 1) same = false;
+          else waits++;
+        }
+      ok(`quests that don't wait: the schedule stays the same; with "timed": 1 every quest with time to spare goes after "lasts" days (${timedSeen} days of such quests, ${waits} of quests a day long that wait)`, same && timedSeen > 0);
+      // out of a sietch on its quest's first day: orange and "it won't wait"; the next day it's gone
+      const T = fresh(savs[0]);
+      const home = location(T.mem, place(T.mem).location)!;
+      const R = parseEventRules('{"quests": {"sietches": 1, "timed": 1, "lasts": [1, 1], "every": [3, 3]}, "tracks": {"on": false}}').rules;
+      stepOut(T.ctx, T.map, 0xff, newDesertWalk());
+      let q = questTime(home, gameDay(T.mem), R.quests)!;
+      T.mem.set16(2, (T.mem.u16(2) + 16 * (q.start! - gameDay(T.mem) + 3)) & 0xffff);
+      q = questTime(home, gameDay(T.mem), R.quests)!;
+      const shift = q.start! - gameDay(T.mem);
+      T.mem.set16(2, (T.mem.u16(2) + 16 * shift) & 0xffff);
+      const tm = new FootMaps<EventKind>();
+      const first = footMapNow(tm, T.mem, R, T.map)!;
+      T.mem.set16(2, (T.mem.u16(2) + 16) & 0xffff);
+      const second = footMapNow(tm, T.mem, R, T.map)!;
+      ok(
+        `a quest that doesn't wait: out of ${home.name} on its first day (day ${first.day}) its path is laid, gone after today; the next day it's gone (${footHint(second, true).slice(0, 60)}…) and it isn't listed`,
+        !!first.path && first.ends === first.day + 1 && footHint(first, true).includes("It won't wait: it's gone after today") && second.gone && second.path === null &&
+          footHint(second, true).includes("didn't wait") && !questsUp(T.mem, R.quests, tm.done).some((o) => o.place.n === home.n),
+        footHint(first, true),
+      );
+
+      // the crashed trader comes back: scheduled by the rescue, it takes over the sietch's next quest, then it's done
+      const F = fresh(savs[0]);
+      const at = location(F.mem, place(F.mem).location)!;
+      const RF = parseEventRules('{"quests": {"sietches": 1, "timed": 0, "every": [2, 2]}, "traderReturns": {"after": [3, 3]}}').rules;
+      F.mem.set8(0x2a, WORM_STAGE);
+      F.mem.set8(at.ds + 0x15, 3);
+      setSeed(41);
+      const crash = pathEncounter(F.mem, "crashedTrader", RF, newEventState(), F.map, random, undefined, at) as FindEncounter;
+      takeFind(F.mem, F.map, crash, RF, "orni");
+      stepOut(F.ctx, F.map, 0xff, newDesertWalk());
+      const fmaps = new FootMaps<EventKind>();
+      const now = footMapNow(fmaps, F.mem, RF, F.map)!;
+      fmaps.followUp(now, crash.followUp!);
+      const notYet = !now.follow;
+      const days = (n: number) => F.mem.set16(2, (F.mem.u16(2) + 16 * n) & 0xffff);
+      days(1);
+      const early = footMapNow(fmaps, F.mem, RF, F.map)!;
+      days(2);
+      const due = footMapNow(fmaps, F.mem, RF, F.map)!;
+      const ornis0 = F.mem.u8(at.ds + 0x15);
+      const krys0 = F.mem.u8(at.ds + 0x16);
+      const back = pathEncounter(F.mem, due.path!.kind, RF, newEventState(), F.map, random, undefined, due.place, due.follow?.data) as FindEncounter;
+      const said = takeFind(F.mem, F.map, back, RF, "take");
+      due.met = true;
+      footMapNow(fmaps, F.mem, RF, F.map);
+      days(2);
+      const after = footMapNow(fmaps, F.mem, RF, F.map)!;
+      ok(
+        `follow-ups: the trader you gave an ornithopter (due in ${crash.followUp?.days} days) isn't a quest before then; day ${due.day} he takes over ${at.name}'s quest (${due.path?.kind}): the ornithopter back (${ornis0} → ${F.mem.u8(at.ds + 0x15)}) and krys knives (${krys0} → ${F.mem.u8(at.ds + 0x16)}); once met, the quests are as before`,
+        crash.followUp?.kind === "traderReturns" && crash.followUp.data === "orni" && crash.followUp.days === 3 && notYet && !early.follow && early.path?.kind !== "traderReturns" &&
+          due.follow?.kind === "traderReturns" && due.path?.kind === "traderReturns" && due.ends === null && back.kind === "traderReturns" && back.returned === "orni" &&
+          F.mem.u8(at.ds + 0x15) === ornis0 + 1 && F.mem.u8(at.ds + 0x16) === krys0 + 2 && said.includes("gives back the ornithopter") && !after.follow && after.path?.kind !== "traderReturns",
+        said,
+      );
+      // repaired: laser guns; and off, he doesn't come back
+      const G = fresh(savs[0]);
+      G.mem.set8(0x2a, WORM_STAGE);
+      const gat = location(G.mem, place(G.mem).location)!;
+      const crash2 = pathEncounter(G.mem, "crashedTrader", RF, newEventState(), G.map, random, undefined, gat) as FindEncounter;
+      takeFind(G.mem, G.map, crash2, RF, "repair");
+      const l0 = G.mem.u8(gat.ds + 0x17);
+      const back2 = pathEncounter(G.mem, "traderReturns", RF, newEventState(), G.map, random, undefined, gat, crash2.followUp?.data) as FindEncounter;
+      const said2 = takeFind(G.mem, G.map, back2, RF, "take");
+      const offR = parseEventRules('{"traderReturns": {"on": false}}').rules;
+      const crash3 = pathEncounter(G.mem, "crashedTrader", offR, newEventState(), G.map, random, undefined, gat) as FindEncounter;
+      takeFind(G.mem, G.map, crash3, offR, "repair");
+      ok(
+        `the trader after a repair: ${said2}; switched off, no follow-up; never picked for a path`,
+        crash2.followUp?.data === "repair" && G.mem.u8(gat.ds + 0x17) === Math.min(255, l0 + 2) && said2.includes("2 laser guns") && !crash3.followUp && !pathKinds(G.mem, RF, G.map).includes("traderReturns"),
+      );
+
+      // a broken patrol's survivors: their tracks to their garrison, when it isn't on your map
+      const P = fresh(savs[0]);
+      const pat = location(P.mem, place(P.mem).location)!;
+      let broke: FindEncounter | null = null;
+      let garrison: ReturnType<typeof location> = null;
+      for (let k = 0; k < 40 && !broke; k++) {
+        const m = fresh(savs[0]);
+        setSeed(60 + k);
+        const e = pathEncounter(m.mem, "scouts", DEFAULT_EVENTS, newEventState(), m.map, random, undefined, pat) as FindEncounter;
+        const g = allTroops(m.mem).find((t) => t.id === e.patrol!.troop)!.location!;
+        m.mem.set8(g.ds + 0x0a, m.mem.u8(g.ds + 0x0a) | 0x80);
+        takeFind(m.mem, m.map, e, DEFAULT_EVENTS, "fremen");
+        if (e.followUp) {
+          broke = e;
+          garrison = g;
+          P.mem.set8(g.ds + 0x0a, P.mem.u8(g.ds + 0x0a) | 0x80);
+        }
+      }
+      const tr = broke ? (pathEncounter(P.mem, "tracks", DEFAULT_EVENTS, newEventState(), P.map, random, undefined, pat, broke.followUp!.data) as TracksEncounter) : null;
+      ok(
+        `a broken patrol's survivors: tracks to their garrison (${garrison?.name}) at ${pat.name}'s next quest: "${tr ? meetText(tr, DEFAULT_EVENTS).slice(0, 70) : ""}…"`,
+        !!broke && broke.followUp!.kind === "tracks" && broke.followUp!.data === `survivors:${garrison!.n}` && !!tr && tr.survivors === true && tr.place.n === garrison!.n &&
+          meetText(tr, DEFAULT_EVENTS).includes("the patrol your Fremen broke"),
+      );
+      const custom = parseEventRules('{"quests": {"timed": 0.5, "lasts": [2, 3]}, "traderReturns": {"after": [4, 6]}}');
+      const backR = parseEventRules(eventRulesJson(custom.rules));
+      const bad = parseEventRules('{"quests": {"timed": 2, "lasts": [0, 1]}, "traderReturns": {"after": [0, 99]}}');
+      ok(
+        "quests' timed / lasts and the trader's return read from WORLD/EVENTS.JSON and written back; bad ones reported",
+        custom.problems.length === 0 && backR.rules.quests.timed === 0.5 && backR.rules.quests.lasts.join() === "2,3" && backR.rules.traderReturns.amount.join() === "4,6" && bad.problems.length === 3,
+        bad.problems.join(" | "),
+      );
+    }
+
     // The cistern (only where it's green) and the water trader: water for the nearest wind-trap (+0x1B, 250 at most).
     {
       const { mem, map } = fresh(savs[0]);
@@ -5278,7 +5403,7 @@ console.log("\nClose-ups, character prompts, meeting pictures, quests remembered
     const patrol = eventPrompt("scouts", undefined, true);
     ok(
       "meeting prompts with the remaster's own people: stray Fremen keep the chief's and the troop leader's looks, the patrol the captain's; meetings without people don't change",
-      people === "strayFremen:14+15,scouts:12,trader:13,botanists:14+15,crashedTrader:13,deserters:12" &&
+      people === "strayFremen:14+15,scouts:12,trader:13,botanists:14+15,crashedTrader:13,deserters:12,traderReturns:13" &&
         /already painted/.test(fremen) && /two kinds/.test(fremen) && fremen.includes(`the chief (${CHAR_INFO[0x0e].quirks}; a fitted blue stillsuit (with a huge ribbed blue collar))`) &&
         fremen.includes(CHAR_INFO[0x0f].quirks) && fremen.includes(CHAR_INFO[0x0f].clothes) && !fremen.includes("sand-coloured stillsuits") && !fremen.includes("in the close-up") &&
         !/two kinds/.test(patrol) &&

@@ -75,7 +75,7 @@ import { locations, type LocationRec } from "./world";
 import { kg } from "./smuggler";
 import { choosePatrol, copyPatrol, DEFAULT_PATROL, makePatrol, MAX_LEVEL, MAX_PATROL_SHARE, type Patrol, type PatrolAid, type PatrolChoiceId, PATROL_REWARDS, PATROL_TEXT, patrolOptions, type PatrolReward, type PatrolRules, type PatrolText, squadAt } from "./patrol";
 import { CHANI, companions, DEED_NAMES, type DeedRules, DEFAULT_DEEDS, doDeed, DUNCAN, GURNEY, HARAH, JESSICA, MAX_DEED, STILGAR, THUFIR } from "./deeds";
-import { type CampSpot, DEFAULT_QUESTS, type FootMap, type FootMaps, MAX_EVERY, MAX_NEAR, MAX_PATH_LENGTH, type QuestRules, seeded } from "./footMap";
+import { type CampSpot, DEFAULT_QUESTS, type FollowUp, type FootMap, type FootMaps, MAX_EVERY, MAX_LASTS, MAX_NEAR, MAX_PATH_LENGTH, type QuestRules, seeded } from "./footMap";
 
 export const EVENTS_PATH = "WORLD/EVENTS.JSON";
 
@@ -83,11 +83,13 @@ export const EVENTS_PATH = "WORLD/EVENTS.JSON";
 type RolledKind = "strayFremen" | "tracks";
 /** Meetings only at a quest's end (Q): something found or someone met, one choice. */
 export type QuestFindKind = "spiceCache" | "wreck" | "scouts" | "cistern" | "trader" | "crashedTrader" | "reverendMothers" | "spiceBlow" | "deserters";
-/** One-choice meetings: the quests' finds, and the botanists at their camp. */
-export type FindKind = QuestFindKind | "botanists";
+/** One-choice meetings: the quests' finds, the botanists at their camp, and the crashed trader coming back (a follow-up). */
+export type FindKind = QuestFindKind | "botanists" | "traderReturns";
 export type EventKind = RolledKind | FindKind;
 export const QUEST_FINDS: QuestFindKind[] = ["spiceCache", "wreck", "scouts", "cistern", "trader", "crashedTrader", "reverendMothers", "spiceBlow", "deserters"];
-export const FIND_KINDS: FindKind[] = [...QUEST_FINDS, "botanists"];
+export const FIND_KINDS: FindKind[] = [...QUEST_FINDS, "botanists", "traderReturns"];
+/** Meetings that only come as a later quest's follow-up (footMap.ts FollowUp), never picked for a path. */
+export const FOLLOW_ONLY: EventKind[] = ["traderReturns"];
 export const EVENT_KINDS: EventKind[] = ["strayFremen", "tracks", ...FIND_KINDS];
 
 export interface StrayFremenText {
@@ -114,6 +116,8 @@ export interface TracksText {
   followed: string;
   /** at a path's end in the original game: the place is now on your map */
   seen: string;
+  /** a broken patrol's survivors, fleeing to their garrison (a follow-up of the patrol) */
+  survivors: string;
   /** walking on */
   left: string;
 }
@@ -235,6 +239,17 @@ export interface CrashRules extends FindRules {
   repair: number;
   text: CrashText;
 }
+/** The crashed trader coming back: `done` = he brings back the ornithopter you gave him, `gift` = his gift for the Fremen who mended his. */
+export interface ReturnText extends FindText {
+  gift: string;
+}
+/** The crashed trader comes back to the sietch at its first quest `amount` days (from..to) after you helped him (footMap.ts FollowUp). */
+export interface ReturnRules extends FindRules {
+  text: ReturnText;
+}
+/** What he brings: the ornithopter back with krys knives (+0x15, +0x16), or laser guns for the menders (+0x17). */
+export const RETURN_GIFTS = { orni: { ornis: 1, krys: 2 }, repair: { lasers: 2 } };
+
 /** Where the crashed trader's ornithopter lies in the view (draw_orni's anchor) and where he stands. */
 export const CRASH_ORNI = { x: 60, y: 70 };
 
@@ -521,6 +536,14 @@ export const FIND_INFO: Record<FindKind, { key: string; lo: number; hi: number; 
       return `a spice blow, once Paul can ride a worm (GameStage 0x4F): a harvester of the sietch you left raises its field's spice density (+0x12) by ${b.amount[0]}–${b.amount[1]}, or you gather ${b.spice[0]}–${b.spice[1]} kg by hand; a worm comes ${b.worm}% of the time (half that while gathering) and takes the harvester unless a free ornithopter lifts it`;
     },
   },
+  traderReturns: {
+    key: "after",
+    lo: 1,
+    hi: 30,
+    action: "ACCEPT HIS GIFT",
+    label: (r) =>
+      `the crashed trader you helped comes back to that sietch's first quest ${r.amount[0]}–${r.amount[1]} days later: the ornithopter you gave him, mended, with ${RETURN_GIFTS.orni.krys} krys knives; or ${RETURN_GIFTS.repair.lasers} laser guns for the Fremen who mended his`,
+  },
   deserters: {
     key: "men",
     lo: 1,
@@ -541,7 +564,8 @@ export const FIND_INFO: Record<FindKind, { key: string; lo: number; hi: number; 
   },
 };
 
-export const FIND_TEXT: Record<Exclude<FindKind, "scouts" | "crashedTrader" | "reverendMothers" | "spiceBlow" | "deserters">, FindText> & {
+export const FIND_TEXT: Record<Exclude<FindKind, "scouts" | "crashedTrader" | "reverendMothers" | "spiceBlow" | "deserters" | "traderReturns">, FindText> & {
+  traderReturns: ReturnText;
   scouts: FindText & PatrolText;
   crashedTrader: CrashText;
   reverendMothers: MothersText;
@@ -598,6 +622,13 @@ export const FIND_TEXT: Record<Exclude<FindKind, "scouts" | "crashedTrader" | "r
     nothing: "The cave is empty.",
     left: "You walk past the cave.",
   },
+  traderReturns: {
+    meet: "An ornithopter circles low over the dunes and lands near you: the trader you helped. \"I don't forget a debt,\" he calls, and climbs down with a crate on his shoulder.",
+    done: "He gives back the ornithopter you lent him, mended and fuelled, for {place} ({before} → {after} there), and the crate: {what}.",
+    gift: "The crate is for the Fremen of {place} who mended his wings: {what}.",
+    nothing: "{place} can't take any more: he flies off with his crate.",
+    left: "You wave him off.",
+  },
   spiceBlow: {
     meet: "The sand trembles underfoot. Ahead, a dune bursts open in a column of orange dust: a spice blow. Where it settles the sand lies rust-red and rich, a fresh field breathing spice, and the smell of it carries for miles. Where there is spice, the worm will come.",
     done: "A harvester rolls out from {place} and works the fresh sand until dusk: the field round {place} is richer now, spice density {before} → {after}.",
@@ -636,6 +667,7 @@ export interface EventRules {
   reverendMothers: MothersRules;
   spiceBlow: SpiceBlowRules;
   deserters: DesertersRules;
+  traderReturns: ReturnRules;
   /** where the meetings wait with the original's steps: quests at some sietches */
   quests: QuestRules;
   /** raw charisma (DS:0x29, shown halved) for each deed (deeds.ts); 0 = none */
@@ -658,6 +690,7 @@ export const TRACKS_TEXT: TracksText = {
   meetRuts: "In the sand you find the ruts of a heavy vehicle, not yet filled in by the wind. They lead {direction}.",
   followed: "You follow the tracks for {hours} and come to {place}.",
   seen: "From the top of a dune you see where they lead: {place}, {direction} of here. It's on your map now.",
+  survivors: "In the sand you find the tracks of the patrol your Fremen broke: a few men in heavy boots, running at first, then stumbling, carrying one of theirs. They lead {direction}, back to their garrison.",
   left: "You leave the tracks to the wind.",
 };
 
@@ -674,6 +707,7 @@ export const DEFAULT_EVENTS: EventRules = {
   reverendMothers: { on: true, amount: [1, 10], questions: TRIAL_QUESTIONS, text: FIND_TEXT.reverendMothers },
   spiceBlow: { on: true, amount: [20, 60], spice: [100, 300], worm: 35, text: FIND_TEXT.spiceBlow },
   deserters: { on: true, amount: [5, 15], spies: 35, raid: [10, 25], train: [4, 12], text: FIND_TEXT.deserters },
+  traderReturns: { on: true, amount: [3, 5], text: FIND_TEXT.traderReturns },
   quests: DEFAULT_QUESTS,
   charisma: DEFAULT_DEEDS,
   companions: true,
@@ -724,6 +758,7 @@ export function parseEventRules(text: string): { rules: EventRules; problems: st
     crashedTrader: { ...DEFAULT_EVENTS.crashedTrader, amount: [...DEFAULT_EVENTS.crashedTrader.amount], text: { ...FIND_TEXT.crashedTrader } },
     reverendMothers: { ...DEFAULT_EVENTS.reverendMothers, amount: [...DEFAULT_EVENTS.reverendMothers.amount], questions: copyQuestions(TRIAL_QUESTIONS), text: { ...FIND_TEXT.reverendMothers } },
     spiceBlow: { ...DEFAULT_EVENTS.spiceBlow, amount: [...DEFAULT_EVENTS.spiceBlow.amount], spice: [...DEFAULT_EVENTS.spiceBlow.spice], text: { ...FIND_TEXT.spiceBlow } },
+    traderReturns: { ...DEFAULT_EVENTS.traderReturns, amount: [...DEFAULT_EVENTS.traderReturns.amount], text: { ...FIND_TEXT.traderReturns } },
     deserters: {
       ...DEFAULT_EVENTS.deserters,
       amount: [...DEFAULT_EVENTS.deserters.amount],
@@ -731,7 +766,7 @@ export function parseEventRules(text: string): { rules: EventRules; problems: st
       train: [...DEFAULT_EVENTS.deserters.train],
       text: { ...FIND_TEXT.deserters },
     },
-    quests: { ...DEFAULT_QUESTS, every: [...DEFAULT_QUESTS.every], length: [...DEFAULT_QUESTS.length] },
+    quests: { ...DEFAULT_QUESTS, every: [...DEFAULT_QUESTS.every], length: [...DEFAULT_QUESTS.length], lasts: [...DEFAULT_QUESTS.lasts] },
     charisma: { ...DEFAULT_DEEDS },
     companions: true,
   });
@@ -773,9 +808,16 @@ export function parseEventRules(text: string): { rules: EventRules; problems: st
   if (legacy && typeof legacy === "object" && !Array.isArray(legacy) && top.quests === undefined) out.quests.length = range(legacy, "length", 1, MAX_PATH_LENGTH, "steps") ?? out.quests.length;
   if (top.quests !== undefined) {
     const o = top.quests as Record<string, unknown>;
-    if (!o || typeof o !== "object" || Array.isArray(o)) problems.push(`${EVENTS_PATH}: quests should be an object like { "sietches": 0.5, "every": [2, 4], "near": 4, "length": [6, 12] }`);
+    if (!o || typeof o !== "object" || Array.isArray(o))
+      problems.push(`${EVENTS_PATH}: quests should be an object like { "sietches": 0.5, "every": [2, 4], "near": 4, "length": [6, 12], "timed": 0.25, "lasts": [1, 2] }`);
     else {
-      for (const k of Object.keys(o)) if (!["sietches", "every", "near", "length"].includes(k)) problems.push(`quests: unknown setting "${k}" (known: sietches, every, near, length)`);
+      for (const k of Object.keys(o))
+        if (!["sietches", "every", "near", "length", "timed", "lasts"].includes(k)) problems.push(`quests: unknown setting "${k}" (known: sietches, every, near, length, timed, lasts)`);
+      if (o.timed !== undefined) {
+        if (typeof o.timed === "number" && o.timed >= 0 && o.timed <= 1) out.quests.timed = o.timed;
+        else problems.push("quests.timed should be a number from 0 to 1 (the share of quests that don't wait)");
+      }
+      out.quests.lasts = range(o, "lasts", 1, MAX_LASTS, "days") ?? out.quests.lasts;
       if (o.sietches !== undefined) {
         if (typeof o.sietches === "number" && o.sietches >= 0 && o.sietches <= 1) out.quests.sietches = o.sietches;
         else problems.push("quests.sietches should be a number from 0 to 1 (the share of sietches with quests)");
@@ -1097,7 +1139,14 @@ export function eventRulesJson(r: EventRules): string {
   const q = r.quests;
   return (
     JSON.stringify(
-      { strayFremen: stray, tracks, ...finds, quests: { sietches: q.sietches, every: q.every, near: q.near, length: q.length }, charisma: r.charisma, companions: r.companions },
+      {
+        strayFremen: stray,
+        tracks,
+        ...finds,
+        quests: { sietches: q.sietches, every: q.every, near: q.near, length: q.length, timed: q.timed, lasts: q.lasts },
+        charisma: r.charisma,
+        companions: r.companions,
+      },
       null,
       2,
     ) + "\n"
@@ -1142,6 +1191,8 @@ export interface TracksEncounter {
   hours: number;
   /** a vehicle's ruts, not Fremen feet */
   ruts: boolean;
+  /** a broken patrol's survivors' tracks, to their garrison (a follow-up) */
+  survivors?: boolean;
   /** nobody stands in the view */
   figures: ViewFigure[];
   aid?: string[];
@@ -1183,6 +1234,10 @@ export interface FindEncounter {
   deserters?: { from: string; harkonnen: number; troop: number; named: boolean; spy: boolean; probed?: "paul" | "thufir"; train: number; raid: number };
   /** what the characters with you add (shown after the first line) */
   aid?: string[];
+  /** the trader coming back: what you gave him (an ornithopter, or the Fremen's repair) */
+  returned?: "orni" | "repair";
+  /** a meeting this choice brings back later (the caller keeps it: FootMaps.followUp) */
+  followUp?: FollowUp;
   /** the meeting's own desert view (the Reverend Mothers' rock), else the square's */
   view?: string;
   /** ornithopters in the view (the crashed trader's), at draw_orni anchors */
@@ -1229,7 +1284,7 @@ export function meetText(e: Encounter, rules: EventRules): string {
     ? fill(rules[e.kind].text.meet, findVars(e))
     : e.kind === "strayFremen"
       ? rules.strayFremen.text.meet
-      : fill(e.ruts ? rules.tracks.text.meetRuts : rules.tracks.text.meet, { direction: compass(e.heading) });
+      : fill(e.survivors ? rules.tracks.text.survivors : e.ruts ? rules.tracks.text.meetRuts : rules.tracks.text.meet, { direction: compass(e.heading) });
   return e.aid?.length ? `${first} ${e.aid.join(" ")}` : first;
 }
 
@@ -1306,8 +1361,8 @@ export const storyPlace = (mem: GameMemory, l: LocationRec) => mem.u16(l.ds) ===
  */
 export function pathKinds(mem: GameMemory, rules: EventRules, map?: WorldMap, skip?: (l: LocationRec) => boolean): EventKind[] {
   return EVENT_KINDS.filter((k) => {
-    // the botanists stay at their camp
-    if (!rules[k].on || k === "botanists") return false;
+    // the botanists stay at their camp; the trader comes back only after you helped him
+    if (!rules[k].on || k === "botanists" || FOLLOW_ONLY.includes(k)) return false;
     if (k === "tracks") return !!map && !!tracksTarget(mem, map, rules.tracks.range, skip);
     if (k === "scouts") return !!map && !!nearestHarkonnenTroop(mem, map);
     if (k === "cistern") {
@@ -1388,8 +1443,19 @@ export function rollLoot(loot: readonly WreckLoot[], rng: { rand(): number }): W
   return loot[loot.length - 1];
 }
 
-function findMeeting(mem: GameMemory, map: WorldMap | undefined, kind: QuestFindKind, rules: EventRules, rng: { rand(): number }, from?: LocationRec | null): FindEncounter | null {
+function findMeeting(
+  mem: GameMemory,
+  map: WorldMap | undefined,
+  kind: QuestFindKind | "traderReturns",
+  rules: EventRules,
+  rng: { rand(): number },
+  from?: LocationRec | null,
+  follow?: string,
+): FindEncounter | null {
   const h = helpers(mem, rules);
+  if (kind === "traderReturns") {
+    return { kind, stage: "met", amount: 0, place: from ?? null, figures: crashFigures(), ornis: [{ ...CRASH_ORNI }], returned: follow === "repair" ? "repair" : "orni" };
+  }
   if (kind === "cistern") {
     const [lo, hi] = rules.cistern.amount;
     const w = map ? nearestWindtrap(mem, map, hasRoom(mem)) : null;
@@ -1559,6 +1625,11 @@ const troopById = (mem: GameMemory, id: number) => allTroops(mem).find((t) => t.
 export function findChoices(mem: GameMemory, e: FindEncounter, rules: EventRules): FindChoice[] {
   if (e.kind === "scouts" && e.patrol) return patrolOptions(mem, e.place, e.patrol, patrolRules(rules.scouts), patrolAid(mem, rules));
   if (e.kind === "crashedTrader") return crashChoices(mem, e);
+  if (e.kind === "traderReturns") {
+    const at = e.place && !(e.place.status & 0x80) ? e.place.name : "the sietch";
+    const what = e.returned === "repair" ? `${RETURN_GIFTS.repair.lasers} laser guns for ${at}` : `the ornithopter back for ${at}, and ${RETURN_GIFTS.orni.krys} krys knives`;
+    return [{ id: "take", action: FIND_INFO.traderReturns.action, blocked: e.place ? null : "no sietch to take it to", info: what }];
+  }
   if (e.kind === "spiceBlow" && e.blow) return blowChoices(mem, e);
   if (e.kind === "deserters" && e.deserters) return deserterChoices(mem, e, rules);
   if (e.kind === "reverendMothers" && e.trial) {
@@ -1718,6 +1789,11 @@ export function takeFind(mem: GameMemory, _map: WorldMap | undefined, e: FindEnc
     if (!c || c.blocked || !l) return fill(t.nothing, findVars(e));
     e.stage = "done";
     e.taken = true;
+    // he'll come back to this sietch's quests
+    if (rules.traderReturns.on) {
+      const [lo, hi] = rules.traderReturns.amount;
+      e.followUp = { kind: "traderReturns", data: c.id, days: lo + (rng.rand() % (hi - lo + 1)) };
+    }
     if (c.id === "repair") {
       const got = addSpice(mem, e.repair ?? rules.crashedTrader.repair);
       return plus(fill(t.repaired, { ...findVars(e), repair: `${got.toLocaleString("en")} kg of spice` }), deed("rescue"));
@@ -1734,6 +1810,9 @@ export function takeFind(mem: GameMemory, _map: WorldMap | undefined, e: FindEnc
       e.taken = true;
       refreshPopulations(mem);
     }
+    // the survivors flee to their garrison: their tracks at this sietch's next quest, if it isn't on your map
+    const home = r.broke && rules.tracks.on ? troopById(mem, e.patrol.troop)?.location : null;
+    if (home && home.status & 0x80 && !isPackPlace(home)) e.followUp = { kind: "tracks", data: `survivors:${home.n}`, days: 1 };
     return r.broke ? plus(r.text, deed("patrol")) : r.text;
   }
   e.stage = "done";
@@ -1772,6 +1851,26 @@ export function takeFind(mem: GameMemory, _map: WorldMap | undefined, e: FindEnc
     e.taken = true;
     const done = fill(t.done, { ...findVars(e), before: w.before, after: w.after });
     return plus(c.stage < CAMP_STAGES && t.grown ? `${done} ${fill(t.grown, { camp: CAMP_LOOKS[c.stage] })}` : done, deed("botanists"));
+  }
+  if (e.kind === "traderReturns") {
+    const tt = rules.traderReturns.text;
+    if (!l || !mem.has(l.ds + 0x1b)) return fill(tt.nothing, { place: "the sietch" });
+    const add = (off: number, n: number) => {
+      const before = mem.u8(l.ds + off);
+      const after = Math.min(255, before + n);
+      mem.set8(l.ds + off, after);
+      return { before, after, n: after - before };
+    };
+    e.taken = true;
+    if (e.returned === "repair") {
+      const g = add(0x17, RETURN_GIFTS.repair.lasers);
+      if (!g.n) return fill(tt.nothing, { place: l.name });
+      return fill(tt.gift, { place: l.name, what: lootText({ lasers: g.n, krys: 0 }) });
+    }
+    const o = add(0x15, RETURN_GIFTS.orni.ornis);
+    const k = add(0x16, RETURN_GIFTS.orni.krys);
+    if (!o.n && !k.n) return fill(tt.nothing, { place: l.name });
+    return fill(tt.done, { place: l.name, before: o.before, after: o.after, what: k.n ? lootText({ lasers: 0, krys: k.n }) : "nothing more" });
   }
   if (e.kind === "spiceCache") {
     const before = mem.u16(0xa0);
@@ -1875,10 +1974,20 @@ export function pathEncounter(
   skip?: (l: LocationRec) => boolean,
   /** the sietch you walked out of */
   from?: LocationRec | null,
+  /** a follow-up's data (FootMap.follow): what the trader got, where the survivors flee */
+  follow?: string,
 ): Encounter | null {
-  if ((QUEST_FINDS as string[]).includes(kind)) return findMeeting(mem, map, kind as QuestFindKind, rules, rng, from);
+  if ((QUEST_FINDS as string[]).includes(kind) || kind === "traderReturns") return findMeeting(mem, map, kind as QuestFindKind, rules, rng, from, follow);
   if (kind === "botanists") return null;
   if (kind === "strayFremen") return strayMeeting(mem, rules, state, rng);
+  // a broken patrol's survivors: their tracks to their garrison, while it isn't on your map
+  const fled = /^survivors:(\d+)$/.exec(follow ?? "");
+  const home = fled ? locations(mem).find((l) => l.n === +fled[1]) : undefined;
+  if (map && home && home.status & 0x80) {
+    const { lon, lat } = position(mem);
+    const t = { place: home, cells: cellsTo(mem, map, home, lon, lat), heading: headingTo(lon, lat, mem.u16(home.ds + 2), (mem.u16(home.ds + 4) << 16) >> 16) };
+    return { ...tracksMeeting(mem, t, rules, state), survivors: true };
+  }
   const target = map ? tracksTarget(mem, map, rules.tracks.range, skip) : null;
   return target ? tracksMeeting(mem, target, rules, state) : null;
 }
@@ -2132,5 +2241,6 @@ export function campBusyText(fm: FootMap, rules: EventRules): string {
 
 /** Your map on foot now: the path laid for the meetings that can come now, and the botanists' camp (footMap.ts FootMaps.at). */
 export function footMapNow(maps: FootMaps<EventKind>, mem: GameMemory, rules: EventRules, map?: WorldMap, skip?: (l: LocationRec) => boolean): FootMap<EventKind> | null {
-  return maps.at(mem, pathKinds(mem, rules, map, skip), rules.quests, map, campSpot(mem, rules.botanists));
+  const follows = (["traderReturns", "tracks"] as EventKind[]).filter((k) => rules[k].on);
+  return maps.at(mem, pathKinds(mem, rules, map, skip), rules.quests, map, campSpot(mem, rules.botanists), follows);
 }

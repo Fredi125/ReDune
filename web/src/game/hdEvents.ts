@@ -211,6 +211,22 @@ export const EVENT_PICTURES: EventPictureInfo[] = [
       state: "Show them as deserters: no weapons, their armour torn and scorched, helmets gone, faces burnt by the sun and drawn with thirst and fear",
     },
   },
+  {
+    kind: "traderReturns",
+    name: "The trader comes back",
+    view: "DN33.HSQ",
+    figures: crashFigures(),
+    ornis: [CRASH_ORNI],
+    scene:
+      "an ornithopter just landed on the sand where the attachment's ornithopter stands, whole and freshly mended, its wings folded back, dust still settling round its landing legs; its pilot, a trader from a village of the pans, walks towards you where the attachment's figure stands, a crate on his shoulder and a broad smile. He wears a hooded travelling cloak over a worn stillsuit. Paint the man in: the game draws nothing on top of this picture",
+    people: {
+      looks: [{ look: 0x0d, as: "the trader" }],
+      who: "smuggler (the trader has his look)",
+      scene:
+        "an ornithopter just landed on the sand where the attachment's ornithopter stands, whole and freshly mended, its wings folded back, dust still settling round its landing legs; its pilot, a trader from a village of the pans, walks towards you where the attachment's figure stands, a crate on his shoulder",
+      state: "Show him pleased to see you, a hooded travelling cloak thrown over his clothes",
+    },
+  },
 ];
 
 export const eventInfo = (kind: EventKind) => EVENT_PICTURES.find((e) => e.kind === kind)!;

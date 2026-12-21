@@ -123,6 +123,7 @@ const MEETING_WHO: Partial<Record<EventKind, string>> = {
   reverendMothers: "In the cave",
   spiceBlow: "In the dunes",
   deserters: "On the dunes",
+  traderReturns: "On the dunes",
 };
 
 interface Said {
@@ -777,7 +778,7 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
           if (!m) lines.push({ who: MEETING_WHO.botanists!, text: campBusyText(fm, events.rules), note: "(the botanists' camp, from your profile)" });
         } else if (atQ && fm.path && !e) {
           fm.met = true;
-          m = pathEncounter(mem, fm.path.kind, events.rules, eventRef.current, travel.map, undefined, undefined, fm.place);
+          m = pathEncounter(mem, fm.path.kind, events.rules, eventRef.current, travel.map, undefined, undefined, fm.place, fm.follow?.data);
         }
       } else if (!e) m = rollEncounter(mem, r, events.rules, eventRef.current, travel.map);
     }
@@ -964,6 +965,9 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
       // a trade at the camp: it grows, and they're busy for a few days (kept in the browser, like the quests done)
       const fm = meeting.kind === "botanists" && meeting.taken ? footMapOf(mem) : null;
       if (fm) footMaps.current.campTraded(fm);
+      // a meeting this one brings back later (the trader, the patrol's survivors): kept in the browser like the quests done
+      const back = meeting.followUp ? footMapOf(mem) : null;
+      if (back && meeting.followUp) footMaps.current.followUp(back, meeting.followUp);
       // the botanists', the Reverend Mothers' and the deserters' lines change nothing until a trade / an answer / taking them in
       const kept = meeting.kind === "botanists" || meeting.kind === "reverendMothers" || meeting.kind === "deserters" ? !!meeting.taken : true;
       add.push(

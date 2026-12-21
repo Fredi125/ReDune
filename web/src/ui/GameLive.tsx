@@ -519,7 +519,7 @@ export function GameLive(props: {
     if (!fm || !atQ || meetingRef.current || !fm.path) return;
     fm.met = true;
     if (map) map.mark(mem);
-    const e = pathEncounter(mem, fm.path.kind, rules, eventState.current, map, undefined, skip, fm.place);
+    const e = pathEncounter(mem, fm.path.kind, rules, eventState.current, map, undefined, skip, fm.place, fm.follow?.data);
     if (!e) return;
     props.pause();
     setMeeting({ e, lines: [meetText(e, rules)], choices: isFind(e) ? findChoices(mem, e, rules) : undefined });
@@ -568,6 +568,8 @@ export function GameLive(props: {
         lines.push(n < 0 ? "The game's memory couldn't be written: nothing was changed." : text);
         // a trade at the camp: it grows, and they're busy for a few days
         if (n >= 0 && e.kind === "botanists" && e.taken && foot.current) footMaps.current.campTraded(foot.current);
+        // a meeting this one brings back later (the trader, the patrol's survivors)
+        if (n >= 0 && e.followUp && foot.current) footMaps.current.followUp(foot.current, e.followUp);
       } else lines.push(walkOn(e, rules, mem));
     } else if (what === "mark") {
       e.stage = "done";

@@ -100,8 +100,13 @@ export interface QuestRules {
   near: number;
   /** its length in steps, B to Q: from, to */
   length: [number, number];
+  /** the share of quests that don't wait (0..1): gone `lasts` days after they come if you don't get there */
+  timed: number;
+  /** how many days such a quest waits: from, to (only when that's less than the time to the next one) */
+  lasts: [number, number];
 }
-export const DEFAULT_QUESTS: QuestRules = { sietches: 0.5, every: [2, 4], near: 4, length: [6, 12] };
+export const DEFAULT_QUESTS: QuestRules = { sietches: 0.5, every: [2, 4], near: 4, length: [6, 12], timed: 0.25, lasts: [1, 2] };
+export const MAX_LASTS = 30;
 export const MAX_PATH_LENGTH = 40;
 export const MAX_NEAR = 12;
 export const MAX_EVERY = 60;
@@ -109,10 +114,12 @@ export const MAX_EVERY = 60;
 /** Only sietches have quests (appearance below 0x20: SIET.SAL rooms). */
 export const isSietch = (l: { kind: number }) => l.kind < 0x20;
 
-/** Which of a sietch's quests is up on a day: its number, and the day the next one comes. */
+/** Which of a sietch's quests is up on a day: its number, and the day the next one comes; when it came, and the day it's gone if it doesn't wait (null: it waits until the next). */
 export interface QuestTime {
   k: number;
   next: number;
+  start?: number;
+  ends?: number | null;
 }
 
 /** A sietch's quest on a day (null: no quests there). */
@@ -124,7 +131,30 @@ export function questTime(place: { n: number; kind: number }, day: number, rules
   const period = Math.max(1, lo + Math.floor(rnd() * (hi - lo + 1)));
   const phase = Math.floor(rnd() * period);
   const k = Math.floor((day + phase) / period);
-  return { k, next: (k + 1) * period - phase };
+  const start = k * period - phase;
+  // whether this one waits: its own draw, so the schedule above stays the same
+  const t = seeded(Math.imul(place.n + 1, 0x5bd1e995) ^ Math.imul(k + 1, 0x1b873593));
+  const timed = t() < rules.timed;
+  const [a, b] = rules.lasts;
+  const lasts = Math.max(1, a + Math.floor(t() * (b - a + 1)));
+  return { k, next: (k + 1) * period - phase, start, ends: timed && lasts < period ? start + lasts : null };
+}
+
+/**
+ * A meeting that comes back to a sietch at a later quest (the trader you
+ * helped, a broken patrol's survivors): its kind, what it needs to know,
+ * and in how many days it's due.
+ */
+export interface FollowUp {
+  kind: string;
+  data: string;
+  days: number;
+}
+/** A follow-up on a map: its key in the quest log, its kind and data. */
+export interface FollowMark {
+  key: string;
+  kind: string;
+  data: string;
 }
 
 /** A quest's path: its squares from B to Q, and the meeting at Q. */
@@ -258,6 +288,12 @@ export interface FootMap<K extends string = string> {
   camp: CampMark | null;
   /** the last reading stepped onto the camp */
   atCamp: boolean;
+  /** a quest that doesn't wait: the day it's gone (null: it waits until the next) */
+  ends: number | null;
+  /** it didn't wait: gone before you came */
+  gone: boolean;
+  /** this quest is a follow-up of an earlier meeting (its meeting is `kind`) */
+  follow: FollowMark | null;
 }
 
 export function newFootMap<K extends string>(
@@ -292,6 +328,9 @@ export function newFootMap<K extends string>(
     nearest: null,
     camp: null,
     atCamp: false,
+    ends: null,
+    gone: false,
+    follow: null,
   };
   // where you are isn't known before the first reading: only what shows from afar
   if (path && far) fm.shown.add(0);
@@ -556,10 +595,23 @@ export function footHint(fm: FootMap, meetingsOn: boolean): string {
   return camp ? `${main} ${camp}` : main;
 }
 
+/** "It won't wait: it's gone after today." ("" for a quest that waits, or one done) */
+function hurry(fm: FootMap): string {
+  if (fm.ends === null || fm.met) return "";
+  const n = fm.ends - fm.day;
+  return ` It won't wait: it's gone ${n <= 1 ? "after today" : `in ${n} days`}.`;
+}
+
 function questHint(fm: FootMap, meetingsOn: boolean): string {
   if (fm.waiting) return "No quests yet: the desert's meetings come once you have stillsuits.";
+  if (fm.gone) return `${fm.place.name}'s quest didn't wait: it's gone. The next one comes ${days((fm.quest?.next ?? fm.day + 1) - fm.day)}.`;
   const p = fm.path;
-  if (p) {
+  if (p) return questPathHint(fm, p) + hurry(fm);
+  return noQuestHint(fm, meetingsOn);
+}
+
+function questPathHint(fm: FootMap, p: FootPath): string {
+  {
     if (fm.met) return `You've done ${fm.place.name}'s quest: the next one comes ${days((fm.quest?.next ?? fm.day + 1) - fm.day)}.`;
     if (fm.lost) return "You cut across the path and lost the trail: go back to B and follow it from there, one square after the other.";
     const cut = "Don't cut across: the trail is lost until you're back at B.";
@@ -572,6 +624,9 @@ function questHint(fm: FootMap, meetingsOn: boolean): string {
     if (!fm.sense) return `A quest is up here: its path starts (B) within ${fm.near} squares of ${fm.place.name}. Paul can't sense it yet: walk round until you're on it.`;
     return `A quest is up here: its path starts (B) within ${fm.near} squares of ${fm.place.name}. Paul senses B when he's next to it.`;
   }
+}
+
+function noQuestHint(fm: FootMap, meetingsOn: boolean): string {
   if (!meetingsOn) return "No meetings are on: tick them under Meetings for quests.";
   if (fm.quest) return "None of the meetings that are on can come now (tracks need a place to lead to, a patrol a Harkonnen troop to come from, the cistern green round the sietch, the trader a wind-trap with room, the crashed trader Paul riding worms, the Reverend Mothers Paul's powers).";
   const near = fm.nearest ? ` The nearest with a quest now: ${fm.nearest}.` : "";
@@ -589,18 +644,18 @@ export function wayBack(fm: FootMap): string {
 }
 
 /** The sietches on your map with a quest up now (not done), nearest to where you are first. */
-export function questsUp(mem: GameMemory, rules: QuestRules, done: QuestsDone = new Set<string>(), map?: WorldMap): { place: LocationRec; cells: number | null }[] {
+export function questsUp(mem: GameMemory, rules: QuestRules, done: QuestsDone = new Set<string>(), map?: WorldMap): { place: LocationRec; cells: number | null; ends: number | null }[] {
   if (!hasStillsuits(mem)) return [];
   const day = gameDay(mem);
   const lon = mem.u16(4);
   const lat = s8(mem.u16(6));
   const inside = (mem.u16(6) & 0xff) === 0x80;
-  const out: { place: LocationRec; cells: number | null }[] = [];
+  const out: { place: LocationRec; cells: number | null; ends: number | null }[] = [];
   for (const l of locations(mem)) {
     if (l.status & 0x80) continue;
     const q = questTime(l, day, rules);
-    if (!q || done.has(questKey(l, q), day)) continue;
-    out.push({ place: l, cells: map && !inside ? cellsTo(mem, map, l, lon, lat) : null });
+    if (!q || done.has(questKey(l, q), day) || (q.ends != null && day >= q.ends)) continue;
+    out.push({ place: l, cells: map && !inside ? cellsTo(mem, map, l, lon, lat) : null, ends: q.ends ?? null });
   }
   if (out.every((o) => o.cells !== null)) out.sort((a, b) => a.cells! - b.cells!);
   return out;
@@ -643,6 +698,10 @@ export class QuestLog implements QuestsDone {
   /** The day `key` was done (undefined: not done). */
   dayOf(key: string): number | undefined {
     return this.days.get(key);
+  }
+  /** Every key kept. */
+  keys(): string[] {
+    return [...this.days.keys()];
   }
   add(key: string, day: number): void {
     const d = this.days.get(key);
@@ -700,7 +759,15 @@ export class FootMaps<K extends string = string> {
    * what shows of a path follows Paul's powers and the Water of Life (all
    * read from `mem` each time).
    */
-  at(mem: GameMemory, kinds: readonly K[], rules: QuestRules, map?: WorldMap, camp?: CampSpot | null): FootMap<K> | null {
+  at(
+    mem: GameMemory,
+    kinds: readonly K[],
+    rules: QuestRules,
+    map?: WorldMap,
+    camp?: CampSpot | null,
+    /** the follow-ups' meetings that are on (a follow-up of another kind waits) */
+    follows: readonly K[] = [],
+  ): FootMap<K> | null {
     const l = onFoot(mem) ? leftPlace(mem) : null;
     if (!l) return null;
     const day = gameDay(mem);
@@ -717,18 +784,25 @@ export class FootMaps<K extends string = string> {
     let fm = this.maps.get(key);
     if (!fm) {
       const q = suits ? questTime(l, day, rules) : null;
-      fm = newFootMap(l, lon0, lat0, day, q ? layPath(l.n, q.k, kinds, rules, campSq) : null, q, sense, far);
+      const done = !!q && this.done.has(questKey(l, q), day);
+      // a follow-up due here takes the quest over (and waits); else a quest that doesn't wait may be gone
+      const follow = q && !done ? this.followAt(l.n, day, follows) : null;
+      const gone = !!q && !done && !follow && q.ends != null && day >= q.ends;
+      fm = newFootMap(l, lon0, lat0, day, q && !gone ? layPath(l.n, q.k, follow ? [follow.kind as K] : kinds, rules, campSq) : null, q, sense, far);
       fm.waiting = !suits;
       fm.near = rules.near;
       fm.kinds = k;
-      fm.met = !!q && this.done.has(questKey(l, q), day);
+      fm.met = done;
+      fm.follow = follow;
+      fm.gone = gone;
+      fm.ends = follow ? null : (q?.ends ?? null);
       if (!q) fm.nearest = questsUp(mem, rules, this.done, map).find((o) => o.place.n !== l.n)?.place.name ?? null;
       this.maps.set(key, fm);
       if (this.maps.size > 64) this.maps.delete(this.maps.keys().next().value!);
     } else if (fm.kinds !== k && fm.quest) {
       // the same squares (the meeting is picked apart): what you know of them stays, unless there was no path
       const had = !!fm.path;
-      fm.path = layPath(l.n, fm.quest.k, kinds, rules, campSq);
+      fm.path = fm.gone ? null : layPath(l.n, fm.quest.k, fm.follow ? [fm.follow.kind as K] : kinds, rules, campSq);
       fm.kinds = k;
       fm.sense = sense;
       fm.far = far;
@@ -745,12 +819,35 @@ export class FootMaps<K extends string = string> {
       reveal(fm);
     }
     if (fm.met && fm.quest) this.done.add(questKey(l, fm.quest), day);
+    if (fm.met && fm.follow) this.done.add(`${fm.follow.key}|met`, day);
     if (camp && campSq) {
       const seen = (fm.camp?.key === camp.key && fm.camp.seen) || far;
       fm.camp = { ...camp, s: campSq, state: campState(this.done, camp.key, day, camp.every), seen };
       if (!fm.walked.size) reveal(fm);
     } else fm.camp = null;
     return fm;
+  }
+  /**
+   * A meeting that comes back: due `f.days` from today at the place of
+   * this map, it takes over the first quest there that isn't done from then
+   * on (kept in the quest log: an older save doesn't have it yet).
+   */
+  followUp(fm: FootMap, f: FollowUp): void {
+    this.done.add(`follow|${fm.place.n}|${f.kind}|${fm.day}|${f.data}`, fm.day + Math.max(0, f.days));
+  }
+  /** The earliest follow-up due at a place by `day` and not met yet, of the kinds that are on. */
+  private followAt(place: number, day: number, allowed: readonly string[]): FollowMark | null {
+    let best: FollowMark | null = null;
+    let bestDay = Infinity;
+    for (const key of this.done.keys()) {
+      const part = key.split("|");
+      if (part[0] !== "follow" || part[1] !== String(place) || part.length < 5 || key.endsWith("|met")) continue;
+      const due = this.done.dayOf(key)!;
+      if (due > day || this.done.has(`${key}|met`, day) || !allowed.includes(part[2]) || due >= bestDay) continue;
+      best = { key, kind: part[2], data: part.slice(4).join("|") };
+      bestDay = due;
+    }
+    return best;
   }
   /** You've come to the camp: it's found from today on. */
   campFound(fm: FootMap): void {
