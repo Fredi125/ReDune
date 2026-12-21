@@ -23,7 +23,7 @@
  *   a quarter more men (encounters.ts passes who's with you).
  * - TRAIN THE FREMEN at that sietch: the Sayyadinas teach your troops there
  *   the weirding way, army skill + `train` each (skillUp, at most 0x5F).
- *   Jessica with you (she taught it to them first): half as much again.
+ *   (Jessica never leaves the palace, so she adds nothing here.)
  *
  * One of the two a visit; then the cave is empty until `every` days later.
  */
