@@ -107,7 +107,9 @@ import { dncharFonts, gameCodes, type GameFont } from "../codecs/font";
 import type { RGB } from "../codecs/sprite";
 import { decodeSprite } from "../codecs/sprite";
 import { portraitOf } from "../game/hdPrompts";
-import { CloseUps, closeUpImage, drawCloseUp, drawSpeech, PlayPanel, speakingMs, talkingFrames, textItem, type CloseUpImage, type MenuItem } from "./PlayScreen";
+import { BUBBLE_TILE, bubbleCodes, drawBubble, drawBubbleText, noteBubble, speechBubble } from "../game/bubble";
+import { BubbleLabel, BubbleLayer, itemWords } from "./QuestScreen";
+import { CloseUps, closeUpImage, drawCloseUp, PlayPanel, speakingMs, talkingFrames, textItem, type CloseUpImage, type MenuItem } from "./PlayScreen";
 import { type GameScreen, PlayGlobe, useGlobeAssets } from "./PlayGlobe";
 import { downloadBytes, fetchGame, hex, Panel, Tag } from "./shared";
 import { StatusPanel } from "./StatusPanel";
@@ -339,6 +341,13 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
   // The map screen's and the globe's files (ONMAP, FRESK, GLOBDATA, PERS's colours).
   const sheetFile = useMemo(() => (n: string) => files.sheet(n).then((s) => s?.file ?? null), [files]);
   const fileBytes = useMemo(() => (n: string) => source.find(n).then((f) => f?.bytes ?? null), [source]);
+  /** the game's bubble and fonts, for what our quests say over the picture (ui/QuestScreen.tsx) */
+  const questArt = useMemo(() => (panelArt?.art.small ? { panel: panelArt.art, tile: panelArt.art.sprite(BUBBLE_TILE), tall: panelArt.tall, small: panelArt.art.small } : null), [panelArt]);
+  const [told, setTold] = useState<{ key: number; lines: string[] }>({ key: 0, lines: [] });
+  /** Say it in the bubble, page by page (nothing: put it away). */
+  const tell = (...lines: string[]) => setTold((t) => (lines.length || t.lines.length ? { key: t.key + 1, lines } : t));
+  /** what the choice under the pointer takes, or why it can't be made */
+  const [choiceWords, setChoiceWords] = useState<string | null>(null);
   const globePanel = useMemo(() => (panelArt ? { icones: panelArt.art.icones, tall: panelArt.tall, small: panelArt.art.small } : null), [panelArt]);
   const globeAssets = useGlobeAssets(sheetFile, fileBytes, globePanel);
   const globeReady = !!globeAssets && !("missing" in globeAssets) ? globeAssets : null;
@@ -816,6 +825,7 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
     setHover(null);
     setShowMap(false);
     setMeeting(null);
+    const words1: string[] = [];
     const lines: Said[] = [...intro];
     if (out) lines.push({ who: "Paul", text: "", you: true, note: "you walk out into the desert" });
     if (r.entered) lines.push({ who: "Paul", text: "", you: true, note: `you walk into ${r.entered.name}`, effects: r.notes });
@@ -848,14 +858,20 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
           // the village square (V, south of a village): its people's meeting today, else a quiet day
           const got = villageMeeting(mem, travel.map, events.rules, footMaps.current, fm);
           m = got.e;
-          if (!m && got.busy) lines.push({ who: "In the village", text: got.busy, note: "(the village square, from your profile)" });
+          if (!m && got.busy) {
+            lines.push({ who: "In the village", text: got.busy, note: "(the village square, from your profile)" });
+            words1.push(got.busy);
+          }
         } else if (fm.atSpot && !e) {
           // a permanent spot (the botanists' camp, the Reverend Mothers, a spice blow, a cistern): its meeting unless it was used lately
           const kind = fm.atSpot.kind;
           footMaps.current.spotArrived(fm);
           const got = spotMeeting(mem, travel.map, events.rules, fm, fm.atSpot);
           m = got.e;
-          if (!m && got.busy) lines.push({ who: MEETING_WHO[kind] ?? "In the dunes", text: got.busy, note: "(a place you found, from your profile)" });
+          if (!m && got.busy) {
+            lines.push({ who: MEETING_WHO[kind] ?? "In the dunes", text: got.busy, note: "(a place you found, from your profile)" });
+            words1.push(got.busy);
+          }
         } else if (atQ && fm.path && !e) {
           fm.met = true;
           // a meeting that stays (the botanists, the Reverend Mothers, a spice blow, a cistern) makes Q a spot first
@@ -864,11 +880,14 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
       } else if (!e) m = rollEncounter(mem, r, events.rules, eventRef.current);
     }
     if (m) {
-      lines.push({ who: MEETING_WHO[m.kind] ?? "In the sand", text: meetText(m, events.rules), note: "(a meeting from your profile, not in the original)" });
+      const words = meetText(m, events.rules);
+      lines.push({ who: MEETING_WHO[m.kind] ?? "In the sand", text: words, note: "(a meeting from your profile, not in the original)" });
+      words1.push(words);
       setMeeting(m);
       setMenuPageNo(0);
     }
     setLog(lines);
+    tell(...words1);
     if (r.sun) {
       setSun(r.sun);
       later(450 * r.sun, () => {
@@ -891,6 +910,7 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
   /** What the old station's room holds, as a line of the log (its page won't open by itself again). */
   const looked = (v: StationVisit): Said => {
     if (mem) stationSeen(mem, v.room);
+    tell(v.text);
     return { who: roomTitle(v.room), text: v.text, note: v.first ? "(the old station, from your profile: not in the original)" : undefined };
   };
   const lookRound = () => {
@@ -907,6 +927,7 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
     const text = stationDo(mem, events.rules.station, c.id, events.rules.charisma);
     setLog((g) => [...g, { who: "Paul", text: "", you: true, note: c.blocked ? `${c.action.toLowerCase()}: ${c.blocked}` : c.action.toLowerCase() }, ...(c.blocked ? [] : [{ who: roomTitle(place(mem).room), text }])]);
     if (!c.blocked) {
+      tell(text);
       setMenuPageNo(0);
       if (c.id === "crates" || c.id === "seeds" || c.id === "pump") audio.sound(SFX.scene);
     }
@@ -932,6 +953,7 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
     const r = tryWalk(texts.cf, mem, d, phraseText);
     if (!r) return;
     setHover(null);
+    tell();
     const out: Said[] = [];
     if (r.shipment) {
       out.push({ who: "Duncan", text: "", note: r.shipment.text });
@@ -1010,6 +1032,7 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
     const act = v?.choices.find((c) => c.id === s.act);
     if (act) return stationChoice(act);
     setTalk(null);
+    tell(s.look);
     setLog((g) => [...g, { who: "Paul", text: "", you: true, note: `looks at ${s.name}` }, { who: s.name.replace(/^./, (c) => c.toUpperCase()), text: s.look }]);
     if (s.menu && v?.choices.some((c) => s.menu!.includes(c.id))) setMenu({ kind: "station" });
     setMenuPageNo(0);
@@ -1095,8 +1118,11 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
     if (!mem || !meeting || !travel || !texts?.cf) return;
     const ev = events.rules;
     const add: Said[] = [];
+    const words: string[] = [];
     if (c === "walk") {
-      add.push({ who: "Paul", text: "", you: true, note: walkOn(meeting, ev, mem) });
+      const left = walkOn(meeting, ev, mem);
+      words.push(left);
+      add.push({ who: "Paul", text: "", you: true, note: left });
       // turning the sick child's mother away: that meeting is over for its time
       const vm = isFind(meeting) && meeting.village && meeting.taken ? footMapOf(mem) : null;
       if (vm && isFind(meeting)) villageUsed(footMaps.current, vm, mem, ev, meeting);
@@ -1109,6 +1135,7 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
         return;
       }
       const result = takeFind(mem, travel.map, meeting, ev, choice.id);
+      words.push(result);
       // a use of a permanent spot (a trade at the camp: it grows): busy for a few days (kept in the browser, like the quests done)
       const fm = meeting.spot && meeting.taken ? footMapOf(mem) : null;
       if (fm) spotUse(footMaps.current, fm, mem, meeting);
@@ -1125,6 +1152,7 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
       );
     } else if (c === "water") {
       const thanks = giveWater(mem, travel.map, meeting, ev);
+      words.push(thanks);
       add.push({ who: "Paul", text: "", you: true, note: "you give them water" }, { who: "Fremen", text: thanks });
     } else if (c === "ornis") {
       const o = strayOrniChoice(mem, meeting);
@@ -1134,11 +1162,13 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
       }
       const thanks = sendOrnis(mem, travel.map, meeting, ev);
       if (!thanks) return;
+      words.push(thanks);
       add.push({ who: "Paul", text: "", you: true, note: `${o.action.toLowerCase()}, and give them water` }, { who: "Fremen", text: thanks });
     } else if (c === "accept") {
       const t = meeting.troop;
       const r = acceptJoin(mem, meeting, ev);
       add.push({ who: "Paul", text: cmd(0xee, "ACCEPT"), you: true });
+      if (r) words.push(r.text);
       if (r && t)
         add.push({
           who: "Fremen",
@@ -1148,13 +1178,21 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
             { text: `troop ${t.id}'s population (+0x1A) ${r.before} → ${r.after}${r.added < meeting.bonus ? ` (${meeting.bonus} came, a troop holds 255 at most)` : ""}; DS:0xAA = ${mem.u16(0xaa)}; the save keeps it`, rebuilt: true },
           ],
         });
-    } else if (c === "refuse") add.push({ who: "Paul", text: cmd(0xef, "REFUSE"), you: true }, { who: "Fremen", text: "", note: refuseJoin(meeting, ev) });
+    } else if (c === "refuse") {
+      const gone = refuseJoin(meeting, ev);
+      words.push(gone);
+      add.push({ who: "Paul", text: cmd(0xef, "REFUSE"), you: true }, { who: "Fremen", text: "", note: gone });
+    }
     // people met out there may have heard of the old station (engine/station.ts)
     if (meeting.stage === "done" && c !== "walk" && c !== "refuse" && TALKERS.has(meeting.kind)) {
       const heard = stationRumour(mem, events.rules.station);
-      if (heard) add.push({ who: MEETING_WHO[meeting.kind] ?? "In the sand", text: heard });
+      if (heard) {
+        add.push({ who: MEETING_WHO[meeting.kind] ?? "In the sand", text: heard });
+        words.push(heard);
+      }
     }
     setLog((g) => [...g, ...add]);
+    tell(...words);
     if (meeting.stage === "done") setMeeting(null);
     else setMeeting({ ...meeting });
     bump();
@@ -1292,19 +1330,24 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
     const c = overlay.current;
     if (!c) return;
     const rgba = new Uint8ClampedArray(320 * ROOM_ROWS * 4);
-    const colours = {
-      ground: screenPal.get(0xf1) ?? [52, 16, 4],
-      ink: screenPal.get(0xfa) ?? [210, 121, 68],
-      edge: screenPal.get(0xf5) ?? [140, 60, 20],
-    } as const;
+    const put = (x: number, y: number, n: number) => {
+      if (x < 0 || y < 0 || x >= 320 || y >= ROOM_ROWS) return;
+      rgba.set([...(screenPal.get(n) ?? [0, 0, 0]), 255], (y * 320 + x) * 4);
+    };
     if (bookOpen && bookPic) rgba.set(bookPic);
-    else if (endText && panelArt) drawSpeech(rgba, ROOM_ROWS, panelArt.tall, gameCodes(endText), 40, colours);
-    else if (closeUpImg) {
+    else if (endText && questArt) {
+      const b = noteBubble(questArt.tall, bubbleCodes(endText));
+      drawBubble(questArt.tile, b.rect, put);
+      drawBubbleText(questArt.tall, b, put);
+    } else if (closeUpImg) {
+      // the bubble, the head over its left side, then the words
+      const b = spoken && questArt ? speechBubble(questArt.tall, gameCodes(spoken.text), closeUp?.name) : null;
+      if (b) drawBubble(questArt!.tile, b.rect, put);
       drawCloseUp(rgba, ROOM_ROWS, closeUpImg);
-      if (spoken && panelArt) drawSpeech(rgba, ROOM_ROWS, panelArt.tall, gameCodes(spoken.text), closeUpImg.x + closeUpImg.width + 4, colours);
+      if (b) drawBubbleText(questArt!.tall, b, put);
     }
     c.getContext("2d")!.putImageData(new ImageData(rgba, 320, ROOM_ROWS), 0, 0);
-  }, [bookOpen, bookPic, closeUpImg, spoken?.text, panelArt, screenPal, mapOpen, endText]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [bookOpen, bookPic, closeUpImg, spoken?.text, questArt, screenPal, mapOpen, endText]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Music (loc_0AA96: the situation picks the song) and the room's own sounds.
   const ended = mem ? gameEnd(mem) : 0;
@@ -1549,11 +1592,11 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
   const commandRaw = (str: number) => texts?.command?.entries[str - 1]?.raw ?? null;
   const meetingItems = (m: Encounter): MenuItem[] => {
     const walk = textItem("WALK ON", () => meetingChoice("walk"));
-    if (isFind(m) && mem) return [...findChoices(mem, m, events.rules).map((c) => textItem(c.action, () => meetingChoice(c.id), !!c.blocked)), walk];
+    if (isFind(m) && mem) return [...findChoices(mem, m, events.rules).map((c) => textItem(c.action, () => meetingChoice(c.id), !!c.blocked, itemWords({ ...c, text: c.action }))), walk];
     // the lost Fremen: water, or the sietch's ornithopters for the rest of the band too (no walking past them)
     if (m.kind === "strayFremen" && m.stage === "met") {
       const o = strayOrniChoice(mem!, m);
-      return [textItem("GIVE THEM WATER", () => meetingChoice("water")), textItem(o.action, () => meetingChoice("ornis"), !!o.blocked)];
+      return [textItem("GIVE THEM WATER", () => meetingChoice("water")), textItem(o.action, () => meetingChoice("ornis"), !!o.blocked, itemWords({ ...o, text: o.action }))];
     }
     return [strItem({ str: 0xef, cmd: "talk" }, () => meetingChoice("accept")), strItem({ str: 0xf0, cmd: "talk" }, () => meetingChoice("refuse"))];
   };
@@ -1586,7 +1629,7 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
         : menu.kind === "talk"
           ? talkMenu(mem, menu.id).map((e) => strItem(e, () => runEntry(e)))
           : menu.kind === "station" && station
-            ? pageItems([...station.choices.map((c) => textItem(c.action, () => stationChoice(c), !!c.blocked)), textItem("LEAVE IT", () => setMenu({ kind: "walk" }))])
+            ? pageItems([...station.choices.map((c) => textItem(c.action, () => stationChoice(c), !!c.blocked, itemWords({ ...c, text: c.action }))), textItem("LEAVE IT", () => setMenu({ kind: "walk" }))])
           : menu.kind === "mixer"
             ? MIXER_MENU.map((e) => strItem(e, () => runEntry(e)))
             : station
@@ -1616,6 +1659,17 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
     } else if (h.kind === "globe") {
       note("the globe isn't rebuilt yet (SEE DUNE MAP again closes the map)");
     } else if (h.kind === "centre") note("the palace plan isn't rebuilt yet");
+  };
+  /** what's under the pointer, in a strip of the bubble at the top left of the picture */
+  const pointed = (text: string, testid?: string) => {
+    const at = { position: "absolute", left: 8, top: 8, pointerEvents: "none" } as const;
+    return questArt ? (
+      <BubbleLabel art={questArt} palette={screenPal} text={text} scale={2} style={at} testid={testid} />
+    ) : (
+      <div className="small" data-testid={testid} style={{ ...at, background: "#000a", padding: "2px 6px", borderRadius: 4 }}>
+        {text}
+      </div>
+    );
   };
   const roomUnder = {
     move: overXY,
@@ -1828,11 +1882,7 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
                 onMouseLeave={() => (setHover(null), setSpotOver(null))}
                 onClick={(e) => clickXY(...xyOf(e))}
               />
-              {hover && (
-                <div className="small" style={{ position: "absolute", left: 8, top: 8, background: "#000a", padding: "2px 6px", borderRadius: 4 }}>
-                  talk to {hover}
-                </div>
-              )}
+              {hover && pointed(`talk to ${hover}`)}
               {overSpot && (
                 <>
                   {overSpot.areas.map(([x0, x1, y0, y1], i) => (
@@ -1852,9 +1902,7 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
                       }}
                     />
                   ))}
-                  <div className="small" data-testid="station-spot-name" style={{ position: "absolute", left: 8, top: 8, background: "#000a", padding: "2px 6px", borderRadius: 4, pointerEvents: "none" }}>
-                    {overSpot.name}
-                  </div>
+                  {pointed(overSpot.name, "station-spot-name")}
                 </>
               )}
               <canvas
@@ -1866,6 +1914,9 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
                 data-book={bookOpen ? "open" : ""}
                 style={{ position: "absolute", inset: 0, width: "100%", height: "100%", imageRendering: "pixelated", pointerEvents: "none", display: (closeUpImg || (bookOpen && bookPic) || endText) && !cut ? "block" : "none" }}
               />
+              {questArt && !bookOpen && !closeUpImg && !endText && !cut && (
+                <BubbleLayer key={told.key} art={questArt} palette={screenPal} lines={told.lines} info={choiceWords} rows={ROOM_ROWS} active={active} />
+              )}
               {sun > 0 && sunScene?.missing.includes(SUN_PICTURE) && (
                 <div style={{ position: "absolute", inset: 0, background: "rgba(255, 244, 214, 0.75)", display: "grid", placeItems: "center", fontSize: 48 }} title="QSUN.HSQ isn't in your game files">
                   ☀
@@ -1886,6 +1937,7 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
                   view={panelView}
                   items={menuItems}
                   onHit={onPanelHit}
+                  onWords={setChoiceWords}
                   room={mapOpen ? undefined : roomUnder}
                   disabled={sun > 0 || !!cut}
                   top={mapOpen ? PANEL_TOP : PANEL_HEAD_TOP}
@@ -1936,44 +1988,6 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
                     ))}
                   </div>
                 ))
-              )}
-              {menu.kind === "station" && station && (
-                <div className="small muted" data-testid="station">
-                  {station.choices.length ? "The choices are in the menu under the picture." : "Nothing more to do here."}
-                  {station.choices.some((c) => c.info || c.blocked) && (
-                    <ul style={{ margin: "4px 0 0", paddingLeft: 18 }} data-testid="station-choices">
-                      {station.choices.filter((c) => c.info || c.blocked).map((c) => (
-                        <li key={c.id} className={c.blocked ? "choice-blocked" : undefined} data-blocked={c.blocked ? "1" : undefined}>
-                          <b>{c.action}</b>{c.blocked ? <>: can't — {c.blocked}.</> : c.info ? `: ${c.info}` : ""}
-                        </li>
-                      ))}
-                    </ul>
-                  )}
-                </div>
-              )}
-              {meeting && meeting.stage !== "done" && (
-                <div className="small muted" data-testid="meeting">
-                  The choices are in the menu under the picture.
-                  {mem && isFind(meeting) && findChoices(mem, meeting, events.rules).some((c) => c.info || c.blocked) && (
-                    <ul style={{ margin: "4px 0 0", paddingLeft: 18 }} data-testid="meeting-choices">
-                      {findChoices(mem, meeting, events.rules).map((c) => (
-                        <li key={c.id} className={c.blocked ? "choice-blocked" : undefined} data-blocked={c.blocked ? "1" : undefined}>
-                          <b>{c.action}</b>: {c.blocked ? <>can't — {c.blocked}.</> : c.info}
-                        </li>
-                      ))}
-                    </ul>
-                  )}
-                  {mem && meeting.kind === "strayFremen" && meeting.stage === "met" && (() => {
-                    const o = strayOrniChoice(mem, meeting);
-                    return (
-                      <ul style={{ margin: "4px 0 0", paddingLeft: 18 }} data-testid="meeting-choices">
-                        <li className={o.blocked ? "choice-blocked" : undefined} data-blocked={o.blocked ? "1" : undefined}>
-                          <b>{o.action}</b>: {o.blocked ? <>can't — {o.blocked}.</> : o.info}
-                        </li>
-                      </ul>
-                    );
-                  })()}
-                </div>
               )}
             </div>
           </div>

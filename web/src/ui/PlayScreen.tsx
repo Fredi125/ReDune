@@ -4,14 +4,12 @@
  * game's, and what goes over the picture while someone talks (their
  * close-up, codecs/portrait.ts, and the line they say).
  *
- * The panel matches a 320×200 frame of the original pixel for pixel. The
- * speech box is not the game's: its bubble (draw_speech_bubble @0x8F28) is
- * drawn from runtime tables we haven't read yet, so the line is shown in a
- * plain box in the panel's colours, in the game's tall font.
+ * The panel matches a 320×200 frame of the original pixel for pixel; the
+ * bubble with what they say is the game's too (game/bubble.ts).
  */
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { RGB, SpriteFile } from "../codecs/sprite";
-import { drawGameText, gameCodes, textWidth, type GameFont } from "../codecs/font";
+import { gameCodes, textWidth, type GameFont } from "../codecs/font";
 import { parsePortrait, portraitImage, type Portrait } from "../codecs/portrait";
 import { drawPanel, PanelArt, panelHit, panelRgba, PANEL_HEAD_TOP, PANEL_TOP, SCREEN_H, SCREEN_W, type PanelHit, type PanelView } from "../game/panelRender";
 
@@ -23,6 +21,8 @@ export interface MenuItem {
   disabled?: boolean;
   /** drawn lit whatever the pointer does (the globe's SEE MAP OF THIS AREA) */
   lit?: boolean;
+  /** what the bubble says while the pointer is on it (our quests: what it takes, or why it can't be done) */
+  words?: string | null;
   run: () => void;
 }
 
@@ -30,8 +30,8 @@ export interface MenuItem {
 export const HOLD_MS = 80;
 
 /** A menu line from plain text (our own lines: the desert meetings). */
-export function textItem(text: string, run: () => void, disabled = false): MenuItem {
-  return { text, codes: gameCodes(text), run, disabled };
+export function textItem(text: string, run: () => void, disabled = false, words: string | null = null): MenuItem {
+  return { text, codes: gameCodes(text), run, disabled, words };
 }
 
 
@@ -46,6 +46,8 @@ export interface PlayPanelProps {
   room?: { move: (x: number, y: number) => void; leave: () => void; click: (x: number, y: number) => void };
   /** the pointer is over the panel (true) or left it (false) */
   onOver?: (over: boolean) => void;
+  /** the words of the line under the pointer (null: none) */
+  onWords?: (words: string | null) => void;
   disabled?: boolean;
   /** the first row shown: 137 with Paul's head rising over the picture, 152 for the panel alone */
   top?: number;
@@ -57,7 +59,13 @@ export interface PlayPanelProps {
  */
 export function PlayPanel(props: PlayPanelProps) {
   const ref = useRef<HTMLCanvasElement>(null);
-  const [lit, setLit] = useState<number | null>(null);
+  const [lit, setLitNow] = useState<number | null>(null);
+  const setLit = (n: number | null) => {
+    setLitNow(n);
+    props.onWords?.(n === null ? null : props.items[n]?.words ?? null);
+  };
+  /** by touch the first tap on a line with words says them, the second does it */
+  const touch = useRef<{ on: boolean; said: string | null }>({ on: false, said: null });
   const top = props.top ?? PANEL_HEAD_TOP;
   const rows = SCREEN_H - top;
   const items = props.items.slice(0, 5);
@@ -133,6 +141,9 @@ export function PlayPanel(props: PlayPanelProps) {
         hold.current = { timer: window.setInterval(() => onHit.current(h), HOLD_MS), skipClick: true };
       }}
       onMouseUp={release}
+      onPointerDown={(e) => {
+        touch.current.on = e.pointerType === "touch";
+      }}
       onClick={(e) => {
         if (hold.current?.skipClick) {
           release();
@@ -149,7 +160,16 @@ export function PlayPanel(props: PlayPanelProps) {
         if (!h) return;
         if (h.kind === "line") {
           const it = items[h.n];
-          if (it && !it.disabled) it.run();
+          if (it?.words && touch.current.on && touch.current.said !== it.text) {
+            touch.current.said = it.text;
+            setLit(h.n);
+            return;
+          }
+          touch.current.said = null;
+          if (it && !it.disabled) {
+            it.run();
+            props.onWords?.(null);
+          }
         } else props.onHit(h);
       }}
     />
@@ -242,49 +262,6 @@ export function wrapText(font: GameFont, codes: number[], width: number): number
   flush();
   if (line.length) lines.push(line);
   return lines;
-}
-
-export interface SpeechColours {
-  ground: RGB;
-  ink: RGB;
-  edge: RGB;
-}
-
-/**
- * The line being said, in a box right of the close-up (from `x0`), in the
- * game's tall font. Not the game's bubble (see the file's note).
- */
-export function drawSpeech(rgba: Uint8ClampedArray, rows: number, font: GameFont, codes: number[], x0: number, colours: SpeechColours): void {
-  const pad = 5;
-  const x1 = SCREEN_W - 6;
-  const left = Math.min(Math.max(6, x0), x1 - 90);
-  const width = x1 - left - 2 * pad;
-  const step = font.height + 1;
-  let lines = wrapText(font, codes, width);
-  const most = Math.floor((rows - 12 - 2 * pad) / step);
-  if (lines.length > most) {
-    lines = lines.slice(0, most);
-    lines[most - 1] = [...lines[most - 1], 0x2e, 0x2e, 0x2e];
-  }
-  if (!lines.length) return;
-  const w = Math.min(x1 - left, Math.max(...lines.map((l) => textWidth(font, l))) + 2 * pad);
-  const h = lines.length * step + 2 * pad - 1;
-  const top = 6;
-  const set = (x: number, y: number, c: RGB) => {
-    if (x < 0 || y < 0 || x >= SCREEN_W || y >= rows) return;
-    const o = (y * SCREEN_W + x) * 4;
-    rgba[o] = c[0];
-    rgba[o + 1] = c[1];
-    rgba[o + 2] = c[2];
-    rgba[o + 3] = 255;
-  };
-  for (let y = top; y < top + h; y++)
-    for (let x = left; x < left + w; x++) {
-      const edge = y === top || y === top + h - 1 || x === left || x === left + w - 1;
-      const corner = (y === top || y === top + h - 1) && (x === left || x === left + w - 1);
-      if (!corner) set(x, y, edge ? colours.edge : colours.ground);
-    }
-  lines.forEach((l, i) => drawGameText(font, l, left + pad, top + pad + i * step, (x, y, on) => on && set(x, y, colours.ink)));
 }
 
 /** How long a line stays animated: a little per letter, as a reader would take it. */

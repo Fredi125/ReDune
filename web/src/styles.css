@@ -200,14 +200,6 @@ tr.clickable:hover { background: #ffffff08; cursor: pointer; }
 .game-overlay { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; background: #000000b0; font-size: 13px; }
 .game-meeting { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); width: min(460px, calc(100% - 32px)); max-height: calc(100% - 24px); overflow: auto; padding: 14px 16px; border-radius: 8px; background: #120c06ee; border: 1px solid var(--amber); box-shadow: 0 6px 30px #000a; font-size: 13px; line-height: 1.45; z-index: 5; cursor: default; }
 .game-meeting p { margin: 0 0 8px; }
-.game-meeting-choices { margin: 0 0 10px; padding-left: 18px; font-size: 12px; }
-.game-meeting-choices li { margin-bottom: 3px; }
-/* a meeting choice that can't be made: its name dimmed, the reason still readable */
-li.choice-blocked { color: #a3927a; }
-li.choice-blocked b { color: var(--muted); }
-.game-meeting.with-picture { top: auto; bottom: 8px; transform: translateX(-50%); max-height: 46%; background: #120c06e0; }
-/* the old station's page: wide and low, over the game's menu, so the room stays in view */
-.game-meeting.station-page { top: auto; bottom: 8px; transform: translateX(-50%); width: min(920px, calc(100% - 24px)); max-height: 60%; background: #120c06e8; }
 .game-hud-map { position: absolute; top: 36px; right: 8px; width: min(30%, 300px); padding: 4px; border-radius: 6px; background: #0b0805d9; border: 1px solid var(--border-hi); font-size: 11px; z-index: 4; cursor: default; }
 .game-hud-line { min-height: 1.3em; margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .game-hud-line.wrap { white-space: normal; }
@@ -226,7 +218,6 @@ li.choice-blocked b { color: var(--muted); }
 .game-link-chip { position: absolute; top: 8px; left: 8px; max-width: calc(100% - 120px); display: flex; gap: 6px; align-items: center; padding: 3px 6px; border-radius: 6px; background: #2a0f08e0; border: 1px solid var(--red); font-size: 11px; z-index: 4; cursor: default; }
 .btn.tiny { font-size: 11px; padding: 1px 6px; line-height: 1.4; }
 .game-camp-note { position: absolute; max-width: 60%; padding: 4px 8px; border-radius: 6px; background: #0b1f0ee0; border: 1px solid #5fd36b; color: #d8f5dc; font-size: 11px; z-index: 4; pointer-events: none; }
-.game-station-look { position: absolute; z-index: 4; opacity: 0.9; }
 .game-hint { position: absolute; left: 50%; bottom: 10px; transform: translateX(-50%); padding: 4px 12px; border-radius: 999px; background: #000000cc; border: 1px solid var(--border-hi); font-size: 11px; color: var(--amber); pointer-events: none; }
 .btn.big { font-size: 15px; padding: 10px 22px; }
 .meter { display: inline-block; width: 70px; height: 6px; border-radius: 3px; background: var(--panel-hi); border: 1px solid var(--border); overflow: hidden; }

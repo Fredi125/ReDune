@@ -72,7 +72,11 @@ import { FootMapView, QuestsNow } from "./FootMapView";
 import { StatusPanel } from "./StatusPanel";
 import { infoOptions, MapInfoLayer, useInfoSettings } from "./MapInfoLayer";
 import { mapInfo, noteIntel } from "../engine/mapInfo";
+import type { RGB } from "../codecs/sprite";
 import type { CardArt } from "../game/mapCard";
+import { BUBBLE_TILE } from "../game/bubble";
+import { PanelArt, panelPaletteOf } from "../game/panelRender";
+import { BubbleLabel, itemWords, type QuestArt, type QuestItem, QuestScreen } from "./QuestScreen";
 import { dncharFonts } from "../codecs/font";
 import { loadSpriteFile } from "../codecs/sprite";
 import { globePalette, SheetArt } from "../game/globeScreen";
@@ -82,7 +86,7 @@ import { parsePlaces, PLACES_PATH, type PackPlace } from "../engine/places";
 import { HOME_KEY } from "../engine/spareSlot";
 import { SpareLive, type SpareView } from "../game/spareLive";
 import { ROOM_NAMES, stationDo, stationSeen, stationVisit, TALKERS, type StationChoice, type StationVisit } from "../engine/station";
-import { leadsOn, stationSpots, type StationSpot } from "../engine/stationSpots";
+import { leadsOn, spotAt, stationSpots, type StationSpot } from "../engine/stationSpots";
 import { slotNow } from "../game/hdStation";
 import { keepStation, STATION_RANGE, type StationLiveView, tellOfStation } from "../game/stationLive";
 import { gameStatus } from "../engine/status";
@@ -155,6 +159,42 @@ interface StationPage {
   /** things in the room's own picture there's only something to see of (engine/stationSpots.ts) */
   looks: StationSpot[];
   lines: string[];
+}
+
+/** A quest on the game's screen, in its style; without the game's own bubble and font, a plain box. */
+function Quest(props: Omit<Parameters<typeof QuestScreen>[0], "art" | "palette"> & { art: QuestArt | null; palette: Map<number, RGB> | null }) {
+  const { art, palette, ...rest } = props;
+  if (art && palette) return <QuestScreen art={art} palette={palette} {...rest} />;
+  return (
+    <div className="game-meeting" data-testid={rest.testid} onPointerDown={(e) => e.stopPropagation()} onKeyDown={(e) => e.stopPropagation()}>
+      {rest.lines.map((l, i) => (
+        <p key={i}>{l}</p>
+      ))}
+      <div className="row" style={{ gap: 6, flexWrap: "wrap", justifyContent: "center" }}>
+        {rest.items.map((i) => (
+          <button key={i.id} className="btn" disabled={!!i.blocked} title={itemWords(i) ?? undefined} onClick={i.run}>
+            {i.text}
+          </button>
+        ))}
+        {!rest.items.length && (
+          <button className="btn primary" onClick={rest.onRead}>
+            ▶ Back to the game
+          </button>
+        )}
+      </div>
+    </div>
+  );
+}
+/** A few words over the running game, at the top left of its picture, in a strip of its bubble (else plain); with `onClick` a button. */
+function Note(props: { art: QuestArt | null; palette: Map<number, RGB> | null; view: { x: number; y: number; w: number }; text: string; testid: string; title?: string; onClick?: () => void }) {
+  const { art, palette, view, text, testid, title, onClick } = props;
+  const style = { position: "absolute", left: view.x + 8, top: view.y + 8, zIndex: 4 } as const;
+  if (art && palette) return <BubbleLabel art={art} palette={palette} text={text} scale={Math.max(1, (view.w / 320) * 0.75)} width={250} style={style} testid={testid} title={title} onClick={onClick} />;
+  return (
+    <div className="game-camp-note" data-testid={testid} style={style} title={title} onClick={onClick}>
+      {text}
+    </div>
+  );
 }
 
 /** A canvas drawn from another (the picture is made once, shown here). */
@@ -283,6 +323,13 @@ export function GameLive(props: {
   const [meeting, setMeeting] = useState<Meeting | null>(null);
   const meetingRef = useRef<Meeting | null>(null);
   meetingRef.current = meeting;
+  /** counts the meetings: each has a bubble of its own */
+  const meetingNo = useRef(0);
+  const meetingOpen = useRef(false);
+  if (!!meeting !== meetingOpen.current) {
+    meetingOpen.current = !!meeting;
+    if (meeting) meetingNo.current++;
+  }
   /** on a quest path's trail: its clue over the game (not in the original); `open`: the open desert, not a place's view */
   const [trail, setTrail] = useState<{ clue: TrailClue; open: boolean; view: string; key: string } | null>(null);
   const trailKeyRef = useRef("");
@@ -435,6 +482,26 @@ export function GameLive(props: {
         setCardArt({ onmap: new SheetArt(onmap), small: fonts.small, tall: fonts.tall, pal: globePalette({ por: por ? loadSpriteFile(por.bytes).palette : null, onmap: onmap.palette }) });
       } catch {
         /* the plain labels then */
+      }
+    })();
+    return () => {
+      live = false;
+    };
+  }, [source]);
+
+  // the game's bubble, menu lines and fonts, for the quests (ui/QuestScreen.tsx)
+  const [questArt, setQuestArt] = useState<{ art: QuestArt; por: Map<number, RGB> } | null>(null);
+  useEffect(() => {
+    let live = true;
+    (async () => {
+      const [ic, ch, por] = await Promise.all(["ICONES.HSQ", "DNCHAR.BIN", "POR.HSQ"].map((n) => source.find(n)));
+      if (!live || !ic || !ch) return;
+      try {
+        const fonts = dncharFonts(ch.bytes);
+        const panel = new PanelArt(loadSpriteFile(ic.bytes), fonts.small);
+        setQuestArt({ art: { panel, tile: panel.sprite(BUBBLE_TILE), tall: fonts.tall, small: fonts.small }, por: por ? loadSpriteFile(por.bytes).palette : new Map() });
+      } catch {
+        /* the plain box then */
       }
     })();
     return () => {
@@ -948,6 +1015,17 @@ export function GameLive(props: {
   const linked = status.kind === "linked";
   const standing = useMemo(() => (snap?.mem && linked ? gameStatus(snap.mem, map) : null), [snap?.rev, map, linked]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  // the colours the game's panel has now, for what we draw in its style
+  const questHour = snap?.mem ? snap.mem.u16(2) : 0;
+  const questPal = useMemo(() => {
+    if (!questArt) return null;
+    const f = props.frame?.();
+    const px = f?.rgba ?? f?.rgb;
+    if (!f || !px || f.w !== 320 || f.h !== 200) return questArt.por;
+    const n = f.rgba ? 4 : 3;
+    return panelPaletteOf(questArt.art.panel, (x, y) => [px[(y * 320 + x) * n], px[(y * 320 + x) * n + 1], px[(y * 320 + x) * n + 2]], questArt.por);
+  }, [questArt, !!meeting, !!stationPage, stationHere?.room, camp?.key, spotNote, questHour]); // eslint-disable-line react-hooks/exhaustive-deps
+
   if (!link && !on) return null;
   const mem = snap?.mem ?? null;
   const p = mem ? place(mem) : null;
@@ -960,6 +1038,23 @@ export function GameLive(props: {
   const meetingsOn = anyMeetingOn(events.rules);
 
   const v = eventCanvas ? props.view?.() ?? null : null;
+  const meetingItems = (m: Meeting): QuestItem[] => {
+    if (m.e.stage === "done") return [];
+    if (isFind(m.e))
+      return [
+        ...(m.choices ?? []).map((c) => ({ id: c.id, text: c.action, info: c.info, blocked: c.blocked, run: () => void choose(c.id) })),
+        { id: "walk", text: "WALK ON", run: () => void choose("walk") },
+      ];
+    if (m.e.stage === "met")
+      return [
+        { id: "water", text: "GIVE THEM WATER", run: () => void choose("water") },
+        ...(m.orni ? [{ id: "ornis", text: m.orni.action, info: m.orni.info, blocked: m.orni.blocked, run: () => void choose("ornis") }] : []),
+      ];
+    return [
+      { id: "accept", text: "ACCEPT", run: () => void choose("accept") },
+      { id: "refuse", text: "REFUSE", run: () => void choose("refuse") },
+    ];
+  };
   const overlay =
     meeting && props.overlayHost
       ? createPortal(
@@ -971,86 +1066,17 @@ export function GameLive(props: {
               style={{ position: "absolute", left: v.x, top: v.y, width: v.w, height: (v.h * ROOM_H) / (v.frameH || 200), zIndex: 4, pointerEvents: "none" }}
             />
           )}
-          <div
-            className={"game-meeting" + (eventCanvas && v ? " with-picture" : "")}
-            data-testid="game-meeting"
-            onPointerDown={(e) => e.stopPropagation()}
-            onKeyDown={(e) => e.stopPropagation()}
-          >
-            {meeting.lines.map((l, i) => (
-              <p key={i}>{l}</p>
-            ))}
-            {isFind(meeting.e) && meeting.e.stage !== "done" && !!meeting.choices?.some((c) => c.info || c.blocked) && (
-              <ul className="game-meeting-choices" data-testid="game-meeting-choices">
-                {meeting.choices.map((c) => (
-                  <li key={c.id} className={c.blocked ? "choice-blocked" : undefined}>
-                    <b>{c.action}</b>: {c.blocked ? <>can't — {c.blocked}.</> : c.info}
-                  </li>
-                ))}
-              </ul>
-            )}
-            {meeting.e.kind === "strayFremen" && meeting.e.stage === "met" && meeting.orni && (
-              <ul className="game-meeting-choices" data-testid="game-meeting-choices">
-                <li className={meeting.orni.blocked ? "choice-blocked" : undefined}>
-                  <b>{meeting.orni.action}</b>: {meeting.orni.blocked ? <>can't — {meeting.orni.blocked}.</> : meeting.orni.info}
-                </li>
-              </ul>
-            )}
-            <div className="row" style={{ gap: 6, flexWrap: "wrap", justifyContent: "center" }}>
-              {meeting.e.kind === "strayFremen" && meeting.e.stage === "met" && (
-                <>
-                  <button className="btn primary" data-testid="meet-water" onClick={() => choose("water")}>
-                    💧 GIVE THEM WATER
-                  </button>
-                  {meeting.orni && (
-                    <button
-                      className="btn"
-                      data-testid="meet-ornis"
-                      disabled={!!meeting.orni.blocked}
-                      title={meeting.orni.blocked ? `Can't: ${meeting.orni.blocked}` : meeting.orni.info}
-                      onClick={() => choose("ornis")}
-                    >
-                      🚁 {meeting.orni.action}
-                    </button>
-                  )}
-                </>
-              )}
-              {meeting.e.kind === "strayFremen" && meeting.e.stage === "offer" && (
-                <>
-                  <button className="btn primary" data-testid="meet-accept" onClick={() => choose("accept")}>
-                    ACCEPT
-                  </button>
-                  <button className="btn" data-testid="meet-refuse" onClick={() => choose("refuse")}>
-                    REFUSE
-                  </button>
-                </>
-              )}
-              {isFind(meeting.e) && meeting.e.stage !== "done" && (
-                <>
-                  {(meeting.choices ?? []).map((c, i) => (
-                    <button
-                      key={c.id}
-                      className={`btn${i === 0 && !c.blocked ? " primary" : ""}`}
-                      data-testid={`meet-${c.id}`}
-                      disabled={!!c.blocked}
-                      title={c.blocked ? `Can't: ${c.blocked}` : c.info || undefined}
-                      onClick={() => choose(c.id)}
-                    >
-                      {c.action}
-                    </button>
-                  ))}
-                  <button className="btn" data-testid="meet-walk" onClick={() => choose("walk")}>
-                    WALK ON
-                  </button>
-                </>
-              )}
-              {meeting.e.stage === "done" && (
-                <button className="btn primary" data-testid="meet-close" onClick={() => choose("close")}>
-                  ▶ Back to the game
-                </button>
-              )}
-            </div>
-          </div>
+          <Quest
+            key={meetingNo.current}
+            art={questArt?.art ?? null}
+            palette={questPal}
+            view={() => props.view?.() ?? null}
+            lines={meeting.lines}
+            items={meetingItems(meeting)}
+            onRead={meeting.e.stage === "done" ? () => void choose("close") : undefined}
+            onLeave={meeting.e.stage === "done" ? () => void choose("close") : isFind(meeting.e) ? () => void choose("walk") : undefined}
+            testid="game-meeting"
+          />
           </>,
           props.overlayHost,
         )
@@ -1061,61 +1087,38 @@ export function GameLive(props: {
   const stationBox = props.overlayHost
     ? stationPage
       ? createPortal(
-          <div className="game-meeting station-page" data-testid="game-station" data-room={stationPage.visit.room} onPointerDown={(e) => e.stopPropagation()} onKeyDown={(e) => e.stopPropagation()}>
-            <p>
-              <b>{stationPage.visit.name.replace(/^./, (c) => c.toUpperCase())}</b> <span className="muted small">(the old station, not in the original)</span>
-            </p>
-            {stationPage.lines.map((l, i) => (
-              <p key={i}>{l}</p>
-            ))}
-            {stationPage.visit.choices.some((c) => c.info || c.blocked) && (
-              <ul className="game-meeting-choices" data-testid="game-station-choices">
-                {stationPage.visit.choices.filter((c) => c.info || c.blocked).map((c) => (
-                  <li key={c.id} className={c.blocked ? "choice-blocked" : undefined}>
-                    <b>{c.action}</b>: {c.blocked ? <>can't — {c.blocked}.</> : c.info}
-                  </li>
-                ))}
-              </ul>
-            )}
-            <div className="row" style={{ gap: 6, flexWrap: "wrap", justifyContent: "center" }}>
-              {stationPage.visit.choices.map((c) => (
-                <button key={c.id} className="btn" data-testid={`station-${c.id}`} disabled={!!c.blocked} title={c.blocked ? `Can't: ${c.blocked}` : c.info || undefined} onClick={() => void chooseStation(c)}>
-                  {c.action}
-                </button>
-              ))}
-              <button className="btn primary" data-testid="station-close" onClick={closeStation}>
-                ▶ Back to the game
-              </button>
-            </div>
-            {stationPage.looks.length > 0 && (
-              <div className="row small" style={{ gap: 4, flexWrap: "wrap", justifyContent: "center", marginTop: 6 }} data-testid="station-looks">
-                <span className="muted">look closer:</span>
-                {stationPage.looks.map((s) => (
-                  <button key={s.id} className="btn tiny" data-testid={`look-${s.id}`} onClick={() => setStationPage({ ...stationPage, lines: [...stationPage.lines, s.look] })}>
-                    {s.name.replace(/^(the|a|an) /, "")}
-                  </button>
-                ))}
-              </div>
-            )}
-          </div>,
+          <Quest
+            key={`station-${stationPage.visit.room}`}
+            art={questArt?.art ?? null}
+            palette={questPal}
+            view={() => props.view?.() ?? null}
+            lines={stationPage.lines}
+            items={[
+              ...stationPage.visit.choices.map((c) => ({ id: c.id, text: c.action, info: c.info, blocked: c.blocked, run: () => void chooseStation(c) })),
+              { id: "close", text: "LEAVE IT", run: closeStation },
+            ]}
+            spots={stationPage.looks.map((s) => ({
+              id: s.id,
+              name: s.name,
+              at: (x: number, y: number) => spotAt(stationPage.looks, x, y)?.id === s.id,
+              run: () => setStationPage({ ...stationPage, lines: [...stationPage.lines, s.look] }),
+            }))}
+            onLeave={closeStation}
+            testid="game-station"
+          />,
           props.overlayHost,
         )
       : lookAt && stationHere
         ? createPortal(
-            <button
-              className="btn tiny game-station-look"
-              data-testid="game-station-look"
-              style={{ left: lookAt.x + 8, top: lookAt.y + 8 }}
+            <Note
+              art={questArt?.art ?? null}
+              palette={questPal}
+              view={lookAt}
+              testid="game-station-look"
+              text={`Look round ${stationHere.name}`}
               title={`See what's in ${stationHere.name} (the game pauses; not in the original)`}
-              onPointerDown={(e) => e.stopPropagation()}
-              onMouseDown={(e) => e.preventDefault()}
-              onClick={(e) => {
-                e.stopPropagation();
-                void openStation();
-              }}
-            >
-              🔎 Look round {stationHere.name}
-            </button>,
+              onClick={() => void openStation()}
+            />,
             props.overlayHost,
           )
         : null
@@ -1158,9 +1161,7 @@ export function GameLive(props: {
               <CampLayer look={camp.look} figures={campFigures} smooth={props.hdOn !== false} frame={props.frame} redrawKey={camp.key} style={campStyle} />
             )}
             {camp.note && !meeting && (
-              <div className="game-camp-note" data-testid="game-camp-note" style={{ left: cv!.x + 8, top: cv!.y + 8 }}>
-                {camp.note}
-              </div>
+              <Note art={questArt?.art ?? null} palette={questPal} view={cv!} testid="game-camp-note" text={camp.note} />
             )}
           </>,
           props.overlayHost,
@@ -1195,9 +1196,7 @@ export function GameLive(props: {
   const spotBox =
     sv && props.overlayHost
       ? createPortal(
-          <div className="game-camp-note" data-testid="game-spot-note" style={{ left: sv.x + 8, top: sv.y + 8 }}>
-            {spotNote}
-          </div>,
+          <Note art={questArt?.art ?? null} palette={questPal} view={sv} testid="game-spot-note" text={spotNote!} />,
           props.overlayHost,
         )
       : null;

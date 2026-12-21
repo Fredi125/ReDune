@@ -144,16 +144,7 @@ export function drawPanel(art: PanelArt, v: PanelView, index: Uint8Array, drawn:
   blit(0x0c, 2, 154);
   blit(0x0c, 317, 154);
   // the menu lines (their backgrounds first, then the text)
-  for (let i = 0; i < 5; i++) blit(0x1b, MENU_X0, MENU_Y0 + MENU_STEP * i);
-  if (art.small)
-    v.lines.slice(0, 5).forEach((l, i) => {
-      const y = MENU_Y0 + MENU_STEP * i + 1;
-      const ink = l.disabled ? DIM_INK : INK;
-      const fg = l.lit ? PAPER : ink;
-      const bg = l.lit ? ink : PAPER;
-      const end = drawGameText(art.small!, [0x20, ...l.codes], TEXT_X, y, (x, yy, on) => x < TEXT_END && put(x, yy, on ? fg : bg));
-      for (let x = end; x < TEXT_END; x++) for (let r = 0; r < art.small!.height; r++) put(x, y + r, bg);
-    });
+  drawMenuLines(art, v.lines, put);
   // the compass, on its dark ground (loc_0D741: the rect DS:0x2458 filled
   // with 0xF0 while the right frieze is sprite 3–5, which it always is here)
   for (let y = COMPASS_GROUND.y0; y < COMPASS_GROUND.y1; y++)
@@ -230,6 +221,62 @@ export function panelPalette(scene: Map<number, RGB>, fallback: Map<number, RGB>
   const out = new Map(scene);
   if (fallback) for (const [k, c] of fallback) if (k >= 0xdf && !out.has(k)) out.set(k, c);
   return out;
+}
+
+/**
+ * The panel's colours as the running game has them now, read off a 320×200
+ * frame of it: each colour number by what most of its pixels in the panel's
+ * fixed parts (the friezes) show. Numbers that aren't there, or don't agree,
+ * come from `fallback`; all of them do when words couldn't be read in what was
+ * found (the screen is black, or fading, or the panel isn't on it).
+ */
+export function panelPaletteOf(art: PanelArt, frame: (x: number, y: number) => RGB, fallback: Map<number, RGB>): Map<number, RGB> {
+  const index = new Uint8Array(SCREEN_W * SCREEN_H);
+  const drawn = new Uint8Array(SCREEN_W * SCREEN_H);
+  drawPanel(art, { lines: [], compass: { sprite: 0x1c, arrows: [false, false, false, false], centre: false } as unknown as Compass, sun: null, moon: null, day: { text: "", x: 0, y: 0 }, faces: [null, null], head: HEAD_UP }, index, drawn);
+  const votes = new Map<number, Map<number, number>>();
+  for (let y = PANEL_TOP; y < SCREEN_H; y++)
+    for (let x = 0; x < SCREEN_W; x++) {
+      const i = y * SCREEN_W + x;
+      // (not where it changes: the compass, the dial and the faces, Paul's shoulders)
+      if (!drawn[i] || (x >= COMPASS_GROUND.x0 && x < COMPASS_GROUND.x1) || (x < 80 && y >= 178)) continue;
+      const [r, g, b] = frame(x, y);
+      const v = votes.get(index[i]) ?? new Map<number, number>();
+      if (!votes.has(index[i])) votes.set(index[i], v);
+      const k = (r << 16) | (g << 8) | b;
+      v.set(k, (v.get(k) ?? 0) + 1);
+    }
+  const out = new Map(fallback);
+  for (const [c, v] of votes) {
+    let all = 0;
+    let best = 0;
+    let most = 0;
+    for (const [k, n] of v) {
+      all += n;
+      if (n > most) [best, most] = [k, n];
+    }
+    if (all >= 4 && most * 2 > all) out.set(c, [best >> 16, (best >> 8) & 0xff, best & 0xff]);
+  }
+  // the bubble's words on its ground, the menu's on theirs
+  const light = (c: number) => {
+    const [r, g, b] = out.get(c) ?? [0, 0, 0];
+    return 0.3 * r + 0.59 * g + 0.11 * b;
+  };
+  return light(0xfb) - light(0xf0) > 20 && light(INK) - light(PAPER) > 20 ? out : new Map(fallback);
+}
+
+/** The menu's five lines alone (x 92–227, rows 159–199), for a menu of ours over the running game's. */
+export function drawMenuLines(art: PanelArt, lines: readonly PanelLine[], put: (x: number, y: number, c: number) => void): void {
+  const s = art.sprite(0x1b);
+  if (s) for (let i = 0; i < 5; i++) blitSprite(s, MENU_X0, MENU_Y0 + MENU_STEP * i, 0, 0, put);
+  if (!art.small) return;
+  lines.slice(0, 5).forEach((l, i) => {
+    const y = MENU_Y0 + MENU_STEP * i + 1;
+    const ink = l.disabled ? DIM_INK : INK;
+    const [fg, bg] = l.lit ? [PAPER, ink] : [ink, PAPER];
+    const end = drawGameText(art.small!, [0x20, ...l.codes], TEXT_X, y, (x, yy, on) => x < TEXT_END && put(x, yy, on ? fg : bg));
+    for (let x = end; x < TEXT_END; x++) for (let r = 0; r < art.small!.height; r++) put(x, y + r, bg);
+  });
 }
 
 /** RGBA of rows y0…199 of the screen: the panel, transparent above row 152 where it drew nothing. */
