@@ -465,7 +465,14 @@ Harkonnen, occupation bit 0x20 clear, below 255) at a sietch on your map,
 else the nearest one anywhere (then unnamed). ACCEPT adds 25–75 (`troops`)
 to its population (+0x1A, at most 255) and recomputes DS:0xAA / DS:0xAC as
 the results screen does; the save keeps it, so the original plays on with
-the bigger troop. REFUSE or WALK ON changes nothing.
+the bigger troop. REFUSE changes nothing. They can't be walked past: they
+need water, so the meeting only ends through it. 🚁 SEND TWO
+ORNITHOPTERS (one from worm riding, GameStage ≥ 0x4F: `strayOrnisNeeded`)
+gives them water and sends free ornithopters of the sietch you walked out
+of (DS:0x1150, `freeEquipment` +0x15) to find the rest of the band: the
+offer is half as big again (25–75 → 37–112, at most 255). The
+ornithopters come back (none are spent); without enough of them the choice
+is dimmed and says why (`strayOrniChoice`, `sendOrnis`).
 
 ```json
 { "strayFremen": { "on": true, "chance": 0.05, "after": 10, "troops": [25, 75], "everyHours": 16,
@@ -599,7 +606,8 @@ made after it.
 
 **Charisma for deeds** (`engine/deeds.ts`, `doDeed`; `"charisma"` in
 WORLD/EVENTS.JSON, raw amounts, 0 = none): the Fremen hear what you do in
-the desert. Water given to stray Fremen +2, walking past them −2, the
+the desert. Water given to stray Fremen +2, walking past them −2 (no
+longer offered: they can't be walked past), the
 crashed trader saved +2, a patrol broken +2, the Reverend Mothers' test
 passed +4, a cistern carried home +2, the botanists helped +2, deserters
 taken in +2 (raw DS:0x29, the game shows half). The game's own
@@ -1536,7 +1544,10 @@ sprite apart (`figures`: slot, look, box, mirrored or flipped).
   tracks, DN32 spice cache, DN29 wreck, DN35 patrol, VG06 cistern, DN30
   trader, DN25 botanists, DN33 crashed trader, DS0 the Reverend Mothers'
   cave) in daylight to the
-  same view now (`bandTransfer`, nothing to do in daytime). The Game tab
+  same view now (`bandTransfer`, nothing to do in daytime), then mixed
+  back 40 % towards the painted colours (`EVENT_TINT` 0.6, `softenTint`):
+  a whole picture recoloured like a dark desert view went too purple at
+  dusk. The Game tab
   draws it over the paused game's room area (`GameLive`, the renderer's
   view rect), the meeting's text and choices below.
 

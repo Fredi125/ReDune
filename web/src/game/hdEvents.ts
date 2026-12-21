@@ -303,8 +303,21 @@ export function eventTint(scene: Scene): Float32Array | null {
   return bandTransfer(roomImage(scene, day), roomImage(scene, now));
 }
 
-/** The picture at `w`×`h`, recoloured for the scene's hour (`coeffs` from eventTint). */
-export function drawEventPicture(img: CanvasImageSource, w: number, h: number, coeffs: Float32Array | null): HTMLCanvasElement {
+/**
+ * How much of the hour's colour a meeting picture takes: 1 = all of it (the
+ * game's own view under that light), 0 = none. A painted figure lit at
+ * night by the view's colour map goes purple quickly, so it's softened.
+ */
+export const EVENT_TINT = 0.6;
+
+/** Mix the recoloured pixels `tinted` back towards the painted ones by `k` (EVENT_TINT): painted + k · (tinted − painted), in place in `tinted`. */
+export function softenTint(painted: ArrayLike<number>, tinted: Uint8Array | Uint8ClampedArray, k = EVENT_TINT): void {
+  if (k >= 1) return;
+  for (let i = 0; i < tinted.length; i++) if ((i & 3) !== 3) tinted[i] = Math.round(painted[i] + k * (tinted[i] - painted[i]));
+}
+
+/** The picture at `w`×`h`, recoloured for the scene's hour (`coeffs` from eventTint), softened by `k`. */
+export function drawEventPicture(img: CanvasImageSource, w: number, h: number, coeffs: Float32Array | null, k = EVENT_TINT): HTMLCanvasElement {
   const c = document.createElement("canvas");
   c.width = w;
   c.height = h;
@@ -312,9 +325,11 @@ export function drawEventPicture(img: CanvasImageSource, w: number, h: number, c
   ctx.imageSmoothingEnabled = true;
   ctx.imageSmoothingQuality = "high";
   ctx.drawImage(img, 0, 0, w, h);
-  if (coeffs) {
+  if (coeffs && k > 0) {
     const d = ctx.getImageData(0, 0, w, h);
+    const painted = k < 1 ? d.data.slice() : null;
     tintPicture(d.data, w, h, coeffs, d.data);
+    if (painted) softenTint(painted, d.data, k);
     ctx.putImageData(d, 0, 0);
   }
   return c;

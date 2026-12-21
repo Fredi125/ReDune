@@ -37,6 +37,8 @@ import {
   eventRulesJson,
   type EventRules,
   giveWater,
+  sendOrnis,
+  strayOrniChoice,
   meetText,
   newEventState,
   parseEventRules,
@@ -119,6 +121,8 @@ interface Meeting {
   lines: string[];
   /** a find's choices, read from the game's memory when it came (the game is paused) */
   choices?: FindChoice[];
+  /** the stray Fremen: sending the sietch's ornithopters for the rest of the band (read when they came) */
+  orni?: ReturnType<typeof strayOrniChoice>;
 }
 
 /** A canvas drawn from another (the picture is made once, shown here). */
@@ -585,14 +589,14 @@ export function GameLive(props: {
     const e = pathEncounter(mem, fm.path.kind, rules, eventState.current, map, undefined, skip, fm.place, fm.follow?.data);
     if (!e) return;
     props.pause();
-    setMeeting({ e, lines: [meetText(e, rules)], choices: isFind(e) ? findChoices(mem, e, rules) : undefined });
+    setMeeting({ e, lines: [meetText(e, rules)], choices: isFind(e) ? findChoices(mem, e, rules) : undefined, orni: e.kind === "strayFremen" ? strayOrniChoice(mem, e) : undefined });
     props.onMeeting(true);
   };
   const observeRef = useRef(observe);
   observeRef.current = observe;
 
   /** A choice in a meeting: on the game's memory read now (the game is paused), written back after. */
-  const choose = async (what: "water" | "accept" | "refuse" | "walk" | "mark" | "close" | FindChoice["id"]) => {
+  const choose = async (what: "water" | "ornis" | "accept" | "refuse" | "walk" | "mark" | "close" | FindChoice["id"]) => {
     const m = meeting;
     if (!m) return;
     const rules = events.rules;
@@ -615,9 +619,19 @@ export function GameLive(props: {
     if (e.kind === "strayFremen") {
       // water given (charisma), joining (the troop), walking past (charisma): all written back
       const before = mem.clone();
+      const orni = what === "ornis" ? strayOrniChoice(mem, e) : null;
       const text =
-        what === "water" ? giveWater(mem, map, e, rules) : what === "accept" ? (acceptJoin(mem, e, rules)?.text ?? null) : what === "refuse" ? refuseJoin(e, rules) : walkOn(e, rules, mem);
-      if (text !== null) {
+        what === "water"
+          ? giveWater(mem, map, e, rules)
+          : what === "ornis"
+            ? sendOrnis(mem, map, e, rules)
+            : what === "accept"
+              ? (acceptJoin(mem, e, rules)?.text ?? null)
+              : what === "refuse"
+                ? refuseJoin(e, rules)
+                : walkOn(e, rules, mem);
+      if (orni?.blocked) lines.push(`${orni.action}: ${orni.blocked}.`);
+      else if (text !== null) {
         const n = await link.writeChanges(before, mem);
         lines.push(n < 0 ? (what === "accept" ? "The game's memory couldn't be written: they didn't join." : "The game's memory couldn't be written: nothing was changed.") : text);
       }
@@ -727,15 +741,30 @@ export function GameLive(props: {
                 ))}
               </ul>
             )}
+            {meeting.e.kind === "strayFremen" && meeting.e.stage === "met" && meeting.orni && (
+              <ul className="game-meeting-choices" data-testid="game-meeting-choices">
+                <li className={meeting.orni.blocked ? "blocked" : undefined}>
+                  <b>{meeting.orni.action}</b>: {meeting.orni.blocked ? <>can't — {meeting.orni.blocked}.</> : meeting.orni.info}
+                </li>
+              </ul>
+            )}
             <div className="row" style={{ gap: 6, flexWrap: "wrap", justifyContent: "center" }}>
               {meeting.e.kind === "strayFremen" && meeting.e.stage === "met" && (
                 <>
                   <button className="btn primary" data-testid="meet-water" onClick={() => choose("water")}>
                     💧 GIVE THEM WATER
                   </button>
-                  <button className="btn" data-testid="meet-walk" onClick={() => choose("walk")}>
-                    WALK ON
-                  </button>
+                  {meeting.orni && (
+                    <button
+                      className="btn"
+                      data-testid="meet-ornis"
+                      disabled={!!meeting.orni.blocked}
+                      title={meeting.orni.blocked ? `Can't: ${meeting.orni.blocked}` : meeting.orni.info}
+                      onClick={() => choose("ornis")}
+                    >
+                      🚁 {meeting.orni.action}
+                    </button>
+                  )}
                 </>
               )}
               {meeting.e.kind === "strayFremen" && meeting.e.stage === "offer" && (

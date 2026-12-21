@@ -47,7 +47,7 @@ import { loadDialogue, encodeDialogue, conditEntry, phrasePart, phraseRef, phras
 import { GameMemory } from "../src/engine/memory";
 import { parsePortrait, portraitImage } from "../src/codecs/portrait";
 import { CHAR_INFO, charPrompt, desertViewPrompt, portraitOf } from "../src/game/hdPrompts";
-import { EVENT_PICTURES, eventFiles, eventKey, eventPictureFor, eventPrompt, eventScene, eventSlots, eventTint, hdEventPath, memoryAt, parseEventFile, parseEventPath } from "../src/game/hdEvents";
+import { EVENT_PICTURES, EVENT_TINT, softenTint, eventFiles, eventKey, eventPictureFor, eventPrompt, eventScene, eventSlots, eventTint, hdEventPath, memoryAt, parseEventFile, parseEventPath } from "../src/game/hdEvents";
 import { MemLink } from "../src/game/memLink";
 import { characters, inRoom, location, locations, markPresent, place, roomRecord, walk } from "../src/engine/world";
 import {
@@ -130,6 +130,8 @@ import {
   MIN_POWER,
   WORM_STAGE,
   freeOrnis,
+  sendOrnis,
+  strayOrniChoice,
   DENSITY,
   DENSITY_MAX,
   TRAIN_MAX,
@@ -161,6 +163,7 @@ import {
   campState,
   campShown,
   onCamp,
+  leftPlace,
 } from "../src/engine/footMap";
 import { CAMP_SEED, campPieces } from "../src/game/campDraw";
 import { addPopulation, allTroops, troopsAt } from "../src/engine/troops";
@@ -3785,6 +3788,51 @@ console.log("\nMeetings in the desert:");
         "stray Fremen: a full troop is passed over, at most 255, REFUSE and walking on change nothing",
         second.troop.id !== first.troop.id && e.troop?.id === second.troop.id && r.added === 5 && r.after === 255 &&
           !!refused && !!left && e2.stage === "done" && e3.stage === "done" && mem.data.every((b, i) => b === snapshot[i]),
+      );
+    }
+
+    // SEND ORNITHOPTERS: two free ones at the sietch you left (one once Paul rides worms), half as many Fremen again.
+    {
+      const { mem, map, ctx } = fresh(savs[0]);
+      stepOut(ctx, map, 0xfe, newDesertWalk());
+      const from = leftPlace(mem)!;
+      const setOrnis = (n: number) => mem.set8(from.ds + 0x15, n + (mem.u8(from.ds + 0x15) - freeOrnis(mem, from)));
+      const mk = (): StrayEncounter => ({ kind: "strayFremen", stage: "met", bonus: 40, figures: [], troop: null, named: false });
+      const stage = mem.u8(0x2a);
+      mem.set8(0x2a, WORM_STAGE - 1);
+      setOrnis(1);
+      const one = strayOrniChoice(mem, mk());
+      const e1 = mk();
+      const no = sendOrnis(mem, map, e1, ON);
+      setOrnis(2);
+      const two = strayOrniChoice(mem, mk());
+      const e2 = mk();
+      const said = sendOrnis(mem, map, e2, ON)!;
+      const ornisAfter = freeOrnis(mem, from);
+      mem.set8(0x2a, WORM_STAGE);
+      setOrnis(1);
+      const worm = strayOrniChoice(mem, mk());
+      mem.set8(0x2a, stage);
+      ok(
+        `stray Fremen: SEND TWO ORNITHOPTERS needs two free at ${from.name} (one from worm riding), finds half as many again (40 → 60), gives them water, the ornithopters come back`,
+        !!one.blocked && one.blocked.includes("only one") && no === null && e1.stage === "met" && e1.bonus === 40 &&
+          !two.blocked && two.action === "SEND TWO ORNITHOPTERS" && e2.bonus === 60 && e2.ornis === true && (e2.stage === "offer" || e2.stage === "done") && said.includes("20 more") &&
+          ornisAfter === 2 && !worm.blocked && worm.action === "SEND AN ORNITHOPTER",
+        `${one.blocked} | ${said}`,
+      );
+    }
+
+    // The meeting pictures' night colours are softened: EVENT_TINT of the way from the painted pixel to the recoloured one.
+    {
+      const painted = new Uint8ClampedArray([200, 100, 50, 255, 0, 0, 0, 255]);
+      const tinted = new Uint8ClampedArray([100, 0, 150, 255, 255, 255, 255, 255]);
+      softenTint(painted, tinted, 0.6);
+      const full = new Uint8ClampedArray([1, 2, 3, 255]);
+      softenTint(new Uint8ClampedArray([9, 9, 9, 255]), full, 1);
+      ok(
+        `meeting pictures: the hour's colours softened to ${EVENT_TINT * 100} % (painted + k · (recoloured − painted)), alpha kept; k = 1 leaves them`,
+        EVENT_TINT > 0 && EVENT_TINT < 1 && [...tinted].join() === "140,40,110,255,153,153,153,255" && [...full].join() === "1,2,3,255",
+        [...tinted].join(),
       );
     }
 

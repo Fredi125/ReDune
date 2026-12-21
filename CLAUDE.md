@@ -392,7 +392,8 @@ python3 tools/condit_decompiler.py samples/CONDIT.HSQ --chains
   EVENING/MORNING; a mini-map back to the nearest place and
   `WORLD/DESERT.JSON` longer walks (rebuilt game only). **Meetings in the
   desert** (`engine/encounters.ts`, profile `WORLD/EVENTS.JSON`, rebuilt
-  game only): stray Fremen, give water, ACCEPT → 25–75 join the nearest
+  game only): stray Fremen, give water (or send 2 free ornithopters of
+  your sietch, 1 from worm riding: +50 %), ACCEPT → 25–75 join the nearest
   Fremen troop (`engine/troops.ts`: DS:0x8AA, +0x1A population, the real
   layout, now also in both Save editors); tracks → FOLLOW → a place not on
   your map yet whose chapter has come (loc_04101's rule; pack places can be

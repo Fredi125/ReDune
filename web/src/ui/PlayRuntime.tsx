@@ -76,6 +76,8 @@ import {
   type EventRules,
   followTracks,
   giveWater,
+  sendOrnis,
+  strayOrniChoice,
   meetText,
   newEventState,
   parseEventRules,
@@ -971,7 +973,7 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
     profiles.addFiles([{ path: EVENTS_PATH, blob: new Blob([eventRulesJson(r)], { type: "application/json" }) }], "play");
   };
   /** The meeting's choices: water or walk on, then ACCEPT or REFUSE; or follow the tracks. */
-  const meetingChoice = (c: "water" | "walk" | "accept" | "refuse" | "follow" | FindChoice["id"]) => {
+  const meetingChoice = (c: "water" | "ornis" | "walk" | "accept" | "refuse" | "follow" | FindChoice["id"]) => {
     if (!mem || !meeting || !travel || !texts?.cf) return;
     const ev = events.rules;
     const add: Said[] = [];
@@ -1013,6 +1015,15 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
     } else if (c === "water") {
       const thanks = giveWater(mem, travel.map, meeting, ev);
       add.push({ who: "Paul", text: "", you: true, note: "you give them water" }, { who: "Fremen", text: thanks });
+    } else if (c === "ornis") {
+      const o = strayOrniChoice(mem, meeting);
+      if (o.blocked) {
+        setLog((g) => [...g, { who: "Paul", text: "", you: true, note: `${o.action.toLowerCase()}: ${o.blocked}` }]);
+        return;
+      }
+      const thanks = sendOrnis(mem, travel.map, meeting, ev);
+      if (!thanks) return;
+      add.push({ who: "Paul", text: "", you: true, note: `${o.action.toLowerCase()}, and give them water` }, { who: "Fremen", text: thanks });
     } else if (c === "accept") {
       const t = meeting.troop;
       const r = acceptJoin(mem, meeting, ev);
@@ -1384,7 +1395,11 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
     const walk = textItem("WALK ON", () => meetingChoice("walk"));
     if (isFind(m) && mem) return [...findChoices(mem, m, events.rules).map((c) => textItem(c.action, () => meetingChoice(c.id), !!c.blocked)), walk];
     if (m.kind === "tracks") return [textItem("FOLLOW THE TRACKS", () => meetingChoice("follow")), walk];
-    if (m.stage === "met") return [textItem("GIVE THEM WATER", () => meetingChoice("water")), walk];
+    // the lost Fremen: water, or the sietch's ornithopters for the rest of the band too (no walking past them)
+    if (m.kind === "strayFremen" && m.stage === "met") {
+      const o = strayOrniChoice(mem!, m);
+      return [textItem("GIVE THEM WATER", () => meetingChoice("water")), textItem(o.action, () => meetingChoice("ornis"), !!o.blocked)];
+    }
     return [strItem({ str: 0xef, cmd: "talk" }, () => meetingChoice("accept")), strItem({ str: 0xf0, cmd: "talk" }, () => meetingChoice("refuse"))];
   };
   const menuItems: MenuItem[] = !mem
@@ -1745,6 +1760,16 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
                       ))}
                     </ul>
                   )}
+                  {mem && meeting.kind === "strayFremen" && meeting.stage === "met" && (() => {
+                    const o = strayOrniChoice(mem, meeting);
+                    return (
+                      <ul style={{ margin: "4px 0 0", paddingLeft: 18 }} data-testid="meeting-choices">
+                        <li style={{ color: o.blocked ? "var(--dim)" : undefined }} data-blocked={o.blocked ? "1" : undefined}>
+                          <b>{o.action}</b>: {o.blocked ? <>can't — {o.blocked}.</> : o.info}
+                        </li>
+                      </ul>
+                    );
+                  })()}
                 </div>
               )}
             </div>

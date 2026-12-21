@@ -75,7 +75,7 @@ import { locations, type LocationRec } from "./world";
 import { kg } from "./smuggler";
 import { choosePatrol, copyPatrol, DEFAULT_PATROL, makePatrol, MAX_LEVEL, MAX_PATROL_SHARE, type Patrol, type PatrolAid, type PatrolChoiceId, PATROL_REWARDS, PATROL_TEXT, patrolOptions, type PatrolReward, type PatrolRules, type PatrolText, squadAt } from "./patrol";
 import { CHANI, companions, DEED_NAMES, type DeedRules, DEFAULT_DEEDS, doDeed, DUNCAN, GURNEY, HARAH, JESSICA, MAX_DEED, STILGAR, THUFIR } from "./deeds";
-import { type CampSpot, DEFAULT_QUESTS, type FollowUp, type FootMap, type FootMaps, MAX_EVERY, MAX_LASTS, MAX_NEAR, MAX_PATH_LENGTH, MAX_WEIGHT, type QuestRules, seeded } from "./footMap";
+import { type CampSpot, DEFAULT_QUESTS, type FollowUp, type FootMap, type FootMaps, leftPlace, MAX_EVERY, MAX_LASTS, MAX_NEAR, MAX_PATH_LENGTH, MAX_WEIGHT, type QuestRules, seeded } from "./footMap";
 
 export const EVENTS_PATH = "WORLD/EVENTS.JSON";
 
@@ -105,6 +105,8 @@ export interface StrayFremenText {
   refused: string;
   /** walking on without giving water */
   left: string;
+  /** the sietch's ornithopters bring back the rest of the band ({place}, {n} more, {all} in all) */
+  ornis?: string;
 }
 
 export interface TracksText {
@@ -683,6 +685,7 @@ export const STRAY_FREMEN_TEXT: StrayFremenText = {
   joined: "{n} Fremen join the troop at {place}: {before} → {after}.",
   refused: "They thank you again and walk off into the dunes, towards their sietch.",
   left: "You walk on and leave them to the desert.",
+  ornis: "The ornithopters of {place} sweep the dunes and bring back the rest of the band: {n} more Fremen, {all} in all.",
 };
 
 export const TRACKS_TEXT: TracksText = {
@@ -1186,6 +1189,8 @@ export interface StrayEncounter {
   named: boolean;
   /** what the characters with you add (shown after the first line) */
   aid?: string[];
+  /** the sietch's ornithopters were sent for the rest of the band */
+  ornis?: boolean;
 }
 
 export interface TracksEncounter {
@@ -2137,6 +2142,40 @@ export function giveWater(mem: GameMemory, map: WorldMap, e: StrayEncounter, rul
   e.stage = pick ? "offer" : "done";
   const said = pick ? fill(t.thanks, { place: e.named ? pick.troop.location!.name : "our sietch" }) : t.thanksAlone;
   return plus(said, doDeed(mem, rules.charisma, "water"));
+}
+
+/** Free ornithopters the sietch you left must have to send for the rest of the band: two, one once Paul rides the worms. */
+export const strayOrnisNeeded = (mem: GameMemory) => (mem.u8(0x2a) >= WORM_STAGE ? 1 : 2);
+
+/** SEND ORNITHOPTERS: can it be done now (the free ornithopters of the sietch you left), and what it brings. */
+export function strayOrniChoice(mem: GameMemory, e: StrayEncounter): { id: "ornis"; action: string; blocked: string | null; info: string } {
+  const need = strayOrnisNeeded(mem);
+  const action = need === 1 ? "SEND AN ORNITHOPTER" : "SEND TWO ORNITHOPTERS";
+  const l = leftPlace(mem);
+  if (!l || !mem.has(l.ds + 0x1b)) return { id: "ornis", action, blocked: "no sietch to send them from", info: "" };
+  const have = freeOrnis(mem, l);
+  if (have < need)
+    return {
+      id: "ornis",
+      action,
+      blocked: `${have ? "only one free ornithopter" : "no free ornithopter"} at ${l.name}${need === 2 ? " (two are needed until Paul rides the worms)" : ""}`,
+      info: "",
+    };
+  const all = Math.min(MAX_POPULATION, Math.round(e.bonus * 1.5));
+  const who = need === 1 ? `an ornithopter of ${l.name} searches` : `two ornithopters of ${l.name} search`;
+  return { id: "ornis", action, blocked: null, info: `water for them, and ${who} the dunes for the rest of the band: ${all - e.bonus} more Fremen (${e.bonus} → ${all}); ${need === 1 ? "it comes" : "they come"} back` };
+}
+
+/** SEND ORNITHOPTERS: half as many Fremen again are found, then water as GIVE THEM WATER (null: it can't be done now). */
+export function sendOrnis(mem: GameMemory, map: WorldMap, e: StrayEncounter, rules: EventRules): string | null {
+  const c = strayOrniChoice(mem, e);
+  const l = leftPlace(mem);
+  if (c.blocked || e.stage !== "met" || !l) return null;
+  const before = e.bonus;
+  e.bonus = Math.min(MAX_POPULATION, Math.round(e.bonus * 1.5));
+  e.ornis = true;
+  const found = fill(rules.strayFremen.text.ornis ?? STRAY_FREMEN_TEXT.ornis!, { place: l.name, n: e.bonus - before, all: e.bonus });
+  return `${found} ${giveWater(mem, map, e, rules)}`;
 }
 
 /** ACCEPT: they join the troop. */
