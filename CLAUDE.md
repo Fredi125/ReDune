@@ -397,7 +397,8 @@ python3 tools/condit_decompiler.py samples/CONDIT.HSQ --chains
   Fremen troop (`engine/troops.ts`: DS:0x8AA, +0x1A population, the real
   layout, now also in both Save editors); tracks → FOLLOW → a place not on
   your map yet whose chapter has come (loc_04101's rule; pack places can be
-  `"onFoot"` only). Desert mini-map: your trail (white, yellow towards a
+  `"onFoot"` only; **off by default** since Dec 2026: finding a place early
+  can get ahead of the story, EVENTS.JSON / the Rooms tab switch turns it on). Desert mini-map: your trail (white, yellow towards a
   quest), where you came from (ring / edge arrow), quest cells (magenta);
   zooms close / region / all of Dune, names on hover (`ui/desertMapView.ts`).
   Game tab → 🚶 Continue in Play tab opens its latest save there.
@@ -570,12 +571,17 @@ python3 tools/condit_decompiler.py samples/CONDIT.HSQ --chains
   over SEE DUNE MAP (Play tab) and over the original's map screen (Game
   tab, live link: DS:0x46EB map flag, DS:0x197C view, DS:0x1954 contact):
   per place spice / density / troops and jobs / Harkonnen men /
-  equipment / wind-trap / quests (B after the Water of Life), Paul's
+  equipment / wind-trap / quests (only those you hear of: the sietches
+  Paul reaches and where you are, all of Dune after the Water of Life;
+  B after it), Paul's
   reach as an outline (contactDistance's exact edge), troops on the move
   with routes and arrival (exact for the next hour, "about" further:
   the coin DS:0 is shared), the Emperor's next demand (day, range) or
   days left on a late one, the next raid's hour and target; troops +
-  spice lenses (both on by default), strip with on / off / fold; never
+  spice lenses (both on by default), strip with on / off / fold (one
+  line: the quests up and where, Paul's reach, spots found; the Emperor
+  only when he presses; ➜ coming = hover / click panel with his next
+  demand, the next raid and the troops on their way); never
   changes memory. Labels and cards are drawn in the game's style
   (`game/mapCard.ts`: ONMAP icons, DNCHAR fonts, the place box's colours,
   a water bar under the density bar), the card where the game's box
@@ -593,7 +599,10 @@ python3 tools/condit_decompiler.py samples/CONDIT.HSQ --chains
   met again every 3 / 5 / 2 / 3 days (EVENTS.JSON `spots`), kept in the
   quest log (`spot|kind|sietch|region|lon|latF`); a framed colour square
   per kind over the sietch on the map screens (`drawSpotMarks`) and a line
-  on its card.
+  on its card. Once met, the quest's path is over (`pathBecameSpot`: its
+  squares show as walked, the spot stands alone). The Game and Play tabs
+  share one quest log (`browserQuestLog`; each used to save its own copy
+  over the other's, which could wipe a spot found in the other tab).
 - [ ] Stage 2: own emulator core with replacement gfx/music/sound drivers + a
   harness that diffs against the original. Stage 3: HD presentation. Stage 4:
   gradual logic port.
@@ -661,7 +670,11 @@ python3 tools/condit_decompiler.py samples/CONDIT.HSQ --chains
   (`HD/ROOM/<SAL>/0X<NN>.JSON`, Rooms tab 👥: drag the figures over the
   picture; a draft per room with undo until 💾 Save, ✕ Cancel, ↺ reset;
   `packs/remastered` has the comm room's three looks placed); the Game tab finds the figures in each frame (every look at every
-  slot, stamped with only what the furniture in front leaves visible) and the
+  slot, stamped with only what the furniture in front leaves visible; the
+  same look at several slots, e.g. two troop leaders in brown, is found at
+  each, `CHAR_OVERLAP`; views from outside take the slots of the room 1
+  drawn on them, `viewSlotSource`: a village's smuggler at VILG.SAL
+  section 0, a fortress's men at HARK.SAL 0–3, type 0x30 at 4) and the
   shader draws them at their spots under the cursor. Verified in headless
   Chromium (4 figures found, one moved). **HD pictures of the figures**:
   `HD/CHAR/0X<look>.PNG` (19 looks: characters 0–13 by id, the Fremen

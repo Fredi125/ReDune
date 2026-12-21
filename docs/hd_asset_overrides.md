@@ -134,7 +134,14 @@ Spots left where the game puts them aren't written. In a room with a spots
 file, every frame is searched for the figures (each look at each slot,
 stamped with only the pixels the game shows of it there, matched at 6-bit
 levels, or within one level while the room fades; at least 60 % of a stamp
-must show, at most one figure per look and per slot). The found figures'
+must show, at most one figure per slot; the same look can be found at
+several slots, two troop leaders in brown or three Fremen in green, as long
+as a figure's shown pixels aren't mostly another's already found,
+`CHAR_OVERLAP` = 30 %). Views from outside have slots too: those of the
+room 1 drawn on them (`viewSlotSource`: a village's smuggler at VILG.SAL
+section 0, the men in front of a sietch at SIET.SAL 0, of a fortress at
+HARK.SAL 0–3 by type, of a type 0x30 place at 4), used for the characters'
+HD pictures (no spots file for views). The found figures'
 pixels show the picture (mask 0) and go to the renderer in a 320×152
 figure-index texture; the output shader draws each figure at its spot
 (up to 16, in the game's drawing order) under the game's own foreground,

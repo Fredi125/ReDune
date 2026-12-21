@@ -34,7 +34,8 @@
  *   and is worn out, every 2 days) and a cistern (4, one per region) stay
  *   where their quest ended (`spots`: max, every; spotsNow, questMeeting,
  *   spotMeeting). What's been found and used is kept with the quests done.
- * - **tracks**: fresh tracks in the sand lead to a place that isn't on your
+ * - **tracks** (off unless WORLD/EVENTS.JSON turns them on: finding a place
+ *   early can get ahead of the story): fresh tracks in the sand lead to a place that isn't on your
  *   map yet (one whose chapter has come, the rule your companions use when
  *   they spot places from the air: loc_04101), within `range` map cells.
  *   FOLLOW THE TRACKS: `hoursPerCell` hours a cell pass and you walk into
@@ -50,7 +51,7 @@
  * ```json
  * {
  *   "strayFremen": { "on": true, "chance": 0.05, "after": 10, "troops": [25, 75], "everyHours": 16 },
- *   "tracks": { "on": true, "chance": 0.05, "after": 5, "range": 40, "hoursPerCell": 0.25, "sense": 3, "everyHours": 16 }
+ *   "tracks": { "on": false, "chance": 0.05, "after": 5, "range": 40, "hoursPerCell": 0.25, "sense": 3, "everyHours": 16 }
  * }
  * ```
  *
@@ -100,6 +101,7 @@ import {
   seeded,
   type Spot,
   SPOT_KINDS,
+  SPOT_NAMES,
   type SpotKind,
   type SpotMark,
 } from "./footMap";
@@ -760,7 +762,8 @@ export const TRACKS_TEXT: TracksText = {
 
 export const DEFAULT_EVENTS: EventRules = {
   strayFremen: { on: true, chance: 0.05, after: 10, troops: [25, 75], everyHours: 16, text: STRAY_FREMEN_TEXT },
-  tracks: { on: true, chance: 0.05, after: 5, everyHours: 16, range: 40, hoursPerCell: 0.25, sense: 3, text: TRACKS_TEXT },
+  // off unless a pack turns them on: they can lead to a place the story means you to find much later (Dec 2026)
+  tracks: { on: false, chance: 0.05, after: 5, everyHours: 16, range: 40, hoursPerCell: 0.25, sense: 3, text: TRACKS_TEXT },
   spiceCache: { on: true, amount: [250, 750], text: FIND_TEXT.spiceCache },
   wreck: { on: true, amount: [0, 2], loot: DEFAULT_WRECK_LOOT, text: FIND_TEXT.wreck },
   scouts: { on: true, amount: [...DEFAULT_PATROL.share], safeAt: DEFAULT_PATROL.safeAt, risk: [...DEFAULT_PATROL.risk], seen: DEFAULT_PATROL.seen, rewards: { ...DEFAULT_PATROL.rewards }, text: FIND_TEXT.scouts },
@@ -2465,7 +2468,13 @@ export function spotMeeting(
   // the Reverend Mothers, the cistern, the blow found: their meetings, from the sietch you left
   const e = findMeeting(mem, map, c.kind, rules, rng, fm.place);
   if (e && c.kind === "spiceBlow") e.place = home ?? e.place;
-  return { e: tag(e), busy: e ? null : spotBusyText(fm, c, rules) };
+  return { e: tag(e), busy: e ? null : spotIdleText(c) };
+}
+
+/** A spot that's ready but has nothing to give now (the Reverend Mothers out of questions). */
+export function spotIdleText(c: SpotMark): string {
+  const n = SPOT_NAMES[c.kind].name;
+  return `${n[0].toUpperCase()}${n.slice(1)}: nothing comes of it now.`;
 }
 
 /** A spot's line when it was used lately (the botanists: busy in their beds). */
@@ -2492,7 +2501,7 @@ export function questMeeting(
 ): Encounter | null {
   const kind = fm.path?.kind;
   if (!kind) return null;
-  if (isSpotKind(kind) && !fm.follow && spotOpen(kind, spotsNow(mem, rules, maps.done, fm.day), fm.place.region, rules)) {
+  if (isSpotKind(kind) && !fm.follow && spotOpen(kind, spotsNow(mem, rules, maps.done), fm.place.region, rules)) {
     const c = maps.spotFound(fm, kind, spotEvery(rules, kind));
     if (c) return spotMeeting(mem, map, rules, fm, c, rng, true).e;
   }

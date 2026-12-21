@@ -39,6 +39,8 @@ import {
   parseSpotsPath,
   placeCharacters,
   slotsOf,
+  viewSlots,
+  viewSlotSource,
   spotKey,
   lookName,
   LOOK_SHEET,
@@ -159,6 +161,7 @@ import {
   questsUp,
   questTime,
   squareAt,
+  pathBecameSpot,
   stepSquare,
   SQUARE_DIRS,
   trailClue,
@@ -334,7 +337,7 @@ import { clearEnd, endCommand, gameEnd } from "../src/engine/ending";
 import { raidHour, raidTarget } from "../src/engine/raids";
 import { emperorForecast, gameBox, gameBoxKind, harkonnenHeld, inHours, INTEL_HOURS, intelNow, intelOf, mapInfo, noteIntel, placeKind, raidForecast } from "../src/engine/mapInfo";
 import { cardLines, DIRECT, drawCard, drawSpotMarks, drawTag, Layer, menText, placeCard, SPOT_RGB } from "../src/game/mapCard";
-import { spotMarksAt } from "../src/ui/MapInfoLayer";
+import { comingLines, questLine, spotMarksAt, stripLines } from "../src/ui/MapInfoLayer";
 const s16v = (v: number) => ((v & 0xffff) ^ 0x8000) - 0x8000;
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -2547,6 +2550,52 @@ console.log("\nHD views from outside (lit by the sky):");
       skyRooms.push({ plate, img: renderRoomIndexed(sec, sprites, undefined, bd).index, pals, hist: indexHistogram(plate) });
     };
     for (const name of VIEWS) add(`view/${name}`, EMPTY, null, null, spritesOf(name + ".HSQ")[0]);
+    // A view's characters (a village's smuggler, a fortress's men): the slots
+    // of the room 1 drawn on it (VILG.SAL section 0, HARK.SAL 0–3, 4 for 0x30).
+    {
+      const src = (v: string) => {
+        const r = viewSlotSource(v);
+        return r ? `${r.sal}:${r.sections.join(",")}` : "none";
+      };
+      const got = ["VIL3", "DV1", "DS0", "DF2", "DH0", "DP1", "VG01"].map(src).join(" ");
+      ok("HD chars: a view takes the slots of the room 1 drawn on it", got === "VILG.SAL:0 VILG.SAL:0 SIET.SAL:0 HARK.SAL:0,1,2,3 HARK.SAL:4 PALACE.SAL: none", got);
+      if (existsSync(join(GD, "VILG.SAL"))) {
+        const vilg = loadSal(new Uint8Array(readFileSync(join(GD, "VILG.SAL"))));
+        const vslots = viewSlots(vilg, viewSlotSource("VIL3")!.sections);
+        const vr = skyRooms[VIEWS.indexOf("VIL3")];
+        const persF = load("PERS.HSQ");
+        const pal = skyLitPalette(sky, 9, base, null, "SKYDN.HSQ");
+        const looks = CHAR_LOOKS.map((l) => ({ look: l.look, sprites: lookSprites(persF, l.look) })).filter((l) => l.sprites.length);
+        const vstamps = makeStamps(looks, pal, vslots, vr.plate.owner);
+        const ix = vr.img.slice(0, ROOM_W * ROOM_H);
+        const sl = vslots[2];
+        for (const sp of lookSprites(persF, 13))
+          blitSprite(sp, sl.x, sl.y, sl.flags, 0, (x, y, c) => {
+            if (x >= 0 && x < ROOM_W && y >= 0 && y < ROOM_H) ix[y * ROOM_W + x] = c;
+          });
+        const fr = new Uint8Array(ROOM_W * SCREEN_H * 3);
+        for (let i = 0; i < ROOM_W * ROOM_H; i++) {
+          const c = pal.get(ix[i]) ?? [0, 0, 0];
+          for (let k = 0; k < 3; k++) {
+            const v6 = Math.round((c[k] * 63) / 255);
+            fr[i * 3 + k] = (v6 << 2) | (v6 >> 4);
+          }
+        }
+        const hs = findCharacters(fr, 3, vstamps, 1);
+        const which = hs.map((h) => `${vslots.indexOf(h.stamp.slot)}:${h.stamp.look}`).join(" ");
+        ok("HD chars: the smuggler in front of a village is found at his slot", vslots.length === 4 && which === "2:13", `${vslots.length} slots, ${which}`);
+        const empty = vr.img.slice(0, ROOM_W * ROOM_H);
+        const fe = new Uint8Array(ROOM_W * SCREEN_H * 3);
+        for (let i = 0; i < ROOM_W * ROOM_H; i++) {
+          const c = pal.get(empty[i]) ?? [0, 0, 0];
+          for (let k = 0; k < 3; k++) {
+            const v6 = Math.round((c[k] * 63) / 255);
+            fe[i * 3 + k] = (v6 << 2) | (v6 >> 4);
+          }
+        }
+        ok("HD chars: nobody in front of an empty village", findCharacters(fe, 3, vstamps, 1).length === 0);
+      }
+    }
     const palace = loadSal(new Uint8Array(readFileSync(join(GD, "PALACE.SAL"))));
     const balcon = load("BALCON.HSQ");
     add("room/PALACE/0x4B", palace.sections[10], spritesOf("BALCON.HSQ"), balcon.palette, null);
@@ -2799,6 +2848,18 @@ console.log("\nHD views from outside (lit by the sky):");
     ok("HD chars: figures come in the game's drawing order", order.every((o, i) => !i || o > order[i - 1]), order.join(","));
     const faded = fr.map((c) => Math.round((c >> 2) * 0.5) << 2);
     ok("HD chars: found while the room fades too", findCharacters(faded, 3, stamps, 0.5).length === 4);
+    // The same look at several slots (a troop's 2nd and 3rd leaders, two
+    // Fremen in brown): every one of them is found, not only the best.
+    {
+      const same = new Map([
+        [0, 4],
+        [5, 4],
+        [11, 4],
+      ]);
+      const hs = findCharacters(frameWith(same), 3, stamps, 1);
+      const got = hs.map((h) => `${slots.findIndex((x) => x === h.stamp.slot)}:${h.stamp.look}`).sort().join(" ");
+      ok("HD chars: the same look at three slots is found three times", got === "0:4 11:4 5:4", got);
+    }
     // Mid-dissolve (DN386 @0x2CB1, one pixel of every 4×4 square a pass in
     // the order @0x2EC8, the rest black): found from the pixels drawn so far.
     {
@@ -3951,9 +4012,9 @@ console.log("\nMeetings in the desert:");
       const back = parseEventRules(eventRulesJson(both));
       const bad = parseEventRules('{"tracks": {"on": 1, "range": 0, "hoursPerCell": -1, "troops": [1, 2], "text": {"meet": "", "hi": "x"}}}');
       ok(
-        "tracks: on unless turned off (also in a file that doesn't name them), defaults, written back the same, bad values reported",
-        old.rules.tracks.on && !parseEventRules('{"tracks": {"on": false}}').rules.tracks.on && tr.rules.tracks.on && tr.rules.tracks.range === 40 && tr.rules.tracks.hoursPerCell === 0.25 && tr.rules.strayFremen.on &&
-          JSON.stringify(back.rules) === JSON.stringify(both) && back.problems.length === 0 && back.rules.tracks.text.left === "Bye." && bad.problems.length === 6 && bad.rules.tracks.on,
+        "tracks: off unless turned on (also in a file that doesn't name them: they can get ahead of the story), defaults, written back the same, bad values reported",
+        !old.rules.tracks.on && !parseEventRules('{"tracks": {"on": false}}').rules.tracks.on && tr.rules.tracks.on && tr.rules.tracks.range === 40 && tr.rules.tracks.hoursPerCell === 0.25 && tr.rules.strayFremen.on &&
+          JSON.stringify(back.rules) === JSON.stringify(both) && back.problems.length === 0 && back.rules.tracks.text.left === "Bye." && bad.problems.length === 6 && !bad.rules.tracks.on,
         bad.problems.join(" | "),
       );
     }
@@ -4596,11 +4657,11 @@ console.log("\nMeetings in the desert:");
       const legacy = parseEventRules('{"paths": {"chance": 0.5, "length": [4, 9]}}');
       const plain = parseEventRules("{}").rules;
       ok(
-        "WORLD/EVENTS.JSON quests: read, written back the same, bad values reported and left at the defaults; an older file's paths length still read; meetings on unless turned off",
+        "WORLD/EVENTS.JSON quests: read, written back the same, bad values reported and left at the defaults; an older file's paths length still read; meetings on unless turned off (tracks off unless turned on)",
         p.rules.quests.sietches === 0.25 && p.rules.quests.every.join() === "3,5" && p.rules.quests.near === 2 && p.rules.quests.length.join() === "3,8" &&
           JSON.stringify(back.rules.quests) === JSON.stringify(p.rules.quests) && back.problems.length === 0 && bad.problems.length === 5 &&
           JSON.stringify(bad.rules.quests) === JSON.stringify(DEFAULT_QUESTS) && legacy.problems.length === 0 && legacy.rules.quests.length.join() === "4,9" &&
-          plain.strayFremen.on && plain.tracks.on && !parseEventRules('{"tracks": {"on": false}}').rules.tracks.on,
+          plain.strayFremen.on && !plain.tracks.on && parseEventRules('{"tracks": {"on": true}}').rules.tracks.on,
         bad.problems.join(" | "),
       );
       const w = parseEventRules('{"quests": {"weights": {"spiceCache": 0, "tracks": 2.5}}}');
@@ -5369,6 +5430,9 @@ console.log("\nMeetings in the desert:");
       );
 
       // a broken patrol's survivors: their tracks to their garrison, when it isn't on your map
+      // (only with tracks turned on: they're off by default, a place found early gets ahead of the story)
+      const TR = parseEventRules('{"tracks": {"on": true}}').rules;
+      let offFollow = 0;
       const P = fresh(savs[0]);
       const pat = location(P.mem, place(P.mem).location)!;
       let broke: FindEncounter | null = null;
@@ -5376,21 +5440,30 @@ console.log("\nMeetings in the desert:");
       for (let k = 0; k < 40 && !broke; k++) {
         const m = fresh(savs[0]);
         setSeed(60 + k);
-        const e = pathEncounter(m.mem, "scouts", DEFAULT_EVENTS, newEventState(), m.map, random, undefined, pat) as FindEncounter;
+        const e = pathEncounter(m.mem, "scouts", TR, newEventState(), m.map, random, undefined, pat) as FindEncounter;
         const g = allTroops(m.mem).find((t) => t.id === e.patrol!.troop)!.location!;
         m.mem.set8(g.ds + 0x0a, m.mem.u8(g.ds + 0x0a) | 0x80);
-        takeFind(m.mem, m.map, e, DEFAULT_EVENTS, "fremen");
+        takeFind(m.mem, m.map, e, TR, "fremen");
         if (e.followUp) {
           broke = e;
           garrison = g;
           P.mem.set8(g.ds + 0x0a, P.mem.u8(g.ds + 0x0a) | 0x80);
         }
       }
-      const tr = broke ? (pathEncounter(P.mem, "tracks", DEFAULT_EVENTS, newEventState(), P.map, random, undefined, pat, broke.followUp!.data) as TracksEncounter) : null;
+      for (let k = 0; k < 40; k++) {
+        const m = fresh(savs[0]);
+        setSeed(60 + k);
+        const e = pathEncounter(m.mem, "scouts", DEFAULT_EVENTS, newEventState(), m.map, random, undefined, pat) as FindEncounter;
+        const g = allTroops(m.mem).find((t) => t.id === e.patrol!.troop)!.location!;
+        m.mem.set8(g.ds + 0x0a, m.mem.u8(g.ds + 0x0a) | 0x80);
+        takeFind(m.mem, m.map, e, DEFAULT_EVENTS, "fremen");
+        if (e.followUp) offFollow++;
+      }
+      const tr = broke ? (pathEncounter(P.mem, "tracks", TR, newEventState(), P.map, random, undefined, pat, broke.followUp!.data) as TracksEncounter) : null;
       ok(
-        `a broken patrol's survivors: tracks to their garrison (${garrison?.name}) at ${pat.name}'s next quest: "${tr ? meetText(tr, DEFAULT_EVENTS).slice(0, 70) : ""}…"`,
-        !!broke && broke.followUp!.kind === "tracks" && broke.followUp!.data === `survivors:${garrison!.n}` && !!tr && tr.survivors === true && tr.place.n === garrison!.n &&
-          meetText(tr, DEFAULT_EVENTS).includes("the patrol your Fremen broke"),
+        `a broken patrol's survivors (tracks on): tracks to their garrison (${garrison?.name}) at ${pat.name}'s next quest: "${tr ? meetText(tr, TR).slice(0, 70) : ""}…"; with the defaults (tracks off) never (${offFollow})`,
+        offFollow === 0 && !!broke && broke.followUp!.kind === "tracks" && broke.followUp!.data === `survivors:${garrison!.n}` && !!tr && tr.survivors === true && tr.place.n === garrison!.n &&
+          meetText(tr, TR).includes("the patrol your Fremen broke"),
       );
       const custom = parseEventRules('{"quests": {"timed": 0.5, "lasts": [2, 3]}, "traderReturns": {"after": [4, 6]}}');
       const backR = parseEventRules(eventRulesJson(custom.rules));
@@ -5600,6 +5673,11 @@ console.log("\nMeetings in the desert:");
       const logged = [...store.keys()].find((k) => k.startsWith("spot|spiceBlow|"));
       const parsed = logged ? parseSpotKey(logged) : null;
       const star = squareAt(fm, q) === "*" && knownSquares(fm).some((k) => k.k === "*");
+      // its path is over: walked squares, no B / - / Q (the spot stands on its own)
+      const pathOver = pathBecameSpot(fm) && squareAt(fm, sq[0]) === "X" && !knownSquares(fm).some((k) => k.k === "B" || k.k === "-" || k.k === "Q");
+      // one log for both tabs: a second set of maps on the same log has the spot too
+      const other = new FootMaps<EventKind>(maps.done);
+      const shared = other.done === maps.done && spotsNow(mem, R, other.done).some((c) => c.kind === "spiceBlow" && c.homeN === home.n);
       // gather it (a use: busy 2 days)
       const g = takeFind(mem, map, e, R, "gather", { rand: () => 99 });
       if (e.taken && e.spot) maps.spotUsed(fm, e.spot.key);
@@ -5629,8 +5707,8 @@ console.log("\nMeetings in the desert:");
       const d1 = mem.u8(home.ds + DENSITY);
       const h1 = mem.u8(home.ds + 0x14);
       ok(
-        `permanent spots: a spice blow's quest end near ${home.name} becomes a spot (* at Q, kept in the quest log); gathered, busy 2 days; then a harvester renews ${home.name}'s field by ${r.e?.renew?.levels} levels (100 → ${d1}) and is worn out (2 → ${h1}); blocked without one`,
-        atQ && e?.kind === "spiceBlow" && !!e.blow && e.spot?.kind === "spiceBlow" && !!spot && star && parsed?.kind === "spiceBlow" && parsed.homeN === home.n && parsed.region === home.region &&
+        `permanent spots: a spice blow's quest end near ${home.name} becomes a spot (* at Q, kept in the quest log, shared by the tabs; its path over); gathered, busy 2 days; then a harvester renews ${home.name}'s field by ${r.e?.renew?.levels} levels (100 → ${d1}) and is worn out (2 → ${h1}); blocked without one`,
+        atQ && e?.kind === "spiceBlow" && !!e.blow && e.spot?.kind === "spiceBlow" && !!spot && star && pathOver && shared && parsed?.kind === "spiceBlow" && parsed.homeN === home.n && parsed.region === home.region &&
           g.length > 0 && busyNow.includes("in 2 days") && onIt && r0.e?.renew != null && blocked.includes("no harvester") && r.e?.renew != null && ch[0].action === "SEND A HARVESTER" && !ch[0].blocked &&
           meetText(r.e, R).includes("old spice blow") && [2, 3].includes(r.e.renew!.levels) && d1 === 100 + r.e.renew!.levels * DENSITY_LEVEL && h1 === 1 && renewText.includes("wears the harvester out") && r.e.taken === true,
         `${g} | ${busyNow} | ${blocked} | ${renewText}`,
@@ -8127,6 +8205,30 @@ console.log("\nMap tab views (MAP.HSQ by TABLAT rows):");
       ok("map info: no quests before the stillsuits (GameStage under 0x04)", mapInfo(mem, map, { quests }).quests === 0);
       mem.set8(0x2a, stage);
       ok("map info: B shown only after the Water of Life", all.places.every((p) => !p.quest?.start));
+      // only the quests you hear of: at the sietches Paul reaches, and where you are; the strip names them
+      {
+        const pw = mem.u16(0x1176);
+        const hereN = place(mem).location;
+        const at = (v: number) => {
+          mem.set16(0x1176, v);
+          return mapInfo(mem, map, { quests });
+        };
+        const small = at(2);
+        const asleep = at(0);
+        const wide = at(0x8000);
+        mem.set16(0x1176, pw);
+        const now = mapInfo(mem, map, { quests });
+        const heard = (i: typeof small) => i.places.every((p) => !p.quest || p.inReach || p.place.n === hereN);
+        const ql = questLine(small)?.text ?? "";
+        const coming = comingLines(now);
+        ok(
+          `map info: quests only where Paul reaches or where you are (${asleep.quests} asleep, ${small.quests} at 2 steps, ${now.quests} at ${pw}, ${wide.quests} all of Dune); the strip names them, raids and troops on their way behind ➜`,
+          heard(small) && heard(now) && asleep.places.every((p) => !p.quest || p.place.n === hereN) && asleep.quests <= small.quests && small.quests <= now.quests && now.quests <= wide.quests && now.quests === all.quests &&
+            ql.includes("in Paul's reach") && small.places.filter((p) => p.quest).every((p) => ql.includes(p.place.name)) &&
+            !stripLines(now).some((l) => l.key === "raid" || l.key.startsWith("moving")) && coming.some((l) => l.key === "raid") === !!now.raid && coming.filter((l) => l.key.startsWith("moving") || l.key.startsWith("hmoving")).length === now.moving.length,
+          `${ql} | ${coming.map((l) => l.text).join(" | ")}`,
+        );
+      }
       mem.set8(0x0a, mem.u8(0x0a) | 2);
       const wol = mapInfo(mem, map, { quests });
       ok("map info: after the Water of Life, B for each quest and Paul reaches all of Dune (no outline)", wol.everywhere && wol.reachOutline === null && wol.places.filter((p) => p.quest).every((p) => p.quest!.start), `${wol.places.filter((p) => p.quest?.start).length}/${wol.quests}`);

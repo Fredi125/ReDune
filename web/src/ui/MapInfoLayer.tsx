@@ -129,9 +129,71 @@ export const jobSign = (code: number) => JOB_SIGNS[code] ?? "•";
 /** Tens of kg as the game shows spice ("2,180 kg"). */
 export const kg = (tens: number) => `${(tens * 10).toLocaleString("en")} kg`;
 
-/** The strip's lines: the Emperor, the next raid, quests and Paul's reach, the troops on their way. */
-export function forecastLines(info: MapInfo): { key: string; text: string; warn?: boolean }[] {
-  const out: { key: string; text: string; warn?: boolean }[] = [];
+export interface StripLine {
+  key: string;
+  text: string;
+  warn?: boolean;
+}
+
+/** The quests you hear of (count and where), Paul's reach, the places found on foot: the strip's own line. */
+export function questLine(info: MapInfo): StripLine | null {
+  const bits: string[] = [];
+  const up = info.places.filter((p) => p.quest);
+  if (up.length) {
+    const where = info.everywhere ? "" : info.reach != null ? " in Paul's reach" : " here";
+    const names = up.slice(0, 3).map((p) => p.place.name).join(", ") + (up.length > 3 ? ` and ${up.length - 3} more` : "");
+    bits.push(`❗ ${up.length} quest${up.length > 1 ? "s" : ""} up${where}: ${names}`);
+  } else if (info.reach != null || info.everywhere) bits.push(info.everywhere ? "❗ no quest up" : "❗ no quest up in Paul's reach");
+  if (info.everywhere) bits.push("🧠 all of Dune");
+  else if (info.reach != null) {
+    const n = info.places.filter((p) => p.inReach).length;
+    bits.push(`🧠 ${info.reach} steps (${n} sietch${n === 1 ? "" : "es"})`);
+  }
+  if (info.spots.length) {
+    const ready = info.spots.filter((c) => c.state.ready).length;
+    bits.push(`◼ ${info.spots.length} found on foot (${ready} ready)`);
+  }
+  return bits.length ? { key: "reach", text: bits.join(" · ") } : null;
+}
+
+/** The strip's lines: the Emperor when he presses you, then the quests you hear of. */
+export function stripLines(info: MapInfo): StripLine[] {
+  const out = emperorLines(info).filter((l) => l.warn);
+  const q = questLine(info);
+  if (q) out.push(q);
+  return out;
+}
+
+/** What's coming, behind the strip's ➜ button (hover or click): the Emperor's next demand, the next raid, the troops on their way. */
+export function comingLines(info: MapInfo): StripLine[] {
+  const out = emperorLines(info).filter((l) => !l.warn);
+  const r = info.raid;
+  if (r)
+    out.push(
+      r.sietch
+        ? {
+            key: "raid",
+            text: `⚠ A raid can come ${inHours(r.hours)} (1 in 2): on ${r.sietch.name}${r.fortress ? ` from ${r.fortress.name}` : ""}`,
+            warn: r.hours <= 16,
+          }
+        : {
+            key: "raid",
+            text: `⚠ No sietch is open to a raid now (next chance ${inHours(r.hours)})`,
+          },
+    );
+  const goes = (m: MovingTroop) => `troop ${m.id} → ${m.to?.name ?? "?"}${m.hours != null ? ` ${inHours(m.hours, true)}` : ""}`;
+  info.moving
+    .filter((m) => !m.harkonnen)
+    .forEach((m) => out.push({ key: `moving-${m.id}`, text: `➜ ${goes(m)}` }));
+  info.moving
+    .filter((m) => m.harkonnen)
+    .forEach((m) => out.push({ key: `hmoving-${m.id}`, text: `➜ Harkonnens: ${goes(m)}`, warn: true }));
+  return out;
+}
+
+/** The Emperor's line (warn: he's waiting, or counting down, or this is his last warning). */
+function emperorLines(info: MapInfo): StripLine[] {
+  const out: StripLine[] = [];
   const e = info.emperor;
   if (e) {
     const duncan = e.duncan ? ` · Duncan will send ${kg(e.duncan)}` : "";
@@ -160,46 +222,6 @@ export function forecastLines(info: MapInfo): { key: string; text: string; warn?
       });
     }
   }
-  const r = info.raid;
-  if (r)
-    out.push(
-      r.sietch
-        ? {
-            key: "raid",
-            text: `⚠ A raid can come ${inHours(r.hours)} (1 in 2): on ${r.sietch.name}${r.fortress ? ` from ${r.fortress.name}` : ""}`,
-            warn: r.hours <= 16,
-          }
-        : {
-            key: "raid",
-            text: `⚠ No sietch is open to a raid now (next chance ${inHours(r.hours)})`,
-          },
-    );
-  const bits: string[] = [];
-  if (info.quests) bits.push(`❗ ${info.quests} quest${info.quests > 1 ? "s" : ""} up`);
-  if (info.everywhere) bits.push("🧠 Paul reaches all of Dune");
-  else if (info.reach != null) {
-    const n = info.places.filter((p) => p.inReach).length;
-    bits.push(`🧠 Paul reaches ${info.reach} steps (${n} sietch${n === 1 ? "" : "es"})`);
-  }
-  if (info.spots.length) {
-    const ready = info.spots.filter((c) => c.state.ready).length;
-    bits.push(`◼ ${info.spots.length} place${info.spots.length > 1 ? "s" : ""} found on foot (${ready} ready)`);
-  }
-  if (bits.length) out.push({ key: "reach", text: bits.join(" · ") });
-  const yours = info.moving.filter((m) => !m.harkonnen);
-  const hark = info.moving.filter((m) => m.harkonnen);
-  const goes = (m: MovingTroop) => `troop ${m.id} → ${m.to?.name ?? "?"}${m.hours != null ? ` ${inHours(m.hours, true)}` : ""}`;
-  if (yours.length)
-    out.push({
-      key: "moving",
-      text: `➜ ${yours.slice(0, 3).map(goes).join(" · ")}${yours.length > 3 ? ` · ${yours.length - 3} more` : ""}`,
-    });
-  if (hark.length)
-    out.push({
-      key: "hmoving",
-      text: `➜ Harkonnens: ${hark.slice(0, 3).map(goes).join(" · ")}${hark.length > 3 ? ` · ${hark.length - 3} more` : ""}`,
-      warn: true,
-    });
   return out;
 }
 
@@ -378,7 +400,9 @@ export function MapInfoLayer(props: {
       }
     }
   }
-  const lines = forecastLines(info);
+  const lines = stripLines(info);
+  const coming = comingLines(info);
+  const comingWarn = coming.some((l) => l.warn);
   // the points as they are, off the view too: the SVG clips them to it
   const pts = (path: { lon: number; lat: number }[]) => {
     const out: string[] = [];
@@ -395,6 +419,9 @@ export function MapInfoLayer(props: {
   // the card: a canvas of its own over the strip, so a tall card is never under it
   const cardCanvas = useRef<HTMLCanvasElement>(null);
   const stripEl = useRef<HTMLDivElement>(null);
+  // what's coming (raids, troops on their way, the Emperor's next demand): shown on hover, kept open by a click
+  const [comingHover, setComingHover] = useState(false);
+  const [comingPinned, setComingPinned] = useState(false);
   const shown = props.shownBox ?? null;
   // the permanent spots found, as marks over the sietch each was found from
   const marks = tags ? spotMarksAt(info, pos).filter((m) => inside(m.at)) : [];
@@ -544,6 +571,28 @@ export function MapInfoLayer(props: {
                 >
                   {settings.folded ? "▸" : "▾"}
                 </button>
+                {coming.length > 0 && (
+                  <span className="map-info-more" onMouseEnter={() => setComingHover(true)} onMouseLeave={() => setComingHover(false)}>
+                    <button
+                      className={"map-info-btn" + (comingPinned ? " on" : "") + (comingWarn ? " warn" : "")}
+                      data-testid="map-info-more"
+                      title="What's coming: the Emperor's next demand, raids, troops on their way (hover, or click to keep it open)"
+                      aria-expanded={comingPinned || comingHover}
+                      onClick={() => setComingPinned(!comingPinned)}
+                    >
+                      ➜ coming {comingWarn ? "⚠" : ""}
+                    </button>
+                    {(comingPinned || comingHover) && (
+                      <div className="map-info-more-panel" data-testid="map-info-more-panel">
+                        {coming.map((l) => (
+                          <div key={l.key} className={"map-info-line" + (l.warn ? " warn" : "")} data-testid={`map-info-${l.key}`}>
+                            {l.text}
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </span>
+                )}
               </>
             )}
           </div>

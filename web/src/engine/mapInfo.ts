@@ -39,7 +39,7 @@ import { raidTarget } from "./raids";
 import { mapPosition, type WorldMap } from "./travel";
 import { TROOP_BASE, TROOP_COUNT, TROOP_SIZE } from "./troops";
 import { troopStep } from "./troopWork";
-import { gameTime, locations, type LocationRec } from "./world";
+import { gameTime, locations, place, type LocationRec } from "./world";
 
 const s16 = (v: number) => ((v & 0xffff) << 16) >> 16;
 
@@ -169,7 +169,7 @@ export interface MapInfo {
   day: number;
   emperor: EmperorForecast | null;
   raid: RaidForecast | null;
-  /** quests up (sietches with one) */
+  /** quests up that you hear of: at the sietches Paul reaches (all of Dune after the Water of Life) and the place you're at */
   quests: number;
   /** the permanent spots found (the botanists' camps, the Reverend Mothers' cave, spice blows' fields, cisterns) */
   spots: { kind: SpotKind; home: string; homeDs: number | null; lon: number; lat: number; state: SpotState }[];
@@ -536,6 +536,8 @@ export function mapInfo(mem: GameMemory, map: WorldMap | null, opts: MapInfoOpti
   const water = drankWaterOfLife(mem);
   const places: PlaceFacts[] = [];
   let quests = 0;
+  // the quests you hear of: the sietches Paul reaches (all of Dune after the Water of Life), and the place you're at
+  const hereN = place(mem).location;
   for (const l of all) {
     if (l.status & 0x80) continue;
     const kind = placeKind(l.kind);
@@ -548,9 +550,11 @@ export function mapInfo(mem: GameMemory, map: WorldMap | null, opts: MapInfoOpti
       const n = mem.u8(l.ds + 0x14 + i);
       if (n) equipment.push({ name, n });
     });
+    const distance = map ? contactDistance(mem, map, l) : 0;
+    const heard = everywhere || l.n === hereN || (woken && !!map && distance <= power);
     let quest: QuestFacts | null = null;
     const qv = opts.quests;
-    if (qv && (!qv.kinds || qv.kinds.length) && kind === "sietch" && hasStillsuits(mem)) {
+    if (qv && (!qv.kinds || qv.kinds.length) && kind === "sietch" && heard && hasStillsuits(mem)) {
       const q = questTime(l, day, qv.rules);
       if (q && !qv.done.hasBy(`${l.n}:${q.k}`, mem.u16(2)) && !(q.ends != null && day >= q.ends)) {
         const path = water && qv.kinds?.length ? layPath(l.n, q.k, qv.kinds, qv.rules) : null;
@@ -563,7 +567,6 @@ export function mapInfo(mem: GameMemory, map: WorldMap | null, opts: MapInfoOpti
         quests++;
       }
     }
-    const distance = map ? contactDistance(mem, map, l) : 0;
     places.push({
       place: l,
       kind,

@@ -33,7 +33,7 @@ import { characterLook, figureRecord, OWNER_FIGURE, renderScene, renderView, sce
 import { harvesterShown } from "../engine/vehicles";
 import { hdTargetOf, indexPlayHd, placePicturePath, PlayHd, type HdFrame } from "../game/playHd";
 import { drawEventPicture, EVENT_MAX_W, eventFiles, eventHeight, eventPictureFor, eventTint } from "../game/hdEvents";
-import { browserQuestStore } from "../game/questStore";
+import { browserQuestLog } from "../game/questStore";
 import { hdRoomPath, hdViewPath } from "../game/hdOverlay";
 import {
   COLLAPSE_VIDEO,
@@ -281,7 +281,7 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
   const eventRef = useRef(newEventState());
   const [meeting, setMeeting] = useState<Encounter | null>(null);
   /** your map on foot, one square a step (with the original's steps) */
-  const footMaps = useRef(new FootMaps<EventKind>(browserQuestStore));
+  const footMaps = useRef(new FootMaps<EventKind>(browserQuestLog()));
   /** the menu under the picture, its page ("Others..."), the book open over the picture */
   const [menu, setMenu] = useState<MenuMode>({ kind: "walk" });
   const [menuPageNo, setMenuPageNo] = useState(0);
@@ -438,7 +438,7 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
       setScreen("room");
       walkRef.current = newDesertWalk();
       eventRef.current = newEventState();
-      footMaps.current = new FootMaps<EventKind>(browserQuestStore);
+      footMaps.current = new FootMaps<EventKind>(browserQuestLog());
       setMeeting(null);
       setMenu({ kind: "walk" });
       setMenuPageNo(0);

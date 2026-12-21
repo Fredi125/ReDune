@@ -30,8 +30,11 @@ import {
   parseSpots,
   parseSpotsPath,
   slotsOf,
+  viewSlots,
+  viewSlotSource,
   type AtlasRect,
   type CharFit,
+  type CharSlot,
   type CharStamp,
   type Outline,
   type Rgba,
@@ -207,6 +210,8 @@ export async function loadHdRooms(files: { path: string; blob: Blob }[], source:
     sheetPalette: Map<number, RGB> | null,
     backdrop: Sprite | null,
     file: SkyFile,
+    /** a view's character slots (a room's come from its section) */
+    viewSlotList?: CharSlot[],
   ) => {
     const s = await getSky(file);
     if (!s) {
@@ -233,9 +238,12 @@ export async function loadHdRooms(files: { path: string; blob: Blob }[], source:
     }
     if (!keys.length) return;
     keys.sort((a, b) => a.sky - b.sky);
-    // A room (the balcony, the garden) has character slots: spots and HD pictures work as indoors.
+    // A room (the balcony, the garden) has character slots: spots and HD
+    // pictures work as indoors. A view has its room 1's (the village's
+    // smuggler, a fortress's men): HD pictures only, no spots file.
     const sp = spotFiles.get(id);
-    const chars = sheetPalette && sprites && (sp || charPics) ? await loadChars(sp, section, sheetPalette, plate) : undefined;
+    const slots = viewSlotList ?? (sprites ? slotsOf(section) : []);
+    const chars = slots.length && (sp || charPics) ? await loadChars(sp, slots, sheetPalette, plate) : undefined;
     rooms.push({ id, path: keys[0].path, plate, image: keys[0].image, sky: { keys, hist: indexHistogram(plate), pals }, chars });
   };
 
@@ -252,16 +260,15 @@ export async function loadHdRooms(files: { path: string; blob: Blob }[], source:
     }
     return pers;
   };
-  const loadChars = async (file: { path: string; blob: Blob } | undefined, section: SalSection, sheetPalette: Map<number, RGB>, plate: Plate): Promise<HdRoomChars | undefined> => {
+  const loadChars = async (file: { path: string; blob: Blob } | undefined, slots: CharSlot[], sheetPalette: Map<number, RGB> | null, plate: Plate): Promise<HdRoomChars | undefined> => {
     const pers = await loadPers();
     if (!pers) {
       if (file) problems.push({ path: file.path, reason: "PERS.HSQ (the characters) isn't in your game files" });
       return undefined;
     }
     // The game's colours: the characters', then the room's own over them.
-    const palette = new Map<number, RGB>([[0, [0, 0, 0]], ...pers.palette, ...sheetPalette]);
+    const palette = new Map<number, RGB>([[0, [0, 0, 0]], ...pers.palette, ...(sheetPalette ?? [])]);
     const spots = file ? parseSpots(await file.blob.text()) : {};
-    const slots = slotsOf(section);
     return { stamps: makeStamps(pers.looks, palette, slots, plate.owner), spots, path: file?.path ?? "", cover: slotCovers(plate.owner, slots) };
   };
 
@@ -323,8 +330,15 @@ export async function loadHdRooms(files: { path: string; blob: Blob }[], source:
           for (const g of group) problems.push({ path: g.file.path, reason: `${name} (the view's picture) isn't in your game files` });
           continue;
         }
+        // The characters standing in front of it: the slots of the room 1 drawn on it.
+        let vs: CharSlot[] | undefined;
+        const src = charPics ? viewSlotSource(first.ref.view) : null;
+        if (src?.sections.length) {
+          const salFile = await source.find(`${src.sal}`);
+          if (salFile) vs = viewSlots(loadSal(salFile.bytes), src.sections);
+        }
         // the green dunes (VG01–10) bring colours of their own (0x11–0xEF) over the sky's; the others have none
-        await loadSky(id, group, EMPTY_SECTION, null, vf!.palette.size ? vf!.palette : null, bd, "SKYDN.HSQ");
+        await loadSky(id, group, EMPTY_SECTION, null, vf!.palette.size ? vf!.palette : null, bd, "SKYDN.HSQ", vs);
         const room = rooms.find((r) => r.id === id);
         if (room) room.vehicles = viewStamps(name);
         continue;
@@ -365,7 +379,7 @@ export async function loadHdRooms(files: { path: string; blob: Blob }[], source:
       for (const g of group) if (g !== pick) problems.push({ path: g.file.path, reason: `${pick.file.path} is used for this room (an indoor room has one picture)` });
       const plate = buildPlate(id, section, sprites, sf.palette);
       const sp = spotFiles.get(id);
-      const chars = sp || charPics ? await loadChars(sp, section, sf.palette, plate) : undefined;
+      const chars = sp || charPics ? await loadChars(sp, slotsOf(section), sf.palette, plate) : undefined;
       rooms.push({ id, path: pick.file.path, plate, image: await decodeImage(pick.file), chars });
     } catch (e) {
       for (const g of group) problems.push({ path: g.file.path, reason: `couldn't be read (${e instanceof Error ? e.message : e})` });
@@ -375,7 +389,7 @@ export async function loadHdRooms(files: { path: string; blob: Blob }[], source:
     if (!rooms.some((r) => r.id === id && r.chars)) problems.push({ path: f.path, reason: "the characters' spots are only used with an HD picture of this indoor room" });
   if (charAtlas && !rooms.some((r) => r.chars))
     for (const [key, p] of charAtlas.paths)
-      if (!vehicleKeys.has(key)) problems.push({ path: p, reason: "characters' pictures are only drawn in indoor rooms that have an HD picture" });
+      if (!vehicleKeys.has(key)) problems.push({ path: p, reason: "characters' pictures are only drawn in rooms and views from outside that have an HD picture" });
   for (const key of vehicleKeys)
     if (charAtlas?.paths.has(key) && !rooms.some((r) => r.vehicles?.hists.has(key)))
       problems.push({

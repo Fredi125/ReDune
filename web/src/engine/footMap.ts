@@ -626,11 +626,21 @@ export function squareAt(fm: FootMap, s: Square): SquareKind | null {
   const spot = fm.spots.find((c) => spotShown(c) && s.x === c.s.x && s.y === c.s.y);
   if (spot) return SPOT_LETTER[spot.kind];
   const p = fm.path;
-  if (p) {
+  if (p && !pathBecameSpot(fm)) {
     const i = p.squares.findIndex((q) => q.x === s.x && q.y === s.y);
     if (i >= 0 && fm.shown.has(i)) return i === 0 ? "B" : i === p.squares.length - 1 ? "Q" : "-";
   }
   return fm.walked.has(squareKey(s)) ? "X" : null;
+}
+
+/**
+ * A quest done whose end is a permanent spot now: its path is over (the
+ * squares walked show as walked), the spot stays on its own, met again
+ * whenever it's ready, whatever the sietch's quests do.
+ */
+export function pathBecameSpot(fm: FootMap): boolean {
+  const q = fm.met && fm.path ? fm.path.squares[fm.path.squares.length - 1] : null;
+  return !!q && fm.spots.some((c) => c.s.x === q.x && c.s.y === q.y && spotShown(c));
 }
 
 /** Every square you know, for drawing. */
@@ -645,7 +655,7 @@ export function knownSquares(fm: FootMap): { s: Square; k: SquareKind }[] {
     if (k) out.push({ s, k });
   };
   for (const c of fm.spots) if (spotShown(c)) add(c.s);
-  fm.path?.squares.forEach((q, i) => fm.shown.has(i) && add(q));
+  if (!pathBecameSpot(fm)) fm.path?.squares.forEach((q, i) => fm.shown.has(i) && add(q));
   for (const key of fm.walked) {
     const [x, y] = key.split(",").map(Number);
     add({ x, y });
@@ -805,6 +815,17 @@ export class QuestLog implements QuestsDone {
     const t = this.times.get(key);
     return t === undefined ? undefined : dayOfTime(t);
   }
+  /** Read the store again (another window wrote to it). */
+  reload(): void {
+    try {
+      const got = this.store?.load();
+      if (!got) return;
+      this.times.clear();
+      for (const [k, t] of got) if (typeof k === "string" && Number.isFinite(t)) this.times.set(k, t);
+    } catch {
+      /* keep what we have */
+    }
+  }
   /** Every key kept. */
   keys(): string[] {
     return [...this.times.keys()];
@@ -859,8 +880,9 @@ export class FootMaps<K extends string = string> {
   private now = 0;
   /** the quests you've been to the end of */
   readonly done: QuestLog;
-  constructor(store?: QuestStore) {
-    this.done = new QuestLog(store);
+  /** `store`: where the log is kept, or the log itself (one shared by the Game and Play tabs). */
+  constructor(store?: QuestStore | QuestLog) {
+    this.done = store instanceof QuestLog ? store : new QuestLog(store);
   }
   /**
    * `kinds` are the meetings a quest can lead to now (none: no path); its
