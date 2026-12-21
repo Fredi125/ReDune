@@ -193,8 +193,8 @@ import { detectCycleRanges, rotatePalette, ENGINE_CYCLE_RANGE, engineCycleRange,
 import type { RGB } from "../src/codecs/sprite";
 import { evalExpr, evalCondit, type VarStore } from "../src/codecs/conditVM";
 import { buildDosboxConf, checkArgs, fitRect, KEY_CODES, mouseButton, pointerToDos } from "../src/game/config";
-import { buildPlate, buildMask, findRoom, matchFrame, ENTER, hdRoomId, hdRoomPath, parseHdRoomPath, isHdPath, hdViewPath, parseHdPath, pictureLight, skyFileOfRef, transitionMatch, ROOM_W, ROOM_H, SCREEN_H, hdViewId, type Plate } from "../src/game/hdOverlay";
-import { bandTransfer, colourTransfer, coloursImage, frameVotes, lightOf, packPalette, pickKey, refImage, refStats, relightPlate, skyLitPalette, SKY_IDS, tintPicture, indexHistogram } from "../src/game/hdSky";
+import { buildPlate, buildMask, findRoom, matchFrame, ENTER, hdRoomId, hdRoomPath, parseHdRoomPath, isHdPath, hdViewPath, parseHdPath, pictureLight, skyFileOfRef, transitionMatch, ROOM_W, ROOM_H, SCREEN_H, hdViewId, MOSAIC_BANDS, MOSAIC_OFFSETS, mosaicMask, mosaicMatch, mosaicSource, type Mosaic, type MosaicBands, type Plate } from "../src/game/hdOverlay";
+import { bandTransfer, colourTransfer, coloursImage, findRoomLit, frameVotes, lightOf, packPalette, pickKey, refImage, refStats, relightPlate, skyLitPalette, SKY_IDS, tintPicture, indexHistogram } from "../src/game/hdSky";
 import { checkGameFiles, collectGameFiles, hideDatEntries, readZip, writeZip } from "../src/game/files";
 import {
   MANIFEST,
@@ -2204,6 +2204,7 @@ console.log("\nHD room pictures (Game tab overlay):");
       `${rIn.map((r) => (r ? r.match.mode[0] : "-")).join("")}, ${wrongPx} wrong pixels`,
     );
     const rOut = play(dissolve(throneFrame, blackFrame), [throne], throne);
+
     ok("the game's dissolve out: the picture stays on the pixels not yet cleared", rOut.slice(0, 15).every((r) => r?.plate === throne) && rOut[15] === null, rOut.map((r) => (r ? r.match.mode[0] : "-")).join(""));
     const corrSheet = loadSpriteFile(new Uint8Array(readFileSync(join(GD, "CORR.HSQ"))));
     const corrSprites = Array.from({ length: corrSheet.count }, (_, i) => {
@@ -2217,6 +2218,111 @@ console.log("\nHD room pictures (Game tab overlay):");
     const corrRoom = frameOfPal(target, renderRoomIndexed(sal.sections[1], corrSprites).index);
     const rCross = play(dissolve(corrRoom, throneFrame), [throne]);
     ok("a dissolve straight from another picture: recognised from the second pass", rCross.slice(1).every((r) => r?.plate === throne), rCross.map((r) => (r ? r.match.mode[0] : "-")).join(""));
+
+    // Paul's visions (loc_02B2A → effects 0x28 / 0x26): DN386 mosaics the
+    // room it shows, N×N blocks each taking one pixel's colour. The Game tab
+    // finds the mosaic against the last plain frame and mosaics the picture.
+    {
+      const bandOf = (i: number) => ((i / ROOM_W) | 0) >> 3;
+      // A pass over the frame; `torn`: rows from `from` on still show `rest` (the frame caught the driver part-way).
+      const mosaicOf = (src: Uint8Array, m: Mosaic | MosaicBands, torn?: { at: number; rest: Uint8Array }) => {
+        const f = src.slice();
+        for (let i = 0; i < ROOM_W * ROOM_H; i++) {
+          if (torn && i >= torn.at) {
+            f.set(torn.rest.subarray(i * 4, i * 4 + 4), i * 4);
+            continue;
+          }
+          const mm = Array.isArray(m) ? m[bandOf(i)] : (m as Mosaic);
+          if (!mm) continue;
+          const j = mosaicSource(i, mm) * 4;
+          f.set(src.subarray(j, j + 4), i * 4);
+        }
+        return f;
+      };
+      const sameFrame = (a: Uint8Array, b: Uint8Array) => {
+        for (let i = 0; i < ROOM_W * ROOM_H * 4; i++) if (a[i] !== b[i]) return false;
+        return true;
+      };
+      // The last plain frame has the cursor (hidden during the effect).
+      const clean = throneFrame.slice();
+      paint(clean, 100, 60, 8, 12, [255, 255, 255]);
+      const cleanMask = buildMask(clean, 4, throne, matchFrame(clean, 4, ROOM_W, SCREEN_H, throne));
+      let found = 0;
+      let total = 0;
+      const wrong: string[] = [];
+      for (const size of [2, 4, 8] as const)
+        for (const [ox, oy] of MOSAIC_OFFSETS[size]) {
+          const want: Mosaic = { n: size, ox, oy };
+          const f = mosaicOf(throneFrame, want);
+          const got = mosaicMatch(f, 4, clean);
+          total++;
+          // Every band has the pass's block size, and draws the same frame
+          // (offsets over a flat area can't be told apart; flat bands may stay plain).
+          if (got && got.every((m) => !m || m.n === size) && got.filter(Boolean).length >= MOSAIC_BANDS - 2 && sameFrame(mosaicOf(throneFrame, got), f)) found++;
+          else if (wrong.length < 4) wrong.push(`${size}@${ox},${oy}: ${got ? got.map((m) => (m ? m.n : "-")).join("") : "none"}`);
+        }
+      ok(`mosaics: every pass of the driver's 2×2, 4×4 and 8×8 mosaics is found, block size and offset (${total})`, found === total, `${found} found ${wrong.join(" | ")}`);
+      // Torn frames: the pass part-way down the room over the last pass, or the stage before.
+      const last = mosaicOf(throneFrame, { n: 2, ox: 1, oy: 0 });
+      const tornAt = (60 * ROOM_W + 150); // in band 7, at x 150
+      const torn = mosaicOf(throneFrame, { n: 4, ox: 3, oy: 2 }, { at: tornAt, rest: last });
+      const gt = mosaicMatch(torn, 4, clean);
+      let tornOk = !!gt;
+      if (gt)
+        for (let b = 0; b < MOSAIC_BANDS; b++) {
+          const m = gt[b];
+          if (b < 7 && !(m && m.n === 4)) tornOk = false;
+          if (b > 7 && !(m && m.n === 2)) tornOk = false;
+        }
+      ok("mosaics: a frame caught part-way through a pass: each band gets the pass it shows", tornOk, gt ? gt.map((m) => (m ? m.n : "-")).join("") : "none");
+      const startTorn = mosaicOf(throneFrame, { n: 2, ox: 0, oy: 0 }, { at: 40 * ROOM_W, rest: throneFrame });
+      const gs = mosaicMatch(startTorn, 4, clean);
+      ok("mosaics: the first pass part-way: the drawn bands mosaic, the rest stay plain", !!gs && gs.slice(0, 5).every((m) => m?.n === 2) && gs.slice(5).every((m) => !m), gs ? gs.map((m) => (m ? m.n : "-")).join("") : "none");
+      const notMosaic = [throneFrame, clean, ...dissolve(blackFrame, throneFrame).slice(0, 15), corrRoom];
+      const moved = throneFrame.slice();
+      paint(moved, 150, 53, 25, 67, [200, 30, 30]); // the figure somewhere else
+      notMosaic.push(moved);
+      const bad = notMosaic.map((f, k) => (mosaicMatch(f, 4, clean) ? k : -1)).filter((k) => k >= 0);
+      ok("mosaics: plain frames, dissolve passes, another room and a moved figure aren't taken for one", bad.length === 0, `taken: ${bad.join(",")}`);
+      const m4: Mosaic = { n: 4, ox: 1, oy: 2 };
+      const f4 = mosaicOf(throneFrame, m4);
+      const b4 = mosaicMatch(f4, 4, clean)!;
+      const mm4 = mosaicMask(f4, 4, clean, cleanMask, b4, new Uint8Array(ROOM_W * SCREEN_H));
+      let fig = 0;
+      let figWant = 0;
+      let cursorShown = true;
+      let roomShown = 0;
+      let roomWant = 0;
+      for (let i = 0; i < ROOM_W * ROOM_H; i++) {
+        const bm = b4[bandOf(i)];
+        if (!bm) continue;
+        const s = mosaicSource(i, bm);
+        const sx = s % ROOM_W;
+        const sy = (s / ROOM_W) | 0;
+        const x = i % ROOM_W;
+        const y = (i / ROOM_W) | 0;
+        if (sx >= 186 && sx < 211 && sy >= 53 && sy < 120) {
+          figWant++;
+          if (mm4[i] === 255) fig++;
+        } else if (sx >= 100 && sx < 108 && sy >= 60 && sy < 72) {
+          if (mm4[i] !== 0) cursorShown = false;
+        } else if (throne.valid[s] && !cleanMask[s] && !(x >= 186 && x < 211 && y >= 53 && y < 120)) {
+          roomWant++;
+          if (mm4[i] === 0) roomShown++;
+        }
+      }
+      ok("mosaics: the mask keeps the figure's blocks, shows the picture where the cursor was and everywhere else", fig === figWant && figWant > 0 && cursorShown && roomShown === roomWant, `figure ${fig}/${figWant}, room ${roomShown}/${roomWant}`);
+      let blocky = true;
+      for (let y = 0; y < ROOM_H && blocky; y++) {
+        if (!b4[y >> 3]) continue;
+        for (let x = 0; x < ROOM_W; x++)
+          if (mm4[y * ROOM_W + x] !== mm4[(y - (y % 4)) * ROOM_W + (x - (x % 4))]) {
+            blocky = false;
+            break;
+          }
+      }
+      ok("mosaics: the mask is one value per block, like the game's", blocky && mm4.subarray(ROOM_W * ROOM_H).every((v, i) => v === cleanMask[ROOM_W * ROOM_H + i]));
+    }
     const rWipe = play(wipe(blackFrame, throneFrame), [throne]);
     const firstWipe = rWipe.findIndex(Boolean);
     ok("a wipe from black: recognised once ~1/8 of the room is drawn", firstWipe >= 0 && firstWipe <= 3 && rWipe.slice(firstWipe).every((r) => r?.plate === throne), rWipe.map((r) => (r ? r.match.mode[0] : "-")).join(""));
@@ -2484,6 +2590,7 @@ console.log("\nHD views from outside (lit by the sky):");
 
     // A dissolve in at night: 6 of the 16 passes drawn, the rest still black.
     const NIGHT = 31;
+    const blackFrameSky = new Uint8Array(ROOM_W * SCREEN_H * 4);
     const order = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5];
     const part = (x: number, y: number) => order.indexOf((y & 3) * 4 + (x & 3)) < 6;
     const r1 = skyRooms[1];
@@ -2494,6 +2601,52 @@ console.log("\nHD views from outside (lit by the sky):");
     ok("sky HD: once the night is known, a view's dissolve is followed from its first passes", !before && after?.plate === r1.plate && after.match.mode === "reveal");
     ok("sky HD: relit plates match the view exactly", matchFrame(frameAt(r1, NIGHT), 4, ROOM_W, SCREEN_H, r1.plate).mode === "exact");
     for (const r of skyRooms) relightPlate(r.plate, r.pals.get(9)!);
+
+    // Going out after the light changed indoors (loc_02DFB: the room
+    // dissolved to colour 0, the view's palette set, the view dissolved in):
+    // the plates are coloured for the last light seen. findRoomLit, as the
+    // Game tab runs it, finds the new light from the pixels drawn so far.
+    {
+      const lit = skyRooms.map((r) => ({ plate: r.plate, sky: { hist: r.hist, pals: r.pals } }));
+      const LIGHTS = [12, 22, 35, 9, 31]; // a morning, a sunset, a night, day, another night
+      let frames = 0;
+      let lost = 0;
+      let wrongLight = 0;
+      const lostAt: string[] = [];
+      let light = 9;
+      for (const r of skyRooms)
+        for (const L of LIGHTS) {
+          let last: Plate | null = null;
+          let prev: Uint8Array | null = blackFrameSky;
+          for (let k = 0; k < 16; k++) {
+            const f = frameAt(r, L, (x, y) => order.indexOf((y & 3) * 4 + (x & 3)) <= k);
+            const res = findRoomLit(f, 4, lit, plates, last, light, prev);
+            light = res.light;
+            last = res.found?.plate ?? null;
+            prev = f;
+            frames++;
+            if (res.found?.plate !== r.plate) {
+              lost++;
+              if (lostAt.length < 6) lostAt.push(`${r.plate.id}@${L} pass ${k + 1}`);
+            }
+          }
+          if (r.pals.get(light)!.some((c, i) => r.hist[i] > 0 && c !== r.pals.get(L)![i])) wrongLight++;
+        }
+      ok(`sky HD: going out in a new light, every view is followed from the dissolve's first pass (${frames} frames)`, lost === 0, `${lost} lost: ${lostAt.join(", ")}`);
+      ok("sky HD: …and the plates end up coloured for the light shown", wrongLight === 0, `${wrongLight} wrong`);
+      // Something else part black (another screen): nothing is relit.
+      const noise = new Uint8Array(ROOM_W * SCREEN_H * 4);
+      let seed = 7;
+      for (let i = 0; i < ROOM_W * ROOM_H; i++) {
+        if (i % 3 === 0) continue;
+        for (let c = 0; c < 3; c++) noise[i * 4 + c] = (seed = (seed * 1103515245 + 12345) >>> 0) >>> 24;
+        noise[i * 4 + 3] = 255;
+      }
+      const before = light;
+      const res = findRoomLit(noise, 4, lit, plates, null, light, null);
+      ok("sky HD: a part-black frame of something else relights nothing", !res.found && res.light === before && matchFrame(frameAt(skyRooms[0], before), 4, ROOM_W, SCREEN_H, skyRooms[0].plate).mode === "exact");
+      for (const r of skyRooms) relightPlate(r.plate, r.pals.get(9)!);
+    }
 
     // Recolouring: the view at daylight, upscaled ×2 as a stand-in for an HD
     // picture, recoloured to other lights ≈ the game's own view in that light.

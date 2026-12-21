@@ -615,9 +615,18 @@ python3 tools/condit_decompiler.py samples/CONDIT.HSQ --chains
   the game's own sunset/night/morning, the same 2 px off). Extra pictures for other lights = keyframes (closest
   used). Views are recognised in all 928 view×light frames (27 views, the
   balcony, the garden); a light shown
-  exactly relights every sky plate (`lightOf`/`relightPlate`) so dissolves are
-  followed from the first pass (the first dissolve into a new light shows the
-  original until ~70 % is drawn). Rooms tab: pictures per light, template and
+  exactly relights every sky plate (`lightOf`/`relightPlate`), and a view
+  dissolved in under a new light (going out after hours indoors:
+  `loc_02DFB` dissolves only when the palette kind changes) is relit from the
+  pixels drawn so far (`revealedLight` / `findRoomLit`), so dissolves are
+  followed from the first pass (was: the original until ~70 % was drawn).
+  **Paul's visions** (`loc_02B2A` → DN386 effects 0x28 / 0x26: 2×2 / 4×4
+  mosaics of the room, offsets cycling per pass; 0x06 / 0x2E reach 8×8;
+  docs/vga_overlays.md): `mosaicMatch` finds the pass per 8-row band
+  against the last plain frame (frames catch the driver part-way), the
+  shader reads picture, figures and mask at each block's pixel, so the HD
+  picture blurs block for block (stand-in DOS program: every frame of both
+  effects followed). Rooms tab: pictures per light, template and
   recoloured preview at the hour picked, "HD n of m views" on place cards.
   Verified in headless Chromium with a DOS program switching lights (GPU
   result within ~2/255 of the CPU recolour). **Characters in HD rooms**
