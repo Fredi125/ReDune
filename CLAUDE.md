@@ -452,9 +452,10 @@ python3 tools/condit_decompiler.py samples/CONDIT.HSQ --chains
   an on/off switch on its card in the Rooms tab → 🏜 Desert meetings;
   📊 a status panel (spice, charisma, Paul's reach, troops, who's with
   you) in the Play tab and over the game. Quests done are remembered in
-  the browser (`QuestLog`, "place:k" → day done, localStorage
-  `redune.quests.done`, Play + Game tabs; done only from that day on, so an
-  older save brings them back; **forget** in the quest list). Used with the
+  the browser (`QuestLog`, "place:k" → the game hour done = DS:2,
+  localStorage `redune.quests.log`, old day logs moved to their day's first
+  hour; Play + Game tabs; done only from that hour on, so an older save,
+  even an hour earlier, brings them back; **forget** in the quest list). Used with the
   original's steps in the Play tab and over the original game in the Game
   tab (meetings only at Q there); the cell mini-map stays for longer walks.
   **The mini-map and meetings in the original game** (Game tab, Dec 2026):

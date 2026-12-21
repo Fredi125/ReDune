@@ -86,7 +86,7 @@ import {
   type FollowUp,
   type FootMap,
   type FootMaps,
-  gameDay,
+  gameTime,
   isSpotKind,
   leftPlace,
   MAX_EVERY,
@@ -2393,13 +2393,13 @@ export function campSpot(mem: GameMemory, r: BotanistRules): Spot | null {
 export const spotEvery = (rules: EventRules, kind: SpotKind) => (kind === "botanists" ? rules.botanists.every : rules.spots[kind].every);
 
 /**
- * The permanent spots of this game by `day` (default: the game's day now):
+ * The permanent spots of this game by `time` on the game's clock (default: now):
  * those found at quests' ends (the quest log's "spot|…" keys), a camp
  * found by a sietch before camps came from quests ("camp:<n>:found"), and
  * the camp a pack pins (found or not). Only the kinds that are on, at
  * sietches of this game.
  */
-export function spotsNow(mem: GameMemory, rules: EventRules, done: QuestLog, day = gameDay(mem)): Spot[] {
+export function spotsNow(mem: GameMemory, rules: EventRules, done: QuestLog, time = gameTime(mem)): Spot[] {
   const out: Spot[] = [];
   const keys = new Set<string>();
   const add = (c: Spot) => {
@@ -2411,7 +2411,7 @@ export function spotsNow(mem: GameMemory, rules: EventRules, done: QuestLog, day
   const pinned = campSpot(mem, rules.botanists);
   if (pinned) add(pinned);
   for (const key of done.keys()) {
-    if (!done.has(key, day)) continue;
+    if (!done.hasBy(key, time)) continue;
     const p = parseSpotKey(key);
     if (p) {
       const home = byN.get(p.homeN);

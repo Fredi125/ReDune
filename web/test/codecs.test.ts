@@ -173,7 +173,10 @@ import {
   parseSpotKey,
   spotKey as questSpotKey,
   type Spot,
+  dayOfTime,
+  dayStart,
 } from "../src/engine/footMap";
+import { migrateDayLog } from "../src/game/questStore";
 import { CAMP_SEED, campPieces } from "../src/game/campDraw";
 import { addPopulation, allTroops, troopsAt } from "../src/engine/troops";
 import * as MV from "../src/game/mapViews";
@@ -4396,6 +4399,14 @@ console.log("\nMeetings in the desert:");
       fm.met = true;
       const e = pathEncounter(mem, fm.path!.kind, R, st, map);
       const sameDay = maps.at(mem, kinds, R.quests, map);
+      // an hour earlier (a save from before the meeting): not done, its map drawn again; back to now: done
+      const t0 = mem.u16(2);
+      mem.set16(2, (t0 - 1) & 0xffff);
+      const hourBefore = maps.at(mem, kinds, R.quests, map);
+      const doneHourBefore = maps.done.hasBy(`${home.n}:${fm.quest!.k}`, mem.u16(2));
+      const metHourBefore = !!hourBefore?.met; // (the same map is marked met again once back)
+      mem.set16(2, t0);
+      const backNow = maps.at(mem, kinds, R.quests, map);
       const q = fm.quest!;
       const day = gameDay(mem);
       const shiftDays = (n: number) => mem.set16(2, (mem.u16(2) + 16 * n) & 0xffff);
@@ -4408,9 +4419,9 @@ console.log("\nMeetings in the desert:");
       shiftDays(q.next - day);
       const next = maps.at(mem, kinds, R.quests, map)!;
       ok(
-        `your map in a save: out of ${home.name}, round to B (${b.x},${b.y}), along the path, Q on the last step, stray Fremen there; done (also the next day) until the next quest comes, with a new path`,
+        `your map in a save: out of ${home.name}, round to B (${b.x},${b.y}), along the path, Q on the last step, stray Fremen there; done (also the next day; not in a save from an hour before) until the next quest comes, with a new path`,
         outside === null && fm.place.n === home.n && Math.max(Math.abs(b.x), Math.abs(b.y)) <= 4 && arrived.slice(0, -1).every((a) => !a) && arrived[arrived.length - 1] &&
-          e?.kind === "strayFremen" && sameDay === fm && maps.done.has(`${home.n}:${q.k}`, gameDay(mem)) && footHint(fm, true).includes("done") && doneNextDay !== false &&
+          e?.kind === "strayFremen" && sameDay === fm && maps.done.hasBy(`${home.n}:${q.k}`, mem.u16(2)) && !doneHourBefore && hourBefore !== fm && !metHourBefore && !!backNow?.met && footHint(fm, true).includes("done") && doneNextDay !== false &&
           next !== fm && next.quest?.k === q.k + 1 && !next.met && !!next.path && JSON.stringify(next.path.squares) !== JSON.stringify(sq),
         `route ${route.map(key).join(" ")} then ${sq.slice(1).map(key).join(" ")}; arrived ${arrived}; quest ${q.k} until day ${q.next} (now ${day})`,
       );
@@ -5552,9 +5563,9 @@ console.log("\nMeetings in the desert:");
       const noMore = footMapNow(new FootMaps<EventKind>({ load: () => [...store], save: () => {} }), mem, full, map);
       // spots read back from the log, and an old camp key (found before camps came from quests)
       const log2 = new QuestLog();
-      log2.add(logged!, 1);
-      log2.add(`camp:${home.n}:found`, 1);
-      const back = spotsNow(mem, { ...R, botanists: { ...R.botanists, on: true } }, log2, 5);
+      log2.addAt(logged!, dayStart(1));
+      log2.addAt(`camp:${home.n}:found`, dayStart(1));
+      const back = spotsNow(mem, { ...R, botanists: { ...R.botanists, on: true } }, log2, dayStart(5));
       const before = spotsNow(mem, R, log2, 0);
       ok(
         "permanent spots: at most 4 spice blows and 4 cisterns a game (one per region), 2 botanists' camps, 1 Reverend Mothers' cave; a game that has its share lays no more; the log's spots come back (an old camp too), not before their day",
@@ -5899,20 +5910,30 @@ console.log("\nClose-ups, character prompts, meeting pictures, quests remembered
   let kept: [string, number][] = [];
   const store = { load: () => kept, save: (e: [string, number][]) => (kept = e) };
   const a = new QuestLog(store);
-  a.add("12:3", 40);
-  a.add("12:3", 45); // done before: stays at day 40
-  a.add("7:1", 41);
+  const t40 = dayStart(40) + 5; // day 40, 5 hours in
+  a.addAt("12:3", t40);
+  a.addAt("12:3", t40 + 20); // done before: stays at the first time
+  a.addAt("7:1", dayStart(41));
   const b = new QuestLog(store);
   ok(
-    "quests done: kept in the store and read back, from the day they were done (a save from before brings the quest back)",
-    kept.length === 2 && b.has("12:3", 40) && b.has("12:3", 60) && !b.has("12:3", 39) && b.has("7:1", 41) && !b.has("9:9", 50) && b.size === 2,
+    "quests done: kept in the store and read back, stamped by the game hour (DS:2): a save from before brings the quest back, even an hour before on the same day",
+    kept.length === 2 && b.hasBy("12:3", t40) && b.hasBy("12:3", dayStart(60)) && !b.hasBy("12:3", t40 - 1) && dayOfTime(t40 - 1) === 40 && b.dayOf("12:3") === 40 && b.timeOf("12:3") === t40 &&
+      b.hasBy("7:1", dayStart(41)) && !b.hasBy("9:9", dayStart(50)) && b.size === 2,
     JSON.stringify(kept),
   );
-  for (let i = 0; i < MAX_QUESTS_DONE + 20; i++) b.add(`x:${i}`, 1);
+  for (let i = 0; i < MAX_QUESTS_DONE + 20; i++) b.addAt(`x:${i}`, 1);
   const c = new QuestLog(store);
-  ok("quests done: the latest kept (at most " + MAX_QUESTS_DONE + "), forget clears the store", c.size === MAX_QUESTS_DONE && c.has(`x:${MAX_QUESTS_DONE + 19}`, 1) && !c.has("12:3", 99) && (c.clear(), kept.length === 0 && new QuestLog(store).size === 0));
+  ok("quests done: the latest kept (at most " + MAX_QUESTS_DONE + "), forget clears the store", c.size === MAX_QUESTS_DONE && c.hasBy(`x:${MAX_QUESTS_DONE + 19}`, 1) && !c.hasBy("12:3", dayStart(99)) && (c.clear(), kept.length === 0 && new QuestLog(store).size === 0));
   const broken = new QuestLog({ load: () => { throw new Error("no storage"); }, save: () => undefined });
-  ok("quests done: no storage, nothing kept (no error)", broken.size === 0 && (broken.add("1:1", 2), broken.has("1:1", 2)));
+  ok("quests done: no storage, nothing kept (no error)", broken.size === 0 && (broken.addAt("1:1", 2), broken.hasBy("1:1", 2)));
+  // an old day-stamped log (before the hour stamps): each entry from the first hour of its day, so done as before
+  const moved = migrateDayLog([["12:3", 40], ["follow|5|traderReturns|7|x", 10], ["0:0", 0]]);
+  const ml = new QuestLog({ load: () => moved, save: () => undefined });
+  ok(
+    "quests done: an old log of days moves to hours, each done from the start of its day (dayOf as before)",
+    ml.dayOf("12:3") === 40 && ml.hasBy("12:3", dayStart(40)) && !ml.hasBy("12:3", dayStart(40) - 1) && ml.dayOf("follow|5|traderReturns|7|x") === 10 && ml.dayOf("0:0") === 0 && ml.hasBy("0:0", 0),
+    JSON.stringify(moved),
+  );
 }
 
 console.log("\nLive link to the original game:");
@@ -8009,7 +8030,7 @@ console.log("\nMap tab views (MAP.HSQ by TABLAT rows):");
       const all = mapInfo(mem, map, { quests });
       const one = all.places.find((p) => p.quest)!;
       const done = new QuestLog();
-      done.add(`${one.place.n}:${one.quest!.k}`, (mem.u16(2) + 3) >> 4);
+      done.addAt(`${one.place.n}:${one.quest!.k}`, mem.u16(2));
       const less = mapInfo(mem, map, { quests: { ...quests, done } });
       ok("map info: quests up at sietches, a done one gone from the map", all.quests > 0 && less.quests === all.quests - 1 && !less.places.find((p) => p.place.ds === one.place.ds)!.quest, `${all.quests} → ${less.quests}`);
       const stage = mem.u8(0x2a);
@@ -8089,8 +8110,8 @@ console.log("\nMap tab views (MAP.HSQ by TABLAT rows):");
       mem.set8(spy + 3, 0); // the spy turns to mining
       ok("intel: what was learnt stays (the log), memory alone forgets", intelNow(mem, f) === 1 && intelOf(mem, f, log) === 3);
       const t2 = mem.u16(2);
-      mem.set16(2, (t2 - 32) & 0xffff);
-      ok("intel: a save from before it was learnt doesn't know it", intelOf(mem, f, log) === 1);
+      mem.set16(2, (t2 - 1) & 0xffff);
+      ok("intel: a save from an hour before it was learnt doesn't know it", intelOf(mem, f, log) === 1);
       mem.set16(2, t2);
       mem.set8(spy + 3, 6);
       ok("intel: your troops attacking there see all (3)", intelNow(mem, f) === 3);

@@ -343,11 +343,18 @@ of those gets a new one every few days (`every`, its own pace and phase:
 `questTime` gives the quest's number k and the day the next comes). A quest
 waits until you've been to its Q, then nothing until the next one; one not
 done is replaced by the next. Quests done are remembered in the browser,
-shared by the Play and Game tabs (`QuestLog`, "place:k" → the game day it
-was done, localStorage `redune.quests.done`, the latest 1000,
-`game/questStore.ts`): one counts as done only on that day or later, so
-going back to an older save brings it back. They aren't written to the
-save. The quest list's **forget** clears them.
+shared by the Play and Game tabs (`QuestLog`, "place:k" → the time on the
+game's clock DS:2 it was done, an hour a tick, localStorage
+`redune.quests.log`, the latest 1000, `game/questStore.ts`): one counts as
+done only from that hour on, so going back to an older save brings it back,
+even one from an hour earlier the same day. When the clock goes back (a save
+loaded) the foot maps drawn since are dropped and drawn again; a quest done
+since a map was drawn marks it met. Schedules built on the log stay in days
+(`dayOf`: spots busy for days, follow-ups due on a day). A log from before
+the hour stamps (`redune.quests.done`, game days) is moved once, each entry
+to the first hour of its day (`migrateDayLog`, `dayStart`), so it counts
+as before. They aren't written to the save. The quest list's **forget**
+clears them.
 Its path (`layPath`, seeded by the place and k, so walking in and out
 doesn't change it) starts at B, any square up to `near` from S in any
 direction, then goes on away from S along an axis B is off it, forward or
@@ -612,7 +619,7 @@ Paul's powers next to it; from afar after the Water of Life), the meeting
 comes when you step on it, and a busy spot says when it can be met again
 ("in 2 days"). The save doesn't hold the spots: the browser keeps them in
 the quest log (`QuestLog`), a spot as `spot|<kind>|<sietch>|<region>|<lon>|<latF>`
-→ the day found, each use `<key>:trade:<n>` → the day, so an older save
+→ the hour found, each use `<key>:trade:<n>` → the hour, so an older save
 forgets the spots found and the uses made after it. Caps and days per kind
 are `spots` in WORLD/EVENTS.JSON (`max` 0–12, 0 = the meeting never stays;
 `every` 1–60; the botanists' days stay `botanists.every`):
@@ -747,7 +754,7 @@ bp = ((0x50 − its skill +0x17) as a signed byte) >> 1 and ax = bp >> 1:
 | 3 | bp < bx (the game measures strength), 6 hours, done (+0x10 bit 0x40), an attack there (job 6) or a battle (+0x0A bit 1) | the place's stock too |
 
 What's learnt is kept (`intel|<place>|<stage>` in the quest log with the
-day, so an older save hides it again). Hidden troops (+0x10 & 0x90) are
+hour, so an older save hides it again). Hidden troops (+0x10 & 0x90) are
 never shown, as the game draws no figure for them, and Harkonnens on their
 way to a held place show only from stage 2.
 

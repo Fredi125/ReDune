@@ -299,20 +299,21 @@ export function intelNow(mem: GameMemory, l: LocationRec): number | null {
 }
 
 /** What's been learnt, kept from one look to the next (the quest log: `intel|<place>|<stage>` → the day it was learnt). */
+/** What's been learnt, stamped on the game's clock DS:2 (footMap.ts QuestLog). */
 export interface IntelLog {
-  has(key: string, day: number): boolean;
-  add?(key: string, day: number): void;
+  hasBy(key: string, time: number): boolean;
+  addAt?(key: string, time: number): void;
 }
 const intelKey = (n: number, stage: number) => `intel|${n}|${stage}`;
 
 /** Keep what you know now of every Harkonnen-held place (from today on: an older save doesn't know it yet). */
 export function noteIntel(mem: GameMemory, log: IntelLog): void {
-  if (!log.add) return;
-  const day = (mem.u16(2) + 3) >> 4;
+  if (!log.addAt) return;
+  const now = mem.u16(2);
   for (const l of locations(mem)) {
     if (l.status & 0x80) continue;
     const s = intelNow(mem, l);
-    for (let k = 1; s != null && k <= s; k++) if (!log.has(intelKey(l.n, k), day)) log.add(intelKey(l.n, k), day);
+    for (let k = 1; s != null && k <= s; k++) if (!log.hasBy(intelKey(l.n, k), now)) log.addAt(intelKey(l.n, k), now);
   }
 }
 
@@ -320,10 +321,10 @@ export function noteIntel(mem: GameMemory, log: IntelLog): void {
 export function intelOf(mem: GameMemory, l: LocationRec, log?: IntelLog | null): number | null {
   const now = intelNow(mem, l);
   if (now == null || !log) return now;
-  const day = (mem.u16(2) + 3) >> 4;
+  const time = mem.u16(2);
   let s = now;
   for (let k = 3; k > s; k--)
-    if (log.has(intelKey(l.n, k), day)) {
+    if (log.hasBy(intelKey(l.n, k), time)) {
       s = k;
       break;
     }
@@ -551,7 +552,7 @@ export function mapInfo(mem: GameMemory, map: WorldMap | null, opts: MapInfoOpti
     const qv = opts.quests;
     if (qv && (!qv.kinds || qv.kinds.length) && kind === "sietch" && hasStillsuits(mem)) {
       const q = questTime(l, day, qv.rules);
-      if (q && !qv.done.has(`${l.n}:${q.k}`, day) && !(q.ends != null && day >= q.ends)) {
+      if (q && !qv.done.hasBy(`${l.n}:${q.k}`, mem.u16(2)) && !(q.ends != null && day >= q.ends)) {
         const path = water && qv.kinds?.length ? layPath(l.n, q.k, qv.kinds, qv.rules) : null;
         quest = {
           k: q.k,
@@ -590,7 +591,7 @@ export function mapInfo(mem: GameMemory, map: WorldMap | null, opts: MapInfoOpti
   }
   const homes = new Map(locations(mem).map((l) => [l.n, l.ds]));
   const found = (opts.spots?.spots ?? [])
-    .map((c) => ({ c, state: spotState(opts.spots!.done, c.key, day, c.every) }))
+    .map((c) => ({ c, state: spotState(opts.spots!.done, c.key, mem.u16(2), c.every) }))
     .filter((x) => x.state.found)
     .map(({ c, state }) => ({ kind: c.kind, home: c.home, homeDs: homes.get(c.homeN) ?? null, lon: c.lon, lat: Math.floor(c.latF / 256), state }));
   const info: MapInfo = {

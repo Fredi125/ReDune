@@ -517,6 +517,13 @@ function route(fm: FootMap, from: Square, to: Square): Square[] {
 /** The game day of DS:2 (as the save editor shows it). */
 export const gameDay = (mem: GameMemory) => (mem.u16(2) + 3) >> 4;
 
+/** The game's clock DS:2: one a game hour, 16 a day (the hour t & 15, the day (t + 3) >> 4). The quest log is stamped with it. */
+export const gameTime = (mem: GameMemory) => mem.u16(2);
+/** The day of a time on the game's clock. */
+export const dayOfTime = (t: number) => (t + 3) >> 4;
+/** The first hour of a day on the game's clock (dayOfTime(dayStart(d)) = d). */
+export const dayStart = (day: number) => Math.max(0, day * 16 - 3);
+
 /** The place you walked out of (DS:0x1150) while you're on foot, as its location. */
 export function leftPlace(mem: GameMemory): LocationRec | null {
   const ds = mem.u16(0x1150);
@@ -731,9 +738,10 @@ export function wayBack(fm: FootMap): string {
 }
 
 /** The sietches on your map with a quest up now (not done), nearest to where you are first. */
-export function questsUp(mem: GameMemory, rules: QuestRules, done: QuestsDone = new Set<string>(), map?: WorldMap): { place: LocationRec; cells: number | null; ends: number | null }[] {
+export function questsUp(mem: GameMemory, rules: QuestRules, done: QuestsDone = NOTHING_DONE, map?: WorldMap): { place: LocationRec; cells: number | null; ends: number | null }[] {
   if (!hasStillsuits(mem)) return [];
   const day = gameDay(mem);
+  const now = gameTime(mem);
   const lon = mem.u16(4);
   const lat = s8(mem.u16(6));
   const inside = (mem.u16(6) & 0xff) === 0x80;
@@ -741,7 +749,7 @@ export function questsUp(mem: GameMemory, rules: QuestRules, done: QuestsDone = 
   for (const l of locations(mem)) {
     if (l.status & 0x80) continue;
     const q = questTime(l, day, rules);
-    if (!q || done.has(questKey(l, q), day) || (q.ends != null && day >= q.ends)) continue;
+    if (!q || done.hasBy(questKey(l, q), now) || (q.ends != null && day >= q.ends)) continue;
     out.push({ place: l, cells: map && !inside ? cellsTo(mem, map, l, lon, lat) : null, ends: q.ends ?? null });
   }
   if (out.every((o) => o.cells !== null)) out.sort((a, b) => a.cells! - b.cells!);
@@ -750,10 +758,13 @@ export function questsUp(mem: GameMemory, rules: QuestRules, done: QuestsDone = 
 
 const questKey = (l: { n: number }, q: QuestTime) => `${l.n}:${q.k}`;
 
-/** Is the quest "place:k" done on game day `day`? */
+/** Is the quest "place:k" done by `time` on the game's clock (DS:2)? */
 export interface QuestsDone {
-  has(key: string, day: number): boolean;
+  hasBy(key: string, time: number): boolean;
 }
+
+/** No quest done. */
+export const NOTHING_DONE: QuestsDone = { hasBy: () => false };
 
 /** Where the quests you've done are kept between visits (the browser's storage, in the UI). */
 export interface QuestStore {
@@ -765,56 +776,66 @@ export interface QuestStore {
 export const MAX_QUESTS_DONE = 1000;
 
 /**
- * The quests you've been to the end of: "place:k" → the game day you did
- * it. A quest counts as done from that day on, so a save from before it
- * brings it back. Kept in `store` when there is one.
+ * The quests you've been to the end of: "place:k" → the time on the game's
+ * clock (DS:2, an hour a tick) you did it. A quest counts as done from that
+ * hour on, so a save from before it, even earlier the same day, brings it
+ * back. The schedules built on it (spots busy for days, follow-ups due on a
+ * day) read the day of a stamp (`dayOf`). Kept in `store` when there is one.
  */
 export class QuestLog implements QuestsDone {
-  private days = new Map<string, number>();
+  private times = new Map<string, number>();
   constructor(private store?: QuestStore) {
     try {
-      for (const [k, d] of store?.load() ?? []) if (typeof k === "string" && Number.isFinite(d)) this.days.set(k, d);
+      for (const [k, t] of store?.load() ?? []) if (typeof k === "string" && Number.isFinite(t)) this.times.set(k, t);
     } catch {
       /* nothing kept */
     }
   }
-  has(key: string, day: number): boolean {
-    const d = this.days.get(key);
-    return d !== undefined && d <= day;
+  /** Done by `time` (DS:2)? */
+  hasBy(key: string, time: number): boolean {
+    const t = this.times.get(key);
+    return t !== undefined && t <= time;
+  }
+  /** The time `key` was done (undefined: not done). */
+  timeOf(key: string): number | undefined {
+    return this.times.get(key);
   }
   /** The day `key` was done (undefined: not done). */
   dayOf(key: string): number | undefined {
-    return this.days.get(key);
+    const t = this.times.get(key);
+    return t === undefined ? undefined : dayOfTime(t);
   }
   /** Every key kept. */
   keys(): string[] {
-    return [...this.days.keys()];
+    return [...this.times.keys()];
   }
-  add(key: string, day: number): void {
-    const d = this.days.get(key);
-    if (d !== undefined && d <= day) return;
-    this.days.delete(key);
-    this.days.set(key, day);
-    while (this.days.size > MAX_QUESTS_DONE) this.days.delete(this.days.keys().next().value!);
-    this.store?.save([...this.days]);
+  /** Done at `time` (DS:2); an earlier stamp stays. */
+  addAt(key: string, time: number): void {
+    const t = this.times.get(key);
+    if (t !== undefined && t <= time) return;
+    this.times.delete(key);
+    this.times.set(key, time);
+    while (this.times.size > MAX_QUESTS_DONE) this.times.delete(this.times.keys().next().value!);
+    this.store?.save([...this.times]);
   }
   get size(): number {
-    return this.days.size;
+    return this.times.size;
   }
   clear(): void {
-    if (!this.days.size) return;
-    this.days.clear();
+    if (!this.times.size) return;
+    this.times.clear();
     this.store?.save([]);
   }
 }
 
-/** What's been done at a spot by `day`: found, the uses before it (an older save brings fewer back). */
-export function spotState(done: QuestLog, key: string, day: number, every: number): SpotState {
+/** What's been done at a spot by `time` (DS:2): found, the uses before it (an older save brings fewer back); busy by days. */
+export function spotState(done: QuestLog, key: string, time: number, every: number): SpotState {
+  const day = dayOfTime(time);
   let trades = 0;
-  while (trades < 999 && done.has(`${key}:trade:${trades + 1}`, day)) trades++;
+  while (trades < 999 && done.hasBy(`${key}:trade:${trades + 1}`, time)) trades++;
   const last = trades ? done.dayOf(`${key}:trade:${trades}`)! : null;
   return {
-    found: trades > 0 || done.has(`${key}:found`, day) || done.has(key, day),
+    found: trades > 0 || done.hasBy(`${key}:found`, time) || done.hasBy(key, time),
     trades,
     stage: Math.min(CAMP_STAGE_COUNT, trades + 1),
     ready: last === null || day >= last + every,
@@ -834,6 +855,8 @@ export const SPOT_REACH = 64;
  */
 export class FootMaps<K extends string = string> {
   private maps = new Map<string, FootMap<K>>();
+  /** the game's clock at the last `at` (what's done now is stamped with it) */
+  private now = 0;
   /** the quests you've been to the end of */
   readonly done: QuestLog;
   constructor(store?: QuestStore) {
@@ -858,6 +881,10 @@ export class FootMaps<K extends string = string> {
   ): FootMap<K> | null {
     const l = onFoot(mem) ? leftPlace(mem) : null;
     if (!l) return null;
+    const now = gameTime(mem);
+    // the clock went back: a save was loaded, so the maps drawn since don't hold (the log says what's done by then)
+    if (now < this.now) this.maps.clear();
+    this.now = now;
     const day = gameDay(mem);
     const suits = hasStillsuits(mem);
     const sense = telepathy(mem);
@@ -878,7 +905,7 @@ export class FootMaps<K extends string = string> {
     let fm = this.maps.get(key);
     if (!fm) {
       const q = suits ? questTime(l, day, rules) : null;
-      const done = !!q && this.done.has(questKey(l, q), day);
+      const done = !!q && this.done.hasBy(questKey(l, q), now);
       // a follow-up due here takes the quest over (and waits); else a quest that doesn't wait may be gone
       const follow = q && !done ? this.followAt(l.n, day, follows) : null;
       const gone = !!q && !done && !follow && q.ends != null && day >= q.ends;
@@ -913,10 +940,12 @@ export class FootMaps<K extends string = string> {
       fm.far = far;
       reveal(fm);
     }
-    if (fm.met && fm.quest) this.done.add(questKey(l, fm.quest), day);
-    if (fm.met && fm.follow) this.done.add(`${fm.follow.key}|met`, day);
+    // done since this map was drawn (a later save loaded again after an earlier one): met
+    if (!fm.met && fm.quest && this.done.hasBy(questKey(l, fm.quest), now)) fm.met = true;
+    if (fm.met && fm.quest) this.done.addAt(questKey(l, fm.quest), now);
+    if (fm.met && fm.follow) this.done.addAt(`${fm.follow.key}|met`, now);
     const before = fm.spots;
-    fm.spots = near.map(({ spot, s }) => ({ ...spot, s, state: spotState(this.done, spot.key, day, spot.every), seen: !!before.find((c) => c.key === spot.key)?.seen || far }));
+    fm.spots = near.map(({ spot, s }) => ({ ...spot, s, state: spotState(this.done, spot.key, now, spot.every), seen: !!before.find((c) => c.key === spot.key)?.seen || far }));
     if (fm.atSpot) fm.atSpot = fm.spots.find((c) => c.key === fm.atSpot!.key) ?? null;
     if (near.length && !fm.walked.size) reveal(fm);
     return fm;
@@ -927,7 +956,7 @@ export class FootMaps<K extends string = string> {
    * on (kept in the quest log: an older save doesn't have it yet).
    */
   followUp(fm: FootMap, f: FollowUp): void {
-    this.done.add(`follow|${fm.place.n}|${f.kind}|${fm.day}|${f.data}`, fm.day + Math.max(0, f.days));
+    this.done.addAt(`follow|${fm.place.n}|${f.kind}|${fm.day}|${f.data}`, dayStart(fm.day + Math.max(0, f.days)));
   }
   /** The earliest follow-up due at a place by `day` and not met yet, of the kinds that are on. */
   private followAt(place: number, day: number, allowed: readonly string[]): FollowMark | null {
@@ -937,7 +966,7 @@ export class FootMaps<K extends string = string> {
       const part = key.split("|");
       if (part[0] !== "follow" || part[1] !== String(place) || part.length < 5 || key.endsWith("|met")) continue;
       const due = this.done.dayOf(key)!;
-      if (due > day || this.done.has(`${key}|met`, day) || !allowed.includes(part[2]) || due >= bestDay) continue;
+      if (due > day || this.done.hasBy(`${key}|met`, this.now) || !allowed.includes(part[2]) || due >= bestDay) continue;
       best = { key, kind: part[2], data: part.slice(4).join("|") };
       bestDay = due;
     }
@@ -946,8 +975,8 @@ export class FootMaps<K extends string = string> {
   /** You've come to a spot (a pinned camp): it's found from today on. */
   spotArrived(fm: FootMap, c: SpotMark | null = fm.atSpot): void {
     if (!c || c.state.found) return;
-    this.done.add(`${c.key}:found`, fm.day);
-    c.state = spotState(this.done, c.key, fm.day, c.every);
+    this.done.addAt(`${c.key}:found`, this.now);
+    c.state = spotState(this.done, c.key, this.now, c.every);
   }
   /**
    * The quest's end (Q) becomes a permanent spot of `kind` today, found
@@ -962,8 +991,8 @@ export class FootMaps<K extends string = string> {
     const key = spotKey(kind, fm.place.n, fm.place.region, lon, latF);
     const had = fm.spots.find((c) => c.key === key);
     if (had) return had;
-    this.done.add(key, fm.day);
-    const c: SpotMark = { key, kind, home: fm.place.name, homeN: fm.place.n, region: fm.place.region, lon, latF, every, s: { ...q }, state: spotState(this.done, key, fm.day, every), seen: true };
+    this.done.addAt(key, this.now);
+    const c: SpotMark = { key, kind, home: fm.place.name, homeN: fm.place.n, region: fm.place.region, lon, latF, every, s: { ...q }, state: spotState(this.done, key, this.now, every), seen: true };
     fm.spots.push(c);
     if (fm.you.x === q.x && fm.you.y === q.y) fm.atSpot = c;
     return c;
@@ -972,9 +1001,9 @@ export class FootMaps<K extends string = string> {
   spotUsed(fm: FootMap, key: string): void {
     const c = fm.spots.find((x) => x.key === key);
     if (!c) return;
-    this.done.add(`${c.key}:found`, fm.day);
-    this.done.add(`${c.key}:trade:${c.state.trades + 1}`, fm.day);
-    c.state = spotState(this.done, c.key, fm.day, c.every);
+    this.done.addAt(`${c.key}:found`, this.now);
+    this.done.addAt(`${c.key}:trade:${c.state.trades + 1}`, this.now);
+    c.state = spotState(this.done, c.key, this.now, c.every);
   }
   /** Forget the maps and the quests done. */
   clear(): void {
