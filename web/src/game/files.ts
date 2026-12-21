@@ -12,6 +12,34 @@ export interface GameFile {
   /** Path inside the game folder, e.g. "DNCDPRG.EXE" or "SUB/FILE.DAT". */
   path: string;
   blob: Blob;
+  /**
+   * When the file was last written (ms since 1970), if known: a picked
+   * file's own date, a zip entry's, or, for a save, when it was copied out of
+   * the running game (within 2 s of the game writing it: the emulator's drive
+   * keeps no dates).
+   */
+  modified?: number;
+}
+
+/** When a game file was last written, if known (`modified`, else a picked File's own date). */
+export function modifiedOf(f: GameFile): number | undefined {
+  if (f.modified) return f.modified;
+  return typeof File !== "undefined" && f.blob instanceof File && f.blob.lastModified ? f.blob.lastModified : undefined;
+}
+
+/** The game clock in a save file: its first word is DS:2 (hour = t & 15, day = (t + 3) >> 4, as the Save editor shows). */
+export async function saveClock(blob: Blob): Promise<{ day: number; hour: number } | null> {
+  if (blob.size < 2) return null;
+  const b = new Uint8Array(await blob.slice(0, 2).arrayBuffer());
+  const t = b[0] | (b[1] << 8);
+  return { day: (t + 3) >> 4, hour: t & 15 };
+}
+
+/** A zip entry's MS-DOS date and time (local time, 2 s steps); 0 = none. */
+export function dosDateTime(date: number, time: number): number | undefined {
+  if (!date) return undefined;
+  const d = new Date(((date >> 9) & 0x7f) + 1980, ((date >> 5) & 0x0f) - 1, date & 0x1f, time >> 11, (time >> 5) & 0x3f, (time & 0x1f) * 2);
+  return Number.isNaN(d.getTime()) ? undefined : d.getTime();
 }
 
 export type GameFileSet = Map<string, GameFile>;
@@ -38,7 +66,7 @@ export function collectGameFiles(entries: GameFile[]): GameFileSet {
     if (root && !e.path.toUpperCase().startsWith(root.toUpperCase())) continue;
     const rel = e.path.slice(root.length);
     if (!rel || rel.endsWith("/")) continue;
-    out.set(keyOf(rel), { path: rel, blob: e.blob });
+    out.set(keyOf(rel), e.modified ? { path: rel, blob: e.blob, modified: e.modified } : { path: rel, blob: e.blob });
   }
   return out;
 }
@@ -167,6 +195,7 @@ export async function readZip(zip: Blob): Promise<GameFile[]> {
     if (u32(cd, p) !== 0x02014b50) throw new Error("Corrupt zip directory.");
     const flags = u16(cd, p + 8);
     const method = u16(cd, p + 10);
+    const modified = dosDateTime(u16(cd, p + 14), u16(cd, p + 12));
     const compSize = u32(cd, p + 20);
     const size = u32(cd, p + 24);
     const nameLen = u16(cd, p + 28);
@@ -186,7 +215,7 @@ export async function readZip(zip: Blob): Promise<GameFile[]> {
     else if (method === 8) blob = await new Response(raw.stream().pipeThrough(new DecompressionStream("deflate-raw"))).blob();
     else throw new Error(`"${name}" uses an unsupported zip compression (method ${method}).`);
     if (blob.size !== size) throw new Error(`"${name}" unpacked to the wrong size.`);
-    out.push({ path: name, blob });
+    out.push(modified ? { path: name, blob, modified } : { path: name, blob });
   }
   return out;
 }
@@ -251,7 +280,7 @@ export function writeZip(entries: { path: string; data: Uint8Array }[]): Blob {
 
 /** Files from <input type=file webkitdirectory> / multiple picks. */
 export function fromFileList(list: FileList | File[]): GameFile[] {
-  return [...list].map((f) => ({ path: (f as File & { webkitRelativePath?: string }).webkitRelativePath || f.name, blob: f }));
+  return [...list].map((f) => ({ path: (f as File & { webkitRelativePath?: string }).webkitRelativePath || f.name, blob: f, modified: f.lastModified || undefined }));
 }
 
 /** Files from a drag-and-drop, walking dropped folders. */
@@ -274,7 +303,7 @@ export async function fromDataTransfer(dt: DataTransfer): Promise<GameFile[]> {
   const walk = async (e: Entry): Promise<void> => {
     if (e.isFile && e.file) {
       const f = await new Promise<File>((ok, err) => e.file!(ok, err));
-      out.push({ path: e.fullPath.replace(/^\//, ""), blob: f });
+      out.push({ path: e.fullPath.replace(/^\//, ""), blob: f, modified: f.lastModified || undefined });
     } else if (e.isDirectory && e.createReader) {
       const reader = e.createReader();
       for (;;) {

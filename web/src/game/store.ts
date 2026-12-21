@@ -5,7 +5,7 @@
  * call fails soft: the game works without storage.
  */
 import type { GameFile, GameFileSet } from "./files";
-import { keyOf } from "./files";
+import { keyOf, modifiedOf } from "./files";
 import type { Profile } from "./profiles";
 
 const DB = "redune-game";
@@ -53,13 +53,20 @@ function askPersist() {
 
 // ---- game files ------------------------------------------------------------
 
+/** A kept game file; `modified` since Dec 2026 (rows from before have none). */
+type FileRow = { key: string; path: string; blob: Blob; modified?: number };
+const row = (f: GameFile): FileRow => {
+  const modified = modifiedOf(f);
+  return modified ? { key: keyOf(f.path), path: f.path, blob: f.blob, modified } : { key: keyOf(f.path), path: f.path, blob: f.blob };
+};
+
 /** Replace the whole cache with this set. */
 export async function saveGameFiles(set: GameFileSet): Promise<boolean> {
   askPersist();
   try {
     await tx(FILES, "readwrite", (s) => {
       s.clear();
-      for (const f of set.values()) s.put({ key: keyOf(f.path), path: f.path, blob: f.blob });
+      for (const f of set.values()) s.put(row(f));
     });
     return true;
   } catch {
@@ -73,7 +80,7 @@ export async function putGameFiles(list: GameFile[]): Promise<boolean> {
   askPersist();
   try {
     await tx(FILES, "readwrite", (s) => {
-      for (const f of list) s.put({ key: keyOf(f.path), path: f.path, blob: f.blob });
+      for (const f of list) s.put(row(f));
     });
     return true;
   } catch {
@@ -93,9 +100,9 @@ export async function deleteGameFile(key: string): Promise<void> {
 
 export async function loadGameFiles(): Promise<GameFileSet | null> {
   try {
-    const rows = (await tx<{ key: string; path: string; blob: Blob }[]>(FILES, "readonly", (s) => s.getAll())) || [];
+    const rows = (await tx<FileRow[]>(FILES, "readonly", (s) => s.getAll())) || [];
     if (!rows.length) return null;
-    return new Map(rows.map((r) => [r.key, { path: r.path, blob: r.blob }]));
+    return new Map(rows.map((r) => [r.key, r.modified ? { path: r.path, blob: r.blob, modified: r.modified } : { path: r.path, blob: r.blob }]));
   } catch {
     return null;
   }
