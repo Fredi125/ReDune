@@ -200,6 +200,8 @@ export interface CharHit {
 
 /** A look shows if the frame has at least this share of its pixels (others in front and the cursor cover the rest). */
 export const CHAR_SHOWN = 0.6;
+/** Mid-dissolve a figure is looked for once this many of its pixels are drawn (a pass draws one of every 16). */
+export const MIN_DRAWN = 8;
 
 /** Does the frame pixel at `o` show the 6-bit colour `c` (dimmed by `gain` while the room fades)? */
 export function showsColour(frame: Uint8Array, o: number, c: number, gain: number): boolean {
@@ -216,18 +218,28 @@ export function showsColour(frame: Uint8Array, o: number, c: number, gain: numbe
  * stamps of its room: at most one per look and one per slot, best first,
  * returned in the game's drawing order (later slots on top).
  */
-export function findCharacters(frame: Uint8Array, stride: number, stamps: CharStamp[], gain = 1): CharHit[] {
+export function findCharacters(frame: Uint8Array, stride: number, stamps: CharStamp[], gain = 1, drawn?: (i: number) => boolean): CharHit[] {
   const cands: { stamp: CharStamp; score: number }[] = [];
   for (const st of stamps) {
+    // Mid-dissolve only the pixels drawn so far count (hdOverlay drawnTest).
     let p = 0;
+    let probes = 0;
     for (let k = 0; k < st.probe.length; k++) {
       const j = st.probe[k];
+      if (drawn && !drawn(st.pix[j])) continue;
+      probes++;
       if (showsColour(frame, st.pix[j] * stride, st.col[j], gain)) p++;
     }
-    if (p < st.probe.length * 0.4) continue;
+    if (probes >= 3 && p < probes * 0.4) continue;
     let n = 0;
-    for (let j = 0; j < st.pix.length; j++) if (showsColour(frame, st.pix[j] * stride, st.col[j], gain)) n++;
-    const score = n / st.pix.length;
+    let total = 0;
+    for (let j = 0; j < st.pix.length; j++) {
+      if (drawn && !drawn(st.pix[j])) continue;
+      total++;
+      if (showsColour(frame, st.pix[j] * stride, st.col[j], gain)) n++;
+    }
+    if (total < (drawn ? MIN_DRAWN : 1)) continue;
+    const score = n / total;
     if (score >= CHAR_SHOWN) cands.push({ stamp: st, score });
   }
   cands.sort((a, b) => b.score - a.score || b.stamp.pix.length - a.stamp.pix.length);
@@ -240,7 +252,7 @@ export function findCharacters(frame: Uint8Array, stride: number, stamps: CharSt
     looks.add(c.stamp.look);
     slots.add(sk);
     const seen = new Uint8Array(c.stamp.pix.length);
-    for (let j = 0; j < seen.length; j++) seen[j] = showsColour(frame, c.stamp.pix[j] * stride, c.stamp.col[j], gain) ? 1 : 0;
+    for (let j = 0; j < seen.length; j++) seen[j] = (!drawn || drawn(c.stamp.pix[j])) && showsColour(frame, c.stamp.pix[j] * stride, c.stamp.col[j], gain) ? 1 : 0;
     hits.push({ stamp: c.stamp, score: c.score, seen });
   }
   // The game draws the slots in their order in the section; views mix

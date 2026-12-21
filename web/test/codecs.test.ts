@@ -193,7 +193,7 @@ import { detectCycleRanges, rotatePalette, ENGINE_CYCLE_RANGE, engineCycleRange,
 import type { RGB } from "../src/codecs/sprite";
 import { evalExpr, evalCondit, type VarStore } from "../src/codecs/conditVM";
 import { buildDosboxConf, checkArgs, fitRect, KEY_CODES, mouseButton, pointerToDos } from "../src/game/config";
-import { buildPlate, buildMask, findRoom, matchFrame, ENTER, hdRoomId, hdRoomPath, parseHdRoomPath, isHdPath, hdViewPath, parseHdPath, pictureLight, skyFileOfRef, transitionMatch, ROOM_W, ROOM_H, SCREEN_H, hdViewId, MOSAIC_BANDS, MOSAIC_OFFSETS, mosaicMask, mosaicMatch, mosaicSource, type Mosaic, type MosaicBands, type Plate } from "../src/game/hdOverlay";
+import { buildPlate, buildMask, drawnTest, findRoom, matchFrame, ENTER, hdRoomId, hdRoomPath, parseHdRoomPath, isHdPath, hdViewPath, parseHdPath, pictureLight, skyFileOfRef, transitionMatch, ROOM_W, ROOM_H, SCREEN_H, hdViewId, MOSAIC_BANDS, MOSAIC_OFFSETS, mosaicMask, mosaicMatch, mosaicSource, type Mosaic, type MosaicBands, type Plate } from "../src/game/hdOverlay";
 import { bandTransfer, colourTransfer, coloursImage, findRoomLit, frameVotes, lightOf, packPalette, pickKey, refImage, refStats, relightPlate, skyLitPalette, SKY_IDS, tintPicture, indexHistogram } from "../src/game/hdSky";
 import { checkGameFiles, collectGameFiles, hideDatEntries, readZip, writeZip } from "../src/game/files";
 import {
@@ -2780,6 +2780,46 @@ console.log("\nHD views from outside (lit by the sky):");
     ok("HD chars: figures come in the game's drawing order", order.every((o, i) => !i || o > order[i - 1]), order.join(","));
     const faded = fr.map((c) => Math.round((c >> 2) * 0.5) << 2);
     ok("HD chars: found while the room fades too", findCharacters(faded, 3, stamps, 0.5).length === 4);
+    // Mid-dissolve (DN386 @0x2CB1, one pixel of every 4×4 square a pass in
+    // the order @0x2EC8, the rest black): found from the pixels drawn so far.
+    {
+      const DORDER = [321, 960, 643, 2, 320, 962, 0, 641, 3, 961, 322, 963, 642, 1, 323, 640];
+      const phaseOf = (i: number) => DORDER.indexOf((((i / ROOM_W) | 0) & 3) * 320 + ((i % ROOM_W) & 3));
+      const dissolved = (src: Uint8Array, passes: number) => {
+        const out = new Uint8Array(src.length);
+        for (let i = 0; i < ROOM_W * ROOM_H; i++) if (phaseOf(i) < passes) out.set(src.subarray(i * 3, i * 3 + 3), i * 3);
+        return out;
+      };
+      const full = frameWith(who);
+      const log: string[] = [];
+      let first = 99;
+      let wrong = 0;
+      let ghosts = 0;
+      let phasesRight = true;
+      for (let p = 1; p < 16; p++) {
+        const f = dissolved(full, p);
+        const m = transitionMatch(f, 3, plate, null);
+        if (!m) {
+          log.push(`${p}:-`);
+          continue;
+        }
+        const d = m.drawn;
+        if (!d || d.by !== "phase" || d.groups.some((g, k) => g !== (DORDER.indexOf((k >> 2) * 320 + (k & 3)) < p ? 1 : 0))) phasesRight = false;
+        const hs = findCharacters(f, 3, stamps, 1, drawnTest(m));
+        const g = hs.map((h) => `${slots.findIndex((s) => s === h.stamp.slot)}:${h.stamp.look}`).sort().join(" ");
+        log.push(`${p}:${hs.length}`);
+        if (g === want) first = Math.min(first, p);
+        else if (hs.length) wrong++;
+        const e = dissolved(frameWith(new Map()), p);
+        const em = transitionMatch(e, 3, plate, null);
+        if (em) ghosts += findCharacters(e, 3, stamps, 1, drawnTest(em)).length;
+      }
+      ok("HD chars: a dissolve's drawn phases are the passes drawn so far", phasesRight, log.join(" "));
+      ok("HD chars: mid-dissolve every figure is found from the first passes, never a wrong one", first <= 2 && wrong === 0, `first ${first}, wrong ${wrong}: ${log.join(" ")}`);
+      ok("HD chars: mid-dissolve an empty room has nobody in it", ghosts === 0, `${ghosts}`);
+      const hs = findCharacters(dissolved(full, 3), 3, stamps, 1, drawnTest(transitionMatch(dissolved(full, 3), 3, plate, null)!));
+      ok("HD chars: mid-dissolve only drawn pixels are taken off the game's layer", hs.length === 4 && hs.every((h) => h.seen.every((v, j) => !v || phaseOf(h.stamp.pix[j]) < 3)));
+    }
 
     // Spots: one figure moved, resized and cut; the others where the game puts them.
     const raw = new Uint8Array(ROOM_W * ROOM_H);
@@ -5833,6 +5873,20 @@ console.log("\nVehicles (ornithopter, harvester):");
           if (l === null || pals.get(l)!.some((c, ix) => hist[ix] > 0 && c !== packPalette(sc.palette)[ix])) found.push(-1000 - hour);
         }
         emptyFinds += findVehicles(new Uint8Array(sceneRgba(sc, 152, true).buffer), 4, stamps).length;
+        // mid-dissolve: the same ornithopters from the pixels drawn so far (a pass a phase of every 4×4 square)
+        for (const passes of [1, 2, 5, 11]) {
+          const groups = new Uint8Array(16);
+          const DORDER = [321, 960, 643, 2, 320, 962, 0, 641, 3, 961, 322, 963, 642, 1, 323, 640];
+          for (let k = 0; k < 16; k++) groups[k] = DORDER.indexOf((k >> 2) * 320 + (k & 3)) < passes ? 1 : 0;
+          const test = drawnTest({ score: 1, gain: 1, mode: "reveal", drawn: { by: "phase", groups } })!;
+          const part = new Uint8Array(rgba.buffer.slice(0));
+          for (let i = 0; i < 320 * 152; i++) if (!test(i)) part.fill(0, i * 4, i * 4 + 3);
+          const ph = findVehicles(part, 4, stamps, 1, test);
+          if (ph.length !== hits.length) found.push(-2000 - hour * 100 - passes);
+          const pe = new Uint8Array(sceneRgba(sc, 152, true).buffer.slice(0));
+          for (let i = 0; i < 320 * 152; i++) if (!test(i)) pe.fill(0, i * 4, i * 4 + 3);
+          emptyFinds += findVehicles(pe, 4, stamps, 1, test).length;
+        }
         if (hour === 6) {
           const figs = sc.figures.filter((f) => f.vehicle === "ORNY").length;
           if (figs !== Math.min(parked!.count, 3)) found.push(-figs);

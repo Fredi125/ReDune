@@ -492,7 +492,7 @@ export const VEHICLE_SHOWN = 0.6;
  * per place, the last drawn checked first so the ones behind are judged on
  * what's left of them. Returned in drawing order.
  */
-export function findVehicles(frame: Uint8Array, stride: number, stamps: readonly VehicleStamp[], gain = 1): VehicleHit[] {
+export function findVehicles(frame: Uint8Array, stride: number, stamps: readonly VehicleStamp[], gain = 1, drawn?: (i: number) => boolean): VehicleHit[] {
   const byOrder = new Map<number, VehicleStamp[]>();
   for (const st of stamps) {
     const l = byOrder.get(st.order);
@@ -508,7 +508,7 @@ export function findVehicles(frame: Uint8Array, stride: number, stamps: readonly
       let open = 0;
       for (let k = 0; k < st.probe.length; k++) {
         const j = st.probe[k];
-        if (claimed.has(st.pix[j])) continue;
+        if (claimed.has(st.pix[j]) || (drawn && !drawn(st.pix[j]))) continue;
         open++;
         if (st.col[j] >= 0 && showsColour(frame, st.pix[j] * stride, st.col[j], gain)) p++;
       }
@@ -517,14 +517,15 @@ export function findVehicles(frame: Uint8Array, stride: number, stamps: readonly
       let n = 0;
       let free = 0;
       for (let j = 0; j < st.pix.length; j++) {
-        if (claimed.has(st.pix[j])) continue;
+        if (claimed.has(st.pix[j]) || (drawn && !drawn(st.pix[j]))) continue;
         free++;
         if (st.col[j] >= 0 && showsColour(frame, st.pix[j] * stride, st.col[j], gain)) {
           seen[j] = 1;
           n++;
         }
       }
-      if (free < 48) continue;
+      // mid-dissolve (drawn) a pass draws one pixel in 16 of it
+      if (free < (drawn ? 12 : 48)) continue;
       const score = n / free;
       if (score >= VEHICLE_SHOWN && (!best || score > best.score)) best = { stamp: st, score, seen };
     }

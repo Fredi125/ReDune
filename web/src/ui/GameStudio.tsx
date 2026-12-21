@@ -46,7 +46,7 @@ import { bootDos, findFiles } from "../game/emulator";
 import { catchWorkers, type MemLink } from "../game/memLink";
 import { isVoicePath } from "../game/resources";
 import { FILTERS, GameRenderer, type FilterId, type FrameOverlay } from "../game/renderer";
-import { buildMask, isHdPath, mosaicMask, mosaicMatch, ROOM_H, ROOM_W, SCREEN_H, type Plate } from "../game/hdOverlay";
+import { buildMask, drawnTest, isHdPath, mosaicMask, mosaicMatch, ROOM_H, ROOM_W, SCREEN_H, type Plate } from "../game/hdOverlay";
 import { hdPictures, loadHdRooms, type CharAtlas, type HdRoomsLoaded } from "../game/hdRooms";
 import { findCharacters, placeCharacters, type CharLayer } from "../game/hdChars";
 import { colourStamps, findVehicles, placeVehicles, vehicleColourMap } from "../game/hdVehicles";
@@ -646,11 +646,13 @@ export function GameStudio(props: { active?: boolean }) {
     const rect = { x: 0, y: 0, w: ROOM_W, h: ROOM_H };
     const mask = buildMask(frame, stride, found.plate, found.match, hd.mask, hd.raw);
     // A picture with its own spots for the characters, or HD pictures of
-    // them: the renderer draws the figures the game shows there (not
-    // mid-transition, when they're half drawn).
+    // them: the renderer draws the figures the game shows there. Mid-dissolve
+    // they're looked for on the pixels drawn so far, so they dissolve in (or
+    // out) with the room instead of showing the game's own until the end.
+    const drawn = drawnTest(found.match);
     let chars: CharLayer | undefined;
-    if (room.chars && found.match.mode !== "reveal") {
-      const hits = findCharacters(frame, stride, room.chars.stamps, found.match.gain);
+    if (room.chars) {
+      const hits = findCharacters(frame, stride, room.chars.stamps, found.match.gain, drawn);
       if (hits.length) {
         chars = placeCharacters(mask, hd.raw, hits, room.chars.spots, hd.chars, hd.charAtlas?.rects);
         chars.cover = room.chars.cover;
@@ -692,7 +694,7 @@ export function GameStudio(props: { active?: boolean }) {
     // The vehicles in this view (hdVehicles.ts): parked ornithopters, the
     // harvester. Their pictures are painted in daylight, recoloured for the light shown.
     const veh = room.vehicles;
-    const vehPal = veh && hd.charAtlas && found.match.mode !== "reveal" ? sky.pals.get(hd.light) : undefined;
+    const vehPal = veh && hd.charAtlas ? sky.pals.get(hd.light) : undefined;
     if (veh && vehPal) {
       if (veh.light !== hd.light) {
         colourStamps(veh.stamps, vehPal);
@@ -700,7 +702,7 @@ export function GameStudio(props: { active?: boolean }) {
         veh.maps = new Map([...veh.hists].map(([k, h]) => [k, vehicleColourMap(h, day, vehPal)]));
         veh.light = hd.light;
       }
-      const hits = findVehicles(frame, stride, veh.stamps);
+      const hits = findVehicles(frame, stride, veh.stamps, 1, drawn);
       if (hits.length) {
         const layer = chars ?? hd.chars;
         if (!chars) {

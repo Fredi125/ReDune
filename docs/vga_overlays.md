@@ -288,7 +288,10 @@ sky's light set in the middle. That light is the hour's
 overlay hasn't seen it in. `revealedLight` / `findRoomLit`
 (`web/src/game/hdSky.ts`) find it from the pixels drawn so far (voted per
 palette index, black left out), relight the sky plates and follow the
-dissolve from its first pass.
+dissolve from its first pass. The match also says which of the 16 phases
+(or which wipe blocks) are drawn, and the figures and parked vehicles are
+looked for on those pixels only, so their HD versions dissolve with the
+room (`drawnTest`, `findCharacters` / `findVehicles` with a drawn test).
 
 **The mosaics** (stages @0x2EB2 2×2, @0x2EEA 4×4, @0x2F22 8×8; drawers
 @0x2FBA, @0x2F82, @0x2F38). A pass fills the room's 152 rows with N×N

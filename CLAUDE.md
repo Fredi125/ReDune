@@ -619,7 +619,9 @@ python3 tools/condit_decompiler.py samples/CONDIT.HSQ --chains
   dissolved in under a new light (going out after hours indoors:
   `loc_02DFB` dissolves only when the palette kind changes) is relit from the
   pixels drawn so far (`revealedLight` / `findRoomLit`), so dissolves are
-  followed from the first pass (was: the original until ~70 % was drawn).
+  followed from the first pass (was: the original until ~70 % was drawn),
+  characters and vehicles included (found on the pixels drawn so far,
+  `drawnTest`).
   **Paul's visions** (`loc_02B2A` → DN386 effects 0x28 / 0x26: 2×2 / 4×4
   mosaics of the room, offsets cycling per pass; 0x06 / 0x2E reach 8×8;
   docs/vga_overlays.md): `mosaicMatch` finds the pass per 8-row band

@@ -201,6 +201,23 @@ export interface FrameMatch {
    * transitionMatch); only the pixels already drawn get the picture.
    */
   mode: "exact" | "mapped" | "reveal";
+  /**
+   * "reveal" only: which parts of the room are drawn so far, by dissolve
+   * phase (16: a pixel's (y & 3) · 4 + (x & 3)) or by wipe block (64: 40 × 19
+   * blocks); 1 = drawn. The figures are looked for on those pixels only
+   * (`drawnTest`).
+   */
+  drawn?: { by: "phase" | "block"; groups: Uint8Array };
+}
+
+/** A test for "is room pixel i drawn yet?" in a revealing frame, or undefined for a whole one. */
+export function drawnTest(match: FrameMatch): ((i: number) => boolean) | undefined {
+  const d = match.drawn;
+  if (!d) return undefined;
+  const g = d.groups;
+  return d.by === "phase"
+    ? (i) => g[(((i / ROOM_W) | 0) & 3) * 4 + ((i % ROOM_W) & 3)] === 1
+    : (i) => g[((((i / ROOM_W) | 0) / BLOCK_H) | 0) * 8 + (((i % ROOM_W) / BLOCK_W) | 0)] === 1;
 }
 
 /** Share of exactly matching samples that rules out a fade. */
@@ -378,7 +395,11 @@ export function transitionMatch(frame: Uint8Array, stride: number, plate: Plate,
   // share their top rows exactly.
   const dissolving = groupsOk(samplePhase, 16);
   if (!dissolving && !(room >= n * 0.1 && groupsOk(sampleBlock, 64))) return null;
-  return { score: room / n, gain: 1, mode: "reveal" };
+  // The last grouping checked is the one taken: its groups that aren't the
+  // other picture are drawn (a character there makes a group mixed, not undrawn).
+  const groups = new Uint8Array(dissolving ? 16 : 64);
+  for (let g = 0; g < groups.length; g++) groups[g] = groupTot[g] > 0 && groupOther[g] <= groupTot[g] * 0.5 ? 1 : 0;
+  return { score: room / n, gain: 1, mode: "reveal", drawn: { by: dissolving ? "phase" : "block", groups } };
 }
 
 /**
