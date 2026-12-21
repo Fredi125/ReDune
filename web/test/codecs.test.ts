@@ -315,6 +315,7 @@ import { bindWorld, harkonnensGrow, passHours, reportText, roomsStillThere } fro
 import { closeMessage, emperorHour, gameDay as emperorDay, messageList, moodLevel, readMessage, sendShipment, shipmentDue, shipmentsCanStart, startShipments } from "../src/engine/emperor";
 import { clearEnd, endCommand, gameEnd } from "../src/engine/ending";
 import { raidHour, raidTarget } from "../src/engine/raids";
+import { emperorForecast, inHours, mapInfo, placeKind, raidForecast } from "../src/engine/mapInfo";
 const s16v = (v: number) => ((v & 0xffff) ^ 0x8000) - 0x8000;
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -7393,6 +7394,173 @@ console.log("\nMap tab views (MAP.HSQ by TABLAT rows):");
     ok("status: after the Water of Life he reaches all of Dune", wol.waterOfLife && reachText(wol) === "all of Dune");
     ok("status: the Water of Life needs charisma 100 (shown 50, @0x2CEE), the top is 0xC8 (shown 100)", shownCharisma(WATER_OF_LIFE_CHARISMA) === 50 && shownCharisma(CHARISMA_MAX) === 100);
   } else skip("the status panel", "needs the sample save, MAP.HSQ and TABLAT.BIN");
+}
+
+// The map's info layer (engine/mapInfo.ts): what each place holds, where
+// the troops on the move get to, Paul's reach, and the next hour 3 / hour 4.
+{
+  const savs = ["SampleSave.SAV", "Stilgar.SAV", "ModMe.SAV"].map((f) => join(ROOT, f)).filter((p) => existsSync(p));
+  const need = ["MAP.HSQ", "TABLAT.BIN", "CONDIT.HSQ"].map((x) => join(GD, x));
+  if (savs.length && need.every((x) => existsSync(x))) {
+    const mapBytes = decodeMap(read(join(GD, "MAP.HSQ")));
+    const tab = read(join(GD, "TABLAT.BIN"));
+    const cf = loadCondit(read(join(GD, "CONDIT.HSQ")));
+    const fresh = (f: string) => {
+      const mem = new GameMemory(new DuneSave(read(f)).data);
+      const map = new WorldMap(mapBytes, tab);
+      map.mark(mem);
+      bindWorld(mem, map);
+      return { mem, map, ctx: makeCtx(cf, mem) };
+    };
+    const quests = { rules: DEFAULT_QUESTS, done: new QuestLog(), kinds: ["strayFremen"] };
+    for (const f of savs) {
+      const name = basename(f);
+      const { mem, map } = fresh(f);
+      const before = mem.data.slice();
+      const info = mapInfo(mem, map, { quests });
+      ok(`map info (${name}): memory left as it was (forecasts on a copy)`, before.every((b, i) => b === mem.data[i]));
+      const found = locations(mem).filter((l) => !(l.status & 0x80));
+      ok(`map info (${name}): one card per place found (+0x0A bit 7 clear)`, info.places.length === found.length && info.places.every((p, i) => p.place.ds === found[i].ds), `${info.places.length}/${found.length}`);
+      const chain = (di: number) => {
+        const out: number[] = [];
+        for (let n = mem.u8(di + 9), g = 0; n && g < 80; g++) {
+          out.push(n);
+          n = mem.u8(troopDs(n) + 1);
+        }
+        return out;
+      };
+      ok(
+        `map info (${name}): troops are each place's list (+9, then +1), men at +0x1A, Harkonnens by +0x10 bit 7`,
+        info.places.every((p) => JSON.stringify(p.troops.map((t) => t.id)) === JSON.stringify(chain(p.place.ds)) && p.harkonnenMen === p.troops.filter((t) => mem.u8(troopDs(t.id) + 0x10) & 0x80).reduce((n, t) => n + mem.u8(troopDs(t.id) + 0x1a), 0)),
+      );
+      ok(`map info (${name}): spice kept +0x11, density +0x12, wind-trap +0x0A bit 5`, info.places.every((p) => p.spice === mem.u8(p.place.ds + 0x11) && p.density === mem.u8(p.place.ds + 0x12) && p.windtrap === !!(mem.u8(p.place.ds + 0x0a) & 0x20)));
+      ok(`map info (${name}): kinds like calc_SAL_index (<0x20 sietch, 0x20 palace, villages, 0x28–0x2F fortresses)`, info.places.every((p) => p.kind === placeKind(p.place.kind)) && placeKind(0x1f) === "sietch" && placeKind(0x20) === "palace" && placeKind(0x27) === "village" && placeKind(0x28) === "fortress" && placeKind(0x30) === "other");
+      // the outline is the exact edge of contactDistance <= reach
+      if (info.reach != null && !info.everywhere) {
+        const o = info.reachOutline!;
+        const w = s16v((info.you.lon - o[0].lon) & 0xffff);
+        const ys = s16v(info.you.lat);
+        const inside = (l: { ds: number }) => Math.abs(s16v((mem.u16(l.ds + 2) - info.you.lon) & 0xffff)) <= w && Math.abs(s16v((mem.u16(l.ds + 4) - info.you.lat) & 0xffff)) <= info.reach!;
+        const sietches = info.places.filter((p) => p.kind === "sietch");
+        ok(
+          `map info (${name}): Paul's reach outline (${o.length} points) holds exactly the sietches in his reach`,
+          sietches.every((p) => p.inReach === inside(p.place)) && o.every((pt) => pt.lat >= -98 && pt.lat <= 98 && Math.abs(pt.lat - ys) <= info.reach!),
+          sietches.filter((p) => p.inReach !== inside(p.place)).map((p) => p.place.name).join(", "),
+        );
+      }
+      // troops on the move: the hours given are the hours the hourly update takes
+      for (const m of info.moving.filter((x) => x.hours != null && x.to)) {
+        const g = fresh(f);
+        const t = troopDs(m.id);
+        let h = 0;
+        while (h < m.hours! + 3 && g.mem.u8(t + 3) & 0x40 && g.mem.u16(t + 4) === m.to!.ds) {
+          passHours(g.ctx, 1);
+          h++;
+        }
+        // the next hour is exact; further out the coin the other troops use moves the route a row or so
+        ok(
+          `map info (${name}): troop ${m.id} to ${m.to!.name}: there in ${m.hours} h, the hourly update ${h} h (${m.hours! <= 1 ? "exact" : "within 2 h"})`,
+          m.hours! <= 1 ? h === m.hours : Math.abs(h - m.hours!) <= 2,
+          `${h}`,
+        );
+      }
+    }
+
+    // the Emperor: the next demand's day and amount, the days a waiting one leaves
+    {
+      const { mem } = fresh(join(ROOT, "Stilgar.SAV"));
+      const e = emperorForecast(mem)!;
+      ok("map info: Stilgar.SAV, next demand in 4 days, 218–280 (×10 kg: (224..287)·(150n + 100)/256)", e.kind === "demand" && e.days === 4 && e.amount[0] === 218 && e.amount[1] === 280, JSON.stringify(e));
+      const asked: number[] = [];
+      for (const mood of [0xff, 0x40, 0x00]) {
+        for (const n of [0, 3]) {
+          for (let run = 0; run < 12; run++) {
+            const g = fresh(join(ROOT, "Stilgar.SAV"));
+            g.mem.set8(0xbe, mood);
+            g.mem.set8(0xc3, n);
+            const fc = emperorForecast(g.mem)!;
+            g.mem.set16(2, g.mem.u16(0x118d) * 16 + 3);
+            emperorHour(g.ctx);
+            const got = g.mem.u16(0xbc);
+            if (got < fc.amount[0] || got > fc.amount[1]) asked.push(got);
+          }
+        }
+      }
+      ok("map info: the demand loc_020D2 makes is always in the forecast's range (moods 0xFF / 0x40 / 0, demands 1 and 4)", asked.length === 0, asked.join());
+      const ends: string[] = [];
+      for (const mood of [0xff, 0x40, 0x00]) {
+        const g = fresh(join(ROOT, "Stilgar.SAV"));
+        g.mem.set8(0xbe, mood);
+        const due = g.mem.u16(0x118d);
+        g.mem.set16(2, due * 16 + 3);
+        emperorHour(g.ctx);
+        g.mem.set16(2, (due + 1) * 16 + 3);
+        const p = emperorForecast(g.mem)!;
+        let d = 1;
+        while (!gameEnd(g.mem) && d < 8) {
+          emperorHour(g.ctx);
+          if (gameEnd(g.mem)) break;
+          d++;
+          g.mem.set16(2, (due + d) * 16 + 3);
+        }
+        if (p.kind !== "pending" || p.days !== 1 || d - 1 !== p.daysToEnd) ends.push(`${mood.toString(16)}: ${p.kind} ${p.days} → end in ${p.daysToEnd}, game ${d - 1}`);
+      }
+      ok("map info: a waiting demand, the days left before loc_02131 ends the game (by the Emperor's mood)", ends.length === 0, ends.join("; "));
+    }
+
+    // raids: the hour given is the first hour 4 that gets to loc_01F64's coin, on the sietch ui_comm picks
+    {
+      const stil = join(ROOT, "Stilgar.SAV");
+      const r = raidForecast(fresh(stil).mem)!;
+      ok("map info: Stilgar.SAV, a raid can come in 116 hours (7 days and 4 hours) on Carthag-Tabr from Arrakeen-Tsymyn", r && r.hours === 116 && inHours(r.hours) === "in 7 days and 4 hours" && r.sietch?.name === "Carthag-Tabr" && r.fortress?.name === "Arrakeen-Tsymyn" && r.chance === 0.5, JSON.stringify(r && { h: r.hours, s: r.sietch?.name, f: r.fortress?.name }));
+      const bad: string[] = [];
+      for (const f of savs) {
+        for (const skipFlag of [0, 1]) {
+          const g = fresh(f);
+          g.mem.set8(0x11bc, skipFlag);
+          const fc = raidForecast(g.mem);
+          if (!fc) continue;
+          const now = g.mem.u16(2);
+          let first = -1;
+          for (let h = 1; h <= fc.hours && first < 0; h++) {
+            g.mem.set16(2, (now + h) & 0xffff);
+            if ((g.mem.u16(2) & 15) !== 4) continue;
+            g.mem.set16(0, 0x8000); // the coin comes up
+            const raid = raidHour(g.ctx, g.map, newLog());
+            if (raid) first = h;
+            if (raid && raid.sietch !== fc.sietch?.ds) bad.push(`${basename(f)}: raided ${raid.sietch.toString(16)}`);
+          }
+          if (first !== fc.hours) bad.push(`${basename(f)} skip ${skipFlag}: forecast ${fc.hours} h, first raid ${first}`);
+        }
+      }
+      ok("map info: the raid forecast is loc_01F64's first hour past its gates (0x70 hours, even days, DS:0x11BC)", bad.length === 0, bad.join("; "));
+    }
+
+    {
+      const { mem, map } = fresh(join(ROOT, "Stilgar.SAV"));
+      const none = mapInfo(mem, map);
+      ok("map info: no quests without the quest rules", none.quests === 0 && none.places.every((p) => !p.quest));
+      const all = mapInfo(mem, map, { quests });
+      const one = all.places.find((p) => p.quest)!;
+      const done = new QuestLog();
+      done.add(`${one.place.n}:${one.quest!.k}`, (mem.u16(2) + 3) >> 4);
+      const less = mapInfo(mem, map, { quests: { ...quests, done } });
+      ok("map info: quests up at sietches, a done one gone from the map", all.quests > 0 && less.quests === all.quests - 1 && !less.places.find((p) => p.place.ds === one.place.ds)!.quest, `${all.quests} → ${less.quests}`);
+      const stage = mem.u8(0x2a);
+      mem.set8(0x2a, 0x03);
+      ok("map info: no quests before the stillsuits (GameStage under 0x04)", mapInfo(mem, map, { quests }).quests === 0);
+      mem.set8(0x2a, stage);
+      ok("map info: B shown only after the Water of Life", all.places.every((p) => !p.quest?.start));
+      mem.set8(0x0a, mem.u8(0x0a) | 2);
+      const wol = mapInfo(mem, map, { quests });
+      ok("map info: after the Water of Life, B for each quest and Paul reaches all of Dune (no outline)", wol.everywhere && wol.reachOutline === null && wol.places.filter((p) => p.quest).every((p) => p.quest!.start), `${wol.places.filter((p) => p.quest?.start).length}/${wol.quests}`);
+      mem.set16(0x1176, 1);
+      mem.set8(0x0a, mem.u8(0x0a) & ~2);
+      const asleep = mapInfo(mem, map, { quests });
+      ok("map info: Paul's powers asleep (DS:0x1176 under 2): no reach, no outline", asleep.reach === null && asleep.reachOutline === null && asleep.places.every((p) => p.inReach === null));
+    }
+    ok("map info: inHours counts 16-hour days", inHours(1) === "in 1 hour" && inHours(16) === "in 1 day" && inHours(37) === "in 2 days and 5 hours" && inHours(0) === "now" && inHours(26, true) === "in about 1 day and 10 hours" && inHours(1, true) === "in 1 hour");
+  } else skip("the map's info layer", "needs the saves, MAP.HSQ, TABLAT.BIN and CONDIT.HSQ");
 }
 
 console.log(`\n${passed} passed, ${failed} failed, ${skipped} skipped`);

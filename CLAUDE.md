@@ -558,7 +558,18 @@ python3 tools/condit_decompiler.py samples/CONDIT.HSQ --chains
   string reason + 0xBA over the room, RESTART GAME / EXIT GAME, song 13;
   the Emperor's Sardaukar, the Water of Life under charisma 100). Not yet
   (shown as "not rebuilt"): scripted scenes, battles where you are, the
-  final scenes, pictures, worms.
+  final scenes, pictures, worms. **The map's info layer** (Dec 2026,
+  `engine/mapInfo.ts`, `ui/MapInfoLayer.tsx`; docs/engine.md): labels
+  over SEE DUNE MAP (Play tab) and over the original's map screen (Game
+  tab, live link: DS:0x46EB map flag, DS:0x197C view, DS:0x1954 contact):
+  per place spice / density / troops and jobs / Harkonnen men /
+  equipment / wind-trap / quests (B after the Water of Life), Paul's
+  reach as an outline (contactDistance's exact edge), troops on the move
+  with routes and arrival (exact for the next hour, "about" further:
+  the coin DS:0 is shared), the Emperor's next demand (day, range) or
+  days left on a late one, the next raid's hour and target; troops /
+  spice lens, card on hover, strip with on / off / fold; never changes
+  memory.
 - [ ] Stage 2: own emulator core with replacement gfx/music/sound drivers + a
   harness that diffs against the original. Stage 3: HD presentation. Stage 4:
   gradual logic port.

@@ -63,6 +63,10 @@ import { emulatorsBase } from "../game/emulator";
 import { type MemLink, whyNoLink } from "../game/memLink";
 import { FootMapView, QuestsNow } from "./FootMapView";
 import { StatusPanel } from "./StatusPanel";
+import { infoOptions, MapInfoLayer, useInfoSettings } from "./MapInfoLayer";
+import { mapInfo } from "../engine/mapInfo";
+import { mapScreenPos } from "../engine/globe";
+import { MAP_VIEW } from "../game/globeRender";
 import { gameStatus } from "../engine/status";
 import { EventsEditor } from "./PlayDesert";
 import { useProfiles } from "./ProfileContext";
@@ -74,6 +78,22 @@ const POLL_MS = 250;
 /** On foot: read often, so steps between two readings are rare (they're filled in when it happens). */
 const FOOT_POLL_MS = 80;
 const FIND_MS = 1500;
+/**
+ * The map screen, for the info layer (ours): DS:0x46EB (0x80 on the map
+ * screen, loc_05A7E, cleared on leaving it, loc_05ADF; 0x40 SEE SPICE
+ * DENSITY's window), the view's centre DS:0x197C / 0x197E, the troop
+ * picked DS:0x1954 (its leader's box is up). None of them is saved.
+ */
+const MAP_FLAG_DS = 0x46eb;
+const MAP_VIEW_DS = 0x197c;
+const PICKED_DS = 0x1954;
+interface MapScreen {
+  flag: number;
+  lon: number;
+  lat: number;
+  picked: number;
+}
+const s16 = (v: number) => ((v & 0xffff) << 16) >> 16;
 const HUD_KEY = "redune.game.hudMap";
 /** which page the box over the game shows: the map (on foot) or the status, and whether the status is open elsewhere */
 const HUD_TAB_KEY = "redune.game.hudTab";
@@ -204,7 +224,7 @@ export function GameLive(props: {
   const { link, on } = props;
   const profiles = useProfiles();
   const [status, setStatus] = useState<Status>({ kind: "off" });
-  const [snap, setSnap] = useState<{ mem: GameMemory; steps: number; rev: number } | null>(null);
+  const [snap, setSnap] = useState<{ mem: GameMemory; steps: number; rev: number; screen?: MapScreen } | null>(null);
   const snapRef = useRef(snap);
   snapRef.current = snap;
   const footMaps = useRef(new FootMaps<EventKind>(browserQuestStore));
@@ -453,7 +473,7 @@ export function GameLive(props: {
         }
         setStatus({ kind: "linked", ds: link.ds! });
       }
-      const got = await link.snapshot([[STEPS_DS, 1]]);
+      const got = await link.snapshot([[STEPS_DS, 1], [MAP_FLAG_DS, 1], [MAP_VIEW_DS, 4], [PICKED_DS, 2]]);
       if (stop) return;
       if (!got) {
         timer = window.setTimeout(tick, POLL_MS);
@@ -461,16 +481,19 @@ export function GameLive(props: {
       }
       const mem = got.mem;
       const steps = got.extra[0][0];
+      const [, fl, vw, pk] = got.extra;
+      const screen: MapScreen = { flag: fl[0], lon: vw[0] | (vw[1] << 8), lat: s16(vw[2] | (vw[3] << 8)), picked: pk[0] | (pk[1] << 8) };
       observeRef.current(mem, steps);
       const walking = onFoot(mem);
-      const key = `${mem.u16(4)}:${mem.u16(6)}:${steps}`;
+      const onMap = !!(screen.flag & 0x80);
+      const key = `${mem.u16(4)}:${mem.u16(6)}:${steps}:${screen.flag}:${screen.lon}:${screen.lat}:${screen.picked}`;
       const now = performance.now();
       if (key !== shownKey || now - shownAt >= POLL_MS) {
         shownKey = key;
         shownAt = now;
-        setSnap({ mem, steps, rev: ++rev });
+        setSnap({ mem, steps, rev: ++rev, screen });
       }
-      timer = window.setTimeout(tick, walking ? FOOT_POLL_MS : POLL_MS);
+      timer = window.setTimeout(tick, walking || onMap ? FOOT_POLL_MS : POLL_MS);
     };
     tick();
     return () => {
@@ -585,6 +608,43 @@ export function GameLive(props: {
     }
     setMeeting({ e: { ...e } as Encounter, lines, choices: isFind(e) && e.stage !== "done" ? findChoices(mem, e, rules) : undefined });
   };
+
+  // ours: the info layer over the game's map screen (labels, Paul's reach, routes, what's coming)
+  const onMapScreen = !!snap?.screen && !!(snap.screen.flag & 0x80) && status.kind === "linked";
+  const mapInfoNow = useMemo(
+    () => (onMapScreen && snap && map ? mapInfo(snap.mem, map, infoOptions(snap.mem, events.rules, footMaps.current.done, map)) : null),
+    [onMapScreen, snap?.rev, map, events.rules], // eslint-disable-line react-hooks/exhaustive-deps
+  );
+  const [infoSettings, setInfoSettings] = useInfoSettings();
+  const [infoHover, setInfoHover] = useState<{ x: number; y: number } | null>(null);
+  const viewRef = useRef(props.view);
+  viewRef.current = props.view;
+  useEffect(() => {
+    const host = props.overlayHost;
+    if (!host || !onMapScreen) {
+      setInfoHover(null);
+      return;
+    }
+    const move = (e: PointerEvent) => {
+      const v = viewRef.current?.();
+      if (!v) return;
+      const r = host.getBoundingClientRect();
+      const x = Math.floor(((e.clientX - r.left - v.x) / v.w) * 320);
+      const y = Math.floor(((e.clientY - r.top - v.y) / v.h) * (v.frameH || 200));
+      setInfoHover((h) => (h && h.x === x && h.y === y ? h : { x, y }));
+    };
+    const leave = () => setInfoHover(null);
+    host.addEventListener("pointermove", move);
+    host.addEventListener("pointerleave", leave);
+    return () => {
+      host.removeEventListener("pointermove", move);
+      host.removeEventListener("pointerleave", leave);
+    };
+  }, [props.overlayHost, onMapScreen]);
+
+  // (above the early return: a hook after it broke the panel once the game started)
+  const linked = status.kind === "linked";
+  const standing = useMemo(() => (snap?.mem && linked ? gameStatus(snap.mem, map) : null), [snap?.rev, map, linked]); // eslint-disable-line react-hooks/exhaustive-deps
 
   if (!link && !on) return null;
   const mem = snap?.mem ?? null;
@@ -736,8 +796,6 @@ export function GameLive(props: {
       : null;
 
   // Over the game: on foot the map and the status (tabs), elsewhere the status alone (📊).
-  const linked = status.kind === "linked";
-  const standing = useMemo(() => (mem && linked ? gameStatus(mem, map) : null), [mem, snap?.rev, map, linked]); // eslint-disable-line react-hooks/exhaustive-deps
   const hudTabs = (
     <span className="game-hud-tabs">
       {fm && (
@@ -816,9 +874,34 @@ export function GameLive(props: {
         )
       : null;
 
+  const iv = mapInfoNow && props.overlayHost && !meeting ? props.view?.() ?? null : null;
+  const infoBox =
+    mapInfoNow && iv && snap?.screen
+      ? createPortal(
+          <div style={{ position: "absolute", left: iv.x, top: iv.y, width: iv.w, height: iv.h }} data-testid="game-map-info-box">
+            <MapInfoLayer
+              info={mapInfoNow}
+              pos={(lon, lat) => {
+                const q = mapScreenPos(map!, { lon: snap.screen!.lon, lat: snap.screen!.lat }, lon, lat);
+                return { x: s16(q.x), y: s16(q.y) };
+              }}
+              clip={MAP_VIEW}
+              settings={infoSettings}
+              onSettings={setInfoSettings}
+              hover={infoHover}
+              tags={!(snap.screen.flag & 0x40) && !snap.screen.picked}
+              frameH={iv.frameH || 200}
+              testid="game-map-info"
+            />
+          </div>,
+          props.overlayHost!,
+        )
+      : null;
+
   return (
     <div className="panel small" style={{ marginTop: 8 }} data-testid="game-live">
       {overlay}
+      {infoBox}
       {trailBox}
       {campBox}
       {hudBox}

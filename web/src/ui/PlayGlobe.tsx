@@ -76,8 +76,8 @@ import {
 } from "../engine/density";
 import { MAP_TASK_TICKS, troopMarkers } from "../engine/mapTroops";
 import type { LocationRec } from "../engine/world";
-import { clampMapView, MAP_SCROLL } from "../engine/globe";
-import { GameTablat, GlobeView } from "../game/globeRender";
+import { clampMapView, MAP_SCROLL, mapScreenPos } from "../engine/globe";
+import { GameTablat, GlobeView, MAP_VIEW } from "../game/globeRender";
 import {
   type DensityCaption,
   drawDensityWindow,
@@ -146,6 +146,8 @@ import {
   takeFrom,
 } from "../engine/troopOrders";
 import { SpiceStats } from "./SpiceStats";
+import { mapInfo, type MapInfoOptions } from "../engine/mapInfo";
+import { MapInfoLayer, useInfoSettings } from "./MapInfoLayer";
 
 export type GameScreen = "room" | "map" | "globe";
 
@@ -205,6 +207,8 @@ export function useGlobeAssets(
   return out;
 }
 
+const s16 = (v: number) => ((v & 0xffff) << 16) >> 16;
+
 export interface PlayGlobeProps {
   screen: "map" | "globe";
   setScreen: (s: GameScreen) => void;
@@ -238,6 +242,8 @@ export interface PlayGlobeProps {
   leaderFace?: CloseUpImage | null;
   active: boolean;
   disabled?: boolean;
+  /** ours: what the info layer shows besides the save (the quests up, the botanists' camp) */
+  info?: MapInfoOptions;
 }
 
 interface Script {
@@ -295,6 +301,9 @@ export function PlayGlobe(props: PlayGlobeProps) {
   /** what the rebuild leaves out of the last order (shown under the map) */
   const [orderNote, setOrderNote] = useState<{ done: string[]; missing: string[] } | null>(null);
   const [busy, setBusy] = useState(false);
+  /** ours: the info layer over the map, and the pointer over the picture for its card */
+  const [infoSettings, setInfoSettings] = useInfoSettings();
+  const [hoverPt, setHoverPt] = useState<{ x: number; y: number } | null>(null);
   const [, setFrame] = useState(0);
   const repaint = () => setFrame((f) => f + 1);
 
@@ -308,6 +317,7 @@ export function PlayGlobe(props: PlayGlobeProps) {
   // the map screen's picture (fb1) for this view; the box goes on the screen over it
   const mapArt = useMemo(() => ({ onmap: assets.onmap, icones: assets.icones }), [assets]);
   const markers = useMemo(() => mapMarkers(mem, map, view), [mem, map, view, props.rev]); // eslint-disable-line react-hooks/exhaustive-deps
+  const info = useMemo(() => mapInfo(mem, map, props.info), [mem, map, props.rev, props.info, cellsRev]); // eslint-disable-line react-hooks/exhaustive-deps
   const mapFb = useMemo(() => {
     const fb = new Uint8Array(VIEW_W * VIEW_H);
     drawMapScreen(fb, mapArt, map.cells, tab, view, markers);
@@ -1035,9 +1045,11 @@ export function PlayGlobe(props: PlayGlobeProps) {
           style={{ width: "100%", display: "block", imageRendering: "pixelated", background: "#000", cursor: drag ? "grabbing" : (screen === "globe" && overGlobe) || hoverName || dHover.strip ? "pointer" : "default" }}
           onMouseMove={(e) => {
             const p = at(e);
+            if (p.x !== hoverPt?.x || p.y !== hoverPt?.y) setHoverPt(p);
             pointer.move(p.x, p.y);
           }}
           onMouseLeave={() => {
+            setHoverPt(null);
             pointer.leave();
             pointer.up();
           }}
@@ -1051,6 +1063,22 @@ export function PlayGlobe(props: PlayGlobeProps) {
             pointer.click(p.x, p.y);
           }}
         />
+        {info && (
+          <MapInfoLayer
+            info={info}
+            pos={(lon, lat) => {
+              const p = mapScreenPos(map, view, lon, lat);
+              return { x: s16(p.x), y: s16(p.y) };
+            }}
+            clip={MAP_VIEW}
+            settings={infoSettings}
+            onSettings={setInfoSettings}
+            hover={hoverPt}
+            tags={screen === "map" && !density && !contact && !order}
+            testid="play-map-info"
+            frameH={VIEW_H}
+          />
+        )}
         {orderNote && screen === "map" && (
           <div className="small" style={{ position: "absolute", left: 8, top: 4, right: 8, background: "#000a", padding: "2px 6px", borderRadius: 4, pointerEvents: "none" }} data-testid="play-order-note">
             {orderNote.done.length > 0 && <div>✓ {orderNote.done.join("; ")}</div>}

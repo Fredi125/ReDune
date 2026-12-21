@@ -308,3 +308,27 @@ tr.clickable:hover { background: #ffffff08; cursor: pointer; }
 .hd-key { display: flex; gap: 6px; align-items: flex-start; padding: 4px 6px; border: 1px solid var(--border); border-radius: 6px; }
 .hd-key img { width: 72px; height: 34px; object-fit: cover; border: 1px solid var(--border); }
 .hd-key.used { border-color: #5fbf6a; box-shadow: inset 0 0 0 1px #5fbf6a55; }
+
+/* The map's info layer (ours, MapInfoLayer.tsx): over the map screen, in the game picture's box */
+.map-info { position: absolute; inset: 0; pointer-events: none; container-type: size; z-index: 3; }
+.map-info-in { position: absolute; inset: 0; font-size: clamp(9px, 1.3cqw, 15px); line-height: 1.2; color: #f0e0c0; }
+.map-info-lines { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
+.map-info-reach { fill: #4fc3f70f; stroke: #4fc3f7b0; stroke-width: 1.5; stroke-dasharray: 5 4; vector-effect: non-scaling-stroke; }
+.map-info-route { fill: none; stroke: #e8a838; stroke-width: 2; stroke-dasharray: 4 3; vector-effect: non-scaling-stroke; }
+.map-info-route.hark { stroke: #ff5a4a; }
+.map-info-tag { position: absolute; transform: translateY(-50%); display: flex; gap: 0.3em; align-items: center; padding: 0 0.3em; border-radius: 0.35em; background: #0b0805c8; border: 1px solid #ffffff26; white-space: nowrap; font-size: 0.85em; }
+.map-info-tag.far { opacity: 0.72; }
+.map-info-hark { color: #ff7a6a; }
+.map-info-badge { color: #ffd36a; }
+.map-info-quest { color: #ffd36a; }
+.map-info-bar { display: inline-block; width: 1.8em; height: 0.45em; background: #ffffff26; border-radius: 0.2em; overflow: hidden; }
+.map-info-bar > span { display: block; height: 100%; background: var(--amber); }
+.map-info-card { position: absolute; max-width: 52%; padding: 0.4em 0.6em; border-radius: 0.4em; background: #120c06f0; border: 1px solid var(--amber); font-size: 0.95em; line-height: 1.35; box-shadow: 0 4px 18px #000a; }
+.map-info-card-title { font-weight: 600; color: var(--amber); margin-bottom: 0.15em; }
+.map-info-strip { position: absolute; pointer-events: auto; padding: 0.25em 0.45em; border-radius: 0.4em; background: #0b0805d0; border: 1px solid #ffffff1f; font-size: 0.9em; cursor: default; }
+.map-info-strip-head { display: flex; gap: 0.3em; flex-wrap: wrap; }
+.map-info-btn { font: inherit; font-size: 0.92em; padding: 0.05em 0.45em; border-radius: 0.3em; border: 1px solid #ffffff38; background: transparent; color: inherit; cursor: pointer; }
+.map-info-btn:hover { border-color: var(--amber); }
+.map-info-btn.on { border-color: var(--amber); color: var(--amber); }
+.map-info-line { margin-top: 0.15em; }
+.map-info-line.warn { color: #ffb36a; }

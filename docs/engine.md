@@ -646,6 +646,60 @@ Life's 50 is), Paul's reach once his powers wake (DS:0x1176 ≥ 2, the
 sietches in reach from where you are), your troops by job and men, the
 Harkonnens', sietches found, fortresses held, and who follows you.
 
+### The map's info layer
+
+Also not in the original (`engine/mapInfo.ts`, `ui/MapInfoLayer.tsx`): labels
+over SEE DUNE MAP in the Play tab and over the original game's map screen
+in the Game tab. `mapInfo(mem, map, opts)` reads memory and never changes it
+(forecasts run on `mem.clone()`):
+
+* **Per place found** (+0x0A bit 7 clear): its kind (calc_SAL_index's
+  ranges), spice kept +0x11 and density +0x12, prospected (bit 6), wind-trap
+  (bit 5) and water +0x1B, under attack (bit 1), equipment +0x14…+0x1A, the
+  troops in its list (+9, then each one's +1) with their job (+3 & 0x0F),
+  men (+0x1A), Harkonnens (+0x10 bit 7) and equipment (+0x19), in Paul's
+  reach or not (contactDistance), the troops on their way to it, and its
+  quest (the foot map's `questTime`, gone once done or past its days; B
+  only after the Water of Life, as on foot).
+* **Paul's reach** as an outline round you: contactDistance rounds the
+  longitude down by your row's step, so the edge is (reach + 1) · step − 1
+  across and reach rows up and down (none before DS:0x1176 ≥ 2, none once
+  he reaches all of Dune).
+* **Troops on the move** (+3 bit 6): their route an hour at a time, 4 steps
+  or 8 with an ornithopter, loc_08604's step on a copy until within 7 cells
+  (`troopArrival`). The next hour is exact; further out it's an estimate
+  ("about"): the coin DS:0 is rotated by every troop and the rest of the
+  hour too (a 26-hour trip in ModMe.SAV takes 27). Running the whole update
+  ahead isn't done: the random numbers (`engine/random.ts`) live outside
+  memory and the update writes the map.
+* **The Emperor** (`emperorForecast`, loc_020A4): the next demand's day
+  (DS:0x118D) and range, (224…287) · (150 · DS:0xC3 + 100) / 256, × (511 −
+  2 · mood) / 256 when DS:0xBE bit 7 is clear; a demand waiting (DS:0xBF bit
+  4): days late and the days left before loc_02131 ends the game, by mood;
+  the last chapters' countdown (DS:0xC2).
+* **The next raid** (`raidForecast`, loc_01F64): the first hour 4 on an even
+  day past the gates (0x70 hours after DS:0x1154 before chapter 0x3C, one
+  skipped when DS:0x11BC is set), a 1 in 2 coin, the sietch and fortress
+  ui_comm picks (on a copy: it writes the place's variables).
+
+The layer: tags by each place (troops lens: your men and their job, the
+Harkonnens', quests ❗ with days left; spice lens: spice kept, density,
+harvesters), a card for the place under the pointer, the outline and routes
+clipped to the map's view (MAP_VIEW), and a strip at the bottom: the
+Emperor, the raid, quests up and Paul's reach, troops on the move; buttons
+for off, the lenses and folding (kept per browser, `redune.mapInfo`). Tags
+hide while the density window, a troop contact or an order is up. The
+strip's clicks don't reach the game.
+
+**In the Game tab** the live link adds four reads that aren't in a save:
+DS:0x46EB (0x80 on the map screen, set at loc_05A7E and cleared by
+loc_05ADF; 0xC0 while SEE SPICE DENSITY is open), the view's centre
+DS:0x197C / 0x197E, and DS:0x1954 (the troop whose leader is talking).
+Places are put where the game draws them (`mapScreenPos`), the layer is
+shown only while DS:0x46EB has bit 7 and hides its tags with the density
+window or a leader's box. Checked with the stand-in program showing the map
+screen: tags, card, lenses, scrolling, density, leaving the map.
+
 ### The screen: panel, menus, close-ups
 
 The Play tab draws the game's 320×200 screen: the room in rows 0–151 and

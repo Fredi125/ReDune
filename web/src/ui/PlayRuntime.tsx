@@ -101,6 +101,7 @@ import { CloseUps, closeUpImage, drawCloseUp, drawSpeech, PlayPanel, speakingMs,
 import { type GameScreen, PlayGlobe, useGlobeAssets } from "./PlayGlobe";
 import { downloadBytes, fetchGame, hex, Panel, Tag } from "./shared";
 import { StatusPanel } from "./StatusPanel";
+import { infoOptions } from "./MapInfoLayer";
 import { gameStatus } from "../engine/status";
 import { useIncoming, useOpenIn } from "./routing";
 
@@ -1136,6 +1137,8 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
       live = false;
     };
   }, [bookOpen, bookPic, files]);
+  /** ours: the quests and the camp for the map's info layer */
+  const mapInfoOpts = useMemo(() => (mem ? infoOptions(mem, events.rules, footMaps.current.done, travel?.map ?? null) : undefined), [mem, rev, events.rules, travel?.map]); // eslint-disable-line react-hooks/exhaustive-deps
   const screenPal = useMemo(() => panelPalette(showing?.palette ?? scene?.palette ?? new Map(), panelArt?.por ?? null), [showing, scene, panelArt]);
   const overlay = useRef<HTMLCanvasElement>(null);
   /** the end's text (string reason + 0xBA) over the picture */
@@ -1592,6 +1595,7 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
                 talk={(numbers) => (texts?.cf ? makeCtx(texts.cf, mem, (l) => phraseText(l, numbers)) : null)}
                 leaderFace={leaderFace}
                 infoBox={screen === "map"}
+                info={mapInfoOpts}
                 active={active}
                 disabled={sun > 0 || !!cut}
               />
