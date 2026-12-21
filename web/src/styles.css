@@ -267,13 +267,16 @@ tr.clickable:hover { background: #ffffff08; cursor: pointer; }
 /* profile bar (app header) */
 .profile-bar { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin-right: 8px; }
 .profile-bar select { max-width: 260px; }
-.profile-bar-menu { position: relative; }
-.profile-bar-pop {
+.profile-bar-menu, .menu-wrap { position: relative; }
+.profile-bar-pop, .menu-pop {
   position: absolute; right: 0; top: calc(100% + 4px); z-index: 20; min-width: 220px;
   display: flex; flex-direction: column; gap: 4px; padding: 8px;
   background: var(--panel, #15120d); border: 1px solid var(--border); border-radius: 6px; box-shadow: 0 6px 20px #0008;
 }
-.profile-bar-pop .btn { text-align: left; }
+.profile-bar-pop .btn, .menu-pop .btn { text-align: left; }
+.menu-pop { min-width: 0; white-space: nowrap; }
+.btn .icon { vertical-align: -2px; }
+.game-fullscreen { display: inline-flex; align-items: center; gap: 6px; }
 .save-pack { display: flex; flex-direction: column; gap: 4px; min-width: 300px; }
 .profile-bar-pop hr { border: 0; border-top: 1px solid var(--border); margin: 4px 0; width: 100%; }
 

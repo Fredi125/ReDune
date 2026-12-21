@@ -114,6 +114,50 @@ const HD_KEY_LABEL = "`";
 const isSave = (p: string) => /\.SAV$/i.test(p) && !p.includes("/");
 const baseName = (p: string) => p.replace(/\\/g, "/").split("/").pop() || p;
 
+/** Screenshots: as shown, or the game's own 320×200 pixels (a reference for an HD repaint). */
+function ScreenshotMenu(props: { disabled: boolean; onShot: (original: boolean) => void }) {
+  const [open, setOpen] = useState(false);
+  const box = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const close = (e: MouseEvent) => {
+      if (box.current && !box.current.contains(e.target as Node)) setOpen(false);
+    };
+    document.addEventListener("mousedown", close);
+    return () => document.removeEventListener("mousedown", close);
+  }, [open]);
+  const shot = (original: boolean) => {
+    setOpen(false);
+    props.onShot(original);
+  };
+  return (
+    <div className="menu-wrap" ref={box}>
+      <button className="btn" data-testid="game-shot" disabled={props.disabled} onClick={() => setOpen((o) => !o)} title={props.disabled ? "Start the game to take a screenshot" : "Take a screenshot"}>
+        📷 ▾
+      </button>
+      {open && !props.disabled && (
+        <div className="menu-pop">
+          <button className="btn" data-testid="game-shot-shown" onClick={() => shot(false)} title="What you see, with the upscaling filter and HD pictures">
+            📷 as shown
+          </button>
+          <button className="btn" data-testid="game-shot-original" onClick={() => shot(true)} title="The game's own frame, pixel for pixel: send it as a reference for an HD repaint">
+            🖼 the game's 320×200 pixels
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** Four corners pointing out. */
+function FullscreenIcon() {
+  return (
+    <svg className="icon" viewBox="0 0 16 16" width="14" height="14" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M1.5 5.5v-4h4M10.5 1.5h4v4M14.5 10.5v4h-4M5.5 14.5h-4v-4" />
+    </svg>
+  );
+}
+
 export function GameStudio(props: { active?: boolean }) {
   const active = props.active ?? true;
   const openIn = useOpenIn();
@@ -1001,14 +1045,9 @@ export function GameStudio(props: { active?: boolean }) {
             >
               🚶 Continue in Play tab
             </button>
-            <button className="btn" onClick={fullscreen} title="Fullscreen (Esc to leave)">
-              ⛶
-            </button>
-            <button className="btn" disabled={run === "idle"} onClick={() => screenshot(false)} title="Screenshot as shown (with the filter)">
-              📷
-            </button>
-            <button className="btn" disabled={run === "idle"} onClick={() => screenshot(true)} title="Screenshot at the game's own resolution (320×200), e.g. as a reference for an HD repaint">
-              📷 320×200
+            <ScreenshotMenu disabled={run === "idle"} onShot={screenshot} />
+            <button className="btn game-fullscreen" data-testid="game-fullscreen" onClick={fullscreen} title="Play full screen (Esc to leave)">
+              <FullscreenIcon /> Full screen
             </button>
           </div>
         }
