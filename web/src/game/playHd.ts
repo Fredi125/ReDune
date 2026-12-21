@@ -11,7 +11,10 @@
  * - views lit by the sky `HD/VIEW/<BACKDROP>@<LL>.PNG` (a location from
  *   outside, and in the rebuilt game also the desert: DN20–38, VG01–10, SUN)
  *   and the palace balcony, recoloured to the hour with the Game tab's
- *   colour transfer (hdSky.ts, on the CPU here: once per light).
+ *   colour transfer (hdSky.ts, on the CPU here: once per light);
+ * - a village's squares `HD/VILLAGE/<TILE><n>.PNG` (else the village's view,
+ *   mirrored for the houses) with the people met there `HD/QUEST/<ID>.PNG`
+ *   at their spots `HD/VILLAGE/<TILE><n>.JSON` (hdVillage.ts).
  *
  * The picture is drawn at its own size (at most MAX_W wide) over the
  * 320×152 room; the figures go on top: the game's own pixels scaled up
@@ -41,6 +44,8 @@ import {
 import { buildCharAtlas, type CharAtlas } from "./hdRooms";
 import { applyColourMap, fitVehiclePicture, parseVehiclePath, vehicleArtOf, vehicleColourMap, vehicleInfo, vehicleOutline, VEHICLES } from "./hdVehicles";
 import { bandTransfer, colourTransfer, packPalette, pickKey, refStats, tintPicture, type RefStats } from "./hdSky";
+import { parseQuestCharPath, parseVillagePath } from "./hdVillage";
+import { questCharKey, questCharOfKey, villageTileId } from "../engine/villages";
 
 type HdFile = { path: string; blob: Blob };
 const N = ROOM_W * ROOM_H;
@@ -92,6 +97,24 @@ export function indexPlayHd(files: readonly HdFile[]): PlayHdIndex {
       key.push(`${k}:${f.blob.size}`);
       continue;
     }
+    const vil = parseVillagePath(k);
+    if (vil) {
+      const id = villageTileId(vil.view, vil.tile);
+      if (vil.spots) spots.set(id, f);
+      else {
+        const g = pictures.get(id);
+        if (g) g.push({ ref: { id, sky: null }, file: f });
+        else pictures.set(id, [{ ref: { id, sky: null }, file: f }]);
+      }
+      key.push(`${k}:${f.blob.size}`);
+      continue;
+    }
+    const qc = parseQuestCharPath(k);
+    if (qc) {
+      if (!chars.has(questCharKey(qc))) chars.set(questCharKey(qc), f);
+      key.push(`${k}:${f.blob.size}`);
+      continue;
+    }
     const pl = parsePlacePath(k);
     const sid = pl ? (pl.spots ? placeId(pl.folder, pl.room) : null) : parseSpotsPath(k);
     const look = sid || pl ? null : parseCharPath(k);
@@ -108,8 +131,9 @@ export function indexPlayHd(files: readonly HdFile[]): PlayHdIndex {
   return { pictures, spots, chars, key: key.sort().join("|") };
 }
 
-/** Which picture a scene shows: a room's (by its section byte) or a view's (by its backdrop). */
+/** Which picture a scene shows: a room's (by its section byte), a village square's, or a view's (by its backdrop). */
 export function hdTargetOf(scene: Scene): { id: string; skyLit: boolean } | null {
+  if (scene.hdId) return { id: scene.hdId, skyLit: true };
   if (!scene.salFile || !scene.sheet) return scene.backdrop ? { id: hdViewId(scene.backdrop), skyLit: true } : null;
   if (scene.sectionByte === null) return null;
   return { id: hdRoomId(scene.salFile, scene.sectionByte), skyLit: scene.skyLit };
@@ -120,7 +144,11 @@ export function hdTargetOf(scene: Scene): { id: string; skyLit: boolean } | null
  * (`folder`, its HD/PLACE folder) its own picture of the room first, else the
  * one of the room it borrows.
  */
-export function hdPicturesFor(index: PlayHdIndex, scene: Scene, folder: string | null = null): { id: string; skyLit: boolean; group: { ref: HdRef; file: HdFile }[] } | null {
+export function hdPicturesFor(
+  index: PlayHdIndex,
+  scene: Scene,
+  folder: string | null = null,
+): { id: string; skyLit: boolean; group: { ref: HdRef; file: HdFile }[]; flip?: boolean } | null {
   const t = hdTargetOf(scene);
   if (!t) return null;
   if (folder && scene.roomNo !== null) {
@@ -129,7 +157,21 @@ export function hdPicturesFor(index: PlayHdIndex, scene: Scene, folder: string |
     if (g?.length) return { id: own, skyLit: t.skyLit, group: g };
   }
   const group = index.pictures.get(t.id);
-  return group?.length ? { ...t, group } : null;
+  if (group?.length) return { ...t, group };
+  // a village's square without a picture of its own: the village's view's, mirrored like the square
+  if (scene.hdId && scene.backdrop) {
+    const id = hdViewId(scene.backdrop);
+    const g = index.pictures.get(id);
+    if (g?.length) return { id, skyLit: true, group: g, flip: !!scene.mirrored };
+  }
+  return null;
+}
+
+/** Will a figure be drawn from an HD picture: its own (a village's person), else its look's (null: the game's pixels). */
+export function figurePicKey(fig: SceneFigure, pics: { has(k: number): boolean } | null): number | null {
+  if (!pics) return null;
+  if (fig.hdLook !== undefined && pics.has(fig.hdLook)) return fig.hdLook;
+  return pics.has(fig.look) ? fig.look : null;
 }
 
 /** Palette indices the empty room uses, and how often. */
@@ -183,12 +225,16 @@ export interface PlacedFigure {
   tilt: number;
   /** It has an HD picture. */
   pic: boolean;
+  /** …its key in the atlas (a village person's own, else the look's). */
+  picKey: number;
 }
 
 export function placeFigures(scene: Scene, spots: Spots, pics: ReadonlySet<number> | null): PlacedFigure[] {
   return scene.figures.map((fig) => {
-    const p: SpotPlace = fig.slot ? spots[spotKey(fig.slot)] ?? NO_PLACE : NO_PLACE;
-    return { fig, dst: placeBox(fig.box, p), cut: p.cut ?? Infinity, tilt: p.cut === undefined ? 0 : p.tilt ?? 0, pic: !!pics?.has(fig.look) };
+    const key = fig.spot ?? (fig.slot ? spotKey(fig.slot) : null);
+    const p: SpotPlace = key ? spots[key] ?? NO_PLACE : NO_PLACE;
+    const pk = figurePicKey(fig, pics);
+    return { fig, dst: placeBox(fig.box, p), cut: p.cut ?? Infinity, tilt: p.cut === undefined ? 0 : p.tilt ?? 0, pic: pk !== null, picKey: pk ?? fig.look };
   });
 }
 
@@ -272,9 +318,10 @@ export class PlayHd {
     private vehicleSheets: ReadonlyMap<string, SpriteFile | null> = new Map(),
   ) {}
 
-  /** Is there a picture for this scene (`folder`: a new place's own pictures)? */
+  /** Is there a picture for this scene (`folder`: a new place's own pictures)? A village's square: or a picture of one of its people. */
   has(scene: Scene, folder: string | null = null): boolean {
-    return !!hdPicturesFor(this.index, scene, folder);
+    if (hdPicturesFor(this.index, scene, folder)) return true;
+    return !!scene.hdId && scene.figures.some((f) => figurePicKey(f, this.index.chars) !== null);
   }
 
   private bitmap(f: HdFile): Promise<ImageBitmap | null> {
@@ -316,7 +363,8 @@ export class PlayHd {
           }
           continue;
         }
-        const o = this.pers ? lookOutline(lookSprites(this.pers, look)) : null;
+        // a village's person: fitted by the outline of the look drawn for them
+        const o = this.pers ? lookOutline(lookSprites(this.pers, questCharOfKey(look)?.look ?? look)) : null;
         if (o) outlines.set(look, o);
       }
       this.atlas = buildCharAtlas(this.index.chars, outlines, this.problems, fits).catch(() => null);
@@ -337,10 +385,13 @@ export class PlayHd {
   /**
    * The scene with its HD picture, or null (no picture: show the original).
    * `under` draws over the picture before the figures (the botanists' camp).
+   * A village's square without any picture (`bare`, or when one of its
+   * people has a picture): the game's view scaled up sharp, the people
+   * over it at their spots.
    */
-  async compose(scene: Scene, folder: string | null = null, under?: (ctx: Ctx2D, width: number, height: number) => void): Promise<HdFrame | null> {
+  async compose(scene: Scene, folder: string | null = null, under?: (ctx: Ctx2D, width: number, height: number) => void, bare = false): Promise<HdFrame | null> {
     const found = hdPicturesFor(this.index, scene, folder);
-    if (!found) return null;
+    if (!found) return scene.hdId && (bare || this.has(scene)) ? this.composeBare(scene) : null;
     let pick = found.group.find((g) => g.ref.sky === null) ?? found.group[0];
     let tintFrom: number | null = null;
     let lit: ReturnType<typeof chooseLight> = null;
@@ -364,15 +415,40 @@ export class PlayHd {
     const ctx = ctxOf(out);
     ctx.imageSmoothingEnabled = true;
     ctx.imageSmoothingQuality = "high";
+    const flip = !!found.flip;
     if (tintFrom !== null && lit) {
-      ctx.drawImage(await this.tint(scene, found.id, pick.file.path, bmp, width, height, lit), 0, 0);
-    } else ctx.drawImage(bmp, 0, 0, width, height);
+      ctx.drawImage(await this.tint(scene, found.id, pick.file.path, bmp, width, height, lit, flip), 0, 0);
+    } else drawFlipped(ctx, bmp, width, height, flip);
     under?.(ctx, width, height);
 
-    // The figures. Views have no character slots of their own; the balcony and the garden do.
-    const spots = found.id.startsWith("view/") ? {} : await this.spots(found.id);
+    // The figures. Views have no character slots of their own; the balcony, the garden and a village's squares do.
+    const spots = scene.hdId ? await this.spots(scene.hdId) : found.id.startsWith("view/") ? {} : await this.spots(found.id);
     const { placed, cover, hdFigures } = await this.drawFigures(scene, ctx, width, spots);
     return { canvas: out, width, height, owner: hdOwnerMap(scene, placed, cover), path: pick.file.path, tinted: tintFrom, hdFigures };
+  }
+
+  /** A village's square without a picture: the game's view scaled up (sharp), its people over it. */
+  private async composeBare(scene: Scene): Promise<HdFrame> {
+    const width = MAX_W;
+    const height = Math.round((width * ROOM_H) / ROOM_W);
+    const out = makeCanvas(width, height);
+    const ctx = ctxOf(out);
+    const img = new ImageData(ROOM_W, ROOM_H);
+    for (let i = 0; i < N; i++) {
+      if (!scene.roomDrawn[i]) continue;
+      const c: RGB = scene.palette.get(scene.room[i]) ?? [0, 0, 0];
+      img.data[i * 4] = c[0];
+      img.data[i * 4 + 1] = c[1];
+      img.data[i * 4 + 2] = c[2];
+      img.data[i * 4 + 3] = 255;
+    }
+    const small = makeCanvas(ROOM_W, ROOM_H);
+    ctxOf(small).putImageData(img, 0, 0);
+    ctx.imageSmoothingEnabled = false;
+    ctx.drawImage(small as CanvasImageSource, 0, 0, width, height);
+    const spots = scene.hdId ? await this.spots(scene.hdId) : {};
+    const { placed, cover, hdFigures } = await this.drawFigures(scene, ctx, width, spots);
+    return { canvas: out, width, height, owner: hdOwnerMap(scene, placed, cover), path: "", tinted: null, hdFigures };
   }
 
   /**
@@ -397,18 +473,18 @@ export class PlayHd {
   }
 
   /** A sky-lit picture recoloured from the light it was painted for to the scene's (kept per light). */
-  private async tint(scene: Scene, id: string, path: string, bmp: ImageBitmap, w: number, h: number, lit: NonNullable<ReturnType<typeof chooseLight>>): Promise<Canvas2D> {
-    const key = `${path}|${w}|${scene.sky}|${hashPal(lit.now)}`;
+  private async tint(scene: Scene, id: string, path: string, bmp: ImageBitmap, w: number, h: number, lit: NonNullable<ReturnType<typeof chooseLight>>, flip = false): Promise<Canvas2D> {
+    const key = `${path}|${w}|${scene.sky}|${hashPal(lit.now)}|${flip ? 1 : 0}`;
     const hit = this.tinted.get(key);
     if (hit) return hit;
     const ref = roomImage(scene, lit.pal);
     let coeffs: Float32Array;
-    if (id.startsWith("place/")) {
-      // A new place's own picture isn't painted over the borrowed view pixel
+    if (id.startsWith("place/") || id.startsWith("village/")) {
+      // A new place's own picture (a village's square too) isn't painted over the borrowed view pixel
       // for pixel: recoloured by height only, so the original's shapes don't show through.
       coeffs = bandTransfer(ref, roomImage(scene, lit.now));
     } else {
-      const statsKey = `${id}|${path}|${lit.light}`;
+      const statsKey = `${id}|${path}|${lit.light}|${flip ? 1 : 0}`;
       let st = this.stats.get(statsKey);
       if (!st) {
         st = refStats(ref);
@@ -420,7 +496,7 @@ export class PlayHd {
     const cx = ctxOf(c);
     cx.imageSmoothingEnabled = true;
     cx.imageSmoothingQuality = "high";
-    cx.drawImage(bmp, 0, 0, w, h);
+    drawFlipped(cx, bmp, w, h, flip);
     const img = cx.getImageData(0, 0, w, h);
     tintPicture(img.data, w, h, coeffs, img.data);
     cx.putImageData(img, 0, 0);
@@ -461,7 +537,7 @@ export class PlayHd {
 
   /** A figure's HD picture over its whole box, hidden by the furniture in front where the game's figure was. */
   private figurePicture(f: PlacedFigure, atlas: CharAtlas, cover: Uint8Array | null, s: number, tint: Float32Array | null = null) {
-    const r = atlas.rects.get(f.fig.look);
+    const r = atlas.rects.get(f.picKey);
     if (!r) return null;
     const src = f.fig.box;
     const im = atlas.image as CanvasImageSource;
@@ -527,6 +603,19 @@ export class PlayHd {
     }
     return { canvas: c, x, y };
   }
+}
+
+/** Draw a picture over the whole canvas, mirrored left to right with `flip` (a village's houses: its view mirrored). */
+function drawFlipped(ctx: Ctx2D, img: CanvasImageSource, w: number, h: number, flip: boolean) {
+  if (!flip) {
+    ctx.drawImage(img, 0, 0, w, h);
+    return;
+  }
+  ctx.save();
+  ctx.translate(w, 0);
+  ctx.scale(-1, 1);
+  ctx.drawImage(img, 0, 0, w, h);
+  ctx.restore();
 }
 
 /** A vehicle's colour map from daylight (its picture's light) to the scene's, on its own colours. */

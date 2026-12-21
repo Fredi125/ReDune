@@ -53,6 +53,8 @@ import {
 } from "../game/hdChars";
 import { hdRoomId, ROOM_H, ROOM_W } from "../game/hdOverlay";
 import { charPrompt, CHAR_INFO } from "../game/hdPrompts";
+import { parseQuestCharPath } from "../game/hdVillage";
+import { questChar } from "../engine/villages";
 import { renderRoomIndexed } from "../game/roomRender";
 import { useProfiles } from "./ProfileContext";
 import { downloadBytes } from "./shared";
@@ -157,6 +159,140 @@ export interface SpotsEditor {
 }
 
 /**
+ * A spots file's draft (the Rooms tab's placement editors): what's saved in
+ * the active profile, the draft on top (kept per profile and file, with
+ * undo, until Save or Cancel), and the changes. `keys`: the spots' keys in
+ * the file, in the order the editor numbers them.
+ */
+export function useSpotsDraft(id: string, path: string, keys: string[]) {
+  const pf = useProfiles();
+  const file = useMemo(() => (path ? (pf.active?.files ?? []).find((f) => keyOf(f.path) === keyOf(path)) ?? null : null), [pf.active, path]);
+  const [saved, setSaved] = useState<{ id: string; spots: Spots } | null>(null);
+  useEffect(() => {
+    let live = true;
+    if (!file) setSaved({ id, spots: {} });
+    else file.blob.text().then((t) => live && setSaved({ id, spots: parseSpots(t) }));
+    return () => {
+      live = false;
+    };
+  }, [file, id]);
+  const ready = saved?.id === id;
+  const savedSpots = useMemo(() => (ready ? saved!.spots : {}), [ready, saved]);
+
+  const [, setTick] = useState(0);
+  useEffect(() => {
+    guardUnload();
+    const f = () => setTick((t) => t + 1);
+    draftSubs.add(f);
+    return () => {
+      draftSubs.delete(f);
+    };
+  }, []);
+  const dkey = `${pf.activeId}|${id}`;
+  const draft = drafts.get(dkey);
+  const spots = draft?.spots ?? savedSpots;
+  const dirty = isDirty(id, draft);
+  const [status, setStatus] = useState("");
+  const [sel, setSel] = useState<number | null>(null);
+  useEffect(() => {
+    setSel(null);
+    setStatus("");
+  }, [id]);
+
+  const change = useCallback(
+    (next: (cur: Spots) => Spots) => {
+      if (!ready) return;
+      const d = drafts.get(dkey) ?? { spots: savedSpots, base: encodeSpots(id, savedSpots), undo: [], redo: [], at: 0 };
+      const now = Date.now();
+      const undo = now - d.at > UNDO_GAP_MS ? [...d.undo, d.spots].slice(-UNDO_MAX) : d.undo;
+      setDraft(dkey, { ...d, spots: next(d.spots), undo, redo: [], at: now });
+      setStatus("");
+    },
+    [ready, dkey, id, savedSpots],
+  );
+
+  const [moveAll, setMoveAll] = useState(false);
+  const placeOf = useCallback((i: number) => (keys[i] ? spots[keys[i]] ?? NO_PLACE : NO_PLACE), [keys, spots]);
+  const update = useCallback(
+    (i: number, f: (p: SpotPlace) => SpotPlace) =>
+      change((cur) => {
+        const out = { ...cur };
+        const targets = moveAll ? keys.map((_, k) => k) : [i];
+        const was = cur[keys[i]] ?? NO_PLACE;
+        const base = f(was);
+        for (const k of targets) {
+          const key = keys[k];
+          const p = cur[key] ?? NO_PLACE;
+          // Moving everyone: the same step for each; sizes and cuts stay each spot's own.
+          out[key] = k === i ? base : { ...p, dx: p.dx + base.dx - was.dx, dy: p.dy + base.dy - was.dy };
+        }
+        return out;
+      }),
+    [change, keys, moveAll],
+  );
+  const resetAll = useCallback(() => change(() => ({})), [change]);
+
+  const save = useCallback(async () => {
+    const d = drafts.get(dkey);
+    if (!d || !isDirty(id, d)) return;
+    const next = d.spots;
+    const moved = Object.values(next).some((p) => !isUnmoved(p));
+    if (!moved) {
+      if (file) await pf.revert(keyOf(path));
+      setStatus(file ? `Saved: every figure is back where the game puts it (${path} removed from “${pf.active?.name ?? ""}”).` : "Nothing to save: every figure is where the game puts it.");
+    } else {
+      const done = await pf.addFiles([{ path, blob: new Blob([encodeSpots(id, next)], { type: "application/json" }) }], "rooms");
+      if (!done) {
+        setStatus("Couldn't save the placement in a profile.");
+        return;
+      }
+      setStatus(`Saved in “${done.profile.name}” as ${path}. The Game tab uses it right away.`);
+    }
+    setSaved({ id, spots: moved ? next : {} });
+    setDraft(dkey, null);
+  }, [dkey, file, id, path, pf]);
+  const cancel = useCallback(() => {
+    setDraft(dkey, null);
+    setStatus("Changes cancelled: back to the saved placement.");
+  }, [dkey]);
+  const undo = useCallback(() => {
+    const d = drafts.get(dkey);
+    if (!d?.undo.length) return;
+    setDraft(dkey, { ...d, spots: d.undo[d.undo.length - 1], undo: d.undo.slice(0, -1), redo: [...d.redo, d.spots], at: 0 });
+  }, [dkey]);
+  const redo = useCallback(() => {
+    const d = drafts.get(dkey);
+    if (!d?.redo.length) return;
+    setDraft(dkey, { ...d, spots: d.redo[d.redo.length - 1], redo: d.redo.slice(0, -1), undo: [...d.undo, d.spots], at: 0 });
+  }, [dkey]);
+  const otherDrafts = [...drafts.entries()]
+    .filter(([k, d]) => k !== dkey && k.startsWith(`${pf.activeId}|`) && isDirty(roomOfDraft(k), d))
+    .map(([k]) => roomOfDraft(k));
+
+  return {
+    spots,
+    saved: savedSpots,
+    placeOf,
+    sel,
+    select: setSel,
+    update,
+    moveAll,
+    setMoveAll,
+    resetAll,
+    save,
+    cancel,
+    undo,
+    redo,
+    canUndo: !!draft?.undo.length,
+    canRedo: !!draft?.redo.length,
+    status,
+    dirty,
+    otherDrafts,
+    ready,
+  };
+}
+
+/**
  * The spot editor's state for an indoor room with an HD picture (null
  * otherwise, or while PERS.HSQ loads).
  */
@@ -170,7 +306,6 @@ export function useSpotsEditor(opts: {
   source: AssetSource;
   enabled: boolean;
 }): SpotsEditor | null {
-  const pf = useProfiles();
   const { sal, sectionByte, section, sprites, palette, source, enabled } = opts;
   const id = sectionByte !== null && sal ? hdRoomId(sal, sectionByte) : "";
   const path = sectionByte !== null && sal ? hdSpotsPath(sal, sectionByte) : "";
@@ -237,109 +372,8 @@ export function useSpotsEditor(opts: {
     });
   }, [pers, palette, owner, covers, slots, previewLook, pics, mix]);
 
-  // The spots saved in the active profile, and the draft on top.
-  const file = useMemo(() => (path ? (pf.active?.files ?? []).find((f) => keyOf(f.path) === keyOf(path)) ?? null : null), [pf.active, path]);
-  const [saved, setSaved] = useState<{ id: string; spots: Spots } | null>(null);
-  useEffect(() => {
-    let live = true;
-    if (!file) setSaved({ id, spots: {} });
-    else file.blob.text().then((t) => live && setSaved({ id, spots: parseSpots(t) }));
-    return () => {
-      live = false;
-    };
-  }, [file, id]);
-  const ready = saved?.id === id;
-  const savedSpots = useMemo(() => (ready ? saved!.spots : {}), [ready, saved]);
-
-  const [, setTick] = useState(0);
-  useEffect(() => {
-    guardUnload();
-    const f = () => setTick((t) => t + 1);
-    draftSubs.add(f);
-    return () => {
-      draftSubs.delete(f);
-    };
-  }, []);
-  const dkey = `${pf.activeId}|${id}`;
-  const draft = drafts.get(dkey);
-  const spots = draft?.spots ?? savedSpots;
-  const dirty = isDirty(id, draft);
-  const [status, setStatus] = useState("");
-  const [sel, setSel] = useState<number | null>(null);
-  useEffect(() => {
-    setSel(null);
-    setStatus("");
-  }, [id]);
-
-  const change = useCallback(
-    (next: (cur: Spots) => Spots) => {
-      if (!ready) return;
-      const d = drafts.get(dkey) ?? { spots: savedSpots, base: encodeSpots(id, savedSpots), undo: [], redo: [], at: 0 };
-      const now = Date.now();
-      const undo = now - d.at > UNDO_GAP_MS ? [...d.undo, d.spots].slice(-UNDO_MAX) : d.undo;
-      setDraft(dkey, { ...d, spots: next(d.spots), undo, redo: [], at: now });
-      setStatus("");
-    },
-    [ready, dkey, id, savedSpots],
-  );
-
-  const [moveAll, setMoveAll] = useState(false);
-  const placeOf = useCallback((i: number) => (slots[i] ? spots[spotKey(slots[i])] ?? NO_PLACE : NO_PLACE), [slots, spots]);
-  const update = useCallback(
-    (i: number, f: (p: SpotPlace) => SpotPlace) =>
-      change((cur) => {
-        const out = { ...cur };
-        const targets = moveAll ? slots.map((_, k) => k) : [i];
-        const was = cur[spotKey(slots[i])] ?? NO_PLACE;
-        const base = f(was);
-        for (const k of targets) {
-          const key = spotKey(slots[k]);
-          const p = cur[key] ?? NO_PLACE;
-          // Moving everyone: the same step for each; sizes and cuts stay each spot's own.
-          out[key] = k === i ? base : { ...p, dx: p.dx + base.dx - was.dx, dy: p.dy + base.dy - was.dy };
-        }
-        return out;
-      }),
-    [change, slots, moveAll],
-  );
-  const resetAll = useCallback(() => change(() => ({})), [change]);
-
-  const save = useCallback(async () => {
-    const d = drafts.get(dkey);
-    if (!d || !isDirty(id, d)) return;
-    const next = d.spots;
-    const moved = Object.values(next).some((p) => !isUnmoved(p));
-    if (!moved) {
-      if (file) await pf.revert(keyOf(path));
-      setStatus(file ? `Saved: every figure is back where the game puts it (${path} removed from “${pf.active?.name ?? ""}”).` : "Nothing to save: every figure is where the game puts it.");
-    } else {
-      const done = await pf.addFiles([{ path, blob: new Blob([encodeSpots(id, next)], { type: "application/json" }) }], "rooms");
-      if (!done) {
-        setStatus("Couldn't save the placement in a profile.");
-        return;
-      }
-      setStatus(`Saved in “${done.profile.name}” as ${path}. The Game tab uses it right away.`);
-    }
-    setSaved({ id, spots: moved ? next : {} });
-    setDraft(dkey, null);
-  }, [dkey, file, id, path, pf]);
-  const cancel = useCallback(() => {
-    setDraft(dkey, null);
-    setStatus("Changes cancelled: back to the saved placement.");
-  }, [dkey]);
-  const undo = useCallback(() => {
-    const d = drafts.get(dkey);
-    if (!d?.undo.length) return;
-    setDraft(dkey, { ...d, spots: d.undo[d.undo.length - 1], undo: d.undo.slice(0, -1), redo: [...d.redo, d.spots], at: 0 });
-  }, [dkey]);
-  const redo = useCallback(() => {
-    const d = drafts.get(dkey);
-    if (!d?.redo.length) return;
-    setDraft(dkey, { ...d, spots: d.redo[d.redo.length - 1], redo: d.redo.slice(0, -1), undo: [...d.undo, d.spots], at: 0 });
-  }, [dkey]);
-  const otherDrafts = [...drafts.entries()]
-    .filter(([k, d]) => k !== dkey && k.startsWith(`${pf.activeId}|`) && isDirty(roomOfDraft(k), d))
-    .map(([k]) => roomOfDraft(k));
+  const keys = useMemo(() => slots.map(spotKey), [slots]);
+  const d = useSpotsDraft(id, path, keys);
 
   if (!enabled || !id || !slots.length || pers === undefined) return null;
   if (pers === null) return null;
@@ -353,35 +387,28 @@ export function useSpotsEditor(opts: {
     palette,
     lookPalette,
     pics,
-    spots,
-    saved: savedSpots,
-    placeOf,
-    sel,
-    select: setSel,
-    update,
-    moveAll,
-    setMoveAll,
-    resetAll,
-    save,
-    cancel,
-    undo,
-    redo,
-    canUndo: !!draft?.undo.length,
-    canRedo: !!draft?.redo.length,
+    ...d,
     previewLook,
     setPreviewLook,
     setLead,
-    status,
-    dirty,
-    otherDrafts,
-    ready,
   };
 }
 
 const r2 = (v: number) => Math.round(v * 4) / 4;
 
 /** Ctrl+Z / Ctrl+Shift+Z / Ctrl+Y / Ctrl+S, in the picture and the panel. True when handled. */
-function spotsShortcut(ed: SpotsEditor, e: KeyboardEvent<HTMLElement>): boolean {
+/** A figure over the picture in a placement editor: where the game draws it, its game pixels and its HD picture. */
+export interface LayerFigure {
+  stamp: Pick<CharStamp, "rect" | "mirror" | "flipY">;
+  image: HTMLCanvasElement;
+  /** Where something in front hides it (alpha 255), as big as its box. */
+  cover: HTMLCanvasElement;
+  pic: { image: HTMLCanvasElement } | null;
+}
+/** What SpotsLayer needs of an editor (a room's, or a village square's). */
+export type SpotsLayerEd = Pick<SpotsEditor, "placeOf" | "sel" | "select" | "update" | "undo" | "redo" | "save"> & { figures: (LayerFigure | null)[] };
+
+function spotsShortcut(ed: Pick<SpotsEditor, "undo" | "redo" | "save">, e: KeyboardEvent<HTMLElement>): boolean {
   if (!(e.ctrlKey || e.metaKey) || e.altKey) return false;
   const k = e.key.toLowerCase();
   if (k === "z" && !e.shiftKey) ed.undo();
@@ -399,7 +426,7 @@ function spotsShortcut(ed: SpotsEditor, e: KeyboardEvent<HTMLElement>): boolean 
  * line to move its cut; arrow keys nudge the selected one (shift: faster),
  * + and − resize it, Delete puts it back.
  */
-export function SpotsLayer(props: { ed: SpotsEditor; width: number; height: number; left: number; top: number }) {
+export function SpotsLayer(props: { ed: SpotsLayerEd; width: number; height: number; left: number; top: number }) {
   const { ed, width, height } = props;
   const cv = useRef<HTMLCanvasElement>(null);
   const sx = width / ROOM_W;
@@ -771,7 +798,7 @@ function coverCanvas(st: CharStamp, covers: Uint8Array): HTMLCanvasElement {
 /** A figure's HD picture in its placed box, mirrored like the slot, with the furniture in front cut out (softly). */
 function drawPicture(
   ctx: CanvasRenderingContext2D,
-  f: { stamp: CharStamp; cover: HTMLCanvasElement; pic: CharPicture | null },
+  f: LayerFigure,
   b: { x: number; y: number; w: number; h: number },
   sx: number,
   sy: number,
@@ -866,6 +893,43 @@ export function useCharPictures(pers: SpriteFile | null | undefined, enabled = t
   }, [files, enabled, pers]);
   return pics;
 }
+
+/**
+ * The village people's HD pictures in the active profile
+ * (HD/QUEST/<ID>.PNG, game/hdVillage.ts), decoded and fitted by the outline
+ * of the look they stand in for, as the Play and Game tabs draw them.
+ */
+export function useQuestPictures(pers: SpriteFile | null | undefined): Map<string, CharPicture> {
+  const pf = useProfiles();
+  const files = useMemo(() => (pf.active?.files ?? []).filter((f) => parseQuestCharPath(f.path) !== null), [pf.active]);
+  const [pics, setPics] = useState<Map<string, CharPicture>>(new Map());
+  useEffect(() => {
+    if (!pers) return;
+    let live = true;
+    Promise.all(
+      files.map(async (f) => {
+        const id = parseQuestCharPath(f.path)!;
+        const look = questChar(id)!.look;
+        let p = questPicCache.get(f.blob);
+        if (!p) {
+          p = readPicture(f.blob, lookOutline(lookSprites(pers, look)))
+            .then((r) => r.canvas)
+            .catch(() => null);
+          questPicCache.set(f.blob, p);
+        }
+        const image = await p;
+        return image ? ([id, { look, path: f.path, image, blob: f.blob }] as [string, CharPicture]) : null;
+      }),
+    ).then((list) => {
+      if (live) setPics(new Map(list.filter((x): x is [string, CharPicture] => !!x)));
+    });
+    return () => {
+      live = false;
+    };
+  }, [files, pers]);
+  return pics;
+}
+const questPicCache = new WeakMap<Blob, Promise<HTMLCanvasElement | null>>();
 
 /** How much the close-up is blown up (sharp pixels): 148×152 → 592×608 for Leto. */
 const CLOSE_UP_SCALE = 4;

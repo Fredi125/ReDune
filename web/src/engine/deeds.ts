@@ -19,8 +19,8 @@ import type { GameMemory } from "./memory";
 import { charismaDown, charismaUp } from "./troopWork";
 import { characters } from "./world";
 
-export type Deed = "water" | "passBy" | "rescue" | "patrol" | "test" | "cistern" | "botanists" | "deserters" | "child";
-export const DEED_NAMES: Deed[] = ["water", "passBy", "rescue", "patrol", "test", "cistern", "botanists", "deserters", "child"];
+export type Deed = "water" | "passBy" | "rescue" | "patrol" | "test" | "cistern" | "botanists" | "deserters" | "child" | "childRefused";
+export const DEED_NAMES: Deed[] = ["water", "passBy", "rescue", "patrol", "test", "cistern", "botanists", "deserters", "child", "childRefused"];
 
 /** What each deed is, and its raw charisma by default (the game shows half). */
 export const DEEDS: Record<Deed, { label: string; def: number }> = {
@@ -33,6 +33,7 @@ export const DEEDS: Record<Deed, { label: string; def: number }> = {
   botanists: { label: "trading water with the botanists", def: 2 },
   deserters: { label: "taking in Harkonnen deserters who were telling the truth", def: 2 },
   child: { label: "giving water to a sick child in a village", def: 2 },
+  childRefused: { label: "turning a sick child's mother away", def: -2 },
 };
 export const MAX_DEED = 20;
 
@@ -56,7 +57,11 @@ export function doDeed(mem: GameMemory, amounts: DeedRules, d: Deed): string {
   return b === a ? `The Fremen hear of it (charisma ${a}).` : `The Fremen hear of it: charisma ${b} → ${a}.`;
 }
 
-/** Characters who can come with you and what they bring to the meetings. */
+/**
+ * Characters who can come with you and what they bring to the meetings.
+ * Duncan and Jessica never leave the palace, so they help with nothing on
+ * foot; Kynes leaves his sietch only at the end.
+ */
 export const JESSICA = 0x01;
 export const THUFIR = 0x02;
 export const DUNCAN = 0x03;
@@ -69,9 +74,7 @@ export const COMPANION_HELP: Record<number, string> = {
   [GURNEY]: "a patrol fight: your Fremen fight one army level better",
   [STILGAR]: "a patrol fight one level better too; half as many stray Fremen again join; at a spice blow the worm comes half as often; a troop the Reverend Mothers raise after the Water of Life: a quarter more men",
   [THUFIR]: "stealing laser guns: the sentries see you half as often; he tells a deserter's lie",
-  [DUNCAN]: "the traders: a quarter more water from the water trader, a quarter more spice from the crashed trader, a fifth off the village market's prices",
   [CHANI]: "the Reverend Mothers' test: she strikes out one wrong answer; a sick child in a village needs half the water",
-  [JESSICA]: "the Reverend Mothers' test: a wrong answer costs half as much power; after the Water of Life, their training half as much again; a sick child in a village needs half the water",
   [HARAH]: "a cistern: half as much water again",
 };
 

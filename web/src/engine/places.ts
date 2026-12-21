@@ -12,8 +12,8 @@
  *         "like": "Tuono-Tabr",           // rooms and outside view of this location (or "kind": 0x00..0x30)
  *         "found": "start",               // on the map from the start; or a GameStage: spotted
  *                                         // when you fly near with someone from that chapter on (default 0)
- *         "onFoot": true,                 // only found by following tracks in the desert, not from
- *                                         // the air (WORLD/EVENTS.JSON "tracks" must be on)
+ *         "onFoot": true,                 // only found by walking onto it in the desert, not
+ *                                         // spotted from the air
  *         "ornithopters": 1               // equipment there (also harvesters, knives, guns,
  *                                         // weirdingModules, atomics, bulbs)
  *       }
@@ -37,7 +37,7 @@ export interface PackPlace {
   kind?: number;
   region?: number;
   found?: "start" | number;
-  /** found only by following tracks on foot (encounters.ts), never spotted from the air */
+  /** found only by walking onto it on foot (desert.ts: a step onto a place's cell walks in), never spotted from the air */
   onFoot?: boolean;
   /** Its pictures' folder, HD/PLACE/<art>/ (default: from its name; set it to keep them when renaming). */
   art?: string;

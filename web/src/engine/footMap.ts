@@ -59,6 +59,7 @@
 import { cellsTo, drankWaterOfLife, hasStillsuits, onFoot, telepathy } from "./desert";
 import type { GameMemory } from "./memory";
 import type { WorldMap } from "./travel";
+import type { VillageTile } from "./villages";
 import { location, locations, type LocationRec } from "./world";
 
 const s16 = (v: number) => ((v & 0xffff) << 16) >> 16;
@@ -129,6 +130,8 @@ export interface QuestTime {
   next: number;
   start?: number;
   ends?: number | null;
+  /** a quest someone told you of (toldKey), not one of the place's own */
+  told?: boolean;
 }
 
 /** A sietch's quest on a day (null: no quests there). */
@@ -150,21 +153,40 @@ export function questTime(place: { n: number; kind: number }, day: number, rules
 }
 
 /**
- * A meeting that comes back to a sietch at a later quest (the trader you
- * helped, a broken patrol's survivors): its kind, what it needs to know,
- * and in how many days it's due.
+ * A quest someone told you of (the sick child's mother, villages.ts): kept
+ * in the quest log as `told|<place>|<hour told>` (DS:2), up at that sietch
+ * from then until it's done, whatever the sietch's own days (it needs none).
+ * Its number is below 0, so it's never one of the place's own.
  */
-export interface FollowUp {
-  kind: string;
-  data: string;
-  days: number;
+export const toldKey = (place: number, time: number) => `told|${place}|${time}`;
+export const toldK = (time: number) => -1 - time;
+
+/**
+ * The quest up at a place now: its own (questTime) while it's up, else the
+ * first quest told of there that isn't done (one done today stays, so the
+ * day's map doesn't change under you), else its own done or gone (or null).
+ */
+export function questNow(place: { n: number; kind: number }, day: number, now: number, rules: QuestRules, done: QuestsDone): QuestTime | null {
+  if (!isSietch(place)) return null;
+  const own = questTime(place, day, rules);
+  const isDone = (q: QuestTime) => done.hasBy(`${place.n}:${q.k}`, now);
+  if (own && !isDone(own) && !(own.ends != null && day >= own.ends)) return own;
+  let open: QuestTime | null = null;
+  let today: QuestTime | null = null;
+  for (const key of done.keys?.() ?? []) {
+    const m = /^told\|(\d+)\|(\d+)$/.exec(key);
+    if (!m || +m[1] !== place.n || !done.hasBy(key, now)) continue;
+    const t = +m[2];
+    const q: QuestTime = { k: toldK(t), next: own?.next ?? day + 1, start: dayOfTime(t), ends: null, told: true };
+    const at = done.timeOf?.(`${place.n}:${q.k}`);
+    // the earliest told first (its k is the largest)
+    if (!isDone(q)) {
+      if (!open || q.k > open.k) open = q;
+    } else if (at !== undefined && dayOfTime(at) === day && (!today || q.k < today.k)) today = q;
+  }
+  return open ?? today ?? own;
 }
-/** A follow-up on a map: its key in the quest log, its kind and data. */
-export interface FollowMark {
-  key: string;
-  kind: string;
-  data: string;
-}
+
 
 /** A quest's path: its squares from B to Q, and the meeting at Q. */
 export interface FootPath<K extends string = string> {
@@ -317,12 +339,17 @@ export function parseSpotKey(key: string): { kind: SpotKind; homeN: number; regi
 }
 
 /**
- * The village square (V) by a village you walked out of, one step south:
- * where its people meet you (villages.ts villageNow, encounters.ts
+ * A village's square (V) beside a village you walked out of: the market
+ * square one step west, the houses one step east, always there with their
+ * own view; where its people meet you (villages.ts villageNow, encounters.ts
  * villageMeeting).
  */
 export interface VillageMark {
   s: Square;
+  /** which square: "market" (west), "homes" (east) */
+  tile: VillageTile;
+  /** as the map's line says it ("the market square") */
+  where: string;
   /** the village's close view, VIL1..VIL6 */
   view: number;
   /** what's up there now and its key in the quest log (null: a quiet day) */
@@ -375,16 +402,14 @@ export interface FootMap<K extends string = string> {
   spots: SpotMark[];
   /** the spot the last reading stepped onto (null: none) */
   atSpot: SpotMark | null;
-  /** walked out of a village: its square (V), set by the caller each time (encounters.ts footMapNow) */
-  village: VillageMark | null;
-  /** the last reading stepped onto V */
-  atVillage: boolean;
+  /** walked out of a village: its squares (V), set by the caller each time (encounters.ts footMapNow) */
+  villages: VillageMark[];
+  /** the village square the last reading stepped onto (null: none) */
+  atVillage: VillageMark | null;
   /** a quest that doesn't wait: the day it's gone (null: it waits until the next) */
   ends: number | null;
   /** it didn't wait: gone before you came */
   gone: boolean;
-  /** this quest is a follow-up of an earlier meeting (its meeting is `kind`) */
-  follow: FollowMark | null;
 }
 
 export function newFootMap<K extends string>(
@@ -419,11 +444,10 @@ export function newFootMap<K extends string>(
     nearest: null,
     spots: [],
     atSpot: null,
-    village: null,
-    atVillage: false,
+    villages: [],
+    atVillage: null,
     ends: null,
     gone: false,
-    follow: null,
   };
   // where you are isn't known before the first reading: only what shows from afar
   if (path && far) fm.shown.add(0);
@@ -467,7 +491,8 @@ function stepOne<K extends string>(fm: FootMap<K>, s: Square): boolean {
     fm.atSpot = spot;
     spot.seen = true;
   }
-  if (fm.village && s.x === fm.village.s.x && s.y === fm.village.s.y) fm.atVillage = true;
+  const v = fm.villages.find((m) => s.x === m.s.x && s.y === m.s.y);
+  if (v) fm.atVillage = v;
   const p = fm.path;
   if (!p) return false;
   const t = trailAfter(p, fm, s);
@@ -570,7 +595,7 @@ export function leftPlace(mem: GameMemory): LocationRec | null {
 export function footStepTo<K extends string>(fm: FootMap<K>, dx: number, bx: number, out = false): boolean {
   const you = stepSquare(dx, bx, fm.lon, fm.lat);
   fm.atSpot = null;
-  fm.atVillage = false;
+  fm.atVillage = null;
   if (out) {
     // out of the place: you're on S, next to whatever is next to it
     fm.you = { x: 0, y: 0 };
@@ -596,8 +621,8 @@ export type TrailPhase = "dunes" | "green";
  * the plain desert view with one clue that someone passed this way.
  */
 export const TRAIL_CLUES = {
-  dunes: ["footprints", "cairn", "debris", "cloth"],
-  green: ["footprints", "cairn", "dewtrap", "seedlings"],
+  dunes: ["footprints", "cairn", "debris", "cloth", "flask", "furrow", "thumper"],
+  green: ["footprints", "cairn", "dewtrap", "seedlings", "channel", "pouch", "trodden"],
 } as const;
 export type TrailClueKind = (typeof TRAIL_CLUES)[TrailPhase][number];
 
@@ -645,11 +670,13 @@ export type SquareKind = "S" | "X" | "B" | "-" | "Q" | "F" | "M" | "C" | "*" | "
 export const spotShown = (c: SpotMark) => c.state.found || c.seen;
 /** The spot you're standing on, when it shows (null: none). */
 export const spotHere = (fm: FootMap): SpotMark | null => fm.spots.find((c) => fm.you.x === c.s.x && fm.you.y === c.s.y && spotShown(c)) ?? null;
+/** The village square you stand on (V), or null. */
+export const villageHere = (fm: FootMap): VillageMark | null => fm.villages.find((v) => fm.you.x === v.s.x && fm.you.y === v.s.y) ?? null;
 
 /** What a square shows: S, a permanent spot, a path square you've seen, a square you've walked, or nothing yet. */
 export function squareAt(fm: FootMap, s: Square): SquareKind | null {
   if (s.x === 0 && s.y === 0) return "S";
-  if (fm.village && s.x === fm.village.s.x && s.y === fm.village.s.y) return "V";
+  if (fm.villages.some((v) => s.x === v.s.x && s.y === v.s.y)) return "V";
   const spot = fm.spots.find((c) => spotShown(c) && s.x === c.s.x && s.y === c.s.y);
   if (spot) return SPOT_LETTER[spot.kind];
   const p = fm.path;
@@ -681,7 +708,7 @@ export function knownSquares(fm: FootMap): { s: Square; k: SquareKind }[] {
     const k = squareAt(fm, s);
     if (k) out.push({ s, k });
   };
-  if (fm.village) add(fm.village.s);
+  for (const v of fm.villages) add(v.s);
   for (const c of fm.spots) if (spotShown(c)) add(c.s);
   if (!pathBecameSpot(fm)) fm.path?.squares.forEach((q, i) => fm.shown.has(i) && add(q));
   for (const key of fm.walked) {
@@ -720,14 +747,20 @@ export function spotsHint(fm: FootMap): string {
   return fm.spots.map((c) => spotLine(fm, c)).filter(Boolean).join(" ");
 }
 
-/** What the map says of the village square ("" when there's none). */
+const cap = (t: string) => t[0].toUpperCase() + t.slice(1);
+const nextText = (v: VillageMark) => (v.next ? `${cap(v.next.name)} ${days(v.next.days)}.` : "");
+
+/** What the map says of the village's squares ("" when there are none). */
 export function villageHint(fm: FootMap): string {
-  const v = fm.village;
-  if (!v || fm.waiting) return "";
-  const next = v.next ? `${v.next.name[0].toUpperCase()}${v.next.name.slice(1)} ${days(v.next.days)}.` : "";
-  if (fm.you.x === v.s.x && fm.you.y === v.s.y) return v.kind ? `The village square (V): ${v.name} today.` : `The village square (V): a quiet day.${next ? ` ${next}` : ""}`;
-  if (v.kind) return `V, south of ${fm.place.name}: the village square, ${v.name} today.`;
-  return `V, south of ${fm.place.name}: the village square, a quiet day.${next ? ` ${next}` : ""}`;
+  const vs = fm.villages;
+  if (!vs.length) return "";
+  const v = fm.atVillage ?? vs.find((m) => fm.you.x === m.s.x && fm.you.y === m.s.y);
+  if (v) return v.kind ? `${cap(v.where)} of ${fm.place.name} (V): ${v.name} today.` : `${cap(v.where)} of ${fm.place.name} (V): a quiet day.${nextText(v) ? ` ${nextText(v)}` : ""}`;
+  const side = (m: VillageMark) => (m.s.x < 0 ? "west" : m.s.x > 0 ? "east" : m.s.y > 0 ? "south" : "north");
+  const up = vs.filter((m) => m.kind);
+  if (up.length) return `V beside ${fm.place.name}: ${up.map((m) => `${m.name} in ${m.where} (${side(m)})`).join(", ")} today.`;
+  const soon = vs.filter((m) => m.next).sort((a, b) => a.next!.days - b.next!.days)[0];
+  return `V beside ${fm.place.name}: ${vs.map((m) => `${m.where} (${side(m)})`).join(" and ")}, a quiet day.${soon ? ` ${nextText(soon)}` : ""}`;
 }
 
 /** The line under the map: what you know, and where to go (and the permanent spots). */
@@ -776,7 +809,7 @@ function questPathHint(fm: FootMap, p: FootPath): string {
 
 function noQuestHint(fm: FootMap, meetingsOn: boolean): string {
   if (!meetingsOn) return "No meetings are on: tick them under Meetings for quests.";
-  if (fm.quest) return "None of the meetings that are on can come now (tracks need a place to lead to, a patrol a Harkonnen troop to come from, the cistern green round the sietch, the trader a wind-trap with room, the crashed trader Paul riding worms, the Reverend Mothers Paul's powers).";
+  if (fm.quest) return "None of the meetings that are on can come now (a patrol needs a Harkonnen troop to come from and no green round the sietch, the cistern green round it, the trader a wind-trap with room, the crashed trader Paul riding worms, the Reverend Mothers Paul's powers).";
   const near = fm.nearest ? ` The nearest with a quest now: ${fm.nearest}.` : "";
   return `${fm.place.name} has no quests: only some sietches do.${near}`;
 }
@@ -802,7 +835,7 @@ export function questsUp(mem: GameMemory, rules: QuestRules, done: QuestsDone = 
   const out: { place: LocationRec; cells: number | null; ends: number | null }[] = [];
   for (const l of locations(mem)) {
     if (l.status & 0x80) continue;
-    const q = questTime(l, day, rules);
+    const q = questNow(l, day, now, rules, done);
     if (!q || done.hasBy(questKey(l, q), now) || (q.ends != null && day >= q.ends)) continue;
     out.push({ place: l, cells: map && !inside ? cellsTo(mem, map, l, lon, lat) : null, ends: q.ends ?? null });
   }
@@ -815,6 +848,10 @@ const questKey = (l: { n: number }, q: QuestTime) => `${l.n}:${q.k}`;
 /** Is the quest "place:k" done by `time` on the game's clock (DS:2)? */
 export interface QuestsDone {
   hasBy(key: string, time: number): boolean;
+  /** every key kept (for the quests told of: questNow) */
+  keys?(): string[];
+  /** when a key was done */
+  timeOf?(key: string): number | undefined;
 }
 
 /** No quest done. */
@@ -833,8 +870,8 @@ export const MAX_QUESTS_DONE = 1000;
  * The quests you've been to the end of: "place:k" → the time on the game's
  * clock (DS:2, an hour a tick) you did it. A quest counts as done from that
  * hour on, so a save from before it, even earlier the same day, brings it
- * back. The schedules built on it (spots busy for days, follow-ups due on a
- * day) read the day of a stamp (`dayOf`). Kept in `store` when there is one.
+ * back. The schedules built on it (spots busy for days) read the day of a
+ * stamp (`dayOf`). Kept in `store` when there is one.
  */
 export class QuestLog implements QuestsDone {
   private times = new Map<string, number>();
@@ -942,8 +979,6 @@ export class FootMaps<K extends string = string> {
     map?: WorldMap,
     /** the permanent spots (encounters.ts spotsNow): those near this place go on its map */
     spots: readonly Spot[] | Spot | null = [],
-    /** the follow-ups' meetings that are on (a follow-up of another kind waits) */
-    follows: readonly K[] = [],
   ): FootMap<K> | null {
     const l = onFoot(mem) ? leftPlace(mem) : null;
     if (!l) return null;
@@ -955,7 +990,9 @@ export class FootMaps<K extends string = string> {
     const suits = hasStillsuits(mem);
     const sense = telepathy(mem);
     const far = drankWaterOfLife(mem);
-    const key = `${l.n}:${day}:${suits ? 1 : 0}`;
+    // a quest told of since this map was drawn draws it again (its number is in the key)
+    const q0 = suits ? questNow(l, day, now, rules, this.done) : null;
+    const key = `${l.n}:${day}:${suits ? 1 : 0}:${q0?.told ? q0.k : ""}`;
     const k = kinds.join(",");
     const lon0 = mem.u16(l.ds + 2);
     const lat0 = s8(mem.u16(l.ds + 4));
@@ -970,19 +1007,17 @@ export class FootMaps<K extends string = string> {
     const avoid = near.map((c) => c.s);
     let fm = this.maps.get(key);
     if (!fm) {
-      const q = suits ? questTime(l, day, rules) : null;
+      const q = q0;
       const done = !!q && this.done.hasBy(questKey(l, q), now);
-      // a follow-up due here takes the quest over (and waits); else a quest that doesn't wait may be gone
-      const follow = q && !done ? this.followAt(l.n, day, follows) : null;
-      const gone = !!q && !done && !follow && q.ends != null && day >= q.ends;
-      fm = newFootMap(l, lon0, lat0, day, q && !gone ? layPath(l.n, q.k, follow ? [follow.kind as K] : kinds, rules, avoid) : null, q, sense, far);
+      // a quest that doesn't wait may be gone
+      const gone = !!q && !done && q.ends != null && day >= q.ends;
+      fm = newFootMap(l, lon0, lat0, day, q && !gone ? layPath(l.n, q.k, kinds, rules, avoid) : null, q, sense, far);
       fm.waiting = !suits;
       fm.near = rules.near;
       fm.kinds = k;
       fm.met = done;
-      fm.follow = follow;
       fm.gone = gone;
-      fm.ends = follow ? null : (q?.ends ?? null);
+      fm.ends = q?.ends ?? null;
       if (!q) fm.nearest = questsUp(mem, rules, this.done, map).find((o) => o.place.n !== l.n)?.place.name ?? null;
       this.maps.set(key, fm);
       if (this.maps.size > 64) this.maps.delete(this.maps.keys().next().value!);
@@ -990,7 +1025,7 @@ export class FootMaps<K extends string = string> {
       // the same squares (the meeting is picked apart): what you know of them stays, unless there was no path
       // (not once you've been to Q: its square may be a spot now, which a path laid again would go round)
       const had = !!fm.path;
-      fm.path = fm.gone ? null : layPath(l.n, fm.quest.k, fm.follow ? [fm.follow.kind as K] : kinds, rules, avoid);
+      fm.path = fm.gone ? null : layPath(l.n, fm.quest.k, kinds, rules, avoid);
       fm.kinds = k;
       fm.sense = sense;
       fm.far = far;
@@ -1009,34 +1044,11 @@ export class FootMaps<K extends string = string> {
     // done since this map was drawn (a later save loaded again after an earlier one): met
     if (!fm.met && fm.quest && this.done.hasBy(questKey(l, fm.quest), now)) fm.met = true;
     if (fm.met && fm.quest) this.done.addAt(questKey(l, fm.quest), now);
-    if (fm.met && fm.follow) this.done.addAt(`${fm.follow.key}|met`, now);
     const before = fm.spots;
     fm.spots = near.map(({ spot, s }) => ({ ...spot, s, state: spotState(this.done, spot.key, now, spot.every), seen: !!before.find((c) => c.key === spot.key)?.seen || far }));
     if (fm.atSpot) fm.atSpot = fm.spots.find((c) => c.key === fm.atSpot!.key) ?? null;
     if (near.length && !fm.walked.size) reveal(fm);
     return fm;
-  }
-  /**
-   * A meeting that comes back: due `f.days` from today at the place of
-   * this map, it takes over the first quest there that isn't done from then
-   * on (kept in the quest log: an older save doesn't have it yet).
-   */
-  followUp(fm: FootMap, f: FollowUp): void {
-    this.done.addAt(`follow|${fm.place.n}|${f.kind}|${fm.day}|${f.data}`, dayStart(fm.day + Math.max(0, f.days)));
-  }
-  /** The earliest follow-up due at a place by `day` and not met yet, of the kinds that are on. */
-  private followAt(place: number, day: number, allowed: readonly string[]): FollowMark | null {
-    let best: FollowMark | null = null;
-    let bestDay = Infinity;
-    for (const key of this.done.keys()) {
-      const part = key.split("|");
-      if (part[0] !== "follow" || part[1] !== String(place) || part.length < 5 || key.endsWith("|met")) continue;
-      const due = this.done.dayOf(key)!;
-      if (due > day || this.done.hasBy(`${key}|met`, this.now) || !allowed.includes(part[2]) || due >= bestDay) continue;
-      best = { key, kind: part[2], data: part.slice(4).join("|") };
-      bestDay = due;
-    }
-    return best;
   }
   /** You've come to a spot (a pinned camp): it's found from today on. */
   spotArrived(fm: FootMap, c: SpotMark | null = fm.atSpot): void {

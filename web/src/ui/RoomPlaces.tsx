@@ -136,7 +136,7 @@ export function PlacePicker(props: {
             className={"place" + (props.meetings.open ? " sel" : "")}
             onClick={props.meetings.onToggle}
             data-testid="place-meetings"
-            title="The pictures of the meetings on foot in the desert (stray Fremen, tracks, the quests' finds), with templates and prompts"
+            title="The pictures of the meetings on foot in the desert (stray Fremen, the quests' finds, the villages' squares and people), with templates and prompts"
           >
             <span className="place-icon" aria-hidden>
               🏜

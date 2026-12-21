@@ -43,7 +43,7 @@ would have saved, and loads in it.
 | What you see out there (the place's own views, dunes, green dunes) | `desertView` | loc_0380C @0x380C, the table DS:0x1972 |
 | The desert's menu: WAIT FOR EVENING / MORNING, CALL A WORM | `waitCommand`, `waitFor`, `canCallWorm` | loc_02FAA @0x2FAA, @0x0F48, @0x0F67 |
 | Troops: who is at a location, Fremen or Harkonnen, their population; DS:0xAA / DS:0xAC | `engine/troops.ts`, `refreshPopulations` | DS:0x8AA, the chain from location +9; swift-dune `Troop.swift`, `refreshResultsPopulations` |
-| Meetings in the desert (WORLD/EVENTS.JSON): stray Fremen, tracks to a place not on your map; the mini-map's quests | `engine/encounters.ts` `rollEncounter`, `tracksTarget`, `followTracks`, `questMarks` | — (not in the original; which places tracks find: the rule of loc_04101). Also in the Game tab, below |
+| Meetings in the desert (WORLD/EVENTS.JSON): stray Fremen, the finds at quests' ends, village squares | `engine/encounters.ts` `rollEncounter`, `questMeeting`, `villageMeeting` | — (not in the original). Also in the Game tab, below |
 | Your map on foot: one square a step; quests at some sietches, a path from B to a meeting at Q | `engine/footMap.ts` `stepSquare`, `questTime`, `layPath`, `footStepTo`, `FootMaps`, `questsUp`; `ui/FootMapView.tsx` | — (not in the original; a step = loc_0B5CF's) |
 | The map and meetings on top of the original game (Game tab) | `game/memLink.ts`, `game/memLinkWorker.js`, `ui/GameLive.tsx` | — (the running program's memory, below) |
 | HD pictures of rooms, views and characters; new places' own pictures | `game/playHd.ts` `PlayHd`, `ui/PlacePictures.tsx` | — (the profile's `HD/` files, below) |
@@ -407,7 +407,7 @@ done only from that hour on, so going back to an older save brings it back,
 even one from an hour earlier the same day. When the clock goes back (a save
 loaded) the foot maps drawn since are dropped and drawn again; a quest done
 since a map was drawn marks it met. Schedules built on the log stay in days
-(`dayOf`: spots busy for days, follow-ups due on a day). A log from before
+(`dayOf`: spots busy for days). A log from before
 the hour stamps (`redune.quests.done`, game days) is moved once, each entry
 to the first hour of its day (`migrateDayLog`, `dayStart`), so it counts
 as before. They aren't written to the save. The quest list's **forget**
@@ -439,9 +439,13 @@ line when the gap is longer than 10; a walk out starts again from S.
 the "-" squares are the plain desert view with one clue that someone
 passed this way, seeded by the place, the quest and the square (the same
 each visit, never twice the same kind in a row): on the dunes footprints,
-a stone cairn, half-buried debris or a cloth on a stick; in the green
-desert footprints, a cairn among the plants, a broken dew collector or
-staked seedlings. It's drawn over the view (`drawTrailClue`: on the
+a stone cairn, half-buried debris, a cloth on a stick, or one of three
+quieter ones, something only a little out of place: the neck of a
+half-buried water flask, two faint drag marks running off, a spent
+thumper leaning in churned sand; in the green desert footprints, a cairn
+among the plants, a broken dew collector, staked seedlings, or a narrow
+stone-edged channel of damp sand, a dropped seed pouch with a few seeds
+spilt, plants trodden flat one way. It's drawn over the view (`drawTrailClue`: on the
 evenest sand among ten seeded spots in rows 118–142, lit like the sand
 under it; pixel-sharp over the game's 320×152 view, smooth over an HD
 one), or a profile picture `HD/TRAIL/<PHASE>_<KIND>.PNG` (DUNES_CAIRN,
@@ -449,8 +453,9 @@ GREEN_DEWTRAP …) replaces the view out in the open desert, recoloured for
 the hour like the meetings' pictures. Play tab, and the Game tab over the
 running game (`TrailClueLayer`). At Q the meeting
 comes (`fm.met`; the kind is picked among those on, `pathKinds`, apart from
-the squares; tracks only when there's a place for them to lead to, a
-patrol only with troops of yours). Out of a place without quests the map
+the squares; a patrol only with a Harkonnen troop to come from, the water
+trader only by a sietch with a wind-trap with room; where the desert round
+the sietch is green no patrol and no spice blow). Out of a place without quests the map
 says so on the first step and names the nearest sietch on your map that
 has one waiting; the Live panel / desert panel list them all, nearest
 first (`questsUp`). The line under the map gives the way back to S
@@ -473,7 +478,7 @@ time it's asked (0.03 ms at quest 200). Changing the weights changes which
 meeting a quest has, not where its path runs.
 
 ```json
-{ "quests": { "weights": { "spiceCache": 0.4, "tracks": 2 } } }
+{ "quests": { "weights": { "spiceCache": 0.4, "cistern": 2 } } }
 ```
 
 **When they come, and the hints** (`desert.ts`). No meetings at all, by
@@ -483,8 +488,7 @@ GameStage ≥ 0x04 (`STILLSUITS_STAGE`). The stillsuit maker's line after
 action 12, the next chapter (2–3 → 0x04), and Leto's "We've got the
 stillsuits. Good work Paul!" is said from 0x04 on. Before that your map
 draws only where you've walked and says why there's no quest. The hints
-(B from afar, the path next to you, the cell mini-map sensing places
-`sense` cells away) need Paul's powers: `telepathy` = DS:0x1176 ≥ 2. That
+(B from afar, the path next to you) need Paul's powers: `telepathy` = DS:0x1176 ≥ 2. That
 word is how far Paul's mind reaches: 1 at the start, 30 after Jessica's
 first line about his powers (loc_0A186, +0x14 each time), the whole planet
 after the Water of Life. Below 2 the game only lets you talk to the troop
@@ -495,12 +499,9 @@ state panel has a "Paul's powers" switch (1 ⇄ 30) to try both.
 **The cell mini-map** (Play tab with longer walks, not in the original): 41 × 21 cells around
 you, the places you know, a dashed line to the nearest one; your **trail**
 since you left (`DesertWalk.trail`: DS:4 / DS:6 after each step, the place
-you left first) in white, **yellow** for a step towards a quest (within 45°
-of it); the place you came from (DS:0x1150) ringed, or an arrow on the edge
-when it's off the map, with its distance; **quests** (magenta "?" cells:
-places tracks you've seen lead to, solid, with the tracks' path dashed
-yellow from where you found them; places you sense nearby, dotted; an arrow
-on the edge for tracks off the map). With the original's steps (a 256th of
+you left first) in white; the place you came from (DS:0x1150) ringed, or
+an arrow on the edge when it's off the map, with its distance. With the
+original's steps (a 256th of
 a row) the trail stays inside the cell you left. Three zooms (`ui/desertMapView.ts`, ＋ / −,
 the buttons or the mouse wheel, remembered in the browser): **close**, the
 cells as the game's area routine reads them (loc_0B56C); **region**, the
@@ -513,11 +514,11 @@ the save the game wrote last.
 ### Meetings in the desert
 
 Not in the original: `WORLD/EVENTS.JSON` in the profile, every meeting on
-unless the file turns it off (tracks: off unless it turns them on) (switches on each meeting's card in the Rooms
+unless the file turns it off (switches on each meeting's card in the Rooms
 tab → 🏜 Desert meetings, in the Play tab's desert panel and the Game tab's
 Live panel; they write the active profile's file). With the original's steps they wait
-at quests' ends (above); with the Play tab's longer walks stray Fremen and
-tracks come by chance as below. The first one: **stray Fremen**. After a
+at quests' ends (above); with the Play tab's longer walks stray Fremen
+come by chance as below. The first one: **stray Fremen**. After a
 step out there (not one that took you in, showed the sun or ended in a
 collapse, and not while someone with you speaks), from the `after`-th step
 since you left, a `chance` per step (the game's `rand` @0xE3CC) and at most
@@ -546,40 +547,20 @@ is dimmed and says why (`strayOrniChoice`, `sendOrnis`).
 Lines that can be replaced: `meet`, `thanks`, `thanksAlone`, `joined`,
 `refused`, `left`.
 
-The second: **tracks**, **off by default** since Dec 2026 (a place found
-early can get ahead of the story; `{"tracks": {"on": true}}` or the Rooms
-tab switch brings them back, with the broken patrol's survivors' tracks and
-pack places marked `"onFoot"`). The same timing rules (one meeting at a time; stray
-Fremen are tried first), but only when a place that isn't on your map yet
-and whose chapter has come (+0x0B ≤ GameStage: the rule your companions use
-when they spot places from the air, loc_04101) lies within `range` cells;
-the nearest one. "Fremen feet" to a sietch or a pack place, "a vehicle's
-ruts" to the others, and which way they lead (not the place's name). 👣
-FOLLOW THE TRACKS: `hoursPerCell` hours a cell pass (at least one;
-loc_00FD9) and you walk into its first room (@0x401F: it's found, +0x0B = 0,
-DS:0x27 + 1 for a sietch); for a game location the save keeps it. WALK ON
-leaves them, but the mini-map keeps showing them until the place is found.
-Defaults from the game's own places: those a chapter opens lie 10–59 cells
-(median ~25) from the places known by then, so `range` 40; an ornithopter
-flies 16–20 cells an hour, following tracks a quarter of that
-(`hoursPerCell` 0.25, so at most 10 hours). In the sample saves only
-Stilgar.SAV / ModMe.SAV (GameStage 0x2C/0x2D) have such places (Oxtyn-Harg,
-Ergsun-Harg); SampleSave.SAV (0x10) has none, so tracks only lead to pack
-places there. `sense`: the mini-map shows such a place when you're that many
-cells from it (0 = never).
-
-```json
-{ "tracks": { "on": true, "chance": 0.05, "after": 5, "range": 40, "hoursPerCell": 0.25, "sense": 3, "everyHours": 16,
-              "text": { "meet": "... {direction}.", "meetRuts": "... {direction}.", "followed": "... {hours} ... {place}.", "left": "..." } } }
-```
-
-A pack place with `"onFoot": true` (WORLD/PLACES.JSON, the map's place
-editor: 👣 only on foot) is never spotted from the air, only found by its
-tracks or by walking onto it. When they last met you and the tracks you've
-seen aren't saved: reopening a save starts afresh.
+**Removed** (Dec 2026): the **tracks in the sand**, which led to a place
+not on your map yet whose chapter had come. A place found that way could
+be far ahead of the story's own reveal, so they're gone, with the broken
+patrol's survivors' tracks and the crashed trader's return. An
+EVENTS.JSON that still names `tracks` or `traderReturns` (or weighs them
+in `quests.weights`) loads without complaint and is written back without
+them (`RETIRED_KINDS`). A pack place with `"onFoot": true`
+(WORLD/PLACES.JSON, the map's place editor: 👣 only on foot) is never
+spotted from the air, only found by walking onto its cell, which walks
+you in and puts it on your map (`enterAt` → @0x401F). When stray Fremen
+last met you isn't saved: reopening a save starts afresh.
 
 Ten **finds** at quests' ends (`QUEST_FINDS`, `takeFind`, the botanists
-among them) and the trader's return (a follow-up, below), each with its
+among them), each with its
 choices (`findChoices`) or WALK ON; four of them stay where they were met
 (**permanent spots**, below); the save (or the running game) keeps what
 they change:
@@ -588,12 +569,12 @@ they change:
 |---|---|---|
 | `spiceCache`: a smuggler's buried jars | TAKE THE SPICE | your spice, DS:0xA0 (tens of kg), + `kg` (250–750, a whole number of tens; at most 0xFFFF) |
 | `wreck`: a crashed Harkonnen ornithopter | SALVAGE THE WRECK | at the sietch you left, laser guns +0x14 + item 3 and krys knives + item 2 (the counts the smuggler's sale adds to; at most 255), one row of `loot` by its odds (`rollLoot`, a 32-bit draw): 1 laser gun 40 %, 2 krys knives 30 %, a krys and a laser 20 %, 2 laser guns 10 % |
-| `scouts`: a Harkonnen patrol | SEND YOUR FREMEN / BEND A SOLDIER'S MIND / STEAL THEIR LASER GUNS | `share` (8–20 %, at most a fifth) of the nearest Harkonnen troop with more than 20 men; three choices, each dimmed with its reason when it can't be made (below) |
+| `scouts`: a Harkonnen patrol (never where the desert round the sietch is green) | SEND YOUR FREMEN / BEND A SOLDIER'S MIND / STEAL THEIR LASER GUNS | `share` (8–20 %, at most a fifth) of the nearest Harkonnen troop with more than 20 men; three choices, each dimmed with its reason when it can't be made (below) |
 | `cistern`: an old Fremen cistern under the plants | CARRY THE WATER HOME | the nearest sietch on your map with a wind-trap (+0x0A bit 0x20) and room gets `water` (20–50) in its reserve +0x1B (at most 0xFA); only where the desert round the sietch you left (DS:0x1150) is green: its +0x0A bit 0, or a green cell by it (`greenAround`, desert.ts's test) |
-| `trader`: a wanderer with a water tank on his crawler | TRADE WITH HIM | water for the nearest wind-trap with room, for one of `offers` that place (or your stock) can pay: 300 kg of spice / 30 water, 2 krys knives / 25, a laser gun / 30, a weirding module / 50 (+0x16 / +0x17 / +0x18 at that sietch, spice from DS:0xA0) |
+| `trader`: a wanderer with a water tank on his crawler (only by a sietch with a wind-trap with room: never at one without) | TRADE WITH HIM | water for the wind-trap of the sietch the quest is at (`homeSietch` = DS:0x1150, `traderDeal`), for one of `offers` that sietch (or your stock) can pay: 300 kg of spice / 30 water, 2 krys knives / 25, a laser gun / 30, a weirding module / 50 (+0x16 / +0x17 / +0x18 at that sietch, spice from DS:0xA0) |
 | `crashedTrader`: a trader's crashed ornithopter (only from GameStage 0x4F, when Paul can ride a worm: CALL A WORM, `WORM_STAGE`) | GIVE HIM AN ORNITHOPTER / SEND FREMEN TO REPAIR IT | an ornithopter of the sietch you left (+0x15 − 1; only one its troops don't use, `freeOrnis` = travel.ts `freeEquipment`, else dimmed: "no ornithopter at X" / "X's ornithopter is used by its troops") for `spice` (2000–2500 kg in tens, to DS:0xA0); or, with a troop of yours there (`squadAt`, else dimmed), its Fremen mend his for `repair` (500 kg); a full stock takes what fits. Drawn: his ornithopter at `CRASH_ORNI` (renderView `orniAt`) and the trader (the smuggler's look 0x0D) beside it |
 | `reverendMothers`: a Fremen Reverend Mother and her Sayyadinas in a small cave (only once Paul's powers have woken, DS:0x1176 ≥ 2) | FACE THEIR TEST / REFUSE THE TEST, then the answers | in their own view (`MOTHERS_VIEW` = DS0, a rock with a cave; Harah's look 0x08 three times): one of `questions` (14 of Fremen lore, `TRIAL_QUESTIONS`), its answers shuffled as menu lines (at most `MAX_ANSWER` = 24 characters; the widest default is 109 px of the menu's 130); a right answer adds `power` (1–10) to DS:0x1176, a wrong one takes as much away (never below `MIN_POWER` 2, never above 0xFFFF) and she says its `why`; refusing changes nothing |
-| `spiceBlow`: a spice blow, the sand still settling (only from GameStage 0x4F, `WORM_STAGE`) | HARVEST IT / GATHER WHAT YOU CAN | HARVEST: the field of the sietch you left gets `density` (20–60) more (+0x12, at most `DENSITY_MAX` 250), but with a harvester there (+0x14, else dimmed); `worm` % (35) a worm comes and takes it (−1) unless an ornithopter its troops don't use lifts it away (`freeOrnis`); GATHER: `spice` (100–300 kg) to DS:0xA0, at half the worm's chance you run with nothing |
+| `spiceBlow`: a spice blow, the sand still settling (only from GameStage 0x4F, `WORM_STAGE`; never where the desert round the sietch is green: no spice blows out of wet sand) | HARVEST IT / GATHER WHAT YOU CAN | HARVEST: the field of the sietch you left gets `density` (20–60) more (+0x12, at most `DENSITY_MAX` 250), but with a harvester there (+0x14, else dimmed); `worm` % (35) a worm comes and takes it (−1) unless an ornithopter its troops don't use lifts it away (`freeOrnis`); GATHER: `spice` (100–300 kg) to DS:0xA0, at half the worm's chance you run with nothing |
 | `deserters`: Harkonnen soldiers who've had enough (with a Harkonnen troop and a Fremen one) | TAKE THEM IN / READ THEIR MINDS or LET THUFIR QUESTION THEM / SEND THEM AWAY | `men` (5–15, never the whole garrison) leave the nearest Harkonnen troop for the nearest Fremen troop (+0x1A) and teach it their drill: army skill +`train` (4–12, +0x17, at most `TRAIN_MAX` 0x50 = Efficient); `spies` % (35) one is a spy: taken in unknown, the Harkonnens raid the troop (`raid` 10–25 % of it and the men taken in lost, no training, no charisma); probing first (Paul's powers, or Thufir with you; else dimmed) finds him: TAKE THE OTHERS IN |
 | `botanists`: Fremen botanists who answer to no sietch | GIVE THEM WATER | met at a quest's end and staying there (a permanent spot), or, when a pack gives `place`, always on the same square near it (`square` [x east, y south] in steps, else 5–7 squares out, seeded by the place); F on your map once found; they ask `water` (15–25) from the nearest wind-trap that has it and give `spice` (300–500 kg), or once the camp has grown a spare harvester `harvester` % of the time (+0x14); both grow a quarter with each look; then they're busy `every` (3) days |
 
@@ -609,8 +590,7 @@ they change:
                                      { "lasers": 1, "water": 30 }, { "weirding": 1, "water": 50 }] },
   "botanists": { "on": true, "place": "", "square": null, "every": 3, "water": [15, 25], "spice": [300, 500], "harvester": 25 } }
 { "spiceBlow": { "on": true, "density": [20, 60], "spice": [100, 300], "worm": 35 },
-  "deserters": { "on": true, "men": [5, 15], "spies": 35, "raid": [10, 25], "train": [4, 12] },
-  "traderReturns": { "on": true, "after": [3, 5] } }
+  "deserters": { "on": true, "men": [5, 15], "spies": 35, "raid": [10, 25], "train": [4, 12] } }
 { "crashedTrader": { "on": true, "spice": [2000, 2500], "repair": 500 },
   "reverendMothers": { "on": true, "power": [1, 10],
     "questions": [{ "q": "What is fear?", "right": "the mind-killer", "wrong": ["a teacher", "a friend of the wise"],
@@ -727,8 +707,7 @@ the cave belongs to (the one its quest started from):
   +0x15 and DS:0x36 + 0x18 and seats the room again. The Play tab's chief
   now hires his troop this way (`Talk.follow`).
 * **TRAIN THE FREMEN**: the Sayyadinas teach your troops at the sietch the
-  weirding way: army skill (+0x17) + `train` (4–10, Jessica with you half as
-  much again) for each of them not on the move (`skillUp`); dimmed with no
+  weirding way: army skill (+0x17) + `train` (4–10) for each of them not on the move (`skillUp`); dimmed with no
   troop of yours there.
 
 `reverendMothers.afterWater` in WORLD/EVENTS.JSON: `on` (false: the test
@@ -777,12 +756,12 @@ charisma.
 `"companions": false`): Gurney or Stilgar with you, your Fremen fight a
 patrol one army level better (each); Stilgar also brings half as many stray
 Fremen again and halves a spice blow's worm; Thufir halves the sentries'
-chance when you steal laser guns and questions deserters; Duncan gets a
-quarter more water from the water trader and a quarter more spice from the
-crashed trader; Chani strikes one wrong answer from the Reverend Mothers'
-test, Jessica halves the power a wrong one costs; Harah finds half as much
-water again in a cistern. Kynes isn't one: he leaves his sietch only at the
-end. The meeting's text says who helped.
+chance when you steal laser guns and questions deserters; Chani strikes
+one wrong answer from the Reverend Mothers' test and halves the water a
+sick child needs; Harah finds half as much water again in a cistern.
+Kynes isn't one: he leaves his sietch only at the end; nor are Duncan and
+Jessica, who never leave the palace (even marked as following they change
+nothing). The meeting's text says who helped.
 
 **Quests that don't wait** (`"quests": { "timed": 0.25, "lasts": [1, 2] }`):
 a share of the quests (drawn per sietch and quest from their own seed, so
@@ -792,57 +771,68 @@ in orange (`TIMED_COLOURS`) until you've met them, the hint and the quest
 list say "gone after today" / "gone in n days", and a gone quest is
 neither listed nor laid ("…'s quest didn't wait: it's gone").
 
-**Follow-ups** (`FollowUp`, `FootMaps.followUp`; a meeting's
-`followUp {kind, data, days}`): a meeting can bring another to the same
-sietch's next quest slot after some days, which then takes the quest's
-place (never timed). The crashed trader comes back `after` (3–5) days
-later (`traderReturns`, only as a follow-up): given your ornithopter he
-brings it back with 2 krys knives, mended by your Fremen he gives 2 laser
-guns (+0x15 / +0x16 / +0x17 at the sietch). A patrol broken whose garrison
-is a fortress not on your map leaves survivors' tracks the next day
-(`tracks` with data `survivors:<location>`), to follow there. The browser
-keeps them with the quests (`QuestLog`: `follow|<place>|<kind>|<day>|<data>`,
-met = `…|met`).
+The **follow-ups** (the crashed trader coming back with a gift, a broken
+patrol's survivors' tracks) were removed in Dec 2026: the trader already
+paid for his rescue, and the tracks could reveal places early. Old
+`follow|…` entries in the browser's quest log are ignored.
 
-**Village meetings** (`engine/villages.ts`; the meetings in
+**Village squares** (`engine/villages.ts`; the meetings in
 `encounters.ts`, `villageMeeting` / `villageUsed`; rebuilt game and the Game
-tab): the six villages (location kind 0x21, regions 1/3/5/6/9/11) have a
-square **V** one step south of their own (0, +1), where the village's life
-goes on. It shows on your map as soon as you're out with stillsuits
-(GameStage ≥ 0x04, no V while you wait out the sun), and stepping out of a
-village southwards lands on it. Two meetings come there on the village's
-own days: a phase seeded per village and meeting, `start = day − ((day +
-phase) mod every)`, up while `day − start < min(lasts, every)` and its key
-`village|<n>|<kind>|<start>` isn't done by the hour (DS:2) in the quest
-log, so an older save brings it back like any quest. When both are up the
-sick child comes first; on other days V says what's next ("Market day
-comes in 2 days") and the quiet text.
+tab): the six villages (location kind 0x21, regions 1/3/5/6/9/11) each have
+two squares **V** beside their own, always on your map once you're out
+(before the stillsuits too, quiet; `VILLAGE_TILES`): the **market square**
+one step west (−1, 0) and **the houses** one step east (+1, 0), where the
+village's life goes on. Each has a view of its own that stays the same
+every visit: the village's close view VIL1–6 (by region: Arrakeen,
+Carthag, Oxtyn, Haga, Ergsun, Sihaya), mirrored for the houses until the
+profile has a picture (`villageTileView`). Each square has its meeting on
+the village's own days: a phase seeded per village and meeting, `start =
+day − ((day + phase) mod every)`, up while `day − start < min(lasts,
+every)` and its key `village|<n>|<kind>|<start>` isn't done by the hour
+(DS:2) in the quest log, so an older save brings it back like any quest.
+Meetings come only from the stillsuits (GameStage ≥ 0x04); on other days a
+square says what's next ("Market day comes in 2 days") and its quiet line
+(`market.text.quiet` / `sickChild.text.quiet`).
 
-* **Market day** (`market`, every 3 days for 1): one deal, paid from your
-  spice (DS:0xA0, 10 kg a unit). BUY A KRYS KNIFE: the village smuggler's
-  krys price (his record's prices[2] × 10 kg; 200 kg without one) × `krys`
-  (70 %), to the nearest sietch on your map that can keep it (+0x16 + 1,
-  at most 255). BUY WATER: `water` (20–30) measures for `waterPrice`
-  (150 kg) to the nearest wind-trap with room (+0x1B, at most 0xFA).
-  Duncan with you takes a fifth off both prices. A choice you can't make is
-  dimmed with why (the price and your stock, no sietch, no wind-trap).
-* **A sick child** (`sickChild`, every 5 days for 2): GIVE THEM WATER
-  takes `water` (5–15) measures from the nearest wind-trap that has them
-  (half with Jessica or Chani: they know the fever); charisma +2 (the deed
-  `child`); the mother names the nearest sietch where a quest waits
-  (`questsUp`). Walking on costs nothing.
+* **Market day** (`market`, every 3 days for 1, on the market square): one
+  deal, paid from your spice (DS:0xA0, 10 kg a unit). BUY A KRYS KNIFE:
+  the village smuggler's krys price (his record's prices[2] × 10 kg; 200 kg
+  without one) × `krys` (70 %), to the nearest sietch on your map that can
+  keep it (+0x16 + 1, at most 255). BUY WATER: `water` (20–30) measures for
+  `waterPrice` (150 kg) to the nearest wind-trap with room (+0x1B, at most
+  0xFA). A choice you can't make is dimmed with why (the price and your
+  stock, no sietch, no wind-trap).
+* **A sick child** (`sickChild`, every 5 days for 2, at the houses): GIVE
+  THEM WATER takes `water` (5–15) measures from the nearest wind-trap that
+  has them (half with Chani: she knows the fever); charisma +2 raw (+1
+  shown, the deed `child`); Paul's power DS:0x1176 + `power` (2; only once
+  he has his powers, ≥ 2, so his reach doesn't come early); and the mother
+  names a sietch near by (`childQuestAt`: the nearest on your map with no
+  quest up, else the nearest), where a quest is then up until done
+  (`told|<place>|<hour>` in the quest log, read by `questNow`). WALK ON
+  turns her away: charisma −2 raw (−1 shown, the deed `childRefused`), and
+  she's gone for her days.
 
-Neither ever ends a quest's path (`pathKinds` leaves them out). Pictures:
-`HD/EVENT/MARKET<n>.PNG` / `SICKCHILD<n>.PNG` for village view n (VIL1–6:
-Arrakeen, Carthag, Oxtyn, Haga, Ergsun, Sihaya), else the plain
-`MARKET.PNG`, never another village's; the Rooms tab's 🏜 Desert meetings
-has a 🏘 Village meetings grid, a card per village with its template (the
-village view with the figures: the smuggler between two Fremen at the
-market, Harah's look as the mother) and a prompt for that village.
+Neither ever ends a quest's path (`pathKinds` leaves them out).
+
+**Pictures and people** (`game/hdVillage.ts`, `ui/VillagePictures.tsx`):
+a square's picture is `HD/VILLAGE/MARKET<n>.PNG` / `HOMES<n>.PNG` for
+village view n, painted **without people**: the people are drawn over it
+at their spots, so the square looks the same on a quiet day. They're not
+the game's characters, each has an id (`QUEST_CHARS`: MERCHANT, BUYER,
+WATERSELLER at the market; MOTHER, NEIGHBOUR at the houses), a picture
+`HD/QUEST/<ID>.PNG` (else the HD/CHAR picture of the look they're drawn
+from, else the game's pixels: `figurePicKey`) and a spot per square in
+`HD/VILLAGE/<TILE><n>.JSON` keyed by id (`parseSpots`). The Rooms tab's
+🏜 Desert meetings has a 🏘 Village squares section: pick a village and a
+square, its template (the village view, or its HD picture when the
+profile has one) and prompt, the picture, the people placed by dragging
+(size, cut line, save / cancel / undo / reset, "show them" on or off), and
+each person's own template and prompt.
 
 ```json
 { "market": { "on": true, "every": 3, "lasts": 1, "krys": 70, "water": [20, 30], "waterPrice": 150 },
-  "sickChild": { "on": true, "every": 5, "lasts": 2, "water": [5, 15] } }
+  "sickChild": { "on": true, "every": 5, "lasts": 2, "water": [5, 15], "power": 2 } }
 ```
 
 ### The status panel
@@ -951,15 +941,22 @@ browser, `redune.mapInfo2`). Labels hide
 while the density window, a troop contact or an order is up. The strip's
 clicks don't reach the game.
 
-**In the Game tab** the live link adds four reads that aren't in a save:
+**In the Game tab** the live link adds five reads that aren't in a save:
 DS:0x46EB (0x80 on the map screen, set at loc_05A7E and cleared by
 loc_05ADF; 0xC0 while SEE SPICE DENSITY is open), the view's centre
-DS:0x197C / 0x197E, DS:0x1954 (the troop whose leader is talking) and
-the game's box DS:0x46F8 / DS:0x1668 (the card docks to it).
-Places are put where the game draws them (`mapScreenPos`), the layer is
-shown only while DS:0x46EB has bit 7 and hides its tags with the density
-window or a leader's box. Checked with the stand-in program showing the map
-screen: tags, card, lenses, scrolling, density, leaving the map.
+DS:0x197C / 0x197E, DS:0x1954 (the troop picked), the troop leader's box
+DS:0x46EF (his talk record while the box is up: loc_07C02 sets it,
+loc_07B58 clears it) and the game's box DS:0x46F8 / DS:0x1668 (the card
+docks to it). Places are put where the game draws them (`mapScreenPos`),
+the layer is shown only while DS:0x46EB has bit 7 and hides its tags with
+the density window or while the leader's box is up. ⚠ The picked troop
+DS:0x1954 stays set after his box closes (for NEXT TROOP), until CUT
+CONTACT (loc_08751) or leaving the map (loc_05ADF): the labels used to
+follow it, so after a contact they stayed hidden until you left the map
+and came back (fixed Dec 2026: they follow the box). Checked with the
+stand-in program showing the map screen: tags, card, lenses, scrolling,
+a contact (labels gone with the box up, back once it closes, the troop
+still picked), density, leaving the map.
 
 ### The screen: panel, menus, close-ups
 
@@ -1573,8 +1570,8 @@ the map in `ui/PlayGlobe.tsx`.
 `engine/hourly.ts` (the hour, the day) and `engine/troopWork.ts` (the
 troops' hour); hour 3 is `engine/emperor.ts`, hour 4 `engine/raids.ts`
 (below). Every place time passes in the Play tab goes through it:
-WAIT FOR EVENING / MORNING, collapsing in the desert (5 hours), following
-tracks, flying (an hour every 16 steps). The log says what happened
+WAIT FOR EVENING / MORNING, collapsing in the desert (5 hours), flying (an
+hour every 16 steps). The log says what happened
 ("8 hours pass: 1230 kg of spice mined; troop 3 finishes prospecting
 Habbanya-Clam; troop 3 leaves for Ergsun-Timin; …"). Live memory (the Game
 tab) only moves the clock: the original runs its own update there.
@@ -1950,8 +1947,7 @@ sprite apart (`figures`: slot, look, box, mirrored or flipped).
   (`game/hdEvents.ts`, Rooms tab → 🏜 Desert meetings), shown in place of
   the desert view while the meeting is on, the people in it included (the
   figures aren't drawn on top). Painted in daylight; `eventTint` recolours
-  it by height from the meeting's desert view (DN20 stray Fremen, DN26
-  tracks, DN32 spice cache, DN29 wreck, DN35 patrol, VG06 cistern, DN30
+  it by height from the meeting's desert view (DN20 stray Fremen, DN32 spice cache, DN29 wreck, DN35 patrol, VG06 cistern, DN30
   trader, DN25 botanists, DN33 crashed trader, DS0 the Reverend Mothers'
   cave) in daylight to the
   same view now (`bandTransfer`, nothing to do in daytime), then mixed
@@ -2005,19 +2001,14 @@ running program's memory (`game/memLink.ts`, `ui/GameLive.tsx`).
 * **On foot** (`onFoot`): your map (above) over the game screen (top right;
   ✕ puts it away, 🗺 brings it back, remembered per browser) and under it,
   from DS:4 / DS:6 read after each step and the place you left (DS:0x1150).
-  It needs no MAP.HSQ (meetings do, for the nearest troop and tracks).
+  It needs no MAP.HSQ (meetings do, for the nearest troops and wind-traps).
 * **Meetings** (the profile's WORLD/EVENTS.JSON, the same switches as in the
   Play tab): at the end of a quest's path (Q). The game is paused
   (`ci.pause()`), the meeting shown over it; GIVE THEM WATER / ACCEPT and
   the finds' choices work on a fresh snapshot and `writeChanges` writes back
   the bytes the engine changed (a troop's population at +0x1A, your spice,
   a sietch's laser guns) before ▶ Back to the game resumes it. Under the
-  game, the sietches with a quest waiting, nearest first. Tracks
-  can't walk you anywhere in the original: 👣 CLIMB A DUNE AND LOOK puts the
-  place on your map in the game (`revealPlace`, as loc_0425B: +0x0A bit 0x80
-  off, +0x0B = 0, DS:0x27 + 1 for a sietch), never the sietch whose finding
-  moves the story on (location word 0x0603, `storyPlace`: only the game can
-  do that).
+  game, the sietches with a quest waiting, nearest first.
 * **When there's no link**, the screen says why after 8 s (`whyNoLink`
   fetches the emulator file the page gets: without our script it's an older
   dev server or build). The worker's hello is taken whenever it comes, and

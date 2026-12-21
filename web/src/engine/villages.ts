@@ -4,25 +4,32 @@
  *
  * The six villages of the pans (location kind 0x21, one per region 1, 3, 5,
  * 6, 9, 11: Arrakeen-, Tuono-, Oxtyn-, Tsympo-, Haga- and Sihaya-Pyons) are
- * where the smugglers live. Walk out of one into the desert and the square
- * just south of it (V, one step: the game shows DV1 there, the village from
- * close by) is where its people meet you:
+ * where the smugglers live. Walk out of one into the desert and it has two
+ * squares beside it (V), always there with their own view (the village's
+ * close view VIL1..6, the houses' mirrored, or the profile's pictures
+ * HD/VILLAGE/<TILE><n>.PNG), where its people meet you:
  *
- * - **market day** every `market.every` days (one day): a krys knife at a
- *   share of the local smuggler's price (`market.krys` percent of his
- *   price for item 2, SMUGGLERS DS:0x10D8 +9+2, in tens of kg), for the
- *   nearest sietch on your map (+0x16), or water for the nearest wind-trap
- *   with room (+0x1B) for `market.waterPrice` kg; one deal a market day;
- * - **a sick child** every `sickChild.every` days, for `sickChild.lasts`
- *   days (then the healers have done what they could): water from the
- *   nearest wind-trap that has it, for charisma (the deed "child"); the
- *   mother tells of a sietch where a quest waits.
+ * - **the market square** (one step west): **market day** every
+ *   `market.every` days (one day): a krys knife at a share of the local
+ *   smuggler's price (`market.krys` percent of his price for item 2,
+ *   SMUGGLERS DS:0x10D8 +9+2, in tens of kg), for the nearest sietch on
+ *   your map (+0x16), or water for the nearest wind-trap with room (+0x1B)
+ *   for `market.waterPrice` kg; one deal a market day;
+ * - **the houses** (one step east): **a sick child** every
+ *   `sickChild.every` days, for `sickChild.lasts` days: water from the
+ *   nearest wind-trap that has it, for charisma (the deed "child") and a
+ *   little of Paul's power (`sickChild.power`, once he has his powers); the
+ *   mother tells of a quest at the nearest sietch that has none up, which
+ *   is up there from then until done (footMap.ts toldKey). Turning her away
+ *   costs charisma (the deed "childRefused").
  *
- * When both are up the child comes first. Each village keeps its own pace
- * (a seeded phase per village and meeting, the same all game). What's done
- * is kept in the quest log ("village|<n>|<kind>|<first day>" → the game
- * hour, DS:2), so an older save brings it back. No meetings before the
- * stillsuits, like the desert's (desert.ts hasStillsuits).
+ * Each village keeps its own pace (a seeded phase per village and meeting,
+ * the same all game). What's done is kept in the quest log
+ * ("village|<n>|<kind>|<first day>" → the game hour, DS:2), so an older
+ * save brings it back. The squares are there from the start; their
+ * meetings come with the stillsuits, like the desert's (desert.ts
+ * hasStillsuits). The meetings' people are drawn over the square's view
+ * (QUEST_CHARS), each with its own HD picture.
  */
 import type { FindRules, FindText } from "./encounters";
 import { EXTRA_FIRST } from "./memory";
@@ -34,8 +41,57 @@ export type VillageKind = "market" | "sickChild";
 export const VILLAGE_KINDS: VillageKind[] = ["sickChild", "market"];
 export const isVillageKind = (k: string): k is VillageKind => (VILLAGE_KINDS as string[]).includes(k);
 
-/** The village square (V): one step south of the village (north = −y). */
-export const VILLAGE_SQUARE: Square = { x: 0, y: 1 };
+/** A village's squares (V): the market square one step west, the houses one step east (+x = east, +y = south). */
+export type VillageTile = "market" | "homes";
+export interface VillageTileInfo {
+  tile: VillageTile;
+  s: Square;
+  /** the meeting met there */
+  kind: VillageKind;
+  /** as the map's line says it */
+  where: string;
+  /** its view without a picture of its own: the village's close view, mirrored for the houses */
+  mirror: boolean;
+  /** what it is, for the Rooms tab and the prompt */
+  about: string;
+}
+export const VILLAGE_TILES: VillageTileInfo[] = [
+  { tile: "market", s: { x: -1, y: 0 }, kind: "market", where: "the market square", mirror: false, about: "the open square by the village gate where the caravans unload and the market is held" },
+  { tile: "homes", s: { x: 1, y: 0 }, kind: "sickChild", where: "the houses", mirror: true, about: "the houses at the village's edge, where its people live" },
+];
+export const villageTile = (t: string): VillageTileInfo | null => VILLAGE_TILES.find((x) => x.tile === t) ?? null;
+/** Its picture's id (game/hdVillage.ts): village/<view>/<TILE>. */
+export const villageTileId = (view: number, tile: VillageTile) => `village/${view}/${tile.toUpperCase()}`;
+/** What a square shows (scene.ts renderView): the village's close view, mirrored for the houses, under the square's own picture id. */
+export function villageTileView(view: number, tile: VillageTile): { file: string; mirror: boolean; hdId: string } {
+  return { file: villageViewFile(view), mirror: !!villageTile(tile)?.mirror, hdId: villageTileId(view, tile) };
+}
+
+/**
+ * The people met on the villages' squares: not the game's characters, so
+ * each has its own HD picture (HD/QUEST/<ID>.PNG, game/hdVillage.ts),
+ * drawn over the square's view at its spot; without one, the nearest look
+ * PERS.HSQ has (its HD/CHAR picture if the profile has one).
+ */
+export interface QuestChar {
+  id: string;
+  name: string;
+  /** the PERS.HSQ look drawn for them */
+  look: number;
+  about: string;
+}
+export const QUEST_CHARS: QuestChar[] = [
+  { id: "MERCHANT", name: "the merchant", look: 0x0d, about: "a trader of the pans behind his stall on market day, in a merchant's robes and headcloth" },
+  { id: "BUYER", name: "a buyer", look: 0x0e, about: "a villager of the pans haggling at the market, in a worn stillsuit under a desert cloak" },
+  { id: "WATERSELLER", name: "the water-seller", look: 0x0f, about: "a water-seller of the pans with his waterskins and his bell" },
+  { id: "MOTHER", name: "the mother", look: 0x08, about: "a young mother of the pans holding her sick child in her arms, the child wrapped in a shawl" },
+  { id: "NEIGHBOUR", name: "a neighbour", look: 0x0e, about: "an older villager of the pans who came out of the houses with her, worried" },
+];
+export const questChar = (id: string): QuestChar | null => QUEST_CHARS.find((c) => c.id === id) ?? null;
+/** A quest character's key in the HD figures' atlas (above the looks 0..0x1F and the vehicles' keys). */
+export const QUEST_KEY = 0x400;
+export const questCharKey = (id: string) => QUEST_KEY + QUEST_CHARS.findIndex((c) => c.id === id);
+export const questCharOfKey = (key: number): QuestChar | null => (key >= QUEST_KEY ? (QUEST_CHARS[key - QUEST_KEY] ?? null) : null);
 
 /** A village of the game's table (not a pack's place). */
 export const isVillage = (l: LocationRec) => l.kind === 0x21 && l.n < EXTRA_FIRST;
@@ -64,6 +120,12 @@ export interface MarketText extends FindText {
 }
 export interface SickChildText extends FindText {
   rumour: string;
+  /** Paul's power grew a little (only said when it did) */
+  power: string;
+  /** turning her away */
+  refused: string;
+  /** a quiet day at the houses */
+  quiet: string;
 }
 export interface MarketRules extends VillageRule {
   /** the krys knife's price, percent of the village smuggler's */
@@ -73,6 +135,8 @@ export interface MarketRules extends VillageRule {
   text: MarketText;
 }
 export interface SickChildRules extends VillageRule {
+  /** Paul's power (DS:0x1176) up by this much once he has his powers (2 and more) */
+  power: number;
   text: SickChildText;
 }
 
@@ -91,13 +155,18 @@ export const MARKET_TEXT: MarketText = {
 export const SICK_CHILD_TEXT: SickChildText = {
   meet: "At the edge of {village} a woman runs out to you with a child in her arms. The child is burning with fever and her lips are cracked: the village cistern is nearly dry, and the water-sellers want more than she has. \"Please. A little water, and she will live.\"",
   done: "{n} measures of water come from the wind-trap at {place} ({before} → {after}). By evening the fever breaks; the mother presses your hands and won't let go.",
-  rumour: "\"My husband rides with the water caravans,\" she says. \"At {quest} the Fremen speak of something waiting out in the dunes.\"",
+  rumour: "\"My husband rides with the water caravans,\" she says. \"The Fremen of {quest} need help with something out in the dunes. Go to them: they'll follow the one who saved my child.\"",
+  power: "As the fever breaks Paul feels a stillness in him, as if the desert had answered (his power {before} → {after}).",
+  refused: "You turn away. Behind you the woman sinks down by the wall with her child, and the people of {village} watch you go.",
   nothing: "No wind-trap of yours has {n} measures to spare.",
   left: "You leave them to the village healers.",
+  quiet:
+    "The houses of {village} doze in the heat: a woman beats a rug against a wall, two boys mend a dew collector, and an old man sleeps in a doorway.",
 };
 
 export const DEFAULT_MARKET: MarketRules = { on: true, amount: [20, 30], every: 3, lasts: 1, krys: 70, waterPrice: 150, text: MARKET_TEXT };
-export const DEFAULT_SICK_CHILD: SickChildRules = { on: true, amount: [5, 15], every: 5, lasts: 2, text: SICK_CHILD_TEXT };
+export const DEFAULT_SICK_CHILD: SickChildRules = { on: true, amount: [5, 15], every: 5, lasts: 2, power: 2, text: SICK_CHILD_TEXT };
+export const MAX_CHILD_POWER = 20;
 export const MAX_VILLAGE_EVERY = 30;
 
 /** How the map's line names each meeting. */
@@ -111,25 +180,23 @@ export const villageStart = (n: number, kind: VillageKind, day: number, every: n
 export const villageKey = (n: number, kind: VillageKind, start: number) => `village|${n}|${kind}|${start}`;
 
 /**
- * The village square of `l` today (`day` = (DS:2 + 3) >> 4) with what's up
- * there (null when `l` isn't a village): the first meeting that's on, up
- * and not done by `time` (DS:2); else the next one coming.
+ * The squares of village `l` today (`day` = (DS:2 + 3) >> 4), each with
+ * what's up there (none when `l` isn't a village): its meeting when it's
+ * on, up and not done by `time` (DS:2), else when it comes next.
+ * `meetings` false (no stillsuits yet): the squares, quiet.
  */
-export function villageNow(l: LocationRec, day: number, time: number, done: QuestsDone, rules: Record<VillageKind, VillageRule>): VillageMark | null {
-  if (!isVillage(l)) return null;
-  const mark: VillageMark = { s: { ...VILLAGE_SQUARE }, view: villageView(l), kind: null, key: null, name: null, next: null };
-  let next: { name: string; days: number } | null = null;
-  for (const kind of VILLAGE_KINDS) {
-    const r = rules[kind];
-    if (!r.on) continue;
+export function villageNow(l: LocationRec, day: number, time: number, done: QuestsDone, rules: Record<VillageKind, VillageRule>, meetings = true): VillageMark[] {
+  if (!isVillage(l)) return [];
+  return VILLAGE_TILES.map((t) => {
+    const mark: VillageMark = { s: { ...t.s }, tile: t.tile, where: t.where, view: villageView(l), kind: null, key: null, name: null, next: null };
+    const r = rules[t.kind];
+    if (!meetings || !r.on) return mark;
     const every = Math.max(1, r.every);
-    const start = villageStart(l.n, kind, day, every);
-    const key = villageKey(l.n, kind, start);
+    const start = villageStart(l.n, t.kind, day, every);
+    const key = villageKey(l.n, t.kind, start);
     const up = day - start < Math.max(1, Math.min(r.lasts, every)) && !done.hasBy(key, time);
-    if (up && !mark.kind) Object.assign(mark, { kind, key, name: VILLAGE_NAMES[kind] });
-    const days = up ? 0 : start + every - day;
-    if (!up && (!next || days < next.days)) next = { name: VILLAGE_NAMES[kind], days };
-  }
-  mark.next = next;
-  return mark;
+    if (up) Object.assign(mark, { kind: t.kind, key, name: VILLAGE_NAMES[t.kind] });
+    else mark.next = { name: VILLAGE_NAMES[t.kind], days: start + every - day };
+    return mark;
+  });
 }

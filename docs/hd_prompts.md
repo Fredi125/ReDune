@@ -343,12 +343,9 @@ camped). Paint the characters first and the meetings will match them.
 | Meeting | File | Desert view | What to paint |
 |---|---|---|---|
 | Stray Fremen | `HD/EVENT/STRAYFREMEN.PNG` | DN20 | two to four Fremen close to death, torn stillsuits, one leaning on another; paint them in |
-| Tracks in the sand | `HD/EVENT/TRACKS.PNG` | DN26 | a line of fresh Fremen footprints running over the dunes; no one in sight |
 | A smuggler's spice cache | `HD/EVENT/SPICECACHE.PNG` | DN32 | sealed jars half buried where a dune slid, one spilling spice; no people |
 | A wrecked ornithopter | `HD/EVENT/WRECK.PNG` | DN29 | a Harkonnen ornithopter half buried, wings broken, weapons rack whole; no fire |
 | A Harkonnen patrol | `HD/EVENT/SCOUTS.PNG` | DN35 | a patrol camped in the hollow below, by their ornithopter; paint them in |
-| Market day | `HD/EVENT/MARKET<n>.PNG` | VIL1–6 (one per village) | awnings of spice-cloth, blankets of dates, stillsuit patches and waterskins, a row of krys knives; the smuggler between two Fremen; villagers |
-| A sick child | `HD/EVENT/SICKCHILD<n>.PNG` | VIL1–6 (one per village) | a village woman (Harah's look) hurrying out with a feverish child, a dry cistern, neighbours in a doorway |
 
 The prompt, for the spice cache (📋 fills in each meeting's scene):
 
@@ -382,6 +379,40 @@ Output the same wide landscape format as the attachment (1920×1094, about
 For a new meeting of your own, keep the second to fifth paragraphs as they
 are and change only the scene: that's what keeps it in the remaster's style.
 
+## Village squares (the market and the houses)
+
+Each village has two squares beside it on your map on foot: the market
+square one step west and the houses one step east. Each has its own
+picture per village view, painted **without the people met there**: the
+game draws them over it at their spots, so the square looks the same on a
+quiet day.
+
+| Square | File | View it comes from | What to paint |
+|---|---|---|---|
+| The market square | `HD/VILLAGE/MARKET<n>.PNG` | VIL1–6 (one per village) | the open square by the gate: awnings of spice-cloth, stalls and blankets, waterskins, the details of a market; people only far off and in doorways |
+| The houses | `HD/VILLAGE/HOMES<n>.PNG` | VIL1–6, seen from the other side (mirrored) | the houses at the village's edge, washing, a cistern cover, doorways; people only far off |
+
+The people, one picture each, used in every village:
+
+| Person | File | Drawn from | Who |
+|---|---|---|---|
+| The merchant | `HD/QUEST/MERCHANT.PNG` | the smuggler 0x0D | a stall-keeper of the market, weighing out krys knives |
+| A buyer | `HD/QUEST/BUYER.PNG` | Fremen 0x0E | a villager bargaining at the stalls |
+| The water seller | `HD/QUEST/WATERSELLER.PNG` | Fremen 0x0F | a water seller with his literjons |
+| The mother | `HD/QUEST/MOTHER.PNG` | Harah 0x08 | a village woman carrying her feverish child |
+| A neighbour | `HD/QUEST/NEIGHBOUR.PNG` | Fremen 0x0E | a neighbour in a doorway, worried |
+
+Rooms tab → place cards → **🏜 Desert meetings** → **🏘 Village squares**:
+pick a village and a square; ⤓ template (the village view, or its HD
+picture once the profile has one, so a new square matches it), 📋 prompt,
+🖼 add…; drag the people over the picture to their spots (size, cut line,
+💾 Save / ✕ Cancel / undo, "show them" to see the square empty); each
+person's own ⤓ template (the game's figure blown up) and 📋 prompt.
+
+The square's prompt asks to keep the village's buildings and camera, make
+it a lived-in place, and leave the sand in front clear: that's where the
+people stand.
+
 ## Quest trails (the squares of a path)
 
 B and the "-" squares of a quest's path show the plain desert view with one
@@ -397,7 +428,7 @@ roughly drawn in, 📋 prompt, 🖼 add…, ⤓, ✕).
 
 | Clue | File | Desert view | What to paint |
 |---|---|---|---|
-| Footprints | `HD/TRAIL/DUNES_FOOTPRINTS.PNG` | DN24 | one person's old footprints, half filled by the wind (fainter than the Tracks meeting's) |
+| Footprints | `HD/TRAIL/DUNES_FOOTPRINTS.PNG` | DN24 | one person's old footprints, half filled by the wind, days old |
 | A stone cairn | `HD/TRAIL/DUNES_CAIRN.PNG` | DN31 | four or five flat stones stacked, a Fremen trail marker |
 | Half-buried debris | `HD/TRAIL/DUNES_DEBRIS.PNG` | DN27 | a dented canister with a rust-red band, half buried |
 | A cloth on a stick | `HD/TRAIL/DUNES_CLOTH.PNG` | DN36 | a torn strip of blue cloth on a stick, stirring in the wind |
@@ -405,6 +436,16 @@ roughly drawn in, 📋 prompt, 🖼 add…, ⤓, ✕).
 | A cairn among the plants | `HD/TRAIL/GREEN_CAIRN.PNG` | VG06 | a small cairn near the plants |
 | A broken dew collector | `HD/TRAIL/GREEN_DEWTRAP.PNG` | VG03 | an egg-shaped metal dew collector, cracked, half sunk |
 | Staked seedlings | `HD/TRAIL/GREEN_SEEDLINGS.PNG` | VG07 | a row of seedlings tied to thin stakes |
+| A half-buried flask | `HD/TRAIL/DUNES_FLASK.PNG` | DN22 | the neck of a worn leather literjon tipped over and mostly buried, its stopper still in |
+| Drag marks | `HD/TRAIL/DUNES_FURROW.PNG` | DN29 | two faint parallel furrows running off towards the dunes, softened by the wind, only odd for being too straight |
+| A spent thumper | `HD/TRAIL/DUNES_THUMPER.PNG` | DN33 | a short spent thumper leaning in a ring of churned sand, dull, nearly the sand's colour |
+| A stone-edged channel | `HD/TRAIL/GREEN_CHANNEL.PNG` | VG02 | a narrow line of damp sand between small flat stones, a thread of water in it |
+| A dropped seed pouch | `HD/TRAIL/GREEN_POUCH.PNG` | VG05 | a small leather pouch on its side, a few dark seeds spilt from it |
+| Trodden plants | `HD/TRAIL/GREEN_TRODDEN.PNG` | VG08 | a few low plants pressed flat the same way, one stalk snapped, a faint print |
+
+The last three of each are the quiet ones: nothing that marks a trail on
+purpose, only something a little out of place, so keep them small and
+easy to walk past.
 
 The prompt, for the cairn (📋 fills in each clue and, for the green ones,
 the plants):

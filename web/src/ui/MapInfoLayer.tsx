@@ -135,15 +135,12 @@ export interface StripLine {
   warn?: boolean;
 }
 
-/** The quests you hear of (count and where), Paul's reach, the places found on foot: the strip's own line. */
+/** The quests you hear of (just how many: the map's ❗ marks say where), Paul's reach, the places found on foot: the strip's own line. */
 export function questLine(info: MapInfo): StripLine | null {
   const bits: string[] = [];
-  const up = info.places.filter((p) => p.quest);
-  if (up.length) {
-    const where = info.everywhere ? "" : info.reach != null ? " in Paul's reach" : " here";
-    const names = up.slice(0, 3).map((p) => p.place.name).join(", ") + (up.length > 3 ? ` and ${up.length - 3} more` : "");
-    bits.push(`❗ ${up.length} quest${up.length > 1 ? "s" : ""} up${where}: ${names}`);
-  } else if (info.reach != null || info.everywhere) bits.push(info.everywhere ? "❗ no quest up" : "❗ no quest up in Paul's reach");
+  const up = info.places.filter((p) => p.quest).length;
+  if (up) bits.push(`❗ ${up} quest${up > 1 ? "s" : ""}`);
+  else if (info.reach != null || info.everywhere) bits.push("❗ no quest");
   if (info.everywhere) bits.push("🧠 all of Dune");
   else if (info.reach != null) {
     const n = info.places.filter((p) => p.inReach).length;

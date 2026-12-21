@@ -459,7 +459,7 @@ function PlacesEditor(props: {
               ))}
             </select>
             {p.found !== "start" && (
-              <label className="row muted" style={{ gap: 3 }} title="Only found by following tracks in the desert (the tracks meeting must be on), never spotted from the air">
+              <label className="row muted" style={{ gap: 3 }} title="Only found by walking onto it on foot in the desert, never spotted from the air">
                 <input type="checkbox" checked={!!p.onFoot} onChange={(e) => set(i, { onFoot: e.target.checked || undefined })} data-testid="place-on-foot" /> 👣 only on foot
               </label>
             )}
@@ -484,7 +484,7 @@ function PlacesEditor(props: {
       {open && places.length > 0 && (
         <div className="small muted" style={{ marginTop: 6 }}>
           “Spotted” places appear when you fly near them with someone along once the story reaches that chapter, as the game's own sietches do;
-          “👣 only on foot” ones only when you follow tracks to them in the desert (or walk onto them). They
+          “👣 only on foot” ones only when you walk onto them in the desert. They
           use the rooms (and HD pictures) of the location they're like; nobody lives there yet. A save made at one won't open there in the original.
         </div>
       )}

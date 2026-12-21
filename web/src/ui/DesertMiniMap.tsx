@@ -2,14 +2,14 @@
  * The desert mini-map (not in the original: a help to find your way), shared
  * by the Play tab (the rebuilt game) and the Game tab (the original, read
  * live): your trail since you left, the place you came from (an arrow at the
- * edge when it's off the map), the places you know and the meetings' quests,
- * at three zooms (desertMapView.ts), with names on hover; then the way back,
- * the quests and the nearest places in words.
+ * edge when it's off the map) and the places you know, at three zooms
+ * (desertMapView.ts), with names on hover; then the way back and the
+ * nearest places in words. (The quests are on the map of squares:
+ * FootMapView.tsx.)
  */
 import { useEffect, useRef, useState } from "react";
 import { planetColor } from "../codecs/map";
 import { cellsTo, compass, nearestPlaces, position } from "../engine/desert";
-import type { QuestMark } from "../engine/encounters";
 import type { GameMemory } from "../engine/memory";
 import { headingTo, MAX_LAT, type WorldMap } from "../engine/travel";
 import { location, locations, LOCATION_BASE, LOCATION_SIZE, type LocationRec } from "../engine/world";
@@ -65,8 +65,6 @@ interface Mark {
 
 /** The mini-map's colours: your trail, steps towards a quest, a quest's cell. */
 export const TRAIL = "#ffffff";
-export const TO_QUEST = "#ffe14d";
-export const QUEST = "#ff5fd2";
 
 /** The place you left (DS:0x1150). */
 export function cameFrom(mem: GameMemory): LocationRec | null {
@@ -82,13 +80,12 @@ export function DesertMiniMap(props: {
   rev: number;
   /** DS:4 / DS:6 after each step since you left, the place you left first */
   trail: { dx: number; bx: number }[];
-  quests: QuestMark[];
   /** said after "you came from …" */
   fromNote?: React.ReactNode;
   /** small, over the game screen (the Game tab): the map, the zoom and one line; `onHide` puts it away */
   compact?: { onHide: () => void };
 }) {
-  const { mem, map, rev, quests } = props;
+  const { mem, map, rev } = props;
   const canvas = useRef<HTMLCanvasElement>(null);
   const near = nearestPlaces(mem, map, 3);
   const from = cameFrom(mem);
@@ -186,10 +183,7 @@ export function DesertMiniMap(props: {
       const s = v.placeAt(first.place);
       if (inside(s)) line(you, s, "rgba(255,255,255,0.7)", [3, 3], 1);
     }
-    // the tracks you've seen: where you found them → where they lead
-    const targets = quests.map((q) => ({ q, p: v.placeAt(q.place) }));
-    for (const { q, p } of targets) if (q.tracks) line(v.at(q.tracks.dx, q.tracks.bx), p, TO_QUEST, [4, 3], 1.5);
-    // your trail: white, and yellow where a step went towards a quest
+    // your trail
     const trail = [...props.trail.map((t) => v.at(t.dx, t.bx)), you];
     g.lineCap = "round";
     for (let i = 1; i < trail.length; i++) {
@@ -198,13 +192,7 @@ export function DesertMiniMap(props: {
       const vy = b[1] - a[1];
       const len = Math.hypot(vx, vy);
       if (len < 0.01) continue;
-      const toward = targets.some(({ p }) => {
-        const wx = p[0] - a[0];
-        const wy = p[1] - a[1];
-        const wl = Math.hypot(wx, wy);
-        return wl > 0 && (vx * wx + vy * wy) / (len * wl) >= Math.SQRT1_2;
-      });
-      line(a, b, toward ? TO_QUEST : TRAIL, [], size.trail);
+      line(a, b, TRAIL, [], size.trail);
     }
     g.lineCap = "butt";
     // the places you know
@@ -221,28 +209,6 @@ export function DesertMiniMap(props: {
       g.stroke();
       const d = cellsTo(mem, map, l, here.lon, here.lat);
       list.push({ p: s, r: size.place, text: `${l.name}${l.name.includes("(") ? "" : ` (${kindOf(l).label})`}: ${d === 0 ? "right here" : `${d} cell${d === 1 ? "" : "s"} ${compass(headingTo(here.lon, here.lat, mem.u16(l.ds + 2), s16(mem.u16(l.ds + 4))))}`}` });
-    }
-    // the quests' cells
-    for (const { q, p } of targets) {
-      const text = `${q.tracks ? "where the tracks you found lead" : "something you sense"}: ${q.cells === 0 ? "right here" : `${q.cells} cell${q.cells === 1 ? "" : "s"} ${compass(q.heading)}`}`;
-      if (!inside(p)) {
-        if (q.tracks) list.push({ p: edge(p, QUEST), r: 6, text });
-        continue;
-      }
-      g.strokeStyle = QUEST;
-      g.lineWidth = 2;
-      g.setLineDash(q.tracks ? [] : [2, 2]);
-      g.beginPath();
-      if (zoom === 0) g.rect(p[0] - size.quest - 1, p[1] - size.quest - 1, 2 * size.quest + 2, 2 * size.quest + 2);
-      else g.arc(p[0], p[1], size.quest, 0, Math.PI * 2);
-      g.stroke();
-      g.setLineDash([]);
-      g.fillStyle = QUEST;
-      g.font = "bold 9px monospace";
-      g.textAlign = "center";
-      g.textBaseline = "middle";
-      g.fillText("?", p[0], zoom === 0 ? p[1] + 0.5 : p[1] - size.quest - 5);
-      list.push({ p, r: size.quest, text });
     }
     if (from) {
       const s = v.placeAt(from);
@@ -264,7 +230,7 @@ export function DesertMiniMap(props: {
     list.push({ p: you, r: size.you, text: "you" });
     // the last ones drawn are on top: the pointer finds those first on a tie
     marks.current = list.reverse();
-  }, [mem, map, rev, near, quests, from, props.trail, zoom]);
+  }, [mem, map, rev, near, from, props.trail, zoom]);
 
   const point = (e: React.MouseEvent<HTMLCanvasElement>) => {
     const r = e.currentTarget.getBoundingClientRect();
@@ -356,12 +322,6 @@ export function DesertMiniMap(props: {
         <span>
           <span style={{ color: TRAIL }}>━</span> your steps
         </span>
-        <span>
-          <span style={{ color: TO_QUEST }}>━</span> towards a quest
-        </span>
-        <span>
-          <span style={{ color: QUEST }}>▢?</span> a quest
-        </span>
         <span>◯ where you came from</span>
       </div>
       {from && back && (
@@ -369,17 +329,6 @@ export function DesertMiniMap(props: {
           <span style={{ color: kindOf(from).color }}>◉</span> you came from <b>{from.name}</b>:{" "}
           {back.cells === 0 ? "right here" : `${back.cells} cell${back.cells === 1 ? "" : "s"} ${compass(back.heading)}`}
           {props.fromNote}
-        </div>
-      )}
-      {quests.length > 0 && (
-        <div style={{ marginTop: 4 }} data-testid="desert-quests">
-          {quests.map((q) => (
-            <div key={q.place.n}>
-              <span style={{ color: QUEST }}>?</span>{" "}
-              {q.tracks ? "the tracks you found lead" : "you sense something"}{" "}
-              {q.cells === 0 ? "right here" : `${compass(q.heading)}, ${q.cells} cell${q.cells === 1 ? "" : "s"} away`}
-            </div>
-          ))}
         </div>
       )}
       <div style={{ marginTop: 6 }} data-testid="desert-nearest">

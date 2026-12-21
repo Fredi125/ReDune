@@ -3,9 +3,12 @@
  *
  * A path square (B and the "-" squares of footMap.ts) shows the plain
  * desert view with one clue that someone passed this way: footprints, a
- * cairn, half-buried debris, a cloth on a stick on the dunes; footprints,
- * a cairn, a broken dew collector, staked seedlings where the desert has
- * turned green (`TRAIL_CLUES`, `trailClue`).
+ * cairn, half-buried debris, a cloth on a stick, a half-buried water
+ * flask, drag marks, a spent thumper on the dunes; footprints, a cairn, a
+ * broken dew collector, staked seedlings, a stone-edged water channel, a
+ * dropped seed pouch, trodden plants where the desert has turned green
+ * (`TRAIL_CLUES`, `trailClue`). The later ones are the quieter: something
+ * a little out of place rather than a marker.
  *
  * Without a picture the clue is drawn over the view (`drawTrailClue`):
  * simple shapes in the view's 320×152 coordinates, coloured from the sand
@@ -230,6 +233,143 @@ function drawShapes(ctx: Ctx2D, kind: TrailClueKind, p: CluePlace, seed: number,
     ctx.stroke();
     // the sand round its foot
     ell(-1 * k, 0.9 * k, 8.6 * k, 1.6 * k, S(1.05));
+  } else if (kind === "flask") {
+    // a literjon's neck and shoulder out of the sand, tipped over
+    ell(5 * k, 1.2 * k, 9 * k, 1.7 * k, S(0.6));
+    ctx.save();
+    ctx.rotate(-0.22);
+    const w = 11 * k;
+    const h = 4.6 * k;
+    ctx.fillStyle = L([104, 80, 56]);
+    ctx.beginPath();
+    ctx.roundRect?.(-w / 2, -h, w, h, h * 0.5);
+    if (!ctx.roundRect) ctx.rect(-w / 2, -h, w, h);
+    ctx.fill();
+    ctx.fillStyle = L([140, 110, 80]);
+    ctx.fillRect(-w / 2 + h * 0.4, -h + lw(0.7), w * 0.55, lw(0.8 * k));
+    // the stoppered neck
+    ctx.fillStyle = L([74, 62, 50]);
+    ctx.fillRect(w / 2 - 0.6 * k, -h * 0.72, 3 * k, h * 0.44);
+    ctx.fillStyle = L([150, 140, 116]);
+    ctx.fillRect(w / 2 + 2.2 * k, -h * 0.78, lw(1.2 * k), h * 0.56);
+    ctx.restore();
+    // half under the sand
+    ell(-1.5 * k, 0.4 * k, 8 * k, 2.6 * k, S(1.03));
+    ell(-1 * k, -0.5 * k, 5.5 * k, 0.9 * k, S(1.14));
+  } else if (kind === "furrow") {
+    // two shallow lines dragged through the sand, from near you into the distance
+    ctx.restore();
+    ctx.save();
+    const dir = p.flip ? -1 : 1;
+    const drift = (14 + r() * 26) * dir;
+    const wave = r() * Math.PI * 2;
+    const at = (j: number, side: number) => {
+      const d = Math.pow(0.86, j);
+      const y = 97 + (149 - 97) * d;
+      const x = p.x + drift * (1 - d) + 4 * Math.sin(j * 0.6 + wave) * d + side * 3.4 * d;
+      return { x, y, d };
+    };
+    for (const side of [-1, 1]) {
+      for (let j = 0; j < 12; j++) {
+        const a = at(j, side);
+        const b = at(j + 1, side);
+        if (b.y < 106) break;
+        ctx.strokeStyle = S(0.7);
+        ctx.lineWidth = lw(0.5 + 1.1 * a.d);
+        ctx.beginPath();
+        ctx.moveTo(a.x, a.y);
+        ctx.lineTo(b.x, b.y);
+        ctx.stroke();
+        ctx.strokeStyle = S(1.13);
+        ctx.lineWidth = lw(0.3 + 0.6 * a.d);
+        ctx.beginPath();
+        ctx.moveTo(a.x + side * 1.2 * a.d, a.y - 0.6 * a.d);
+        ctx.lineTo(b.x + side * 1.2 * b.d, b.y - 0.6 * b.d);
+        ctx.stroke();
+      }
+    }
+  } else if (kind === "thumper") {
+    // a spent thumper: a short stake leaning in a ring of churned sand
+    ell(4 * k, 1 * k, 8 * k, 1.5 * k, S(0.62));
+    ell(0, 0.4 * k, 6 * k, 1.6 * k, S(0.82));
+    ell(0, -0.2 * k, 4.2 * k, 0.8 * k, S(1.12));
+    ctx.save();
+    ctx.rotate(0.3);
+    ctx.fillStyle = L([86, 88, 96]);
+    ctx.fillRect(-1 * k, -11 * k, lw(2 * k), 11 * k);
+    ctx.fillStyle = L([150, 152, 160]);
+    ctx.fillRect(-1 * k, -11 * k, lw(0.7 * k), 11 * k);
+    // its spring housing on top
+    ctx.fillStyle = L([66, 64, 70]);
+    ctx.fillRect(-1.9 * k, -14 * k, 3.8 * k, 3.2 * k);
+    ctx.fillStyle = L([120, 84, 52]);
+    ctx.fillRect(-1.9 * k, -12.4 * k, 3.8 * k, lw(0.7 * k));
+    ctx.restore();
+  } else if (kind === "channel") {
+    // a narrow line of damp sand edged with small stones: someone led a seep to the plants
+    const len = 30 * k;
+    const bend = (r() - 0.5) * 8 * k;
+    const path = () => {
+      ctx.beginPath();
+      ctx.moveTo(-len / 2, 2 * k);
+      ctx.quadraticCurveTo(0, -2 * k + bend, len / 2, -4 * k);
+    };
+    ctx.strokeStyle = S(0.66);
+    ctx.lineWidth = lw(3.2 * k);
+    path();
+    ctx.stroke();
+    ctx.strokeStyle = L([96, 120, 128]);
+    ctx.lineWidth = lw(0.9 * k);
+    path();
+    ctx.stroke();
+    for (let j = 0; j <= 6; j++) {
+      const t = j / 6;
+      const x = -len / 2 + len * t;
+      const y = (1 - t) * (1 - t) * 2 * k + 2 * (1 - t) * t * (-2 * k + bend) + t * t * -4 * k;
+      for (const side of [-1, 1]) {
+        if (r() < 0.25) continue;
+        const sy = y + side * 2.4 * k;
+        ell(x + (r() - 0.5) * 1.5 * k, sy + 0.4 * k, 1.5 * k, 0.8 * k, L([70, 62, 56]));
+        ell(x + (r() - 0.5) * 1.5 * k, sy, 1.3 * k, 0.7 * k, L([140, 126, 110]));
+      }
+    }
+  } else if (kind === "pouch") {
+    // a small leather pouch on its side, a few seeds spilt from its mouth
+    ell(3 * k, 1 * k, 7 * k, 1.4 * k, S(0.6));
+    ell(0, -1.6 * k, 4.6 * k, 2.8 * k, L([112, 80, 50]), -0.15);
+    ell(-1.2 * k, -2.6 * k, 2 * k, 1 * k, L([150, 112, 72]), -0.15);
+    ctx.strokeStyle = L([70, 50, 34]);
+    ctx.lineWidth = lw(0.6 * k);
+    ctx.beginPath();
+    ctx.moveTo(4 * k, -2.6 * k);
+    ctx.quadraticCurveTo(6.5 * k, -4.5 * k, 8 * k, -2 * k);
+    ctx.stroke();
+    for (let j = 0; j < 7; j++) {
+      const x = 5 * k + r() * 7 * k;
+      const y = -0.4 * k + (r() - 0.5) * 2.2 * k;
+      ell(x, y, 0.55 * k, 0.4 * k, L([66, 50, 30]));
+    }
+  } else if (kind === "trodden") {
+    // a few stalks pressed flat the same way, one snapped, a print between them
+    const dir = r() < 0.5 ? 1 : -1;
+    ell(0, 0.6 * k, 11 * k, 1.6 * k, S(0.72));
+    for (let j = 0; j < 5; j++) {
+      const x = (j - 2) * 4 * k + (r() - 0.5) * 1.5 * k;
+      const y = (r() - 0.5) * 2 * k;
+      ctx.fillStyle = L(j % 2 ? [58, 98, 40] : [74, 118, 50]);
+      ctx.beginPath();
+      ctx.ellipse(x + dir * 2.5 * k, y, 3.6 * k, 0.8 * k, dir * 0.12, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    // the snapped one still half up
+    ctx.strokeStyle = L([60, 96, 40]);
+    ctx.lineWidth = lw(0.9 * k);
+    ctx.beginPath();
+    ctx.moveTo(-9 * k, 0.3 * k);
+    ctx.lineTo(-9 * k, -4 * k);
+    ctx.lineTo(-9 * k + dir * 3.6 * k, -2.2 * k);
+    ctx.stroke();
+    ell(1 * k, 1.4 * k, 2.4 * k, 0.9 * k, S(0.6), 0.2);
   } else if (kind === "seedlings") {
     // a short row of staked seedlings going away from you
     for (let j = 0; j < 4; j++) {
@@ -361,6 +501,48 @@ export const TRAIL_PICTURES: TrailPictureInfo[] = [
     name: "Staked seedlings",
     view: "VG07.HSQ",
     scene: "a short row of young seedlings in the sand in the foreground, each tied to a thin wooden stake, freshly planted by Fremen",
+  },
+  {
+    phase: "dunes",
+    kind: "flask",
+    name: "A half-buried flask",
+    view: "DN22.HSQ",
+    scene: "the neck and shoulder of a worn leather water flask (a Fremen literjon) tipped over and mostly buried in the sand in the foreground, its stopper still in: easy to walk past, odd once you see it",
+  },
+  {
+    phase: "dunes",
+    kind: "furrow",
+    name: "Drag marks",
+    view: "DN29.HSQ",
+    scene: "two faint parallel furrows dragged through the sand, running from the foreground towards the dunes, as if someone pulled a load behind them: shallow, softened by the wind, only noticeable because they're too straight",
+  },
+  {
+    phase: "dunes",
+    kind: "thumper",
+    name: "A spent thumper",
+    view: "DN33.HSQ",
+    scene: "a short spent Fremen thumper (a metal stake with a small spring housing on top, the kind planted to call a sandworm) left leaning in a ring of churned sand in the foreground: small, dull, mostly the colour of the sand",
+  },
+  {
+    phase: "green",
+    kind: "channel",
+    name: "A stone-edged channel",
+    view: "VG02.HSQ",
+    scene: "a narrow line of darker, damp sand running between the plants in the foreground, edged with small flat stones on both sides, a thread of water glinting in it: someone has led a seep to the plants",
+  },
+  {
+    phase: "green",
+    kind: "pouch",
+    name: "A dropped seed pouch",
+    view: "VG05.HSQ",
+    scene: "a small leather pouch lying on its side on the sand near the plants in the foreground, its drawstring loose and a few dark seeds spilt from its mouth: small, easy to miss",
+  },
+  {
+    phase: "green",
+    kind: "trodden",
+    name: "Trodden plants",
+    view: "VG08.HSQ",
+    scene: "a few low plants in the foreground pressed flat all the same way and one stalk snapped, a faint print between them, as if someone walked through in a hurry: the only sign is that they lean wrong",
   },
 ];
 

@@ -39,6 +39,7 @@ import { HD_TEMPLATE } from "./HdPicture";
 import { useProfiles } from "./ProfileContext";
 import { downloadBytes } from "./shared";
 import { useEventRules } from "./useEventRules";
+import { VillagePictures } from "./VillagePictures";
 
 /** The hours to preview at (day 1): their sky lights are daylight, the evening, the night and the morning. */
 export const HOURS: { hour: number; name: string }[] = [
@@ -63,9 +64,7 @@ const SLOTS: Slot[] = EVENT_PICTURES.flatMap((info): Slot[] => {
   const n = stageCount(info);
   return n ? Array.from({ length: n }, (_, i) => ({ info, stage: i + 1 })) : [{ info, stage: null }];
 });
-const DESERT_SLOTS = SLOTS.filter((s) => !s.info.places);
-const VILLAGE_SLOTS = SLOTS.filter((s) => !!s.info.places);
-const slotName = (s: Slot) => (s.stage ? (s.info.places ? `${s.info.name}: ${s.info.places[s.stage - 1].name}` : `${s.info.name}, look ${s.stage}`) : s.info.name);
+const slotName = (s: Slot) => (s.stage ? `${s.info.name}, look ${s.stage}` : s.info.name);
 /** The camp drawn into a template at a look (the botanists' only). */
 const campOf = (info: EventPictureInfo, stage: number | null) => (info.stages && stage ? campLook(stage) : null);
 const slotId = (kind: EventKind, stage: number | null) => (stage ? `${kind}${stage}` : kind);
@@ -120,7 +119,7 @@ export function EventPictures(props: { source: AssetSource }) {
   const input = useRef<HTMLInputElement>(null);
   const forKind = useRef<{ kind: EventKind; stage: number | null }>({ kind: "strayFremen", stage: null });
   /** a card's picture: its own (look 1 of a place that grows also shows a plain HD/EVENT/<KIND>.PNG; a village's stands alone) */
-  const picOf = (kind: EventKind, stage: number | null) => pics.get(eventKey(kind, stage)) ?? (stage === 1 && !eventInfo(kind).places ? pics.get(kind) : undefined);
+  const picOf = (kind: EventKind, stage: number | null) => pics.get(eventKey(kind, stage)) ?? (stage === 1 ? pics.get(kind) : undefined);
   // The profile's HD character pictures, to draw the meetings' people in the templates and previews.
   const hdIndex = useMemo(() => indexPlayHd(pf.active?.files ?? []), [pf.active?.files]);
   const [hd, setHd] = useState<PlayHd | null>(null);
@@ -137,7 +136,7 @@ export function EventPictures(props: { source: AssetSource }) {
     hd ? (eventInfo(kind).people?.looks ?? []).map((l) => l.look).filter((l) => hdIndex.chars.has(l)) : [];
 
   const template = async (kind: EventKind, stage: number | null) => {
-    const scene = await eventScene(memoryAt(6), files, kind, true, stage);
+    const scene = await eventScene(memoryAt(6), files, kind, true);
     if (scene.missing.length) {
       setMsg(`Not in your game files: ${scene.missing.join(", ")}. Add them in the 🕹 Game tab.`);
       return;
@@ -174,7 +173,7 @@ export function EventPictures(props: { source: AssetSource }) {
       const want = HD_TEMPLATE.w / HD_TEMPLATE.h;
       setMsg(
         `Added to “${saved.profile.name}” as ${path}. The Play tab shows it ${
-          stage ? (eventInfo(kind).places ? `during that meeting in ${eventInfo(kind).places![stage - 1].name}` : `at the camp while it has look ${stage}`) : "during that meeting"
+          stage ? `at the camp while it has look ${stage}` : "during that meeting"
         }, and the Game tab over the paused game, recoloured for the hour.${
           Math.abs(shape / want - 1) > 0.03 ? ` Note: it's ${shape.toFixed(2)}:1, the screen is ${want.toFixed(2)}:1, so it's stretched to fit.` : ""
         }`,
@@ -191,11 +190,7 @@ export function EventPictures(props: { source: AssetSource }) {
     await pf.revert(keyOf(f.path));
     setMsg(
       `Removed ${f.path}: ${
-        stage
-          ? eventInfo(kind).places
-            ? "that village shows the game's view with the people again (or a plain picture of the meeting)"
-            : "that look shows the game's desert with the camp drawn in again (or an earlier look's picture)"
-          : "that meeting shows the game's desert again"
+        stage ? "that look shows the game's desert with the camp drawn in again (or an earlier look's picture)" : "that meeting shows the game's desert again"
       }.`,
     );
   };
@@ -260,11 +255,10 @@ export function EventPictures(props: { source: AssetSource }) {
                 kind={e.kind}
                 stage={sl.stage}
                 hour={hour}
-                pic={(pic ?? (e.places ? pics.get(e.kind) : undefined))?.blob ?? null}
+                pic={pic?.blob ?? null}
                 hd={hdPeople(e.kind).length ? hd : null}
               />
               {sl.stage && e.stages && <div className="small muted">{e.stages[sl.stage - 1]}</div>}
-              {sl.stage && e.places && <div className="small muted">{e.places[sl.stage - 1].text}</div>}
               {(sl.stage ?? 1) === 1 && (
                 <label className="row small" style={{ gap: 6, alignItems: "center" }} title="Whether this meeting happens at all (the Play and Game tabs; saved in the profile's WORLD/EVENTS.JSON)">
                   <input
@@ -297,9 +291,7 @@ export function EventPictures(props: { source: AssetSource }) {
                   onClick={() => void template(e.kind, sl.stage)}
                   title={
                     sl.stage
-                      ? e.places
-                        ? "The game's view of this village with the figures the Play tab shows, blown up"
-                        : "The game's desert there with the camp drawn in at this look and the figures the Play tab shows, blown up"
+                      ? "The game's desert there with the camp drawn in at this look and the figures the Play tab shows, blown up"
                       : "The game's desert at this meeting, blown up (with the figures the Play tab shows)"
                   }
                 >
@@ -373,20 +365,9 @@ export function EventPictures(props: { source: AssetSource }) {
         }}
       />
       <div style={{ display: "grid", gridTemplateColumns: `repeat(auto-fill, minmax(${Math.min(PREVIEW_W, 300)}px, 1fr))`, gap: 10, marginTop: 10 }}>
-        {DESERT_SLOTS.map(card)}
+        {SLOTS.map(card)}
       </div>
-      <div className="row" style={{ alignItems: "baseline", flexWrap: "wrap", gap: 8, marginTop: 16 }}>
-        <b>🏘 Village meetings</b>
-      </div>
-      <div className="muted small" style={{ marginTop: 6, lineHeight: 1.5 }}>
-        Walk out of one of the six villages and the square just south of it (V on your map) is the village square: market day every{" "}
-        {events.rules.market.every} days (a krys knife or water, cheaper than the smugglers), a sick child every {events.rules.sickChild.every}{" "}
-        days (water for charisma, and word of a quest). One picture per village for each, painted over that village's own view (the
-        template has it); a village without its own picture shows the game's view with the people.
-      </div>
-      <div style={{ display: "grid", gridTemplateColumns: `repeat(auto-fill, minmax(${Math.min(PREVIEW_W, 300)}px, 1fr))`, gap: 10, marginTop: 10 }}>
-        {VILLAGE_SLOTS.map(card)}
-      </div>
+      <VillagePictures files={files} hour={hour} rules={events.rules} isOn={isOn} toggle={(k, on) => void toggle(k, on)} setMsg={setMsg} />
       <div className="row" style={{ alignItems: "baseline", flexWrap: "wrap", gap: 8, marginTop: 16 }}>
         <b>👣 Quest trails</b>
         <span className="muted small">
@@ -462,7 +443,7 @@ function EventPreview(props: { files: SceneFiles; kind: EventKind; stage: number
   useEffect(() => {
     let live = true;
     (async () => {
-      const scene = await eventScene(memoryAt(hour), files, kind, !pic, stage);
+      const scene = await eventScene(memoryAt(hour), files, kind, !pic);
       const c = ref.current;
       if (!live || !c) return;
       const w = PREVIEW_W;
@@ -485,7 +466,7 @@ function EventPreview(props: { files: SceneFiles; kind: EventKind; stage: number
         const t = await drawEventTemplate(scene, w, h, hd, campOf(info, stage));
         if (!live) return;
         ctx.drawImage(t.canvas, 0, 0);
-        const what = info.places ? "the game's view" : stage ? "the game's desert, the camp drawn in" : "the game's desert";
+        const what = stage ? "the game's desert, the camp drawn in" : "the game's desert";
         setNote(t.hdFigures ? `${what}, your HD characters (no picture yet)` : `${what} (no picture yet)`);
       }
     })().catch(() => live && setNote("couldn't draw it"));

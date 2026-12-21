@@ -2,14 +2,13 @@
  * The Play tab's panel for the desert on foot: a mini-map around you (not in
  * the original: a help to find your way) with your trail since you left, the
  * place you came from (an arrow at the edge when it's off the map), the
- * places you know, and the meetings' quests (tracks you've seen, places you
- * sense); how long you can still walk, the profile's walking rules
+ * places you know; how long you can still walk, the profile's walking rules
  * (WORLD/DESERT.JSON: the original's, or longer walks) and its meetings
  * (WORLD/EVENTS.JSON).
  */
 import { useEffect, useState } from "react";
 import { type DesertRules, type DesertWalk, isOriginalDesert, MAX_CELLS_PER_STEP, MAX_COLLAPSE, ORIGINAL_DESERT } from "../engine/desert";
-import { anyMeetingOn, EVENTS_PATH, type EventRules, type EventState, FIND_INFO, FIND_KINDS, questMarks, withEvent } from "../engine/encounters";
+import { anyMeetingOn, EVENTS_PATH, type EventRules, FIND_INFO, FIND_KINDS, withEvent } from "../engine/encounters";
 import { type FootMap, NOTHING_DONE, type QuestsDone } from "../engine/footMap";
 import type { GameMemory } from "../engine/memory";
 import type { WorldMap } from "../engine/travel";
@@ -37,13 +36,11 @@ export function DesertPanel(props: {
   walk: DesertWalk;
   onRules: (r: DesertRules) => void;
   events: EventRules;
-  eventState: EventState;
   eventProblems: string[];
   onEvents: (r: EventRules) => void;
 }) {
   const { mem, map, rev, rules } = props;
   const steps = props.walk.steps;
-  const quests = questMarks(mem, map, props.events, props.eventState);
 
   const end = rules.collapseAfter;
   const left = end === null ? null : end - steps;
@@ -62,7 +59,6 @@ export function DesertPanel(props: {
           map={map}
           rev={rev}
           trail={props.walk.trail}
-          quests={quests}
           fromNote={isOriginalDesert(rules) && steps > 0 && <span className="muted"> (as in the original, your steps stay inside its cell)</span>}
         />
       )}
@@ -168,7 +164,6 @@ export function EventsEditor({ events, onEvents, where = "play" }: { events: Eve
     return `${oneIn === 1 ? "every step" : oneIn ? `about 1 step in ${oneIn}` : "never (chance 0)"}, from step ${r.after} out, at most once every ${r.everyHours} hours${r.everyHours === 16 ? " (a day)" : ""}`;
   };
   const s = events.strayFremen;
-  const t = events.tracks;
   const q = events.quests;
   const span = (r: [number, number]) => (r[0] === r[1] ? `${r[0]}` : `${r[0]}–${r[1]}`);
   const pathNote =
@@ -202,17 +197,6 @@ export function EventsEditor({ events, onEvents, where = "play" }: { events: Eve
       {s.on && (
         <div className="muted" style={{ marginLeft: 18 }}>
           {often(s)}
-        </div>
-      )}
-      <label style={CHOICE}>
-        <input type="checkbox" checked={t.on} data-testid="event-tracks" onChange={(e) => (e.currentTarget.blur(), onEvents(withEvent(events, "tracks", e.currentTarget.checked)))} />
-        tracks in the sand: they lead to a place not on your map yet, up to {t.range} cells away (once its chapter has come)
-      </label>
-      {t.on && (
-        <div className="muted" style={{ marginLeft: 18 }}>
-          {often(t)}
-          {where === "play" ? `; following them takes ${t.hoursPerCell === 0.25 ? "a quarter of an hour" : `${t.hoursPerCell} hours`} a cell` : "; from a dune you see where they lead, and it goes on your map"}
-          {t.sense > 0 && where === "play" ? `; the mini-map senses such a place ${t.sense} cell${t.sense === 1 ? "" : "s"} away` : ""}
         </div>
       )}
       {FIND_KINDS.map((k) => (

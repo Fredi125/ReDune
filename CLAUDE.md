@@ -395,12 +395,13 @@ python3 tools/condit_decompiler.py samples/CONDIT.HSQ --chains
   game only): stray Fremen, give water (or send 2 free ornithopters of
   your sietch, 1 from worm riding: +50 %), ACCEPT → 25–75 join the nearest
   Fremen troop (`engine/troops.ts`: DS:0x8AA, +0x1A population, the real
-  layout, now also in both Save editors); tracks → FOLLOW → a place not on
-  your map yet whose chapter has come (loc_04101's rule; pack places can be
-  `"onFoot"` only; **off by default** since Dec 2026: finding a place early
-  can get ahead of the story, EVENTS.JSON / the Rooms tab switch turns it on). Desert mini-map: your trail (white, yellow towards a
-  quest), where you came from (ring / edge arrow), quest cells (magenta);
-  zooms close / region / all of Dune, names on hover (`ui/desertMapView.ts`).
+  layout, now also in both Save editors). The tracks in the sand (leading
+  to a place not on your map) were **removed** in Dec 2026: they could
+  reveal places long before their chapter; a pack place marked `"onFoot"`
+  is found by walking onto its cell (an old EVENTS.JSON naming `tracks` /
+  `traderReturns` still loads, `RETIRED_KINDS`). Desert mini-map: your
+  trail (white), where you came from (ring / edge arrow); zooms close /
+  region / all of Dune, names on hover (`ui/desertMapView.ts`).
   Game tab → 🚶 Continue in Play tab opens its latest save there.
   **Your map on foot** (`engine/footMap.ts`, `ui/FootMapView.tsx`, Dec
   2026): a step on foot is exactly one square (loc_0B5CF: ±1 longitude or a
@@ -418,12 +419,15 @@ python3 tools/condit_decompiler.py samples/CONDIT.HSQ --chains
   desert, no meeting) until you're back at B. Readings far apart (the
   Game tab polls 12×/s on foot) are filled in along the trail (`route`).
   Path squares show a **trail clue** over the desert view (`trailClue`,
-  `game/trailClues.ts`: footprints, cairn, debris, cloth on the dunes;
-  footprints, cairn, dew collector, seedlings in the green), or a profile
+  `game/trailClues.ts`: footprints, cairn, debris, cloth, and the quieter
+  half-buried flask, drag marks, spent thumper on the dunes; footprints,
+  cairn, dew collector, seedlings, and a stone-edged channel, dropped seed
+  pouch, trodden plants in the green), or a profile
   picture `HD/TRAIL/<PHASE>_<KIND>.PNG` in the open desert. Finds at Q: a
   spice cache (DS:0xA0), a wreck's loot at the sietch (1 laser gun 40 %,
   2 krys 30 %, krys + laser 20 %, 2 lasers 10 %: +0x17 / +0x16), a
-  Harkonnen patrol (`engine/patrol.ts`: 8–20 % of the nearest Harkonnen
+  Harkonnen patrol (never where it's green round the sietch;
+  `engine/patrol.ts`: 8–20 % of the nearest Harkonnen
   troop; send the troop at the sietch, its losses by army level, none from
   Average; bend a soldier's mind with Paul's powers; steal laser guns;
   dimmed choices say why; a broken patrol's camp may give guns, spice, an
@@ -437,11 +441,13 @@ python3 tools/condit_decompiler.py samples/CONDIT.HSQ --chains
   "come with me" routine loc_066CE, now ported, or TRAIN THE FREMEN: army
   skill +4–10, `engine/council.ts`), a cistern under the
   plants (only where it's green: water +0x1B for the nearest wind-trap), a
-  water trader (water for spice / krys / lasers / weirding from the
-  nearest wind-trap's sietch); and **the botanists' camp** (met at a
+  water trader (only by a sietch with a wind-trap with room: water for it,
+  for spice / krys / lasers / weirding from that sietch); and **the
+  botanists' camp** (met at a
   quest's end, F on your map once found, water for spice or a spare
   harvester every 3 days, the camp grows over 5 looks: `game/campDraw.ts`,
-  `HD/EVENT/BOTANISTS<n>.PNG`), a spice blow (from GameStage 0x4F:
+  `HD/EVENT/BOTANISTS<n>.PNG`), a spice blow (from GameStage 0x4F, never
+  where it's green round the sietch:
   harvest it, density +20–60 at the sietch's field +0x12, a worm 35 %
   takes the harvester unless a free ornithopter lifts it; or gather
   100–300 kg), Harkonnen deserters (5–15 men from the nearest Harkonnen
@@ -449,11 +455,11 @@ python3 tools/condit_decompiler.py samples/CONDIT.HSQ --chains
   them brings a raid unless Paul or Thufir probes them first). Deeds
   give charisma (`engine/deeds.ts`, through @0x6F78: water +2, walking
   past −2, …) and the characters following you help (Gurney / Stilgar
-  fight, Thufir sneaks and questions, Duncan trades, Chani / Jessica the
-  test, Harah the cistern; not Kynes). A quarter of the quests don't wait
-  (gone after 1–2 days, orange on the map); follow-ups come back to a
-  sietch's next quest (the crashed trader returns with a gift, a broken
-  patrol's survivors leave tracks to their fortress). Every meeting has
+  fight, Thufir sneaks and questions, Chani the test and the sick child,
+  Harah the cistern; not Kynes, nor Duncan and Jessica, who never leave
+  the palace). A quarter of the quests don't wait (gone after 1–2 days,
+  orange on the map); the follow-ups (the crashed trader coming back, a
+  broken patrol's tracks) were removed in Dec 2026. Every meeting has
   an on/off switch on its card in the Rooms tab → 🏜 Desert meetings;
   📊 a status panel (spice, charisma, Paul's reach, troops, who's with
   you) in the Play tab and over the game. Quests done are remembered in
@@ -550,7 +556,7 @@ python3 tools/condit_decompiler.py samples/CONDIT.HSQ --chains
   160 cases; the prospectors take three sietches) and sending it
   (loc_084A6: 7 steps at once, loc_08604). **The hourly update** (Dec
   2026, `engine/hourly.ts`, `engine/troopWork.ts`; docs/engine.md "The
-  hourly update"): waiting, collapsing, following tracks and flying pass
+  hourly update"): waiting, collapsing and flying pass
   the hours through loc_00FD9 / loc_01B23 — tiredness, a new day's
   bookkeeping (DS:0xFE/0xFF, the day's spice DS:0xA6…0xB2, who holds
   Dune, the smugglers' stock), wind-traps filling and green drifting back
@@ -578,7 +584,8 @@ python3 tools/condit_decompiler.py samples/CONDIT.HSQ --chains
   final scenes, pictures, worms. **The map's info layer** (Dec 2026,
   `engine/mapInfo.ts`, `ui/MapInfoLayer.tsx`; docs/engine.md): labels
   over SEE DUNE MAP (Play tab) and over the original's map screen (Game
-  tab, live link: DS:0x46EB map flag, DS:0x197C view, DS:0x1954 contact):
+  tab, live link: DS:0x46EB map flag, DS:0x197C view, DS:0x46EF the
+  leader's box: labels hidden while it's up, back when it closes):
   per place spice / density / troops and jobs / Harkonnen men /
   equipment / wind-trap / quests (only those you hear of: the sietches
   Paul reaches and where you are, all of Dune after the Water of Life;
@@ -612,19 +619,30 @@ python3 tools/condit_decompiler.py samples/CONDIT.HSQ --chains
   squares show as walked, the spot stands alone). The Game and Play tabs
   share one quest log (`browserQuestLog`; each used to save its own copy
   over the other's, which could wipe a spot found in the other tab).
-  **Village meetings** (`engine/villages.ts`, docs/engine.md): the six
-  villages have a square V one step south (0, +1, shown once you're out
-  with stillsuits), where on each village's own seeded days come market day
-  (every 3 days: a krys knife at 70 % of the village smuggler's price to
-  the nearest sietch +0x16, or 20–30 water for 150 kg to the nearest
-  wind-trap; Duncan a fifth off) and a sick child (every 5 days for 2:
-  5–15 water, half with Jessica or Chani, charisma +2, the mother names a
-  sietch where a quest waits); done by the hour in the quest log
-  (`village|n|kind|start`), EVENTS.JSON `market` / `sickChild`; both tabs
-  (Game tab: pauses on V like a spot). Pictures `HD/EVENT/MARKET<n>.PNG` /
-  `SICKCHILD<n>.PNG` per village view VIL1–6, Rooms tab → 🏜 Desert
-  meetings → 🏘 Village meetings (template with the profile's HD figures,
-  a prompt per village).
+  **Village squares** (`engine/villages.ts`, `game/hdVillage.ts`,
+  docs/engine.md): each of the six villages has two squares V, always on
+  the map once you're out: the market one step west (−1, 0) and the
+  houses one step east (+1, 0), each with its own persistent view (the
+  village's close view VIL1–6, mirrored for the houses, until painted).
+  On each village's own seeded days (from the stillsuits) come market day
+  on the market square (every 3 days: a krys knife at 70 % of the village
+  smuggler's price to the nearest sietch +0x16, or 20–30 water for 150 kg
+  to the nearest wind-trap) and a sick child at the houses (every 5 days
+  for 2: 5–15 water, half with Chani, charisma +2 raw, Paul's power +2
+  once he has his powers, and the mother names a sietch near by with no
+  quest up, where one is then up until done: `told|<place>|<hour>`;
+  turned away, charisma −2 raw = −1 shown); quiet days have a line of
+  their own. Done by the hour in the quest log (`village|n|kind|start`),
+  EVENTS.JSON `market` / `sickChild` (+ `power`); both tabs (Game tab:
+  pauses on V like a spot). The people are drawn over the square's
+  picture, not painted in: pictures `HD/VILLAGE/MARKET<n>.PNG` /
+  `HOMES<n>.PNG`, people's spots `HD/VILLAGE/<TILE><n>.JSON` (keyed by
+  person), people's pictures `HD/QUEST/<ID>.PNG` (merchant, buyer, water
+  seller, mother, neighbour; else their look's HD/CHAR picture). Rooms
+  tab → 🏜 Desert meetings → 🏘 Village squares (`ui/VillagePictures.tsx`:
+  per village and square a template, prompt and picture, the people
+  placed by dragging with save / cancel / undo, each person's own
+  template and prompt).
 - [ ] Stage 2: own emulator core with replacement gfx/music/sound drivers + a
   harness that diffs against the original. Stage 3: HD presentation. Stage 4:
   gradual logic port.

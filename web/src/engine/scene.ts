@@ -27,6 +27,7 @@ import { blitSprite, drawBackdrop, drawLine, fillPolygon, type PixelSink, ROOM_H
 import { lookSize, type CharSlot } from "../game/hdChars";
 import { harvesterAnchor, harvesterPlume, ornyAnchors, PLUME_KEY, vehicleArtOf, vehicleInfo, type VehicleArt, type VehicleKind } from "../game/hdVehicles";
 import { parkedOrnithopters } from "./vehicles";
+import { questCharKey } from "./villages";
 import type { GameMemory } from "./memory";
 import { fremenLook, inRoom, location, place, roomInfo, roomSeating } from "./world";
 
@@ -114,6 +115,10 @@ export interface SceneFigure {
   pix: Int32Array;
   /** A vehicle (`look` = its atlas key, hdVehicles.ts), not a person. */
   vehicle?: VehicleKind;
+  /** A village meeting's person (villages.ts QUEST_CHARS): its spot's key in the square's spots file. */
+  spot?: string;
+  /** …and the key of its own HD picture (used before the look's). */
+  hdLook?: number;
 }
 
 export interface Scene {
@@ -150,6 +155,10 @@ export interface Scene {
   unplaced: number[];
   /** what's missing from the player's game files */
   missing: string[];
+  /** A picture of its own instead of the backdrop's (a village's square: villages.ts villageTileId). */
+  hdId?: string | null;
+  /** The backdrop drawn mirrored left to right (the houses of a village). */
+  mirrored?: boolean;
 }
 
 /** Which outside picture a location's first room shows while the player is inside it. */
@@ -407,6 +416,8 @@ export interface ViewFigure {
   x: number;
   feet: number;
   flags: number;
+  /** a village meeting's person (villages.ts QUEST_CHARS id) */
+  quest?: string;
 }
 /** Owner of a view figure's pixels: OWNER_FIGURE − its index. */
 export const OWNER_FIGURE = -100;
@@ -429,6 +440,10 @@ export async function renderView(
     ornithopters?: { count: number; sietch: boolean } | null;
     /** Ornithopters at these anchors (a meeting's: the crashed trader's), as draw_orni places them. */
     orniAt?: { x: number; y: number }[] | null;
+    /** The picture mirrored left to right (a village's houses). */
+    mirror?: boolean;
+    /** Its HD picture's own id (a village's square), not the backdrop's. */
+    hdId?: string | null;
   } = {},
 ): Promise<Scene> {
   const missing: string[] = [];
@@ -485,7 +500,7 @@ export async function renderView(
     figPix?.push(i);
   };
   const pic = file?.sprites[0];
-  if (pic) drawBackdrop(pic, put);
+  if (pic) drawBackdrop(pic, opts.mirror ? (x, y, v) => put(ROOM_W - 1 - x, y, v) : put);
   const room = index.slice();
   const roomDrawn = drawn.slice();
   const shown: SceneFigure[] = [];
@@ -525,7 +540,8 @@ export async function renderView(
     const w = Math.floor((sp.width * 256) / shrink);
     const h = Math.floor(((sp.height & 0xff) * 256) / shrink);
     blitSprite(sp, fig.x, fig.feet - h, fig.flags, figBlock || 0xe0, put);
-    shown.push({ owner: who, look: fig.look, slot: null, box: { x: fig.x, y: fig.feet - h, w, h }, mirror: (fig.flags & 0x10) !== 0, flipY: (fig.flags & 0x08) !== 0, pix: Int32Array.from(figPix) });
+    const q = fig.quest ? { spot: fig.quest, hdLook: questCharKey(fig.quest) } : {};
+    shown.push({ owner: who, look: fig.look, slot: null, box: { x: fig.x, y: fig.feet - h, w, h }, mirror: (fig.flags & 0x10) !== 0, flipY: (fig.flags & 0x08) !== 0, pix: Int32Array.from(figPix), ...q });
     figPix = null;
   });
   return {
@@ -551,6 +567,8 @@ export async function renderView(
     shown: [],
     unplaced: [],
     missing,
+    hdId: opts.hdId ?? null,
+    mirrored: !!opts.mirror,
   };
 }
 

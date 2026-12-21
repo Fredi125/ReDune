@@ -191,9 +191,9 @@ export function raiseTroop(mem: GameMemory, map: WorldMap | null, plan: RaisePla
   return { id: mem.u8(t), men: mem.u8(t + 0x1a), before, story: r.story };
 }
 
-/** Train your troops at the sietch: army skill + n each (Jessica: half as much again). */
-export function trainTroops(mem: GameMemory, at: LocationRec | null, r: AfterWaterRules, jessica = false, rng: { rand(): number } = random): { id: number; before: number; after: number }[] {
-  const n = Math.round(pick(r.train, rng) * (jessica ? 1.5 : 1));
+/** Train your troops at the sietch: army skill + n each. */
+export function trainTroops(mem: GameMemory, at: LocationRec | null, r: AfterWaterRules, rng: { rand(): number } = random): { id: number; before: number; after: number }[] {
+  const n = pick(r.train, rng);
   return trainable(mem, at).map((t) => {
     const before = mem.u8(t + 0x17);
     skillUp(mem, t, 1, n);

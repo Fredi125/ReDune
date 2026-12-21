@@ -42,15 +42,15 @@ import {
   parseEventRules,
   questMeeting,
   refuseJoin,
-  revealPlace,
-  seenText,
   spotMeeting,
   villageMeeting,
   villageUsed,
-  storyPlace,
   walkOn,
 } from "../engine/encounters";
-import { type FootMap, FootMaps, footStepTo, spotHere, trailClue, type TrailClue } from "../engine/footMap";
+import { type FootMap, FootMaps, footStepTo, spotHere, trailClue, villageHere, type TrailClue } from "../engine/footMap";
+import { villageTileView, type VillageTile } from "../engine/villages";
+import { drawVillageTile } from "../game/hdVillage";
+import { indexPlayHd, PlayHd } from "../game/playHd";
 import { type CampLook, campLook, drawCamp } from "../game/campDraw";
 import type { GameMemory } from "../engine/memory";
 import { WorldMap } from "../engine/travel";
@@ -89,11 +89,16 @@ const FIND_MS = 1500;
  * The map screen, for the info layer (ours): DS:0x46EB (0x80 on the map
  * screen, loc_05A7E, cleared on leaving it, loc_05ADF; 0x40 SEE SPICE
  * DENSITY's window), the view's centre DS:0x197C / 0x197E, the troop
- * picked DS:0x1954 (its leader's box is up). None of them is saved.
+ * picked DS:0x1954 and the troop leader's box DS:0x46EF (his talk record
+ * while the box is up: loc_07C02 sets it, loc_07B58 clears it). The picked
+ * troop stays set after the box closes, until CUT CONTACT (loc_08751) or
+ * leaving the map (loc_05ADF), for NEXT TROOP: so the labels follow the
+ * box, not the pick. None of them is saved.
  */
 const MAP_FLAG_DS = 0x46eb;
 const MAP_VIEW_DS = 0x197c;
 const PICKED_DS = 0x1954;
+const LEADER_BOX_DS = 0x46ef;
 /** The place whose box is up (loc_0600E keeps it, loc_05F79 clears it) and where the box is (DS:0x1668: x0, y0, x1, y1, loc_05F25). */
 const BOX_PLACE_DS = 0x46f8;
 const BOX_RECT_DS = 0x1668;
@@ -102,6 +107,8 @@ interface MapScreen {
   lon: number;
   lat: number;
   picked: number;
+  /** the troop leader's box is up (DS:0x46EF ≠ 0) */
+  leader: boolean;
   /** the place whose box is up (0: none) and the box */
   box: number;
   boxRect: { x0: number; y0: number; x1: number; y1: number };
@@ -270,6 +277,15 @@ export function GameLive(props: {
   };
   /** at another permanent spot (the Reverend Mothers', a spice blow's field, a cistern) used lately: when it's ready again */
   const [spotNote, setSpotNote] = useState<string | null>(null);
+  /** on a village's square (V): its own view over the game's desert, the same each time (ours: the game has nothing there) */
+  const [tile, setTile] = useState<{ view: number; tile: VillageTile; key: string } | null>(null);
+  const tileKeyRef = useRef("");
+  const showTile = (t: { view: number; tile: VillageTile } | null, hour: number) => {
+    const key = t ? `${t.view}/${t.tile}/${hour}` : "";
+    if (key === tileKeyRef.current) return;
+    tileKeyRef.current = key;
+    setTile(t ? { ...t, key } : null);
+  };
   // the game has been on a while (then the screen says if the link isn't there)
   const lateRef = useRef(false);
   const [, setLate] = useState(false);
@@ -383,12 +399,12 @@ export function GameLive(props: {
   const sceneFiles = useMemo(() => new SceneFiles((n) => source.find(n).then((f) => f?.bytes ?? null)), [source]);
   const eventPics = useMemo(() => eventFiles(profiles.active?.files ?? []), [profiles.active?.files]);
   // at the camp: the picture of its look (or the look before), meeting or not
-  const meetingKind: EventKind | null = meeting?.e.kind ?? (camp ? "botanists" : null);
-  // a village meeting: its village's own picture (its close view VIL1..6)
-  const meetingVillage = meeting && isFind(meeting.e) ? (meeting.e.village?.view ?? null) : null;
+  // (a village's meetings have none: their people are drawn over the square, below)
+  const villageMeet = !!meeting && isFind(meeting.e) && !!meeting.e.village;
+  const meetingKind: EventKind | null = villageMeet ? null : (meeting?.e.kind ?? (camp ? "botanists" : null));
   const eventPic =
     meetingKind && props.hdOn !== false
-      ? eventPictureFor(eventPics, meetingKind, meetingKind === "botanists" ? (camp?.look.stage ?? (meeting && isFind(meeting.e) ? meeting.e.camp?.stage : null)) : meetingVillage)
+      ? eventPictureFor(eventPics, meetingKind, meetingKind === "botanists" ? (camp?.look.stage ?? (meeting && isFind(meeting.e) ? meeting.e.camp?.stage : null)) : null)
       : null;
   const [eventCanvas, setEventCanvas] = useState<HTMLCanvasElement | null>(null);
   // the botanists' pixels for the camp layer (the view where you stand, at the game's hour)
@@ -420,7 +436,7 @@ export function GameLive(props: {
     }
     let live = true;
     (async () => {
-      const scene = await eventScene(mem, sceneFiles, meetingKind, false, meetingVillage);
+      const scene = await eventScene(mem, sceneFiles, meetingKind, false);
       const bmp = await createImageBitmap(eventPic.blob);
       if (!live) return;
       const w = Math.min(EVENT_MAX_W, bmp.width);
@@ -430,7 +446,7 @@ export function GameLive(props: {
     return () => {
       live = false;
     };
-  }, [eventPic, meetingKind, meetingVillage, sceneFiles, camp?.look.stage]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [eventPic, meetingKind, sceneFiles, camp?.look.stage]); // eslint-disable-line react-hooks/exhaustive-deps
   // A trail's own picture (HD/TRAIL/, game/trailClues.ts) in the open desert, recoloured to the hour; else the clue alone is drawn.
   const trailPics = useMemo(() => trailFiles(profiles.active?.files ?? []), [profiles.active?.files]);
   const trailPic = trail?.open && props.hdOn !== false && !meeting ? trailPics.get(trailKey(trail.clue.phase, trail.clue.kind)) ?? null : null;
@@ -454,11 +470,52 @@ export function GameLive(props: {
       live = false;
     };
   }, [trailPic, trail?.key, sceneFiles]); // eslint-disable-line react-hooks/exhaustive-deps
+  // A village's square over the game (the game shows plain desert there): its
+  // picture with HD on (else the village's view, mirrored for the houses), its
+  // people at their spots while they're met there (game/hdVillage.ts).
+  const hdIndex = useMemo(() => indexPlayHd(profiles.active?.files ?? []), [profiles.active?.files]);
+  const [tileHd, setTileHd] = useState<PlayHd | null>(null);
+  const onTile = !!tile;
+  useEffect(() => {
+    if (!onTile || (!hdIndex.pictures.size && !hdIndex.chars.size)) {
+      setTileHd(null);
+      return;
+    }
+    let live = true;
+    void sceneFiles.sheet("PERS.HSQ").then((p) => live && setTileHd(new PlayHd(hdIndex, p?.file ?? null)));
+    return () => {
+      live = false;
+    };
+  }, [hdIndex, sceneFiles, onTile]);
+  const tileMeeting = meeting && isFind(meeting.e) && meeting.e.village && tile && meeting.e.village.tile === tile.tile ? meeting.e : null;
+  const [tileCanvas, setTileCanvas] = useState<{ canvas: HTMLCanvasElement; hd: boolean } | null>(null);
+  useEffect(() => {
+    const mem = snapRef.current?.mem;
+    if (!tile || !mem) {
+      setTileCanvas(null);
+      return;
+    }
+    let live = true;
+    (async () => {
+      const v = villageTileView(tile.view, tile.tile);
+      const scene = await renderView(mem, sceneFiles, v.file, tileMeeting?.figures ?? [], { mirror: v.mirror, hdId: v.hdId });
+      if (!live) return;
+      if (scene.missing.length) {
+        setTileCanvas(null);
+        return;
+      }
+      const r = await drawVillageTile(scene, props.hdOn !== false ? tileHd : null);
+      if (live) setTileCanvas(r);
+    })().catch(() => live && setTileCanvas(null));
+    return () => {
+      live = false;
+    };
+  }, [tile?.key, tileHd, props.hdOn, tileMeeting, sceneFiles]); // eslint-disable-line react-hooks/exhaustive-deps
   // Follow the game picture's place on the stage (window resizes, full screen).
   const [, setViewRev] = useState(0);
   useEffect(() => {
     const host = props.overlayHost;
-    if ((!eventCanvas && !trail && !camp) || !host || typeof ResizeObserver === "undefined") return;
+    if ((!eventCanvas && !trail && !camp && !tile) || !host || typeof ResizeObserver === "undefined") return;
     const ro = new ResizeObserver(() => setViewRev((v) => v + 1));
     ro.observe(host);
     const t = window.setTimeout(() => setViewRev((v) => v + 1), 50);
@@ -466,7 +523,7 @@ export function GameLive(props: {
       ro.disconnect();
       clearTimeout(t);
     };
-  }, [eventCanvas, !!trail, !!camp, props.overlayHost]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [eventCanvas, !!trail, !!camp, !!tile, props.overlayHost]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // The meetings, from the active profile (as in the Play tab).
   const eventsFile = profiles.active?.files.find((f) => keyOf(f.path) === EVENTS_PATH) ?? null;
@@ -514,7 +571,7 @@ export function GameLive(props: {
         }
         setStatus({ kind: "linked", ds: link.ds! });
       }
-      const got = await link.snapshot([[STEPS_DS, 1], [MAP_FLAG_DS, 1], [MAP_VIEW_DS, 4], [PICKED_DS, 2], [BOX_PLACE_DS, 2], [BOX_RECT_DS, 8]]);
+      const got = await link.snapshot([[STEPS_DS, 1], [MAP_FLAG_DS, 1], [MAP_VIEW_DS, 4], [PICKED_DS, 2], [BOX_PLACE_DS, 2], [BOX_RECT_DS, 8], [LEADER_BOX_DS, 2]]);
       if (stop) return;
       if (!got) {
         timer = window.setTimeout(tick, POLL_MS);
@@ -522,13 +579,14 @@ export function GameLive(props: {
       }
       const mem = got.mem;
       const steps = got.extra[0][0];
-      const [, fl, vw, pk, bp, br] = got.extra;
+      const [, fl, vw, pk, bp, br, lb] = got.extra;
       const w = (a: Uint8Array, i: number) => s16(a[i] | (a[i + 1] << 8));
       const screen: MapScreen = {
         flag: fl[0],
         lon: vw[0] | (vw[1] << 8),
         lat: s16(vw[2] | (vw[3] << 8)),
         picked: pk[0] | (pk[1] << 8),
+        leader: !!(lb[0] | lb[1]),
         box: bp[0] | (bp[1] << 8),
         boxRect: { x0: w(br, 0), y0: w(br, 2), x1: w(br, 4), y1: w(br, 6) },
       };
@@ -537,7 +595,7 @@ export function GameLive(props: {
       noteIntel(mem, footMaps.current.done);
       const walking = onFoot(mem);
       const onMap = !!(screen.flag & 0x80);
-      const key = `${mem.u16(4)}:${mem.u16(6)}:${steps}:${screen.flag}:${screen.lon}:${screen.lat}:${screen.picked}:${screen.box}`;
+      const key = `${mem.u16(4)}:${mem.u16(6)}:${steps}:${screen.flag}:${screen.lon}:${screen.lat}:${screen.picked}:${screen.leader}:${screen.box}`;
       const now = performance.now();
       if (key !== shownKey || now - shownAt >= POLL_MS) {
         shownKey = key;
@@ -560,6 +618,7 @@ export function GameLive(props: {
       wasInside.current = true;
       showTrail(null, 0);
       showCamp(null, 0);
+      showTile(null, 0);
       setSpotNote(null);
       return;
     }
@@ -567,9 +626,7 @@ export function GameLive(props: {
     wasInside.current = false;
     const rules = rulesRef.current;
     const map = mapRef.current ?? undefined;
-    // tracks can't lead to the sietch that moves the story on: only the game itself can do that
-    const skip = (l: Parameters<typeof storyPlace>[1]) => storyPlace(mem, l);
-    const fm = footMapNow(footMaps.current, mem, rules, map, skip);
+    const fm = footMapNow(footMaps.current, mem, rules, map);
     foot.current = fm;
     const atQ = !!fm && footStepTo(fm, mem.u16(4), mem.u16(6), out);
     // a permanent spot (the botanists' camp, the Reverend Mothers, a spice blow, a cistern): its meeting unless it was used lately
@@ -599,15 +656,16 @@ export function GameLive(props: {
     if (here) showCamp({ stage: here.state.stage, view: dv!.file, note: busy ?? camp?.note ?? null }, hour);
     else showCamp(null, hour);
     // kept while you stand there (a reading that didn't step keeps the line)
-    const onV = !!fm?.village && fm.you.x === fm.village.s.x && fm.you.y === fm.village.s.y;
-    setSpotNote((was) => ((at && !here) || onV ? (busy ?? was) : null));
-    const c = dv && !meetingRef.current && !here ? trailClue(fm!, dv.green) : null;
+    const vHere = fm ? villageHere(fm) : null;
+    showTile(vHere && dv ? { view: vHere.view, tile: vHere.tile } : null, hour);
+    setSpotNote((was) => ((at && !here) || vHere ? (busy ?? was) : null));
+    const c = dv && !meetingRef.current && !here && !vHere ? trailClue(fm!, dv.green) : null;
     showTrail(c ? { clue: c, open: !dv!.place, view: dv!.file } : null, hour);
     if (!fm || !atQ || meetingRef.current || !fm.path) return;
     fm.met = true;
     if (map) map.mark(mem);
     // a meeting that stays (the botanists, the Reverend Mothers, a spice blow, a cistern) makes Q a spot first
-    const e = questMeeting(footMaps.current, fm, mem, rules, eventState.current, map, undefined, skip);
+    const e = questMeeting(footMaps.current, fm, mem, rules, eventState.current, map);
     if (!e) return;
     props.pause();
     setMeeting({ e, lines: [meetText(e, rules)], choices: isFind(e) ? findChoices(mem, e, rules) : undefined, orni: e.kind === "strayFremen" ? strayOrniChoice(mem, e) : undefined });
@@ -617,7 +675,7 @@ export function GameLive(props: {
   observeRef.current = observe;
 
   /** A choice in a meeting: on the game's memory read now (the game is paused), written back after. */
-  const choose = async (what: "water" | "ornis" | "accept" | "refuse" | "walk" | "mark" | "close" | FindChoice["id"]) => {
+  const choose = async (what: "water" | "ornis" | "accept" | "refuse" | "walk" | "close" | FindChoice["id"]) => {
     const m = meeting;
     if (!m) return;
     const rules = events.rules;
@@ -667,21 +725,15 @@ export function GameLive(props: {
         // a use of a permanent spot (a trade at the camp: it grows): busy for a few days
         if (n >= 0 && e.spot && e.taken && foot.current) footMaps.current.spotUsed(foot.current, e.spot.key);
         // a village meeting done: done for its time (the square shows what's next)
-        if (n >= 0 && e.village && e.taken && foot.current) villageUsed(footMaps.current, foot.current, mem, rules, e.village.key);
-        // a meeting this one brings back later (the trader, the patrol's survivors)
-        if (n >= 0 && e.followUp && foot.current) footMaps.current.followUp(foot.current, e.followUp);
-      } else lines.push(walkOn(e, rules, mem));
-    } else if (what === "mark") {
-      e.stage = "done";
-      const before = mem.clone();
-      if (!revealPlace(mem, e.place)) lines.push(`${e.place.name} is already on your map.`);
-      else {
+        if (n >= 0 && e.village && e.taken && foot.current) villageUsed(footMaps.current, foot.current, mem, rules, e);
+      } else {
+        // walking on (turning the sick child's mother away costs charisma: written back)
+        const before = mem.clone();
+        const text = walkOn(e, rules, mem);
         const n = await link.writeChanges(before, mem);
-        lines.push(n < 0 ? "The game's memory couldn't be written: the place isn't on your map." : seenText(e, rules));
+        lines.push(n < 0 ? "The game's memory couldn't be written: nothing was changed." : text);
+        if (n >= 0 && e.village && e.taken && foot.current) villageUsed(footMaps.current, foot.current, mem, rules, e);
       }
-    } else {
-      eventState.current.seen = eventState.current.seen.filter((s) => s.place !== e.place.n);
-      lines.push(walkOn(e, rules, mem));
     }
     setMeeting({ e: { ...e } as Encounter, lines, choices: isFind(e) && e.stage !== "done" ? findChoices(mem, e, rules) : undefined });
   };
@@ -800,16 +852,6 @@ export function GameLive(props: {
                   </button>
                 </>
               )}
-              {meeting.e.kind === "tracks" && meeting.e.stage === "met" && (
-                <>
-                  <button className="btn primary" data-testid="meet-mark" onClick={() => choose("mark")}>
-                    👣 CLIMB A DUNE AND LOOK
-                  </button>
-                  <button className="btn" data-testid="meet-walk" onClick={() => choose("walk")}>
-                    WALK ON
-                  </button>
-                </>
-              )}
               {isFind(meeting.e) && meeting.e.stage !== "done" && (
                 <>
                   {(meeting.choices ?? []).map((c, i) => (
@@ -883,6 +925,29 @@ export function GameLive(props: {
               </div>
             )}
           </>,
+          props.overlayHost,
+        )
+      : null;
+
+  // on a village's square: its view over the game's desert (under a meeting's box)
+  const tlv = tileCanvas ? props.view?.() ?? null : null;
+  const tileBox =
+    tileCanvas && props.overlayHost && tlv
+      ? createPortal(
+          <CanvasCopy
+            canvas={tileCanvas.canvas}
+            testid="game-village-tile"
+            style={{
+              position: "absolute",
+              left: tlv.x,
+              top: tlv.y,
+              width: tlv.w,
+              height: (tlv.h * ROOM_H) / (tlv.frameH || 200),
+              zIndex: 3,
+              pointerEvents: "none",
+              imageRendering: tileCanvas.hd ? "auto" : "pixelated",
+            }}
+          />,
           props.overlayHost,
         )
       : null;
@@ -993,7 +1058,7 @@ export function GameLive(props: {
               settings={infoSettings}
               onSettings={setInfoSettings}
               hover={infoHover}
-              tags={!(snap.screen.flag & 0x40) && !snap.screen.picked}
+              tags={!(snap.screen.flag & 0x40) && !snap.screen.leader}
               frameH={iv.frameH || 200}
               testid="game-map-info"
               art={cardArt}
@@ -1010,6 +1075,7 @@ export function GameLive(props: {
       {infoBox}
       {trailBox}
       {campBox}
+      {tileBox}
       {spotBox}
       {hudBox}
       {linkChip}
@@ -1068,7 +1134,7 @@ export function GameLive(props: {
           }}
         />}
       {mem && walking && !fm && <div className="muted">You're on foot, but the place you left (DS:0x1150) isn't one of the game's locations: no map.</div>}
-      {mem && walking && !map && meetingsOn && <div className="muted">MAP.HSQ or TABLAT.BIN isn't in your game files: tracks can't lead anywhere.</div>}
+      {mem && walking && !map && meetingsOn && <div className="muted">MAP.HSQ or TABLAT.BIN isn't in your game files: the meetings that need the map (a patrol, the cistern, the trader…) can't come.</div>}
       {link && (
         <div style={{ maxWidth: 420 }}>
           <EventsEditor events={events.rules} onEvents={saveEvents} where="game" />

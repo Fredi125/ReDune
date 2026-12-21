@@ -50,7 +50,7 @@ import { loadDialogue, encodeDialogue, conditEntry, phrasePart, phraseRef, phras
 import { GameMemory } from "../src/engine/memory";
 import { parsePortrait, portraitImage } from "../src/codecs/portrait";
 import { charBackground, CHAR_INFO, charPrompt, desertViewPrompt, portraitOf } from "../src/game/hdPrompts";
-import { EVENT_PICTURES, EVENT_TINT, softenTint, eventFiles, eventInfo, eventKey, eventPictureFor, eventPrompt, eventScene, eventSlots, eventTint, eventView, hdEventPath, memoryAt, parseEventFile, parseEventPath, stageCount } from "../src/game/hdEvents";
+import { EVENT_PICTURES, EVENT_TINT, softenTint, eventFiles, eventKey, eventPictureFor, eventPrompt, eventScene, eventSlots, eventTint, hdEventPath, memoryAt, parseEventFile, parseEventPath } from "../src/game/hdEvents";
 import { MemLink } from "../src/game/memLink";
 import { characters, fremenLook, inRoom, location, locations, markPresent, place, roomRecord, roomSeating, troopLook, walk } from "../src/engine/world";
 import {
@@ -77,7 +77,6 @@ import {
   type Encounter,
   EVENTS_PATH,
   eventRulesJson,
-  followTracks,
   giveWater,
   meetText,
   nearestFremenTroop,
@@ -86,16 +85,11 @@ import {
   refreshPopulations,
   refuseJoin,
   rollEncounter,
-  questMarks,
   type StrayEncounter,
   strayFigures,
-  type TracksEncounter,
-  tracksTarget,
   walkOn,
   pathEncounter,
   pathKinds,
-  revealPlace,
-  storyPlace,
   type EventKind,
   isFind,
   FIND_INFO,
@@ -106,6 +100,8 @@ import {
   takeFind,
   DEFAULT_EVENTS,
   EVENT_KINDS,
+  RETIRED_KINDS,
+  homeSietch,
   greenAround,
   nearestWindtrap,
   traderDeal,
@@ -151,7 +147,8 @@ import {
   nearestSietch,
   KRYS_KG,
 } from "../src/engine/encounters";
-import { isVillage, VILLAGE_SQUARE, VILLAGE_VIEWS, villageKey, villageNow, villageStart, villageView } from "../src/engine/villages";
+import { isVillage, QUEST_CHARS, questChar, questCharKey, questCharOfKey, VILLAGE_TILES, VILLAGE_VIEWS, villageKey, villageNow, villageStart, villageTileId, villageTileView, villageView } from "../src/engine/villages";
+import { parseQuestCharPath, parseVillagePath, questCharPath, tileFigures, villageSpotsPath, villageTilePath } from "../src/game/hdVillage";
 import { fightOdds, squadAt } from "../src/engine/patrol";
 import {
   DEFAULT_QUESTS,
@@ -186,12 +183,15 @@ import {
   type Spot,
   dayOfTime,
   dayStart,
+  villageHere,
+  questNow,
+  toldKey,
 } from "../src/engine/footMap";
 import { migrateDayLog } from "../src/game/questStore";
 import { CAMP_SEED, campPieces } from "../src/game/campDraw";
 import { addPopulation, allTroops, troopsAt } from "../src/engine/troops";
 import * as MV from "../src/game/mapViews";
-import { canTakeOrnithopter, destinations, enterPlace, fly, headingTo, headingVector, mapPosition, mapXY, moveTo, takeOff, WorldMap } from "../src/engine/travel";
+import { canTakeOrnithopter, destinations, enterAt, enterPlace, fly, headingTo, headingVector, mapPosition, mapXY, moveTo, takeOff, WorldMap } from "../src/engine/travel";
 import { artFolder, installPlaces, parsePlaces, PLACES_PATH } from "../src/engine/places";
 import { bookPages, entryPtr, makeCtx, phraseIndex, Talk } from "../src/engine/talk";
 import { sayLine } from "../src/engine/lines";
@@ -201,7 +201,7 @@ import { tryWalk } from "../src/engine/events";
 import { GameRandom, random, setSeed } from "../src/engine/random";
 import { emperorOptions, smugglers } from "../src/engine/smuggler";
 import { characterLook, characterSlots, emptyRoomAt, figureRecord, renderScene, renderView, SceneFiles, OWNER_FIGURE } from "../src/engine/scene";
-import { chooseLight, hdOwnerMap, hdPicturesFor, hdTargetOf, indexPlayHd, parsePlacePath, placeFigures, placePicturePath, roomImage } from "../src/game/playHd";
+import { chooseLight, figurePicKey, hdOwnerMap, hdPicturesFor, hdTargetOf, indexPlayHd, parsePlacePath, placeFigures, placePicturePath, roomImage } from "../src/game/playHd";
 import { formatString } from "../src/engine/text";
 import { decodeDnchar, encodeDnchar } from "../src/codecs/font";
 import { parseDat, extractFile, buildDat, rebuildDat } from "../src/codecs/dat";
@@ -4012,122 +4012,18 @@ console.log("\nMeetings in the desert:");
       ok("stray Fremen: with no troop to join they just thank you", e.stage === "done" && e.troop === null && t === ON.strayFremen.text.thanksAlone && acceptJoin(mem, e, ON) === null);
     }
 
-    // Tracks: WORLD/EVENTS.JSON
+    // The tracks in the sand and the trader's return are gone: a file that still names them loads without complaint.
     {
-      const old = parseEventRules('{"strayFremen": {"on": true}}');
-      const tr = parseEventRules('{"tracks": {"on": true}}');
-      const both = parseEventRules('{"strayFremen": {"on": true}, "tracks": {"on": true, "range": 20, "hoursPerCell": 0.5, "text": {"left": "Bye."}}}').rules;
-      const back = parseEventRules(eventRulesJson(both));
-      const bad = parseEventRules('{"tracks": {"on": 1, "range": 0, "hoursPerCell": -1, "troops": [1, 2], "text": {"meet": "", "hi": "x"}}}');
+      const old = parseEventRules('{"strayFremen": {"on": true}, "tracks": {"on": true, "range": 20}, "traderReturns": {"on": true}, "quests": {"weights": {"tracks": 2, "spiceCache": 0.5}}}');
+      const out = JSON.parse(eventRulesJson(old.rules));
       ok(
-        "tracks: off unless turned on (also in a file that doesn't name them: they can get ahead of the story), defaults, written back the same, bad values reported",
-        !old.rules.tracks.on && !parseEventRules('{"tracks": {"on": false}}').rules.tracks.on && tr.rules.tracks.on && tr.rules.tracks.range === 40 && tr.rules.tracks.hoursPerCell === 0.25 && tr.rules.strayFremen.on &&
-          JSON.stringify(back.rules) === JSON.stringify(both) && back.problems.length === 0 && back.rules.tracks.text.left === "Bye." && bad.problems.length === 6 && !bad.rules.tracks.on,
-        bad.problems.join(" | "),
+        "retired meetings (tracks in the sand, the trader's return): ignored in WORLD/EVENTS.JSON and its weights, never written back, not among the meetings",
+        old.problems.length === 0 && old.rules.strayFremen.on && old.rules.quests.weights?.spiceCache === 0.5 && !("tracks" in old.rules) && !("traderReturns" in old.rules) &&
+          !("tracks" in (old.rules.quests.weights ?? {})) && !("tracks" in out) && !("traderReturns" in out) &&
+          RETIRED_KINDS.every((k) => !(EVENT_KINDS as string[]).includes(k)),
+        old.problems.join(" | "),
       );
     }
-
-    // Tracks: where they lead. Only places not on your map whose chapter has come (as from the air), the nearest within range.
-    const TRACKS = parseEventRules('{"tracks": {"on": true, "chance": 1, "after": 0, "range": 64}}').rules;
-    const stilgar = savs.find((f) => basename(f) === "Stilgar.SAV");
-    {
-      const { mem, map } = fresh(savs[0]);
-      const none = tracksTarget(mem, map, 64);
-      const all = parseEventRules('{"tracks": {"on": true, "chance": 1, "after": 0, "range": 64}}').rules;
-      ok(
-        `tracks: in ${basename(savs[0])} (GameStage 0x${mem.u8(0x2a).toString(16)}) no place's chapter has come, so there are none, and no meeting`,
-        none === null && rollEncounter(mem, plain(5), all, newEventState(), map) === null,
-      );
-    }
-    if (stilgar) {
-      const { sav, mem, map, ctx } = fresh(stilgar);
-      const stage = mem.u8(0x2a);
-      const ready = locations(mem).filter((l) => l.status & 0x80 && mem.u8(l.ds + 0x0b) <= stage);
-      // Out of the found place nearest to a ready one.
-      const target = ready[0];
-      const found = locations(mem).filter((l) => !(l.status & 0x80) && l.n !== target.n);
-      const tl = mem.u16(target.ds + 2);
-      const tb = (mem.u16(target.ds + 4) << 16) >> 16;
-      const from = found.sort((a, b) => cellsTo(mem, map, a, tl, tb) - cellsTo(mem, map, b, tl, tb))[0];
-      enterPlace(ctx, from);
-      const w = newDesertWalk();
-      const s1 = stepOut(ctx, map, 0xfe, w)!;
-      const pos = position(mem);
-      const t = tracksTarget(mem, map, 64)!;
-      const near = ready.map((l) => cellsTo(mem, map, l, pos.lon, pos.lat));
-      const noMap = rollEncounter(mem, plain(5), TRACKS, newEventState());
-      const tooFar = rollEncounter(mem, plain(5), parseEventRules(`{"tracks": {"on": true, "chance": 1, "after": 0, "range": ${Math.max(1, t.cells - 1)}}}`).rules, newEventState(), map);
-      const st = newEventState();
-      const e = rollEncounter(mem, { ...s1, steps: 5 }, TRACKS, st, map) as TracksEncounter;
-      const again = rollEncounter(mem, { ...s1, steps: 6 }, TRACKS, st, map);
-      ok(
-        `tracks: from ${from.name} they lead to the nearest ready place, ${t?.place.name} (${t?.cells} cells, ${ready.length} ready), Fremen feet to a sietch, once a day, none out of range or without the map`,
-        !!t && ready.some((l) => l.n === t.place.n) && Math.min(...near) === t.cells && noMap === null && (t.cells <= 1 || tooFar === null) &&
-          e?.kind === "tracks" && e.place.n === t.place.n && e.hours === Math.max(1, Math.round(t.cells * TRACKS.tracks.hoursPerCell)) && e.ruts === t.place.kind >= 0x20 && again === null &&
-          meetText(e, TRACKS).includes(compass(e.heading)) && !meetText(e, TRACKS).includes(t.place.name),
-        meetText(e, TRACKS),
-      );
-      // FOLLOW THE TRACKS: the hours pass, you're in its first room, it's on the map, the save keeps it.
-      const hour0 = mem.u16(2);
-      const sietches0 = mem.u8(0x27);
-      const r = followTracks(ctx, e, TRACKS, w)!;
-      const p = place(mem);
-      const reread = new GameMemory(new DuneSave(sav.serialize()).data);
-      ok(
-        "tracks: following them passes the hours and walks you into the place, which is found (in the save too)",
-        e.stage === "done" && mem.u16(2) === hour0 + e.hours && p.inside && p.location === t.place.n && p.room === 1 && w.steps === 0 &&
-          !(mem.u8(t.place.ds + 0x0a) & 0x80) && !(reread.u8(t.place.ds + 0x0a) & 0x80) && mem.u8(0x27) === sietches0 + (t.place.kind < 0x20 ? 1 : 0) &&
-          r.text.includes(t.place.name) && followTracks(ctx, e, TRACKS, w) === null,
-        r.text,
-      );
-      // Walking on leaves them.
-      const e2: TracksEncounter = { ...e, stage: "met" };
-      ok("tracks: walking on changes nothing", walkOn(e2, TRACKS) === TRACKS.tracks.text.left && e2.stage === "done");
-    } else skip("tracks", "needs Stilgar.SAV");
-
-    // The mini-map's marks: the tracks you've seen until the place is found, the places you're close enough to sense.
-    if (stilgar) {
-      const { mem, map, ctx } = fresh(stilgar);
-      const stage = mem.u8(0x2a);
-      const target = locations(mem).find((l) => l.status & 0x80 && mem.u8(l.ds + 0x0b) <= stage)!;
-      const gated = locations(mem).find((l) => l.status & 0x80 && mem.u8(l.ds + 0x0b) > stage && mem.u8(l.ds + 0x0b) !== 0xff)!;
-      const st = newEventState();
-      const off = questMarks(mem, map, parseEventRules("{}").rules, st);
-      // In the desert two cells from it: sensed (sense 3), the gated one isn't even next to it.
-      const tl = mem.u16(target.ds + 2);
-      const tb = (mem.u16(target.ds + 4) << 16) >> 16;
-      const len = map.rowLength(tb);
-      moveTo(mem, (tl + Math.round((2 * 0x10000) / len)) & 0xffff, tb & 0xff);
-      mem.set8(8, 0xff);
-      const sensed = questMarks(mem, map, TRACKS, st);
-      const gl = mem.u16(gated.ds + 2);
-      const gb = (mem.u16(gated.ds + 4) << 16) >> 16;
-      moveTo(mem, (gl + Math.round((1 * 0x10000) / map.rowLength(gb))) & 0xffff, gb & 0xff);
-      const notGated = questMarks(mem, map, TRACKS, st);
-      // Far away: nothing sensed; tracks seen there are marked until the place is found.
-      moveTo(mem, (tl + Math.round((20 * 0x10000) / len)) & 0xffff, tb & 0xff);
-      const far = questMarks(mem, map, TRACKS, st);
-      const e = rollEncounter(mem, plain(5), TRACKS, st, map) as TracksEncounter;
-      const seen = questMarks(mem, map, TRACKS, st);
-      followTracks(ctx, e, TRACKS, newDesertWalk());
-      const after = questMarks(mem, map, TRACKS, st);
-      ok(
-        "mini-map quests: none while tracks are off; a ready place 2 cells away is sensed (a gated one never), tracks you saw are marked until it's found",
-        off.length === 0 && sensed.some((q) => q.place.n === target.n && q.sensed && !q.tracks && q.cells <= 3) &&
-          !notGated.some((q) => q.place.n === gated.n) && far.length === 0 && e?.place.n === target.n &&
-          seen.length === 1 && seen[0].place.n === target.n && !!seen[0].tracks && !seen[0].sensed && after.length === 0 && st.seen.length === 0,
-        `${target.name}: sensed ${sensed.map((q) => q.cells)}, seen ${seen.map((q) => q.cells)}`,
-      );
-      // Without Paul's powers nothing is sensed, even two cells away.
-      const f = fresh(stilgar);
-      moveTo(f.mem, (tl + Math.round((2 * 0x10000) / len)) & 0xffff, tb & 0xff);
-      f.mem.set8(8, 0xff);
-      const withPowers = questMarks(f.mem, f.map, TRACKS, newEventState()).some((q) => q.sensed);
-      f.mem.set16(0x1176, 1);
-      const noPowers = questMarks(f.mem, f.map, TRACKS, newEventState()).some((q) => q.sensed);
-      ok("the mini-map senses places only once Paul has his powers (DS:0x1176 ≥ 2)", withPowers && !noPowers);
-    }
-
     // The rules' ground truth: the stillsuit maker's line after the stillsuits moves the chapter on (to 0x04), Leto thanks
     // you from 0x04; Paul's reach is 1 at the start (no remote contact) and 30 once Jessica has spoken.
     {
@@ -4200,7 +4096,7 @@ console.log("\nMeetings in the desert:");
       );
     }
 
-    // A pack place found only on foot: never spotted from the air, but tracks lead to it.
+    // A pack place found only on foot: never spotted from the air, found by walking onto its cell.
     {
       const flightTo = (onFoot: boolean) => {
         const { mem, map, ctx } = fresh(savs[0]);
@@ -4229,11 +4125,12 @@ console.log("\nMeetings in the desert:");
       const { mem, map, ctx, hidden } = foot;
       enterPlace(ctx, locations(mem).find((l) => l.name === "Far Oasis")!);
       moveTo(mem, mem.u16(hidden.ds + 2) - 300, ((mem.u16(hidden.ds + 4) << 16) >> 16) & 0xff);
-      const t = tracksTarget(mem, map, 64);
+      const hiddenBefore = !!(mem.u8(hidden.ds + 0x0a) & 0x80);
+      const walked = enterAt(ctx, map, mem.u16(hidden.ds + 2), mem.u16(hidden.ds + 4));
       ok(
-        "tracks: a pack place marked onFoot isn't spotted from the air (the same place is without it), but tracks lead to it",
-        air.spotted && !foot.spotted && foot.mem.extraOnFoot.has(hidden.n) && t?.place.n === hidden.n,
-        `from the air: ${air.spotted} / ${foot.spotted}; tracks → ${t?.place.name}`,
+        "a pack place marked onFoot isn't spotted from the air (the same place is without it); walking onto its cell walks you in and puts it on the map",
+        air.spotted && !foot.spotted && foot.mem.extraOnFoot.has(hidden.n) && hiddenBefore && walked?.n === hidden.n && !(mem.u8(hidden.ds + 0x0a) & 0x80) && place(mem).location === hidden.n,
+        `from the air: ${air.spotted} / ${foot.spotted}; walked into ${walked?.name}`,
       );
     }
 
@@ -4289,8 +4186,8 @@ console.log("\nMeetings in the desert:");
       const starts = new Set<string>();
       for (let place = 1; place <= 70; place++)
         for (let k = 0; k < 20; k++) {
-          const p = layPath(place, k, ["strayFremen", "tracks"], Q);
-          const again = layPath(place, k, ["tracks"], Q);
+          const p = layPath(place, k, ["strayFremen", "cistern"], Q);
+          const again = layPath(place, k, ["cistern"], Q);
           if (!p || !again || JSON.stringify(p.squares) !== JSON.stringify(again.squares)) {
             bad++;
             continue;
@@ -4305,15 +4202,15 @@ console.log("\nMeetings in the desert:");
           if (off > 4 || keys.size !== p.squares.length || keys.has("0,0") || !steps || p.squares.length < 6 || p.squares.length > 12) bad++;
         }
       const none = layPath(3, 4, [], Q);
-      const close = layPath(3, 4, ["tracks"], { ...Q, near: 1, length: [3, 3] });
+      const close = layPath(3, 4, ["cistern"], { ...Q, near: 1, length: [3, 3] });
       ok(
         "quests: B at most 4 squares from the sietch, any direction (all 80 squares round it), the path a square a step away from it, never crossing itself, 6–12 long, the same whichever meetings are on",
-        bad === 0 && lengths.size === 7 && starts.size === 80 && far > 0 && none === null && close?.squares.length === 3 && Math.max(Math.abs(close.squares[0].x), Math.abs(close.squares[0].y)) === 1 && close.kind === "tracks",
+        bad === 0 && lengths.size === 7 && starts.size === 80 && far > 0 && none === null && close?.squares.length === 3 && Math.max(Math.abs(close.squares[0].x), Math.abs(close.squares[0].y)) === 1 && close.kind === "cistern",
         `${starts.size} starting squares, lengths ${[...lengths].sort((a, b) => a - b)}`,
       );
       // which meeting: by weight (the spice cache rarer), never the one before at the same sietch, the same every time it's asked
       {
-        const early = ["strayFremen", "tracks", "spiceCache", "wreck", "scouts", "trader", "deserters"] as const;
+        const early = ["strayFremen", "cistern", "spiceCache", "wreck", "scouts", "trader", "deserters"] as const;
         const n: Record<string, number> = {};
         let repeats = 0;
         let tot = 0;
@@ -4331,11 +4228,11 @@ console.log("\nMeetings in the desert:");
         }
         const share = (k: string) => (n[k] ?? 0) / tot;
         const others = early.filter((k) => k !== "spiceCache").map(share);
-        const off = questKind(3, 5, ["spiceCache", "tracks"], { weights: { spiceCache: 0 } });
+        const off = questKind(3, 5, ["spiceCache", "cistern"], { weights: { spiceCache: 0 } });
         const only = questKind(3, 5, ["spiceCache"], DEFAULT_QUESTS);
         ok(
           "quests: the meeting by weight (the spice cache 0.4, about half as often as each other one), never the same twice running at a sietch, the same each time; weight 0 = never",
-          repeats === 0 && same && share("spiceCache") > 0.04 && share("spiceCache") < 0.1 && others.every((x) => x > 0.12 && x < 0.2) && off === "tracks" && only === "spiceCache",
+          repeats === 0 && same && share("spiceCache") > 0.04 && share("spiceCache") < 0.1 && others.every((x) => x > 0.12 && x < 0.2) && off === "cistern" && only === "spiceCache",
           `${Object.entries(n).map(([k, v]) => `${k} ${((100 * v) / tot).toFixed(1)}%`).join(", ")} repeats ${repeats}`,
         );
       }
@@ -4637,27 +4534,6 @@ console.log("\nMeetings in the desert:");
         `${up.map((o) => `${o.place.name} ${o.cells}`).join(", ")}`,
       );
     }
-    if (stilgar) {
-      const { mem, map } = fresh(stilgar);
-      const T = parseEventRules('{"tracks": {"on": true}}').rules;
-      const st = newEventState();
-      const stage = mem.u8(0x2a);
-      const target = tracksTarget(mem, map, 64);
-      const kinds = pathKinds(mem, T, map);
-      const noMap = pathKinds(mem, T);
-      const e = target ? (pathEncounter(mem, "tracks", parseEventRules('{"tracks": {"on": true, "range": 64}}').rules, st, map) as TracksEncounter | null) : null;
-      const sietches = mem.u8(0x27);
-      const l = e?.place;
-      const revealed = l ? revealPlace(mem, l) : false;
-      const twice = l ? revealPlace(mem, l) : true;
-      const story = locations(mem).find((x) => mem.u16(x.ds) === 0x0603);
-      ok(
-        `tracks at Q in the Game tab: lead to ${l?.name}, which goes on your map as loc_0425B does (+0x0A 0x80 off, +0x0B 0, DS:0x27 + 1 for a sietch), once; never to ${story?.name ?? "the story's sietch"}`,
-        !!target && kinds.includes("tracks") && !noMap.includes("tracks") && !!l && revealed && !twice && !(mem.u8(l.ds + 0x0a) & 0x80) && mem.u8(l.ds + 0x0b) === 0 &&
-          mem.u8(0x27) === sietches + (l.kind < 0x20 ? 1 : 0) && (!story || (storyPlace(mem, story) && !revealPlace(mem, story))) && stage === mem.u8(0x2a),
-        `${l?.name}, sietches ${sietches} → ${mem.u8(0x27)}`,
-      );
-    }
     {
       const p = parseEventRules('{"quests": {"sietches": 0.25, "every": [3, 5], "near": 2, "length": [3, 8]}}');
       const back = parseEventRules(eventRulesJson(p.rules));
@@ -4665,19 +4541,19 @@ console.log("\nMeetings in the desert:");
       const legacy = parseEventRules('{"paths": {"chance": 0.5, "length": [4, 9]}}');
       const plain = parseEventRules("{}").rules;
       ok(
-        "WORLD/EVENTS.JSON quests: read, written back the same, bad values reported and left at the defaults; an older file's paths length still read; meetings on unless turned off (tracks off unless turned on)",
+        "WORLD/EVENTS.JSON quests: read, written back the same, bad values reported and left at the defaults; an older file's paths length still read; meetings on unless turned off",
         p.rules.quests.sietches === 0.25 && p.rules.quests.every.join() === "3,5" && p.rules.quests.near === 2 && p.rules.quests.length.join() === "3,8" &&
           JSON.stringify(back.rules.quests) === JSON.stringify(p.rules.quests) && back.problems.length === 0 && bad.problems.length === 5 &&
           JSON.stringify(bad.rules.quests) === JSON.stringify(DEFAULT_QUESTS) && legacy.problems.length === 0 && legacy.rules.quests.length.join() === "4,9" &&
-          plain.strayFremen.on && !plain.tracks.on && parseEventRules('{"tracks": {"on": true}}').rules.tracks.on,
+          plain.strayFremen.on,
         bad.problems.join(" | "),
       );
-      const w = parseEventRules('{"quests": {"weights": {"spiceCache": 0, "tracks": 2.5}}}');
+      const w = parseEventRules('{"quests": {"weights": {"spiceCache": 0, "cistern": 2.5}}}');
       const wBad = parseEventRules('{"quests": {"weights": {"spiceCache": -1, "dragons": 1}}}');
       const wBack = parseEventRules(eventRulesJson(w.rules));
       ok(
         "WORLD/EVENTS.JSON quests.weights: read (others kept at their defaults), written back, bad ones reported (a negative weight, an unknown meeting)",
-        w.problems.length === 0 && w.rules.quests.weights?.spiceCache === 0 && w.rules.quests.weights?.tracks === 2.5 && wBad.problems.length === 2 && wBad.rules.quests.weights?.spiceCache === 0.4 &&
+        w.problems.length === 0 && w.rules.quests.weights?.spiceCache === 0 && w.rules.quests.weights?.cistern === 2.5 && wBad.problems.length === 2 && wBad.rules.quests.weights?.spiceCache === 0.4 &&
           JSON.stringify(wBack.rules.quests.weights) === JSON.stringify(w.rules.quests.weights) && plain.quests.weights?.spiceCache === 0.4,
         wBad.problems.join(" | "),
       );
@@ -4691,7 +4567,7 @@ console.log("\nMeetings in the desert:");
       const st = newEventState();
       setSeed(11);
       const all = pathKinds(mem, R, map);
-      const meet = (k: EventKind) => pathEncounter(mem, k, R, st, map, undefined, undefined, home);
+      const meet = (k: EventKind) => pathEncounter(mem, k, R, st, map, undefined, home);
       // spice: to your stock (DS:0xA0, tens of kg), a whole number of tens; none past 0xFFFF
       const cache = meet("spiceCache")!;
       const spice0 = mem.u16(0xa0);
@@ -4728,7 +4604,7 @@ console.log("\nMeetings in the desert:");
       const f2 = fresh(savs[0]);
       for (const t of allTroops(f2.mem)) if (t.harkonnen) f2.mem.set8(t.ds + 0x1a, 20);
       const kinds2 = pathKinds(f2.mem, R, f2.map);
-      const late = pathEncounter(f2.mem, "scouts", R, st, f2.map, undefined, undefined, home);
+      const late = pathEncounter(f2.mem, "scouts", R, st, f2.map, undefined, home);
       const p = parseEventRules('{"spiceCache": {"on": false, "kg": [100, 200]}, "wreck": {"guns": [2, 2], "text": {"left": "Bye."}}, "scouts": {"share": [5, 9]}}');
       const back = parseEventRules(eventRulesJson(p.rules));
       const bad = parseEventRules('{"spiceCache": {"kg": [5, 1]}, "wreck": {"on": 1, "guns": [0, 2], "colour": 1}, "scouts": {"text": {"hi": "x"}}}');
@@ -4748,7 +4624,7 @@ console.log("\nMeetings in the desert:");
         const R2 = parseEventRules('{"companions": false}').rules;
         const at = location(P.mem, place(P.mem).location)!;
         const g = nearestHarkonnenTroop(P.mem, P.map)!.troop;
-        const meetP = (m = P) => pathEncounter(m.mem, "scouts", R2, newEventState(), m.map, undefined, undefined, at) as FindEncounter;
+        const meetP = (m = P) => pathEncounter(m.mem, "scouts", R2, newEventState(), m.map, undefined, at) as FindEncounter;
         const sizes = Array.from({ length: 300 }, () => meetP().patrol!.men);
         const lo = Math.round((g.population * 8) / 100);
         const hi = Math.floor((g.population * 20) / 100);
@@ -4902,7 +4778,7 @@ console.log("\nMeetings in the desert:");
         const before0 = pathKinds(C.mem, R3, C.map).includes("crashedTrader");
         C.mem.set8(0x2a, WORM_STAGE);
         const after0 = pathKinds(C.mem, R3, C.map).includes("crashedTrader");
-        const meetC = (m = C) => pathEncounter(m.mem, "crashedTrader", R3, newEventState(), m.map, undefined, undefined, at) as FindEncounter;
+        const meetC = (m = C) => pathEncounter(m.mem, "crashedTrader", R3, newEventState(), m.map, undefined, at) as FindEncounter;
         const offers = Array.from({ length: 300 }, () => meetC().amount);
         const e = meetC();
         ok(
@@ -4968,7 +4844,7 @@ console.log("\nMeetings in the desert:");
         const noPowers = pathKinds(T.mem, R4, T.map).includes("reverendMothers");
         T.mem.set16(0x1176, 30);
         const withPowers = pathKinds(T.mem, R4, T.map).includes("reverendMothers");
-        const meetT = (m = T) => pathEncounter(m.mem, "reverendMothers", R4, newEventState(), m.map, undefined, undefined, at) as FindEncounter;
+        const meetT = (m = T) => pathEncounter(m.mem, "reverendMothers", R4, newEventState(), m.map, undefined, at) as FindEncounter;
         const e = meetT();
         const first = findChoices(T.mem, e, R4);
         const snap = T.mem.clone();
@@ -5031,7 +4907,7 @@ console.log("\nMeetings in the desert:");
         const qbad = parseEventRules('{"reverendMothers": {"power": [0, 5], "questions": [{"q": "Long?", "right": "an answer far too long for a menu line", "wrong": ["no"]}]}}');
         const Q = fresh(savs[0]);
         Q.mem.set16(0x1176, 30);
-        const eq = pathEncounter(Q.mem, "reverendMothers", qj.rules, newEventState(), Q.map, undefined, undefined, at) as FindEncounter;
+        const eq = pathEncounter(Q.mem, "reverendMothers", qj.rules, newEventState(), Q.map, undefined, at) as FindEncounter;
         takeFind(Q.mem, Q.map, eq, qj.rules, "test");
         takeFind(Q.mem, Q.map, eq, qj.rules, `answer${1 - eq.trial!.right}` as never);
         ok(
@@ -5053,7 +4929,7 @@ console.log("\nMeetings in the desert:");
           return m;
         };
         const homeOf = (m: ReturnType<typeof fresh>) => location(m.mem, place(m.mem).location)!;
-        const meetC = (m: ReturnType<typeof fresh>, r = RC) => pathEncounter(m.mem, "reverendMothers", r, newEventState(), m.map, undefined, undefined, homeOf(m)) as FindEncounter;
+        const meetC = (m: ReturnType<typeof fresh>, r = RC) => pathEncounter(m.mem, "reverendMothers", r, newEventState(), m.map, undefined, homeOf(m)) as FindEncounter;
         const windtrap = (m: ReturnType<typeof fresh>, on: boolean) => {
           const h = homeOf(m);
           m.mem.set8(h.ds + 0x0a, on ? m.mem.u8(h.ds + 0x0a) | 0x20 : m.mem.u8(h.ds + 0x0a) & ~0x20);
@@ -5166,7 +5042,7 @@ console.log("\nMeetings in the desert:");
           te,
         );
 
-        // training: army skill + 4–10 for each of your troops there, Jessica half as much again; nobody to train: dimmed
+        // training: army skill + 4–10 for each of your troops there; nobody to train: dimmed
         const F = drink(fresh(savs[1]));
         const hf = homeOf(F);
         const ts = trainable(F.mem, hf);
@@ -5174,22 +5050,21 @@ console.log("\nMeetings in the desert:");
         const ef = meetC(F);
         const tf = takeFind(F.mem, F.map, ef, RC, "train");
         const gain = ts.map((t, i) => F.mem.u8(t + 0x17) - sk[i]);
-        const jg = new Set<number>();
         const pg = new Set<number>();
-        for (let k = 0; k < 60; k++) {
+        for (let k = 0; k < 30; k++) {
           const G = drink(fresh(savs[1]));
           const t0 = trainable(G.mem, homeOf(G))[0];
           G.mem.set8(t0 + 0x17, 0x10);
-          const out = trainTroops(G.mem, homeOf(G), RC.reverendMothers.afterWater, k % 2 === 1);
-          (k % 2 ? jg : pg).add(out[0].after - out[0].before);
+          const out = trainTroops(G.mem, homeOf(G), RC.reverendMothers.afterWater);
+          pg.add(out[0].after - out[0].before);
         }
         const H = drink(fresh(savs[1]));
         for (const t of trainable(H.mem, homeOf(H))) H.mem.set8(t + 3, H.mem.u8(t + 3) | 0x40);
         const ch2 = findChoices(H.mem, meetC(H), RC);
         ok(
-          `TRAIN THE FREMEN at ${hf.name}: troops ${ts.map((t) => F.mem.u8(t)).join(", ")} +${gain.join(", +")}; alone +${Math.min(...pg)}…+${Math.max(...pg)}, with Jessica +${Math.min(...jg)}…+${Math.max(...jg)}; nobody there: "${ch2[1].blocked}"`,
+          `TRAIN THE FREMEN at ${hf.name}: troops ${ts.map((t) => F.mem.u8(t)).join(", ")} +${gain.join(", +")}; 30 times +${Math.min(...pg)}…+${Math.max(...pg)}; nobody there: "${ch2[1].blocked}"`,
           ts.length > 0 && gain.every((g, i) => (g >= 4 && g <= 10) || F.mem.u8(ts[i] + 0x17) === 0xff) && ef.stage === "done" && tf.includes("army skill") &&
-            Math.min(...pg) >= 4 && Math.max(...pg) <= 10 && Math.min(...jg) >= 6 && Math.max(...jg) <= 15 && Math.max(...jg) > 10 &&
+            Math.min(...pg) >= 4 && Math.max(...pg) <= 10 && pg.size > 3 &&
             !!ch2[1].blocked?.includes("no troop of yours"),
         );
 
@@ -5309,13 +5184,13 @@ console.log("\nMeetings in the desert:");
         const helped = pathEncounter(S.mem, "strayFremen", R, newEventState(), S.map, random) as Stray;
         const home = location(S.mem, place(S.mem).location)!;
         setSeed(22);
-        const c0 = pathEncounter(S.mem, "cistern", R, newEventState(), S.map, random, undefined, home) as FindEncounter;
+        const c0 = pathEncounter(S.mem, "cistern", R, newEventState(), S.map, random, home) as FindEncounter;
         follow(S.mem, HARAH);
         setSeed(22);
-        const c1 = pathEncounter(S.mem, "cistern", R, newEventState(), S.map, random, undefined, home) as FindEncounter;
+        const c1 = pathEncounter(S.mem, "cistern", R, newEventState(), S.map, random, home) as FindEncounter;
         const off = parseEventRules('{"companions": false}').rules;
         setSeed(22);
-        const c2 = pathEncounter(S.mem, "cistern", off, newEventState(), S.map, random, undefined, home) as FindEncounter;
+        const c2 = pathEncounter(S.mem, "cistern", off, newEventState(), S.map, random, home) as FindEncounter;
         ok(
           `companions: Stilgar brings half as many stray Fremen again (${plain.bonus} → ${helped.bonus}), Harah half as much cistern water (${c0.amount} → ${c1.amount}); with companions off, nothing (${c2.amount})`,
           helped.bonus === Math.round(plain.bonus * 1.5) && meetText(helped, R).includes("Stilgar is with you") && !meetText(plain, R).includes("Stilgar") &&
@@ -5332,25 +5207,25 @@ console.log("\nMeetings in the desert:");
         D.mem.set8(tw.place.ds + 0x16, 3);
         D.mem.set8(tw.place.ds + WATER, 100);
         setSeed(23);
-        const t0 = pathEncounter(D.mem, "trader", RT, newEventState(), D.map, random) as FindEncounter;
+        const t0 = pathEncounter(D.mem, "trader", RT, newEventState(), D.map, random, tw.place) as FindEncounter;
         const at = location(D.mem, place(D.mem).location)!;
         D.mem.set8(0x2a, WORM_STAGE);
         setSeed(24);
-        const k0 = pathEncounter(D.mem, "crashedTrader", R, newEventState(), D.map, undefined, undefined, at) as FindEncounter;
+        const k0 = pathEncounter(D.mem, "crashedTrader", R, newEventState(), D.map, undefined, at) as FindEncounter;
         follow(D.mem, DUNCAN);
         setSeed(23);
-        const t1 = pathEncounter(D.mem, "trader", RT, newEventState(), D.map, random) as FindEncounter;
+        const t1 = pathEncounter(D.mem, "trader", RT, newEventState(), D.map, random, tw.place) as FindEncounter;
         setSeed(24);
-        const k1 = pathEncounter(D.mem, "crashedTrader", R, newEventState(), D.map, undefined, undefined, at) as FindEncounter;
+        const k1 = pathEncounter(D.mem, "crashedTrader", R, newEventState(), D.map, undefined, at) as FindEncounter;
         const repair = findChoices(D.mem, k1, R).find((c) => c.id === "repair")!;
         ok(
-          `companions: Duncan gets a quarter more water from the water trader (${t0.offer?.water} → ${t1.offer?.water}) and from the crashed trader (${k0.amount} → ${k1.amount} kg, the repair ${k0.repair} → ${k1.repair} kg)`,
-          t0.offer?.water === 24 && t1.offer?.water === 30 && t1.amount === 30 && meetText(t1, RT).includes("30 measures") && meetText(t1, RT).includes("Duncan haggles") &&
-            k0.repair === 500 && k1.repair === 630 && k1.amount >= Math.round(k0.amount * 1.24) && k1.amount % 10 === 0 && (repair.blocked !== null || repair.info.includes("630 kg")) && meetText(k1, R).includes("Duncan knows"),
+          `companions: Duncan never leaves the palace, so even marked as following he changes nothing: the water trader ${t0.offer?.water} → ${t1.offer?.water} measures, the crashed trader ${k0.amount} → ${k1.amount} kg (repair ${k0.repair} → ${k1.repair} kg)`,
+          t0.offer?.water === 24 && t1.offer?.water === 24 && t1.amount === 24 && !t1.aid && !meetText(t1, RT).includes("Duncan") &&
+            k0.repair === 500 && k1.repair === 500 && k1.amount === k0.amount && k1.amount % 10 === 0 && (repair.blocked !== null || repair.info.includes("500 kg")) && !meetText(k1, R).includes("Duncan"),
           meetText(k1, R),
         );
       }
-      // Chani strikes out a wrong answer; Jessica halves a wrong answer's cost
+      // Chani strikes out a wrong answer; Jessica (who never leaves the palace) changes nothing
       {
         const M = fresh(savs[0]);
         nobody(M.mem);
@@ -5358,7 +5233,7 @@ console.log("\nMeetings in the desert:");
         const at = location(M.mem, place(M.mem).location)!;
         follow(M.mem, CHANI);
         setSeed(25);
-        const e = pathEncounter(M.mem, "reverendMothers", R, newEventState(), M.map, undefined, undefined, at) as FindEncounter;
+        const e = pathEncounter(M.mem, "reverendMothers", R, newEventState(), M.map, undefined, at) as FindEncounter;
         const q = TRIAL_QUESTIONS.find((x) => x.q === e.trial!.q)!;
         const asked = takeFind(M.mem, M.map, e, R, "test");
         const answers = findChoices(M.mem, e, R);
@@ -5369,7 +5244,7 @@ console.log("\nMeetings in the desert:");
           if (withJessica) follow(J.mem, JESSICA);
           J.mem.set16(0x1176, 30);
           setSeed(26);
-          const ej = pathEncounter(J.mem, "reverendMothers", R, newEventState(), J.map, undefined, undefined, at) as FindEncounter;
+          const ej = pathEncounter(J.mem, "reverendMothers", R, newEventState(), J.map, undefined, at) as FindEncounter;
           takeFind(J.mem, J.map, ej, R, "test");
           const said = takeFind(J.mem, J.map, ej, R, `answer${wrongAt(ej)}` as never);
           return { lost: 30 - J.mem.u16(0x1176), said, aid: meetText(ej, R) };
@@ -5377,9 +5252,9 @@ console.log("\nMeetings in the desert:");
         const a = lose(false);
         const b = lose(true);
         ok(
-          `companions: with Chani the test shows ${answers.length} answers, "${e.trial!.struck}" struck out (${asked.slice(-40)}); with Jessica a wrong answer costs ${b.lost} instead of ${a.lost}`,
+          `companions: with Chani the test shows ${answers.length} answers, "${e.trial!.struck}" struck out (${asked.slice(-40)}); Jessica marked as following: a wrong answer still costs ${b.lost} (alone ${a.lost})`,
           answers.length === 2 && e.trial!.answers[e.trial!.right] === q.right && q.wrong.includes(e.trial!.struck!) && !e.trial!.answers.includes(e.trial!.struck!) &&
-            asked.includes(`Not ${e.trial!.struck!.toLowerCase()}`) && b.lost === Math.ceil(a.lost / 2) && b.said.includes("Jessica speaks for him") && b.aid.includes("Jessica stands with him") && !a.said.includes("Jessica"),
+            asked.includes(`Not ${e.trial!.struck!.toLowerCase()}`) && b.lost === a.lost && a.lost > 0 && !b.said.includes("Jessica") && !b.aid.includes("Jessica") && !a.said.includes("Jessica"),
           `${a.said} | ${b.said}`,
         );
       }
@@ -5389,7 +5264,7 @@ console.log("\nMeetings in the desert:");
         nobody(P.mem);
         const at = location(P.mem, place(P.mem).location)!;
         setSeed(27);
-        const e = pathEncounter(P.mem, "scouts", R, newEventState(), P.map, random, undefined, at) as FindEncounter;
+        const e = pathEncounter(P.mem, "scouts", R, newEventState(), P.map, random, at) as FindEncounter;
         const info = () => findChoices(P.mem, e, R).map((c) => c.info);
         const [f0, , s0] = info();
         follow(P.mem, GURNEY);
@@ -5411,7 +5286,7 @@ console.log("\nMeetings in the desert:");
           const m = fresh(savs[0]);
           m.mem.set8(0x29, 20);
           setSeed(40 + k);
-          const ee = pathEncounter(m.mem, "scouts", R, newEventState(), m.map, random, undefined, at) as FindEncounter;
+          const ee = pathEncounter(m.mem, "scouts", R, newEventState(), m.map, random, at) as FindEncounter;
           const txt = takeFind(m.mem, m.map, ee, R, "fremen");
           if (txt.includes("The patrol is broken")) broke = `${txt.slice(-34)} (${m.mem.u8(0x29)})`;
         }
@@ -5431,7 +5306,7 @@ console.log("\nMeetings in the desert:");
         B.mem.set8(0x2a, WORM_STAGE);
         const rules = blowRules(worm);
         setSeed(31);
-        const e = pathEncounter(B.mem, "spiceBlow", rules, newEventState(), B.map, random, undefined, at) as FindEncounter;
+        const e = pathEncounter(B.mem, "spiceBlow", rules, newEventState(), B.map, random, at) as FindEncounter;
         return { ...B, at, e, rules };
       };
       const before = fresh(savs[0]);
@@ -5467,7 +5342,7 @@ console.log("\nMeetings in the desert:");
       S.mem.set8(0x2a, WORM_STAGE);
       for (const c of characters(S.mem)) if (c.id === STILGAR) S.mem.set8(c.ds + 0x0f, c.flags | 0x40);
       const R40 = parseEventRules('{"spiceBlow": {"worm": 40}}').rules;
-      const es = pathEncounter(S.mem, "spiceBlow", R40, newEventState(), S.map, random, undefined, at) as FindEncounter;
+      const es = pathEncounter(S.mem, "spiceBlow", R40, newEventState(), S.map, random, at) as FindEncounter;
       const gch = findChoices(S.mem, es, R40).find((c) => c.id === "gather")!;
       ok(`the spice blow with Stilgar: the worm comes ${es.blow!.worm}% of the time (40 without him), gathering ${gch.info.split("; ")[1]}`, es.blow!.worm === 20 && gch.info.includes("10% of the time") && meetText(es, R40).includes("Stilgar posts watchers"));
     }
@@ -5555,7 +5430,7 @@ console.log("\nMeetings in the desert:");
       // out of a sietch on its quest's first day: orange and "it won't wait"; the next day it's gone
       const T = fresh(savs[0]);
       const home = location(T.mem, place(T.mem).location)!;
-      const R = parseEventRules('{"quests": {"sietches": 1, "timed": 1, "lasts": [1, 1], "every": [3, 3]}, "tracks": {"on": false}}').rules;
+      const R = parseEventRules('{"quests": {"sietches": 1, "timed": 1, "lasts": [1, 1], "every": [3, 3]}}').rules;
       stepOut(T.ctx, T.map, 0xff, newDesertWalk());
       let q = questTime(home, gameDay(T.mem), R.quests)!;
       T.mem.set16(2, (T.mem.u16(2) + 16 * (q.start! - gameDay(T.mem) + 3)) & 0xffff);
@@ -5573,104 +5448,17 @@ console.log("\nMeetings in the desert:");
         footHint(first, true),
       );
 
-      // the crashed trader comes back: scheduled by the rescue, it takes over the sietch's next quest, then it's done
-      const F = fresh(savs[0]);
-      const at = location(F.mem, place(F.mem).location)!;
-      const RF = parseEventRules('{"quests": {"sietches": 1, "timed": 0, "every": [2, 2]}, "traderReturns": {"after": [3, 3]}}').rules;
-      F.mem.set8(0x2a, WORM_STAGE);
-      F.mem.set8(at.ds + 0x15, 3);
-      setSeed(41);
-      const crash = pathEncounter(F.mem, "crashedTrader", RF, newEventState(), F.map, random, undefined, at) as FindEncounter;
-      takeFind(F.mem, F.map, crash, RF, "orni");
-      stepOut(F.ctx, F.map, 0xff, newDesertWalk());
-      const fmaps = new FootMaps<EventKind>();
-      const now = footMapNow(fmaps, F.mem, RF, F.map)!;
-      fmaps.followUp(now, crash.followUp!);
-      const notYet = !now.follow;
-      const days = (n: number) => F.mem.set16(2, (F.mem.u16(2) + 16 * n) & 0xffff);
-      days(1);
-      const early = footMapNow(fmaps, F.mem, RF, F.map)!;
-      days(2);
-      const due = footMapNow(fmaps, F.mem, RF, F.map)!;
-      const ornis0 = F.mem.u8(at.ds + 0x15);
-      const krys0 = F.mem.u8(at.ds + 0x16);
-      const back = pathEncounter(F.mem, due.path!.kind, RF, newEventState(), F.map, random, undefined, due.place, due.follow?.data) as FindEncounter;
-      const said = takeFind(F.mem, F.map, back, RF, "take");
-      due.met = true;
-      footMapNow(fmaps, F.mem, RF, F.map);
-      days(2);
-      const after = footMapNow(fmaps, F.mem, RF, F.map)!;
-      ok(
-        `follow-ups: the trader you gave an ornithopter (due in ${crash.followUp?.days} days) isn't a quest before then; day ${due.day} he takes over ${at.name}'s quest (${due.path?.kind}): the ornithopter back (${ornis0} → ${F.mem.u8(at.ds + 0x15)}) and krys knives (${krys0} → ${F.mem.u8(at.ds + 0x16)}); once met, the quests are as before`,
-        crash.followUp?.kind === "traderReturns" && crash.followUp.data === "orni" && crash.followUp.days === 3 && notYet && !early.follow && early.path?.kind !== "traderReturns" &&
-          due.follow?.kind === "traderReturns" && due.path?.kind === "traderReturns" && due.ends === null && back.kind === "traderReturns" && back.returned === "orni" &&
-          F.mem.u8(at.ds + 0x15) === ornis0 + 1 && F.mem.u8(at.ds + 0x16) === krys0 + 2 && said.includes("gives back the ornithopter") && !after.follow && after.path?.kind !== "traderReturns",
-        said,
-      );
-      // repaired: laser guns; and off, he doesn't come back
-      const G = fresh(savs[0]);
-      G.mem.set8(0x2a, WORM_STAGE);
-      const gat = location(G.mem, place(G.mem).location)!;
-      const crash2 = pathEncounter(G.mem, "crashedTrader", RF, newEventState(), G.map, random, undefined, gat) as FindEncounter;
-      takeFind(G.mem, G.map, crash2, RF, "repair");
-      const l0 = G.mem.u8(gat.ds + 0x17);
-      const back2 = pathEncounter(G.mem, "traderReturns", RF, newEventState(), G.map, random, undefined, gat, crash2.followUp?.data) as FindEncounter;
-      const said2 = takeFind(G.mem, G.map, back2, RF, "take");
-      const offR = parseEventRules('{"traderReturns": {"on": false}}').rules;
-      const crash3 = pathEncounter(G.mem, "crashedTrader", offR, newEventState(), G.map, random, undefined, gat) as FindEncounter;
-      takeFind(G.mem, G.map, crash3, offR, "repair");
-      ok(
-        `the trader after a repair: ${said2}; switched off, no follow-up; never picked for a path`,
-        crash2.followUp?.data === "repair" && G.mem.u8(gat.ds + 0x17) === Math.min(255, l0 + 2) && said2.includes("2 laser guns") && !crash3.followUp && !pathKinds(G.mem, RF, G.map).includes("traderReturns"),
-      );
-
-      // a broken patrol's survivors: their tracks to their garrison, when it isn't on your map
-      // (only with tracks turned on: they're off by default, a place found early gets ahead of the story)
-      const TR = parseEventRules('{"tracks": {"on": true}}').rules;
-      let offFollow = 0;
-      const P = fresh(savs[0]);
-      const pat = location(P.mem, place(P.mem).location)!;
-      let broke: FindEncounter | null = null;
-      let garrison: ReturnType<typeof location> = null;
-      for (let k = 0; k < 40 && !broke; k++) {
-        const m = fresh(savs[0]);
-        setSeed(60 + k);
-        const e = pathEncounter(m.mem, "scouts", TR, newEventState(), m.map, random, undefined, pat) as FindEncounter;
-        const g = allTroops(m.mem).find((t) => t.id === e.patrol!.troop)!.location!;
-        m.mem.set8(g.ds + 0x0a, m.mem.u8(g.ds + 0x0a) | 0x80);
-        takeFind(m.mem, m.map, e, TR, "fremen");
-        if (e.followUp) {
-          broke = e;
-          garrison = g;
-          P.mem.set8(g.ds + 0x0a, P.mem.u8(g.ds + 0x0a) | 0x80);
-        }
-      }
-      for (let k = 0; k < 40; k++) {
-        const m = fresh(savs[0]);
-        setSeed(60 + k);
-        const e = pathEncounter(m.mem, "scouts", DEFAULT_EVENTS, newEventState(), m.map, random, undefined, pat) as FindEncounter;
-        const g = allTroops(m.mem).find((t) => t.id === e.patrol!.troop)!.location!;
-        m.mem.set8(g.ds + 0x0a, m.mem.u8(g.ds + 0x0a) | 0x80);
-        takeFind(m.mem, m.map, e, DEFAULT_EVENTS, "fremen");
-        if (e.followUp) offFollow++;
-      }
-      const tr = broke ? (pathEncounter(P.mem, "tracks", TR, newEventState(), P.map, random, undefined, pat, broke.followUp!.data) as TracksEncounter) : null;
-      ok(
-        `a broken patrol's survivors (tracks on): tracks to their garrison (${garrison?.name}) at ${pat.name}'s next quest: "${tr ? meetText(tr, TR).slice(0, 70) : ""}…"; with the defaults (tracks off) never (${offFollow})`,
-        offFollow === 0 && !!broke && broke.followUp!.kind === "tracks" && broke.followUp!.data === `survivors:${garrison!.n}` && !!tr && tr.survivors === true && tr.place.n === garrison!.n &&
-          meetText(tr, TR).includes("the patrol your Fremen broke"),
-      );
-      const custom = parseEventRules('{"quests": {"timed": 0.5, "lasts": [2, 3]}, "traderReturns": {"after": [4, 6]}}');
+      const custom = parseEventRules('{"quests": {"timed": 0.5, "lasts": [2, 3]}}');
       const backR = parseEventRules(eventRulesJson(custom.rules));
-      const bad = parseEventRules('{"quests": {"timed": 2, "lasts": [0, 1]}, "traderReturns": {"after": [0, 99]}}');
+      const bad = parseEventRules('{"quests": {"timed": 2, "lasts": [0, 1]}}');
       ok(
-        "quests' timed / lasts and the trader's return read from WORLD/EVENTS.JSON and written back; bad ones reported",
-        custom.problems.length === 0 && backR.rules.quests.timed === 0.5 && backR.rules.quests.lasts.join() === "2,3" && backR.rules.traderReturns.amount.join() === "4,6" && bad.problems.length === 3,
+        "quests' timed / lasts read from WORLD/EVENTS.JSON and written back; bad ones reported",
+        custom.problems.length === 0 && backR.rules.quests.timed === 0.5 && backR.rules.quests.lasts.join() === "2,3" && bad.problems.length === 2,
         bad.problems.join(" | "),
       );
     }
 
-    // The cistern (only where it's green) and the water trader: water for the nearest wind-trap (+0x1B, 250 at most).
+    // The cistern (only where it's green): water for the nearest wind-trap (+0x1B, 250 at most); the water trader: only by a sietch with a wind-trap, for that one.
     {
       const { mem, map } = fresh(savs[0]);
       const home = location(mem, place(mem).location)!;
@@ -5681,13 +5469,13 @@ console.log("\nMeetings in the desert:");
       const green = pathKinds(mem, R, map);
       const w = nearestWindtrap(mem, map)!;
       setSeed(5);
-      const c = pathEncounter(mem, "cistern", R, newEventState(), map, random, undefined, home) as FindEncounter;
+      const c = pathEncounter(mem, "cistern", R, newEventState(), map, random, home) as FindEncounter;
       const w0 = mem.u8(c.place!.ds + WATER);
       const cText = takeFind(mem, map, c, R);
       const w1 = mem.u8(c.place!.ds + WATER);
       // full: the water stops at 250, and a cistern then finds no wind-trap with room
       mem.set8(c.place!.ds + WATER, WATER_MAX - 3);
-      const c2 = pathEncounter(mem, "cistern", R, newEventState(), map, random, undefined, home) as FindEncounter;
+      const c2 = pathEncounter(mem, "cistern", R, newEventState(), map, random, home) as FindEncounter;
       const capped = takeFind(mem, map, c2, R);
       const atMax = mem.u8(c.place!.ds + WATER) === WATER_MAX;
       ok(
@@ -5696,15 +5484,26 @@ console.log("\nMeetings in the desert:");
           cText.includes(c.place!.name) && cText.includes(`${w0} → ${w1}`) && atMax && (c2.place?.n !== c.place?.n || capped.includes(`→ ${WATER_MAX}`)),
         `${cText} | ${capped}`,
       );
-      // The trader: an offer the sietch (or your stock, for spice) can pay; paid, the water goes in.
+      // The trader: only by the sietch the quest is at, when it has a wind-trap with room; an offer it (or your stock, for spice) can pay; paid, the water goes in.
       const f = fresh(savs[0]);
       const RT = parseEventRules('{"trader": {"offers": [{"krys": 2, "water": 25}]}}').rules;
       const tw = nearestWindtrap(f.mem, f.map, (l) => f.mem.u8(l.ds + WATER) < WATER_MAX)!;
+      const dryOne = locations(f.mem).find((l) => isSietch(l) && !(l.status & 0x80) && !(f.mem.u8(l.ds + 0x0a) & 0x20));
+      // by a sietch without a wind-trap: never (not even with one close by)
+      let noTrap = true;
+      if (dryOne) {
+        f.mem.set16(0x1150, dryOne.ds);
+        noTrap = homeSietch(f.mem)?.n === dryOne.n && !pathKinds(f.mem, RT, f.map).includes("trader") && pathEncounter(f.mem, "trader", RT, newEventState(), f.map, random, dryOne) === null;
+      }
+      f.mem.set16(0x1150, tw.place.ds);
       f.mem.set8(tw.place.ds + 0x16, 0);
-      const noKnives = traderDeal(f.mem, f.map, RT.trader, random) === null && !pathKinds(f.mem, RT, f.map).includes("trader");
+      const noKnives = traderDeal(f.mem, tw.place, RT.trader, random) === null && !pathKinds(f.mem, RT, f.map).includes("trader");
       f.mem.set8(tw.place.ds + 0x16, 3);
+      f.mem.set8(tw.place.ds + WATER, WATER_MAX);
+      const full = !pathKinds(f.mem, RT, f.map).includes("trader");
       f.mem.set8(tw.place.ds + WATER, 100);
-      const t = pathEncounter(f.mem, "trader", RT, newEventState(), f.map, random) as FindEncounter;
+      const kinds = pathKinds(f.mem, RT, f.map);
+      const t = pathEncounter(f.mem, "trader", RT, newEventState(), f.map, random, tw.place) as FindEncounter;
       const meet = meetText(t, RT);
       const tText = takeFind(f.mem, f.map, t, RT);
       const krys = f.mem.u8(tw.place.ds + 0x16);
@@ -5712,13 +5511,13 @@ console.log("\nMeetings in the desert:");
       // spice from your stock (DS:0xA0, tens of kg)
       const RS = parseEventRules('{"trader": {"offers": [{"spice": 300, "water": 30}]}}').rules;
       const a0 = f.mem.u16(0xa0);
-      const s1 = pathEncounter(f.mem, "trader", RS, newEventState(), f.map, random) as FindEncounter;
+      const s1 = pathEncounter(f.mem, "trader", RS, newEventState(), f.map, random, tw.place) as FindEncounter;
       takeFind(f.mem, f.map, s1, RS);
       const back = parseEventRules(eventRulesJson(RT));
       const bad = parseEventRules('{"trader": {"offers": [{"krys": 2, "lasers": 1, "water": 5}, {"spice": 300, "water": 0}, {"water": 9}]}}');
       ok(
-        `the water trader: no deal while ${tw.place.name} has no krys knives; with 3, 2 knives for 25 water (3 → ${krys}, water 100 → ${water}); 300 kg of your spice (${a0 * 10} → ${f.mem.u16(0xa0) * 10} kg); offers read, written back, bad rows reported`,
-        noKnives && t.offer?.item === "krys" && t.place?.n === tw.place.n && meet.includes("2 krys knives") && meet.includes(tw.place.name) && krys === 1 && water === 125 && t.taken === true &&
+        `the water trader: never by a sietch without a wind-trap (${dryOne?.name ?? "none in this save"}) or with its wind-trap full; no deal while ${tw.place.name} has no krys knives; with 3, 2 knives for 25 water (3 → ${krys}, water 100 → ${water}); 300 kg of your spice (${a0 * 10} → ${f.mem.u16(0xa0) * 10} kg); offers read, written back, bad rows reported`,
+        noTrap && full && kinds.includes("trader") && noKnives && t.offer?.item === "krys" && t.place?.n === tw.place.n && meet.includes("2 krys knives") && meet.includes(tw.place.name) && krys === 1 && water === 125 && t.taken === true &&
           tText.includes("100 → 125") && f.mem.u16(0xa0) === a0 - 30 && s1.taken === true && canPay(f.mem, tw.place, { item: "lasers", n: 0, water: 1 }) &&
           JSON.stringify(back.rules.trader.offers) === JSON.stringify(RT.trader.offers) && back.problems.length === 0 && bad.problems.length === 1 && JSON.stringify(bad.rules.trader.offers) === JSON.stringify(DEFAULT_TRADER_OFFERS) &&
           JSON.stringify(parseEventRules("{}").rules.trader.offers) === JSON.stringify(DEFAULT_TRADER_OFFERS) && TRADE_ITEMS.weirding.off === 0x18,
@@ -5816,12 +5615,11 @@ console.log("\nMeetings in the desert:");
       );
     }
 
-    // Village meetings: the square south of a village (V), market day and a sick child by the village's own days; done until a later hour.
+    // Village squares: the market west of a village and the houses east (V), always there; market day and a sick child by the village's own days; done until a later hour.
     {
       const { mem, map, ctx } = fresh(savs[0]);
       const vil = locations(mem).find((l) => isVillage(l))!;
       mem.set8(vil.ds + 0x0a, mem.u8(vil.ds + 0x0a) & 0x7f);
-      if (mem.u8(0x2a) < 0x04) mem.set8(0x2a, 0x04);
       for (let i = 0; i < 16; i++) mem.set8(0xfd8 + i * 16 + 0x0f, mem.u8(0xfd8 + i * 16 + 0x0f) & ~0x40);
       // a wind-trap with room near by, and spice to pay with
       const trap = nearestSietch(mem, map, (l) => mem.has(l.ds + 0x1b))!;
@@ -5833,43 +5631,65 @@ console.log("\nMeetings in the desert:");
       const store = new Map<string, number>();
       const maps = new FootMaps<EventKind>({ load: () => [...store], save: (e) => (store.clear(), e.forEach(([k, v]) => store.set(k, v))) });
       const w = newDesertWalk();
+      // before the stillsuits: the squares are there, quiet
+      const stage0 = mem.u8(0x2a);
+      mem.set8(0x2a, 0x02);
       stepOut(ctx, map, 0xff, w);
+      const early = footMapNow(maps, mem, R, map)!;
+      const quietEarly = early.villages.length === 2 && early.villages.every((v) => v.kind === null) && squareAt(early, { x: -1, y: 0 }) === "V" && squareAt(early, { x: 1, y: 0 }) === "V";
+      mem.set8(0x2a, Math.max(stage0, 0x04));
       let fm = footMapNow(maps, mem, R, map)!;
       footStepTo(fm, mem.u16(4), mem.u16(6));
-      const shown = fm.village?.kind === "market" && fm.village.view === villageView(vil) && squareAt(fm, VILLAGE_SQUARE) === "V" && knownSquares(fm).some((k) => k.k === "V");
-      // walk onto V (round S: stepping on the village's own cell takes you in)
+      const marks = fm.villages.map((v) => `${v.tile}@${v.s.x},${v.s.y}:${v.kind}`).join(" ");
+      const shown =
+        marks === "market@-1,0:market homes@1,0:null" && fm.villages.every((v) => v.view === villageView(vil)) && knownSquares(fm).filter((k) => k.k === "V").length === 2;
+      // walk onto the market square (round S: stepping on the village's own cell takes you in)
       const dirTo = (dx: number, dy: number) => (SQUARE_DIRS.findIndex((d) => d.x === dx && d.y === dy) + 1) as 1 | 2 | 3 | 4;
-      const go = (dx: number, dy: number) => {
-        walkDesert(ctx, map, dirTo(dx, dy), w);
-        footStepTo(fm, mem.u16(4), mem.u16(6));
+      const walkTo = (to: { x: number; y: number }) => {
+        for (let n = 0; n < 40 && (fm.you.x !== to.x || fm.you.y !== to.y); n++) {
+          const { x, y } = fm.you;
+          // go round S on the row below it
+          const dx = Math.sign(to.x - x);
+          const dy = Math.sign(to.y - y);
+          let step = dx && !(x + dx === 0 && y === 0) ? { x: dx, y: 0 } : dy && !(x === 0 && y + dy === 0) ? { x: 0, y: dy } : { x: 0, y: 1 };
+          if (step.x === 0 && step.y === 0) step = { x: 0, y: 1 };
+          walkDesert(ctx, map, dirTo(step.x, step.y), w);
+          footStepTo(fm, mem.u16(4), mem.u16(6));
+        }
       };
       const start = { ...fm.you };
-      if (start.x === 0) go(start.y < 0 ? 1 : 1, 0);
-      while (fm.you.y < 1) go(0, 1);
-      while (fm.you.y > 1) go(0, -1);
-      while (fm.you.x > 0) go(-1, 0);
-      while (fm.you.x < 0) go(1, 0);
-      const onV = fm.atVillage && fm.you.x === 0 && fm.you.y === 1;
+      walkTo({ x: -1, y: 1 });
+      walkTo({ x: -1, y: 0 });
+      const onMarket = fm.atVillage?.tile === "market" && villageHere(fm)?.tile === "market" && fm.you.x === -1 && fm.you.y === 0;
       const zero = { rand: () => 0 };
       const met = villageMeeting(mem, map, R, maps, fm, zero);
       const e = met.e!;
       const sm = smugglers(mem).find((x) => x.region === vil.region);
       const base = sm?.prices[2] ? sm.prices[2] * 10 : KRYS_KG;
       const price = Math.max(10, Math.round((base * 0.7) / 10) * 10);
+      // Duncan never leaves the palace: marked as following, the price is the same
+      const duncan = characters(mem).findIndex((c) => c.id === DUNCAN);
+      if (duncan >= 0) mem.set8(0xfd8 + duncan * 16 + 0x0f, mem.u8(0xfd8 + duncan * 16 + 0x0f) | 0x40);
+      const withDuncan = villageMeeting(mem, map, R, maps, fm, zero).e!;
+      if (duncan >= 0) mem.set8(0xfd8 + duncan * 16 + 0x0f, mem.u8(0xfd8 + duncan * 16 + 0x0f) & ~0x40);
+      const noDuncan = withDuncan.market?.krys === price && !withDuncan.aid;
       const choices = findChoices(mem, e, R);
       const kTo = e.market?.krysTo;
       const k0 = kTo ? mem.u8(kTo.ds + 0x16) : -1;
       const a0 = mem.u16(0xa0);
       const kText = takeFind(mem, map, e, R, "buyKrys");
       const bought = !!kTo && mem.u8(kTo.ds + 0x16) === k0 + 1 && mem.u16(0xa0) === a0 - price / 10 && e.taken === true;
-      villageUsed(maps, fm, mem, R, e.village!.key);
+      villageUsed(maps, fm, mem, R, e);
       const after = villageMeeting(mem, map, R, maps, fm, zero);
-      const doneToday = fm.village?.kind === null && fm.village.next?.days === 1 && after.e === null && !!after.busy?.includes("tomorrow");
+      const doneToday = fm.atVillage?.kind === null && fm.atVillage.next?.days === 1 && after.e === null && !!after.busy?.includes("tomorrow");
+      // the houses on a quiet day: a line, no meeting
+      const homes = fm.villages.find((v) => v.tile === "homes")!;
+      const quietHomes = villageMeeting(mem, map, R, maps, { ...fm, atVillage: homes }, zero);
       // the next day: market again; no spice, no water deal; then 20 measures for 150 kg
       const t0 = mem.u16(2);
       mem.set16(2, t0 + 16);
       fm = footMapNow(maps, mem, R, map)!;
-      fm.atVillage = true;
+      fm.atVillage = fm.villages.find((v) => v.tile === "market")!;
       const e2 = villageMeeting(mem, map, R, maps, fm, zero).e!;
       mem.set16(0xa0, 0);
       const poor = findChoices(mem, e2, R).every((c) => !!c.blocked && c.blocked.includes("it costs"));
@@ -5882,69 +5702,128 @@ console.log("\nMeetings in the desert:");
       const older = footMapNow(new FootMaps<EventKind>({ load: () => [...store], save: () => {} }), mem, R, map)!;
       mem.set16(2, t0);
       const same = footMapNow(new FootMaps<EventKind>({ load: () => [...store], save: () => {} }), mem, R, map)!;
+      const mOf = (m: typeof fm) => m.villages.find((v) => v.tile === "market")!;
       ok(
-        `village meetings: V south of ${vil.name} (view VIL${villageView(vil)}); market day there: a krys knife for ${price} kg (70 % of ${base}) to ${kTo?.name} (${k0} → ${k0 + 1}), done for the day; next day 20 water for 150 kg (blocked with no spice); an older save has the market back`,
-        shown && onV && e.kind === "market" && e.view === `VIL${villageView(vil)}.HSQ` && e.market?.krys === price && choices.map((c) => c.id).join() === "buyKrys,buyWater" &&
-          choices.every((c) => !c.blocked) && bought && kText.includes(kTo!.name) && doneToday && e2.kind === "market" && e2.village!.key !== e.village!.key && poor && watered && wText.includes(e2.place!.name) &&
-          older.village?.kind === "market" && older.village.key === e.village!.key && same.village?.kind === null,
-        `${kText} | ${wText} | ${after.busy} | start ${start.x},${start.y}`,
+        `village squares: the market west of ${vil.name} and the houses east (view VIL${villageView(vil)}), there before the stillsuits too (quiet); market day: a krys knife for ${price} kg (70 % of ${base}, Duncan marked as following changes nothing) to ${kTo?.name} (${k0} → ${k0 + 1}), done for the day; the houses quiet; next day 20 water for 150 kg (blocked with no spice); an older save has the market back`,
+        quietEarly && shown && onMarket && e.kind === "market" && e.view === `VIL${villageView(vil)}.HSQ` && e.village?.tile === "market" && e.market?.krys === price && noDuncan &&
+          choices.map((c) => c.id).join() === "buyKrys,buyWater" && choices.every((c) => !c.blocked) && bought && kText.includes(kTo!.name) && doneToday &&
+          quietHomes.e === null && !!quietHomes.busy && e2.kind === "market" && e2.village!.key !== e.village!.key && poor && watered && wText.includes(e2.place!.name) &&
+          mOf(older).kind === "market" && mOf(older).key === e.village!.key && mOf(same).kind === null,
+        `${marks} | ${kText} | ${wText} | ${after.busy} | ${quietHomes.busy} | start ${start.x},${start.y}`,
       );
 
-      // The sick child: water from the nearest wind-trap, charisma, a sietch where a quest waits; Jessica halves it.
+      // The sick child, at the houses: water from the nearest wind-trap, charisma, Paul's power a little, a quest at a sietch near by; Chani halves the water, Jessica (in the palace) changes nothing; turned away, charisma −2 raw.
       const RC = parseEventRules('{"market": {"on": false}, "sickChild": {"every": 1, "lasts": 1}}').rules;
       fm = footMapNow(maps, mem, RC, map)!;
-      fm.atVillage = true;
+      fm.atVillage = fm.villages.find((v) => v.tile === "homes")!;
       const hi = { rand: () => 1e9 };
+      mem.set16(0x1176, 5);
       const c1 = villageMeeting(mem, map, RC, maps, fm, zero).e!;
       const c0 = mem.u8(0x29);
       const wb = c1.place ? mem.u8(c1.place.ds + WATER) : -1;
       const cText = takeFind(mem, map, c1, RC);
-      const quest = questsUp(mem, RC.quests, maps.done, map)[0]?.place.name ?? null;
-      const given = c1.kind === "sickChild" && c1.amount === 5 && !!c1.place && mem.u8(c1.place.ds + WATER) === wb - 5 && mem.u8(0x29) > c0 && c1.rumour === quest && (!quest || cText.includes(quest));
-      const jess = characters(mem).findIndex((c) => c.id === JESSICA);
-      if (jess >= 0) mem.set8(0xfd8 + jess * 16 + 0x0f, mem.u8(0xfd8 + jess * 16 + 0x0f) | 0x40);
-      const c2 = villageMeeting(mem, map, RC, maps, fm, { rand: () => 10 }).e!;
-      const halved = jess < 0 || (c2.amount === 8 && !!c2.aid?.[0]?.includes("Half"));
+      const toldAt = c1.tellAt != null ? location(mem, c1.tellAt) : null;
+      villageUsed(maps, fm, mem, RC, c1);
+      const toldQ = toldAt ? questNow(toldAt, gameDay(mem), mem.u16(2), RC.quests, maps.done) : null;
+      const given =
+        c1.kind === "sickChild" && c1.village?.tile === "homes" && c1.amount === 5 && !!c1.place && mem.u8(c1.place.ds + WATER) === wb - 5 && mem.u8(0x29) > c0 &&
+        mem.u16(0x1176) === 5 + DEFAULT_EVENTS.sickChild.power && !!toldAt && c1.rumour === toldAt.name && cText.includes(toldAt.name) && c1.told === true &&
+        !!toldQ && (toldQ.told === true || questTime(toldAt, gameDay(mem), RC.quests) !== null) && maps.done.hasBy(toldKey(toldAt.n, mem.u16(2)), mem.u16(2)) &&
+        c1.figures.map((f) => f.quest).join() === "MOTHER,NEIGHBOUR";
+      // a later day: Chani halves it, Jessica marked as following doesn't
+      mem.set16(2, mem.u16(2) + 16);
+      fm = footMapNow(maps, mem, RC, map)!;
+      fm.atVillage = fm.villages.find((v) => v.tile === "homes")!;
+      const flag = (id: number, on: boolean) => {
+        const i = characters(mem).findIndex((c) => c.id === id);
+        if (i >= 0) mem.set8(0xfd8 + i * 16 + 0x0f, on ? mem.u8(0xfd8 + i * 16 + 0x0f) | 0x40 : mem.u8(0xfd8 + i * 16 + 0x0f) & ~0x40);
+        return i >= 0;
+      };
+      const hasJess = flag(JESSICA, true);
+      const cJ = villageMeeting(mem, map, RC, maps, fm, { rand: () => 10 }).e!;
+      flag(JESSICA, false);
+      const hasChani = flag(CHANI, true);
+      const cC = villageMeeting(mem, map, RC, maps, fm, { rand: () => 10 }).e!;
+      flag(CHANI, false);
+      const nurses = (!hasJess || (cJ.amount === 15 && !cJ.aid)) && (!hasChani || (cC.amount === 8 && !!cC.aid?.[0]?.includes("Half")));
+      // no power before Paul has his powers (DS:0x1176 < 2)
+      mem.set16(0x1176, 1);
+      const cP = villageMeeting(mem, map, RC, maps, fm, zero).e!;
+      takeFind(mem, map, cP, RC);
+      const noPower = mem.u16(0x1176) === 1;
+      villageUsed(maps, fm, mem, RC, cP);
+      // turned away (WALK ON): charisma −2 raw (−1 shown), over for its time
+      mem.set16(2, mem.u16(2) + 16);
+      fm = footMapNow(maps, mem, RC, map)!;
+      fm.atVillage = fm.villages.find((v) => v.tile === "homes")!;
+      const cR = villageMeeting(mem, map, RC, maps, fm, zero).e!;
+      const ch0 = mem.u8(0x29);
+      const rText = walkOn(cR, RC, mem);
+      const refused = mem.u8(0x29) === Math.max(0, ch0 - 2) && cR.stage === "done" && rText.length > 0;
+      villageUsed(maps, fm, mem, RC, cR);
+      const overR = fm.atVillage?.kind === null;
       // no wind-trap with that much: blocked, nothing taken
+      mem.set16(2, mem.u16(2) + 16);
+      fm = footMapNow(maps, mem, RC, map)!;
+      fm.atVillage = fm.villages.find((v) => v.tile === "homes")!;
       for (const l of locations(mem)) if (l.kind < 0x20 && mem.has(l.ds + WATER)) mem.set8(l.ds + WATER, 2);
       const c3 = villageMeeting(mem, map, RC, maps, fm, hi).e!;
       const dry = findChoices(mem, c3, RC)[0];
       ok(
-        `village meetings: a sick child takes ${c1.amount} measures from ${c1.place?.name} (${wb} → ${wb - 5}), charisma ${c0} → ${mem.u8(0x29)}, and the mother names ${quest ?? "no quest"}; with Jessica half (${c2.amount}); with too little water the choice is dimmed`,
-        given && halved && c3.amount === (jess >= 0 ? 8 : 15) && !!dry.blocked && dry.blocked.includes(`${c3.amount} measures`),
-        `${cText} | ${dry.blocked}`,
+        `village squares: a sick child at the houses takes ${c1.amount} measures from ${c1.place?.name} (${wb} → ${wb - 5}), charisma ${c0} up, Paul's power 5 → ${5 + DEFAULT_EVENTS.sickChild.power} (none below 2), the mother names ${toldAt?.name}, whose quest is then up; Chani halves the water, Jessica changes nothing; turned away charisma ${ch0} → ${Math.max(0, ch0 - 2)}; with too little water the choice is dimmed`,
+        given && nurses && noPower && refused && overR && c3.amount === 15 && !!dry.blocked && dry.blocked.includes(`${c3.amount} measures`),
+        `${cText} | ${rText} | ${dry.blocked}`,
       );
-      // the days: every village has its own, both meetings only every few days, never on a path
+      // the days: every village has its own, each square its own meeting, only every few days, never on a path
       const days = Array.from({ length: 30 }, (_, d) => villageNow(vil, d, d * 16, new QuestLog(), DEFAULT_EVENTS));
-      const upDays = days.filter((v) => v?.kind === "market").length;
-      const childDays = days.filter((v) => v?.kind === "sickChild").length;
+      const upDays = days.filter((v) => v.some((m) => m.kind === "market")).length;
+      const childDays = days.filter((v) => v.some((m) => m.kind === "sickChild")).length;
+      const always = days.every((v) => v.length === 2);
       const starts = [0, 1, 2, 3, 4, 5].map((n) => villageStart(n, "market", 10, 3));
-      const notVillage = villageNow({ ...vil, kind: 0x10 }, 0, 0, new QuestLog(), DEFAULT_EVENTS) === null;
+      const notVillage = villageNow({ ...vil, kind: 0x10 }, 0, 0, new QuestLog(), DEFAULT_EVENTS).length === 0;
       ok(
-        `village meetings: market day 1 day in 3 (${upDays}/30), a sick child 2 days in 5 (${childDays}/30, first when both are up), each village on its own days; none at a sietch; never a quest's end`,
-        upDays >= 6 && upDays <= 10 && childDays === 12 && starts.every((d) => d <= 10 && d > 7) && new Set(starts).size > 1 && notVillage &&
+        `village squares: both every day; market day 1 day in 3 (${upDays}/30), a sick child 2 days in 5 (${childDays}/30), each village on its own days; none at a sietch; never a quest's end`,
+        always && upDays === 10 && childDays === 12 && starts.every((d) => d <= 10 && d > 7) && new Set(starts).size > 1 && notVillage &&
           !pathKinds(mem, DEFAULT_EVENTS, map).some((k) => k === "market" || k === "sickChild") && villageKey(3, "market", 12) === "village|3|market|12",
         `starts ${starts.join()}`,
       );
-      const p = parseEventRules('{"market": {"every": 4, "lasts": 2, "krys": 50, "waterPrice": 90, "water": [10, 12]}, "sickChild": {"every": 6, "lasts": 1, "water": [3, 4]}}');
+      const p = parseEventRules('{"market": {"every": 4, "lasts": 2, "krys": 50, "waterPrice": 90, "water": [10, 12]}, "sickChild": {"every": 6, "lasts": 1, "water": [3, 4], "power": 3}}');
       const back = parseEventRules(eventRulesJson(p.rules));
-      const bad = parseEventRules('{"market": {"every": 0, "krys": 300, "waterPrice": -1}, "sickChild": {"lasts": 99}}');
+      const bad = parseEventRules('{"market": {"every": 0, "krys": 300, "waterPrice": -1}, "sickChild": {"lasts": 99, "power": 99}}');
       ok(
-        "WORLD/EVENTS.JSON market and sickChild: every, lasts, krys %, water price, water read and written back; bad values reported",
+        "WORLD/EVENTS.JSON market and sickChild: every, lasts, krys %, water price, water, the child's power read and written back; bad values reported",
         p.problems.length === 0 && p.rules.market.every === 4 && p.rules.market.lasts === 2 && p.rules.market.krys === 50 && p.rules.market.waterPrice === 90 && p.rules.market.amount.join() === "10,12" &&
-          p.rules.sickChild.every === 6 && p.rules.sickChild.amount.join() === "3,4" && JSON.stringify(back.rules.market) === JSON.stringify(p.rules.market) &&
-          JSON.stringify(back.rules.sickChild) === JSON.stringify(p.rules.sickChild) && bad.problems.length === 4 && JSON.stringify(bad.rules.market) === JSON.stringify(DEFAULT_EVENTS.market),
+          p.rules.sickChild.every === 6 && p.rules.sickChild.amount.join() === "3,4" && p.rules.sickChild.power === 3 && JSON.stringify(back.rules.market) === JSON.stringify(p.rules.market) &&
+          JSON.stringify(back.rules.sickChild) === JSON.stringify(p.rules.sickChild) && bad.problems.length === 5 && JSON.stringify(bad.rules.market) === JSON.stringify(DEFAULT_EVENTS.market),
         bad.problems.join(" | "),
       );
-      // their pictures: one per village view, the plain one for all, never another village's
-      const pics = new Map([["market", "plain"], [eventKey("market", 3), "three"]]);
+    }
+
+    // The village squares' pictures and people: HD/VILLAGE/<TILE><n>.PNG per village view and square, HD/QUEST/<ID>.PNG per person, spots by person.
+    {
+      const paths = VILLAGE_VIEWS.flatMap((v) => VILLAGE_TILES.map((t) => villageTilePath(v.view, t.tile)));
+      const parsed = paths.map((x) => parseVillagePath(x));
+      const views = VILLAGE_TILES.map((t) => villageTileView(3, t.tile));
+      const people = QUEST_CHARS.map((c) => questCharPath(c.id));
+      const keys = QUEST_CHARS.map((c) => questCharKey(c.id));
+      const spots = parseSpots(JSON.stringify({ room: villageTileId(2, "homes"), spots: { MOTHER: { dx: 4, dy: -2, scale: 1.2 }, "1,2,3": { dx: 0, dy: 0, scale: 1 }, "bad key": { dx: 1 } } }));
+      const mother = tileFigures("homes")[0];
       ok(
-        "village meeting pictures: HD/EVENT/MARKET<1–6>.PNG and SICKCHILD<n>.PNG per village view, else the plain one; the template draws VIL<n>",
-        JSON.stringify(parseEventFile("HD/EVENT/MARKET3.PNG")) === JSON.stringify({ kind: "market", stage: 3 }) && parseEventFile("HD/EVENT/MARKET7.PNG") === null &&
-          parseEventFile("HD/EVENT/SICKCHILD6.PNG")?.stage === 6 && eventPictureFor(pics, "market", 3) === "three" && eventPictureFor(pics, "market", 2) === "plain" &&
-          eventPictureFor(new Map([[eventKey("market", 3), "three"]]), "market", 2) === null && eventView(eventInfo("market"), 3) === "VIL3.HSQ" && eventView(eventInfo("sickChild"), 1) === "VIL1.HSQ" &&
-          stageCount(eventInfo("market")) === 6,
-        `${eventView(eventInfo("market"), 3)}`,
+        `village squares' pictures: ${paths.length} pictures (${paths[0]} …), their spots files, one per person (${people.join(", ")}); the houses use the village view mirrored until painted; spots keyed by person`,
+        paths.length === 12 && paths[0] === "HD/VILLAGE/MARKET1.PNG" && paths[1] === "HD/VILLAGE/HOMES1.PNG" &&
+          parsed.every((x, i) => !!x && !x.spots && x.view === VILLAGE_VIEWS[Math.floor(i / 2)].view && x.tile === VILLAGE_TILES[i % 2].tile) &&
+          JSON.stringify(parseVillagePath(villageSpotsPath(4, "market"))) === JSON.stringify({ view: 4, tile: "market", spots: true }) && parseVillagePath("HD/VILLAGE/MARKET7.PNG") === null &&
+          parseVillagePath("hd/village/homes6.webp")?.tile === "homes" && views[0].file === "VIL3.HSQ" && !views[0].mirror && views[1].mirror && views[1].hdId === "village/3/HOMES" &&
+          people.every((x, i) => parseQuestCharPath(x) === QUEST_CHARS[i].id) && parseQuestCharPath("HD/QUEST/DRAGON.PNG") === null && parseQuestCharPath("HD/CHAR/0X08.PNG") === null &&
+          keys.every((k, i) => questCharOfKey(k)?.id === QUEST_CHARS[i].id) && questCharOfKey(0x08) === null && new Set(keys).size === keys.length &&
+          Object.keys(spots).sort().join() === "1,2,3,MOTHER" && spots.MOTHER.scale === 1.2 && mother.quest === "MOTHER" && tileFigures("market").every((f) => !!questChar(f.quest!)),
+        Object.keys(spots).join(),
+      );
+      // the picture a person is drawn from: their own (by quest key), else the nearest look's HD/CHAR picture, else none
+      const fig = { look: 0x08, hdLook: questCharKey("MOTHER") } as Parameters<typeof figurePicKey>[0];
+      ok(
+        "village people: their own HD/QUEST picture first, else the look's HD/CHAR picture, else the game's pixels",
+        figurePicKey(fig, new Set([questCharKey("MOTHER"), 0x08])) === questCharKey("MOTHER") && figurePicKey(fig, new Set([0x08])) === 0x08 && figurePicKey(fig, new Set()) === null && figurePicKey(fig, null) === null,
       );
     }
 
@@ -6305,11 +6184,13 @@ console.log("\nClose-ups, character prompts, meeting pictures, quests remembered
   ok("character prompts: Thufir keeps his sapho-stained lips, Duncan his horns of hair, the captain the figure's colours", /sapho/.test(charPrompt(2)) && /horn/.test(charPrompt(3)) && /lit purple/.test(charPrompt(0x0c)) && /Landscape/.test(charPrompt(0x11)));
 
   // Meeting pictures.
-  const paths = EVENT_KINDS.map((k) => hdEventPath(k));
+  const pictureKinds = EVENT_PICTURES.map((e) => e.kind);
+  const paths = pictureKinds.map((k) => hdEventPath(k));
   ok(
-    "meeting pictures: one path per meeting (HD/EVENT/<KIND>.PNG), read back; other HD files aren't meeting pictures",
-    EVENT_KINDS.every((k, i) => parseEventPath(paths[i]) === k && parseEventPath(paths[i].replace(".PNG", ".webp")) === k) &&
-      parseEventPath("HD/ROOM/PALACE/0X61.PNG") === null && parseEventPath("HD/EVENT/NOTHING.PNG") === null && parseHdPath(paths[0]) === null,
+    "meeting pictures: one path per meeting on foot (HD/EVENT/<KIND>.PNG; the village squares have their own), read back; other HD files aren't meeting pictures",
+    pictureKinds.every((k, i) => parseEventPath(paths[i]) === k && parseEventPath(paths[i].replace(".PNG", ".webp")) === k) &&
+      EVENT_KINDS.every((k) => pictureKinds.includes(k) === !(k === "market" || k === "sickChild")) &&
+      parseEventPath("HD/ROOM/PALACE/0X61.PNG") === null && parseEventPath("HD/EVENT/NOTHING.PNG") === null && parseEventPath("HD/EVENT/TRACKS.PNG") === null && parseHdPath(paths[0]) === null,
     paths.join(" "),
   );
   const ef = eventFiles([{ path: "hd/event/wreck.jpg" }, { path: "HD/CHAR/0X00.PNG" }, { path: "HD/EVENT/SCOUTS.PNG" }]);
@@ -6323,7 +6204,7 @@ console.log("\nClose-ups, character prompts, meeting pictures, quests remembered
       hdEventPath("botanists", "png", 3) === "HD/EVENT/BOTANISTS3.PNG" && parseEventFile("HD/EVENT/BOTANISTS3.PNG")?.stage === 3 && parseEventFile("HD/EVENT/BOTANISTS9.PNG") === null &&
         parseEventFile("HD/EVENT/WRECK2.PNG") === null && camp.size === 3 && camp.has(eventKey("botanists", 2)) &&
         pick(1) === "HD/EVENT/BOTANISTS.PNG" && pick(2) === "HD/EVENT/BOTANISTS2.WEBP" && pick(3) === "HD/EVENT/BOTANISTS2.WEBP" && pick(5) === "HD/EVENT/BOTANISTS4.PNG" &&
-        eventSlots() === EVENT_KINDS.length - 3 + CAMP_LOOKS.length + 2 * VILLAGE_VIEWS.length && [1, 2, 3, 4].every((n) => pieces(n + 1) > pieces(n)) && pieces(1) >= 4,
+        eventSlots() === EVENT_PICTURES.length - 1 + CAMP_LOOKS.length && [1, 2, 3, 4].every((n) => pieces(n + 1) > pieces(n)) && pieces(1) >= 4,
       `${[1, 2, 3, 4, 5].map(pieces).join(" ")}`,
     );
     const p3 = eventPrompt("botanists", undefined, false, 3);
@@ -6335,7 +6216,7 @@ console.log("\nClose-ups, character prompts, meeting pictures, quests remembered
   }
   ok(
     "meeting pictures: a prompt for each, with its scene, daylight and the screen's shape",
-    EVENT_PICTURES.length === EVENT_KINDS.length &&
+    EVENT_PICTURES.length === EVENT_KINDS.length - 2 &&
       EVENT_PICTURES.every((e) => {
         const t = eventPrompt(e.kind);
         return e.scene.replace("{camp}", e.stages?.[0] ?? "").split("{place}").every((part) => t.includes(part)) && !t.includes("{camp}") && !t.includes("{place}") && t.includes("daylight") && t.includes("1920×1094");
@@ -6347,7 +6228,7 @@ console.log("\nClose-ups, character prompts, meeting pictures, quests remembered
     const patrol = eventPrompt("scouts", undefined, true);
     ok(
       "meeting prompts with the remaster's own people: stray Fremen keep the chief's and the troop leader's looks, the patrol the captain's; meetings without people don't change",
-      people === "strayFremen:14+15,scouts:12,trader:13,botanists:14+15,crashedTrader:13,deserters:12,traderReturns:13,market:13+14+15,sickChild:8+14" &&
+      people === "strayFremen:14+15,scouts:12,trader:13,botanists:14+15,crashedTrader:13,deserters:12" &&
         /already painted/.test(fremen) && /two kinds/.test(fremen) && fremen.includes(`the chief (${CHAR_INFO[0x0e].quirks}; a fitted blue stillsuit (with a huge ribbed blue collar))`) &&
         fremen.includes(CHAR_INFO[0x0f].quirks) && fremen.includes(CHAR_INFO[0x0f].clothes) && !fremen.includes("sand-coloured stillsuits") && !fremen.includes("in the close-up") &&
         !/two kinds/.test(patrol) &&
@@ -6362,7 +6243,7 @@ console.log("\nClose-ups, character prompts, meeting pictures, quests remembered
     const day = await Promise.all(EVENT_PICTURES.map((e) => eventScene(memoryAt(6), files, e.kind, true)));
     ok(
       "meeting pictures: each template draws its desert view, the stray Fremen and the patrol with their figures (the crashed trader his ornithopter too)",
-      day.every((sc, i) => !sc.missing.length && sc.figures.length === EVENT_PICTURES[i].figures.length + (EVENT_PICTURES[i].ornis?.length ?? 0)) && day[0].figures.length === 4 && day[4].figures.length === 3 &&
+      day.every((sc, i) => !sc.missing.length && sc.figures.length === EVENT_PICTURES[i].figures.length + (EVENT_PICTURES[i].ornis?.length ?? 0)) && day[0].figures.length === 4 && day[EVENT_PICTURES.findIndex((e) => e.kind === "scouts")].figures.length === 3 &&
         day[EVENT_PICTURES.findIndex((e) => e.kind === "crashedTrader")].figures.length === 2,
       day.map((sc) => sc.figures.length).join(" "),
     );
@@ -8549,9 +8430,9 @@ console.log("\nMap tab views (MAP.HSQ by TABLAT rows):");
         const ql = questLine(small)?.text ?? "";
         const coming = comingLines(now);
         ok(
-          `map info: quests only where Paul reaches or where you are (${asleep.quests} asleep, ${small.quests} at 2 steps, ${now.quests} at ${pw}, ${wide.quests} all of Dune); the strip names them, raids and troops on their way behind ➜`,
+          `map info: quests only where Paul reaches or where you are (${asleep.quests} asleep, ${small.quests} at 2 steps, ${now.quests} at ${pw}, ${wide.quests} all of Dune); the strip counts them ("❗ 7 quests", no names), raids and troops on their way behind ➜`,
           heard(small) && heard(now) && asleep.places.every((p) => !p.quest || p.place.n === hereN) && asleep.quests <= small.quests && small.quests <= now.quests && now.quests <= wide.quests && now.quests === all.quests &&
-            ql.includes("in Paul's reach") && small.places.filter((p) => p.quest).every((p) => ql.includes(p.place.name)) &&
+            ql.startsWith(small.quests ? `❗ ${small.quests} quest${small.quests > 1 ? "s" : ""}` : "❗ no quest") && small.places.filter((p) => p.quest).every((p) => !ql.includes(p.place.name)) &&
             !stripLines(now).some((l) => l.key === "raid" || l.key.startsWith("moving")) && coming.some((l) => l.key === "raid") === !!now.raid && coming.filter((l) => l.key.startsWith("moving") || l.key.startsWith("hmoving")).length === now.moving.length,
           `${ql} | ${coming.map((l) => l.text).join(" | ")}`,
         );

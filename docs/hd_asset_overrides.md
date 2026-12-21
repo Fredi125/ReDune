@@ -189,10 +189,15 @@ screen), sharp, on transparency, e.g. `CHAR_02_Thufir_Hawat_162x540.png`.
   `game/hdEvents.ts`): one picture per meeting on foot, in place of the
   desert view while it is on (Play tab) or over the paused game (Game tab),
   painted in daylight and recoloured by height for the hour. Rooms tab →
-  🏜 Desert meetings. Village meetings (market day, a sick child) take one
-  picture per village view, `HD/EVENT/MARKET<n>.PNG` / `SICKCHILD<n>.PNG`
-  (n = VIL1–6), else the plain `MARKET.PNG`, never another village's
-  (🏘 Village meetings in the same section).
+  🏜 Desert meetings.
+- **Village squares** (`game/hdVillage.ts`): each village's market square
+  (west) and houses (east) take a picture per village view without
+  people, `HD/VILLAGE/MARKET<n>.PNG` / `HOMES<n>.PNG` (n = VIL1–6; without
+  one, the village's close view, mirrored for the houses); the people met
+  there are drawn over it at spots kept in `HD/VILLAGE/<TILE><n>.JSON`
+  (keyed by person id), each from `HD/QUEST/<ID>.PNG` (MERCHANT, BUYER,
+  WATERSELLER, MOTHER, NEIGHBOUR), else their look's HD/CHAR picture.
+  Rooms tab → 🏜 Desert meetings → 🏘 Village squares.
 - **Quest trails** (`HD/TRAIL/<PHASE>_<KIND>.PNG`, `game/trailClues.ts`):
   a path square's clue (DUNES_CAIRN, GREEN_DEWTRAP …); without a picture
   the clue is drawn over the desert view, with one it replaces the view in

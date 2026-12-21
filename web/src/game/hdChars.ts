@@ -316,7 +316,7 @@ export interface SpotPlace {
 export type Spots = Record<string, SpotPlace>;
 export const NO_PLACE: SpotPlace = { dx: 0, dy: 0, scale: 1 };
 
-/** A spot's key in a spots file: `94,57,3` (x, y and flags of its slot). */
+/** A spot's key in a spots file: `94,57,3` (x, y and flags of its slot); on a village's square, the person's id (`MOTHER`). */
 export const spotKey = (s: { x: number; y: number; flags: number }) => `${s.x},${s.y},${s.flags}`;
 
 /** `HD/ROOM/PALACE/0X26.JSON`: the spots of a room's HD picture. */
@@ -344,7 +344,8 @@ export function parseSpots(text: string): Spots {
   const out: Spots = {};
   if (!raw || typeof raw !== "object") return out;
   for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
-    if (!/^\d+,\d+,\d+$/.test(k) || !v || typeof v !== "object") continue;
+    // a slot (x,y,flags), or a village meeting's person by id (engine/villages.ts QUEST_CHARS)
+    if (!/^(\d+,\d+,\d+|[A-Z][A-Z0-9_]*)$/.test(k) || !v || typeof v !== "object") continue;
     const o = v as Record<string, unknown>;
     const p: SpotPlace = { dx: num(o.dx, -320, 320) ?? 0, dy: num(o.dy, -152, 152) ?? 0, scale: num(o.scale, 0.25, 4) ?? 1 };
     const cut = num(o.cut, -152, 304);

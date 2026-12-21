@@ -46,7 +46,7 @@ export class GameMemory {
   readonly extra = new Uint8Array(EXTRA_END - EXTRA_DS);
   /** How many pack places there are, and their names. */
   extraNames: string[] = [];
-  /** Pack places found only by following tracks on foot (WORLD/PLACES.JSON "onFoot"), by number. */
+  /** Pack places found only by walking onto them on foot (WORLD/PLACES.JSON "onFoot"), by number. */
   extraOnFoot = new Set<number>();
   /** Each pack place's picture folder (HD/PLACE/<folder>/, WORLD/PLACES.JSON "art" or its name), by place index. */
   extraArt: string[] = [];

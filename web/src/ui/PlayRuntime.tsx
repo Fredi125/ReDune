@@ -16,7 +16,7 @@ import { createAssetSource } from "../game/assetSource";
 import { loadGameFiles } from "../game/store";
 import { EXTRA_DS, EXTRA_FIRST, GameMemory } from "../engine/memory";
 import { decodeMap } from "../codecs/map";
-import { canTakeOrnithopter, type Flight, isPackPlace, WorldMap } from "../engine/travel";
+import { canTakeOrnithopter, type Flight, WorldMap } from "../engine/travel";
 import { installPlaces, parsePlaces, PLACES_PATH } from "../engine/places";
 import { roomEvent } from "../engine/events";
 import { makeCtx } from "../engine/talk";
@@ -72,7 +72,6 @@ import {
   EVENTS_PATH,
   eventRulesJson,
   type EventRules,
-  followTracks,
   giveWater,
   sendOrnis,
   strayOrniChoice,
@@ -88,7 +87,8 @@ import {
   type EventKind,
   walkOn,
 } from "../engine/encounters";
-import { FootMaps, footStepTo, spotHere, trailClue, type TrailClue } from "../engine/footMap";
+import { FootMaps, footStepTo, spotHere, trailClue, villageHere, type TrailClue } from "../engine/footMap";
+import { villageTileView } from "../engine/villages";
 import { type CampLook, campLook, drawCamp, drawCampScene } from "../game/campDraw";
 import { drawTrailClue, hdTrailPath, trailFiles, trailInfo, trailKey } from "../game/trailClues";
 import { formatString } from "../engine/text";
@@ -132,7 +132,6 @@ const MEETING_WHO: Partial<Record<EventKind, string>> = {
   reverendMothers: "In the cave",
   spiceBlow: "In the dunes",
   deserters: "On the dunes",
-  traderReturns: "On the dunes",
   market: "In the village",
   sickChild: "In the village",
 };
@@ -491,11 +490,21 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
     const fm = dv && isOriginalDesert(rules) ? footMapOf(mem) : null;
     const at = fm ? spotHere(fm) : null;
     const here = at?.kind === "botanists" ? at : null;
-    const c = fm && !meeting && !here ? trailClue(fm, dv!.green) : null;
-    const harvester = dv && !meeting && !here ? harvesterShown(mem, dv, isOriginalDesert(rules)) : null;
+    // on a village's square (V): its own view, the same each time (the village's, mirrored for the houses), its people when they're there
+    const vt = fm ? villageHere(fm) : null;
+    const tile = vt ? villageTileView(vt.view, vt.tile) : null;
+    const c = fm && !meeting && !here && !vt ? trailClue(fm, dv!.green) : null;
+    const harvester = dv && !meeting && !here && !vt ? harvesterShown(mem, dv, isOriginalDesert(rules)) : null;
     // a meeting can bring its own view (the Reverend Mothers' rock) and ornithopters (the crashed trader's)
     const own = meeting && isFind(meeting) ? meeting : null;
-    const job = dv ? renderView(mem, files, own?.view ?? dv.file, meeting?.figures ?? (here ? botanistFigures() : []), { harvester, orniAt: own?.ornis }) : renderScene(mem, files);
+    const job = dv
+      ? renderView(mem, files, tile?.file ?? own?.view ?? dv.file, meeting?.figures ?? (here ? botanistFigures() : []), {
+          harvester,
+          orniAt: own?.ornis,
+          mirror: tile?.mirror,
+          hdId: tile?.hdId,
+        })
+      : renderScene(mem, files);
     job.then((s) => {
       if (!live) return;
       if (harvester) audio.sound(SFX.harvester);
@@ -579,7 +588,8 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
   const hdIndex = useMemo(() => indexPlayHd(profiles.active?.files ?? []), [profiles.active?.files]);
   const [hd, setHd] = useState<PlayHd | null>(null);
   useEffect(() => {
-    if (!hdIndex.pictures.size) {
+    // (pictures of a village's people alone are enough: they're drawn over the game's view)
+    if (!hdIndex.pictures.size && !hdIndex.chars.size) {
       setHd(null);
       return;
     }
@@ -619,8 +629,8 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
   // at the botanists' camp: the picture of its look (or the look before), meeting or not
   const eventPic = camp
     ? eventPictureFor(eventPics, "botanists", camp.stage)
-    : meeting
-      ? eventPictureFor(eventPics, meeting.kind, isFind(meeting) ? (meeting.village?.view ?? null) : null)
+    : meeting && !(isFind(meeting) && meeting.village)
+      ? eventPictureFor(eventPics, meeting.kind)
       : null;
   const [eventFrame, setEventFrame] = useState<{ canvas: HTMLCanvasElement; path: string } | null>(null);
   useEffect(() => {
@@ -821,7 +831,7 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
           // a meeting that stays (the botanists, the Reverend Mothers, a spice blow, a cistern) makes Q a spot first
           m = questMeeting(footMaps.current, fm, mem, events.rules, eventRef.current, travel.map);
         }
-      } else if (!e) m = rollEncounter(mem, r, events.rules, eventRef.current, travel.map);
+      } else if (!e) m = rollEncounter(mem, r, events.rules, eventRef.current);
     }
     if (m) {
       lines.push({ who: MEETING_WHO[m.kind] ?? "In the sand", text: meetText(m, events.rules), note: "(a meeting from your profile, not in the original)" });
@@ -1000,13 +1010,17 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
   const saveEvents = (r: EventRules) => {
     profiles.addFiles([{ path: EVENTS_PATH, blob: new Blob([eventRulesJson(r)], { type: "application/json" }) }], "play");
   };
-  /** The meeting's choices: water or walk on, then ACCEPT or REFUSE; or follow the tracks. */
-  const meetingChoice = (c: "water" | "ornis" | "walk" | "accept" | "refuse" | "follow" | FindChoice["id"]) => {
+  /** The meeting's choices: water (or the sietch's ornithopters), then ACCEPT or REFUSE; a find's own, or walking on. */
+  const meetingChoice = (c: "water" | "ornis" | "walk" | "accept" | "refuse" | FindChoice["id"]) => {
     if (!mem || !meeting || !travel || !texts?.cf) return;
     const ev = events.rules;
     const add: Said[] = [];
-    if (c === "walk") add.push({ who: "Paul", text: "", you: true, note: walkOn(meeting, ev, mem) });
-    else if (isFind(meeting)) {
+    if (c === "walk") {
+      add.push({ who: "Paul", text: "", you: true, note: walkOn(meeting, ev, mem) });
+      // turning the sick child's mother away: that meeting is over for its time
+      const vm = isFind(meeting) && meeting.village && meeting.taken ? footMapOf(mem) : null;
+      if (vm && isFind(meeting)) villageUsed(footMaps.current, vm, mem, ev, meeting);
+    } else if (isFind(meeting)) {
       const choice = findChoices(mem, meeting, ev).find((x) => x.id === c);
       if (!choice) return;
       if (choice.blocked) {
@@ -1020,10 +1034,7 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
       if (fm && meeting.spot) footMaps.current.spotUsed(fm, meeting.spot.key);
       // a village meeting done: done for its time, the square shows what's next
       const vm = meeting.village && meeting.taken ? footMapOf(mem) : null;
-      if (vm && meeting.village) villageUsed(footMaps.current, vm, mem, ev, meeting.village.key);
-      // a meeting this one brings back later (the trader, the patrol's survivors): kept in the browser like the quests done
-      const back = meeting.followUp ? footMapOf(mem) : null;
-      if (back && meeting.followUp) footMaps.current.followUp(back, meeting.followUp);
+      if (vm) villageUsed(footMaps.current, vm, mem, ev, meeting);
       // the botanists', the Reverend Mothers' and the deserters' lines change nothing until a trade / an answer / taking them in
       const kept = meeting.kind === "botanists" || meeting.kind === "reverendMothers" || meeting.kind === "deserters" ? !!meeting.taken : true;
       add.push(
@@ -1032,17 +1043,6 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
           ? { who: "Reverend Mother", text: "", note: kept ? `${result.replace(/\.$/, "")} (the save keeps it).` : result }
           : { who: "Paul", text: "", you: true, note: result.replace(/\.$/, "") + (kept ? " (the save keeps it)." : ".") },
       );
-    } else if (meeting.kind === "tracks") {
-      if (c !== "follow") return;
-      const r = followTracks(makeCtx(texts.cf, mem, phraseText), meeting, ev, walkRef.current);
-      if (!r) return;
-      const found = mem.u8(meeting.place.ds + 0x0a) & 0x80 ? "" : `; ${meeting.place.name} is on your map now${isPackPlace(meeting.place) ? " (a pack place: until you reopen the save)" : ", and the save keeps it"}`;
-      desertStep({ entered: meeting.place, sun: 0, rescued: null, steps: 0, notes: r.notes }, false, [
-        ...log,
-        { who: "Paul", text: "", you: true, note: "you follow the tracks" },
-        { who: "Paul", text: "", you: true, note: r.text + found },
-      ]);
-      return;
     } else if (c === "water") {
       const thanks = giveWater(mem, travel.map, meeting, ev);
       add.push({ who: "Paul", text: "", you: true, note: "you give them water" }, { who: "Fremen", text: thanks });
@@ -1463,7 +1463,6 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
   const meetingItems = (m: Encounter): MenuItem[] => {
     const walk = textItem("WALK ON", () => meetingChoice("walk"));
     if (isFind(m) && mem) return [...findChoices(mem, m, events.rules).map((c) => textItem(c.action, () => meetingChoice(c.id), !!c.blocked)), walk];
-    if (m.kind === "tracks") return [textItem("FOLLOW THE TRACKS", () => meetingChoice("follow")), walk];
     // the lost Fremen: water, or the sietch's ornithopters for the rest of the band too (no walking past them)
     if (m.kind === "strayFremen" && m.stage === "met") {
       const o = strayOrniChoice(mem!, m);
@@ -1859,7 +1858,6 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
                 walk={walkRef.current}
                 onRules={saveRules}
                 events={events.rules}
-                eventState={eventRef.current}
                 eventProblems={events.problems}
                 onEvents={saveEvents}
               />
