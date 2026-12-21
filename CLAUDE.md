@@ -435,7 +435,22 @@ python3 tools/condit_decompiler.py samples/CONDIT.HSQ --chains
   nearest wind-trap's sietch); and **the botanists' camp** (fixed square
   near a sietch, F on your map once found, water for spice or a spare
   harvester every 3 days, the camp grows over 5 looks: `game/campDraw.ts`,
-  `HD/EVENT/BOTANISTS<n>.PNG`). Quests done are remembered in
+  `HD/EVENT/BOTANISTS<n>.PNG`), a spice blow (from GameStage 0x4F:
+  harvest it, density +20–60 at the sietch's field +0x12, a worm 35 %
+  takes the harvester unless a free ornithopter lifts it; or gather
+  100–300 kg), Harkonnen deserters (5–15 men from the nearest Harkonnen
+  troop to the nearest Fremen one, army skill +4–12; 35 % a spy among
+  them brings a raid unless Paul or Thufir probes them first). Deeds
+  give charisma (`engine/deeds.ts`, through @0x6F78: water +2, walking
+  past −2, …) and the characters following you help (Gurney / Stilgar
+  fight, Thufir sneaks and questions, Duncan trades, Chani / Jessica the
+  test, Harah the cistern; not Kynes). A quarter of the quests don't wait
+  (gone after 1–2 days, orange on the map); follow-ups come back to a
+  sietch's next quest (the crashed trader returns with a gift, a broken
+  patrol's survivors leave tracks to their fortress). Every meeting has
+  an on/off switch on its card in the Rooms tab → 🏜 Desert meetings;
+  📊 a status panel (spice, charisma, Paul's reach, troops, who's with
+  you) in the Play tab and over the game. Quests done are remembered in
   the browser (`QuestLog`, "place:k" → day done, localStorage
   `redune.quests.done`, Play + Game tabs; done only from that day on, so an
   older save brings them back; **forget** in the quest list). Used with the

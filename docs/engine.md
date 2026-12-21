@@ -437,8 +437,9 @@ the save the game wrote last.
 ### Meetings in the desert
 
 Not in the original: `WORLD/EVENTS.JSON` in the profile, every meeting on
-unless the file turns it off (the Play tab's desert panel and the Game
-tab's Live panel have the switches). With the original's steps they wait
+unless the file turns it off (switches on each meeting's card in the Rooms
+tab → 🏜 Desert meetings, in the Play tab's desert panel and the Game tab's
+Live panel; they write the active profile's file). With the original's steps they wait
 at quests' ends (above); with the Play tab's longer walks stray Fremen and
 tracks come by chance as below. The first one: **stray Fremen**. After a
 step out there (not one that took you in, showed the sun or ended in a
@@ -491,8 +492,8 @@ editor: 👣 only on foot) is never spotted from the air, only found by its
 tracks or by walking onto it. When they last met you and the tracks you've
 seen aren't saved: reopening a save starts afresh.
 
-Seven **finds** at quests' ends (`QUEST_FINDS`, `takeFind`) and the
-botanists' camp, each with its choices (`findChoices`) or WALK ON; the save
+Nine **finds** at quests' ends (`QUEST_FINDS`, `takeFind`), the
+botanists' camp and the trader's return (a follow-up, below), each with its choices (`findChoices`) or WALK ON; the save
 (or the running game) keeps what they change:
 
 | Meeting | Choice | What it changes |
@@ -504,6 +505,8 @@ botanists' camp, each with its choices (`findChoices`) or WALK ON; the save
 | `trader`: a wanderer with a water tank on his crawler | TRADE WITH HIM | water for the nearest wind-trap with room, for one of `offers` that place (or your stock) can pay: 300 kg of spice / 30 water, 2 krys knives / 25, a laser gun / 30, a weirding module / 50 (+0x16 / +0x17 / +0x18 at that sietch, spice from DS:0xA0) |
 | `crashedTrader`: a trader's crashed ornithopter (only from GameStage 0x4F, when Paul can ride a worm: CALL A WORM, `WORM_STAGE`) | GIVE HIM AN ORNITHOPTER / SEND FREMEN TO REPAIR IT | an ornithopter of the sietch you left (+0x15 − 1; only one its troops don't use, `freeOrnis` = travel.ts `freeEquipment`, else dimmed: "no ornithopter at X" / "X's ornithopter is used by its troops") for `spice` (2000–2500 kg in tens, to DS:0xA0); or, with a troop of yours there (`squadAt`, else dimmed), its Fremen mend his for `repair` (500 kg); a full stock takes what fits. Drawn: his ornithopter at `CRASH_ORNI` (renderView `orniAt`) and the trader (the smuggler's look 0x0D) beside it |
 | `reverendMothers`: a Fremen Reverend Mother and her Sayyadinas in a small cave (only once Paul's powers have woken, DS:0x1176 ≥ 2) | FACE THEIR TEST / REFUSE THE TEST, then the answers | in their own view (`MOTHERS_VIEW` = DS0, a rock with a cave; Harah's look 0x08 three times): one of `questions` (14 of Fremen lore, `TRIAL_QUESTIONS`), its answers shuffled as menu lines (at most `MAX_ANSWER` = 24 characters; the widest default is 109 px of the menu's 130); a right answer adds `power` (1–10) to DS:0x1176, a wrong one takes as much away (never below `MIN_POWER` 2, never above 0xFFFF) and she says its `why`; refusing changes nothing |
+| `spiceBlow`: a spice blow, the sand still settling (only from GameStage 0x4F, `WORM_STAGE`) | HARVEST IT / GATHER WHAT YOU CAN | HARVEST: the field of the sietch you left gets `density` (20–60) more (+0x12, at most `DENSITY_MAX` 250), but with a harvester there (+0x14, else dimmed); `worm` % (35) a worm comes and takes it (−1) unless an ornithopter its troops don't use lifts it away (`freeOrnis`); GATHER: `spice` (100–300 kg) to DS:0xA0, at half the worm's chance you run with nothing |
+| `deserters`: Harkonnen soldiers who've had enough (with a Harkonnen troop and a Fremen one) | TAKE THEM IN / READ THEIR MINDS or LET THUFIR QUESTION THEM / SEND THEM AWAY | `men` (5–15, never the whole garrison) leave the nearest Harkonnen troop for the nearest Fremen troop (+0x1A) and teach it their drill: army skill +`train` (4–12, +0x17, at most `TRAIN_MAX` 0x50 = Efficient); `spies` % (35) one is a spy: taken in unknown, the Harkonnens raid the troop (`raid` 10–25 % of it and the men taken in lost, no training, no charisma); probing first (Paul's powers, or Thufir with you; else dimmed) finds him: TAKE THE OTHERS IN |
 | `botanists`: Fremen botanists who answer to no sietch | GIVE THEM WATER | always on the same square near `place` (default Tuono-Tabr; `square` [x east, y south] in steps, else 5–7 squares out, seeded by the place), F on your map once found; they ask `water` (15–25) from the nearest wind-trap that has it and give `spice` (300–500 kg), or once the camp has grown a spare harvester `harvester` % of the time (+0x14); both grow a quarter with each look; then they're busy `every` (3) days |
 
 ```json
@@ -517,6 +520,9 @@ botanists' camp, each with its choices (`findChoices`) or WALK ON; the save
   "trader": { "on": true, "offers": [{ "spice": 300, "water": 30 }, { "krys": 2, "water": 25 },
                                      { "lasers": 1, "water": 30 }, { "weirding": 1, "water": 50 }] },
   "botanists": { "on": true, "place": "Tuono-Tabr", "square": [2, 1], "every": 3, "water": [15, 25], "spice": [300, 500], "harvester": 25 } }
+{ "spiceBlow": { "on": true, "density": [20, 60], "spice": [100, 300], "worm": 35 },
+  "deserters": { "on": true, "men": [5, 15], "spies": 35, "raid": [10, 25], "train": [4, 12] },
+  "traderReturns": { "on": true, "after": [3, 5] } }
 { "crashedTrader": { "on": true, "spice": [2000, 2500], "repair": 500 },
   "reverendMothers": { "on": true, "power": [1, 10],
     "questions": [{ "q": "What is fear?", "right": "the mind-killer", "wrong": ["a teacher", "a friend of the wise"],
@@ -578,6 +584,67 @@ the five looks one place). The save doesn't hold the camp: the browser
 remembers it with the quests (`QuestLog`: `camp:<place>:found`,
 `camp:<place>:trade:<n>` → the day), so an older save forgets the trades
 made after it.
+
+**Charisma for deeds** (`engine/deeds.ts`, `doDeed`; `"charisma"` in
+WORLD/EVENTS.JSON, raw amounts, 0 = none): the Fremen hear what you do in
+the desert. Water given to stray Fremen +2, walking past them −2, the
+crashed trader saved +2, a patrol broken +2, the Reverend Mothers' test
+passed +4, a cistern carried home +2, the botanists helped +2, deserters
+taken in +2 (raw DS:0x29, the game shows half). The game's own
+`increase_charisma_by_al` @0x6F78 does it (`charismaUp`, troopWork.ts): at
+most 0xC8, and every 4 points raise the motivation (+0x15) of each troop
+working for you; a fall goes through loc_06FB0's rule (never below 1,
+motivation down with it). In the game charisma is seen only on SEE RESULTS
+("CHARISMA = n", @0xBDFA); the Water of Life needs 100 raw (@0x2CEE), and
+"come with me" (loc_095C1) can be refused with a big army and little
+charisma.
+
+```json
+{ "charisma": { "water": 2, "passBy": -2, "rescue": 2, "patrol": 2, "test": 4, "cistern": 2, "botanists": 2, "deserters": 2 },
+  "companions": true }
+```
+
+**Companions** (`companions`, character flag 0x40 = follows you; off with
+`"companions": false`): Gurney or Stilgar with you, your Fremen fight a
+patrol one army level better (each); Stilgar also brings half as many stray
+Fremen again and halves a spice blow's worm; Thufir halves the sentries'
+chance when you steal laser guns and questions deserters; Duncan gets a
+quarter more water from the water trader and a quarter more spice from the
+crashed trader; Chani strikes one wrong answer from the Reverend Mothers'
+test, Jessica halves the power a wrong one costs; Harah finds half as much
+water again in a cistern. Kynes isn't one: he leaves his sietch only at the
+end. The meeting's text says who helped.
+
+**Quests that don't wait** (`"quests": { "timed": 0.25, "lasts": [1, 2] }`):
+a share of the quests (drawn per sietch and quest from their own seed, so
+the schedule of the others doesn't change) is gone `lasts` days after it
+comes up, if that's before the next one. The map draws their B, path and Q
+in orange (`TIMED_COLOURS`) until you've met them, the hint and the quest
+list say "gone after today" / "gone in n days", and a gone quest is
+neither listed nor laid ("…'s quest didn't wait: it's gone").
+
+**Follow-ups** (`FollowUp`, `FootMaps.followUp`; a meeting's
+`followUp {kind, data, days}`): a meeting can bring another to the same
+sietch's next quest slot after some days, which then takes the quest's
+place (never timed). The crashed trader comes back `after` (3–5) days
+later (`traderReturns`, only as a follow-up): given your ornithopter he
+brings it back with 2 krys knives, mended by your Fremen he gives 2 laser
+guns (+0x15 / +0x16 / +0x17 at the sietch). A patrol broken whose garrison
+is a fortress not on your map leaves survivors' tracks the next day
+(`tracks` with data `survivors:<location>`), to follow there. The browser
+keeps them with the quests (`QuestLog`: `follow|<place>|<kind>|<day>|<data>`,
+met = `…|met`).
+
+### The status panel
+
+Not in the original (`engine/status.ts`, `ui/StatusPanel.tsx`): 📊 in the
+Play tab and over the running game in the Game tab (on foot a tab beside the
+map), read from memory: the day and hour, GameStage, spice (DS:0xA0) with
+the last day's mining (DS:0xA6) and what the Emperor asks (DS:0xBC),
+charisma (DS:0x29 shown halved like SEE RESULTS, with how far the Water of
+Life's 50 is), Paul's reach once his powers wake (DS:0x1176 ≥ 2, the
+sietches in reach from where you are), your troops by job and men, the
+Harkonnens', sietches found, fortresses held, and who follows you.
 
 ### The screen: panel, menus, close-ups
 
