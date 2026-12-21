@@ -54,7 +54,7 @@ import type { GameMemory } from "../engine/memory";
 import { WorldMap } from "../engine/travel";
 import { gameTime, location, place } from "../engine/world";
 import { createAssetSource } from "../game/assetSource";
-import { browserQuestStore } from "../game/questStore";
+import { browserQuestLog } from "../game/questStore";
 import { OWNER_FIGURE, renderView, sceneRgba, SceneFiles } from "../engine/scene";
 import { drawEventPicture, EVENT_MAX_W, eventFiles, eventHeight, eventPictureFor, eventScene, eventTint } from "../game/hdEvents";
 import { ROOM_H, ROOM_W } from "../game/hdOverlay";
@@ -240,7 +240,7 @@ export function GameLive(props: {
   const [snap, setSnap] = useState<{ mem: GameMemory; steps: number; rev: number; screen?: MapScreen } | null>(null);
   const snapRef = useRef(snap);
   snapRef.current = snap;
-  const footMaps = useRef(new FootMaps<EventKind>(browserQuestStore));
+  const footMaps = useRef(new FootMaps<EventKind>(browserQuestLog()));
   const foot = useRef<FootMap<EventKind> | null>(null);
   /** the last reading had you in a place (then the next one on foot is a walk out of it); null = not known yet */
   const wasInside = useRef<boolean | null>(null);

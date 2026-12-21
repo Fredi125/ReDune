@@ -482,7 +482,7 @@ the save the game wrote last.
 ### Meetings in the desert
 
 Not in the original: `WORLD/EVENTS.JSON` in the profile, every meeting on
-unless the file turns it off (switches on each meeting's card in the Rooms
+unless the file turns it off (tracks: off unless it turns them on) (switches on each meeting's card in the Rooms
 tab → 🏜 Desert meetings, in the Play tab's desert panel and the Game tab's
 Live panel; they write the active profile's file). With the original's steps they wait
 at quests' ends (above); with the Play tab's longer walks stray Fremen and
@@ -515,7 +515,10 @@ is dimmed and says why (`strayOrniChoice`, `sendOrnis`).
 Lines that can be replaced: `meet`, `thanks`, `thanksAlone`, `joined`,
 `refused`, `left`.
 
-The second: **tracks**. The same timing rules (one meeting at a time; stray
+The second: **tracks**, **off by default** since Dec 2026 (a place found
+early can get ahead of the story; `{"tracks": {"on": true}}` or the Rooms
+tab switch brings them back, with the broken patrol's survivors' tracks and
+pack places marked `"onFoot"`). The same timing rules (one meeting at a time; stray
 Fremen are tried first), but only when a place that isn't on your map yet
 and whose chapter has come (+0x0B ≤ GameStage: the rule your companions use
 when they spot places from the air, loc_04101) lies within `range` cells;
@@ -743,7 +746,10 @@ in the Game tab. `mapInfo(mem, map, opts)` reads memory and never changes it
   men (+0x1A), Harkonnens (+0x10 bit 7) and equipment (+0x19), in Paul's
   reach or not (contactDistance), the troops on their way to it, and its
   quest (the foot map's `questTime`, gone once done or past its days; B
-  only after the Water of Life, as on foot).
+  only after the Water of Life, as on foot). Only the quests you'd hear
+  of: at the sietches Paul reaches (DS:0x1176 ≥ 2 and contactDistance
+  within it; all of Dune after the Water of Life) and at the place you're
+  at; none elsewhere, and `quests` counts only those.
 * **Paul's reach** as an outline round you: contactDistance rounds the
   longitude down by your row's step, so the edge is (reach + 1) · step − 1
   across and reach rows up and down (none before DS:0x1176 ≥ 2, none once
@@ -810,9 +816,14 @@ above-right of it on the map (`drawSpotMarks`, `spotMarksAt`): green the
 botanists, violet the Reverend Mothers, orange a spice blow, blue a
 cistern; dimmed while busy. The outline
 and routes are clipped to the map's view (MAP_VIEW), and a strip at the
-bottom gives the Emperor, the raid, quests up and Paul's reach, troops on
-the move; buttons for off, the spice and troops lenses (both on, each on
-its own) and folding (kept per browser, `redune.mapInfo2`). Labels hide
+bottom keeps to one line (`stripLines`): the quests up and which sietches
+(the first three), Paul's reach, the spots found on foot, and the Emperor
+only while he presses (a demand waiting, his count, a last warning).
+What's coming (`comingLines`: his next demand, the next raid, each troop
+on its way) is behind the ➜ coming button, shown on hover and kept open
+by a click (⚠ on it when something is close). Buttons for off, the spice
+and troops lenses (both on, each on its own) and folding (kept per
+browser, `redune.mapInfo2`). Labels hide
 while the density window, a troop contact or an order is up. The strip's
 clicks don't reach the game.
 

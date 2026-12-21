@@ -10,7 +10,7 @@
  * which counts them done exactly as they were.
  */
 
-import { dayStart, type QuestStore } from "../engine/footMap";
+import { dayStart, QuestLog, type QuestStore } from "../engine/footMap";
 
 const KEY = "redune.quests.log";
 const OLD_KEY = "redune.quests.done";
@@ -48,3 +48,26 @@ export const browserQuestStore: QuestStore = {
     }
   },
 };
+
+let shared: QuestLog | null = null;
+
+/**
+ * The one quest log of this page, for the Game and Play tabs alike (each
+ * used to keep its own copy and save it over the other's, so a spot found
+ * in one tab could be wiped by the other). Read again when another window
+ * changes it.
+ */
+export function browserQuestLog(): QuestLog {
+  if (!shared) {
+    const log = new QuestLog(browserQuestStore);
+    shared = log;
+    try {
+      window.addEventListener("storage", (ev) => {
+        if (ev.key === KEY || ev.key === null) log.reload();
+      });
+    } catch {
+      /* not in a browser */
+    }
+  }
+  return shared;
+}

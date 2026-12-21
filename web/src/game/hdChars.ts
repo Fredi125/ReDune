@@ -29,7 +29,7 @@
  */
 import { decodeSprite, type RGB, type Sprite, type SpriteFile } from "../codecs/sprite";
 import type { SalFile, SalSection } from "../codecs/sal";
-import { OUTSIDE_BACKDROPS, roomView } from "../codecs/roomGraph";
+import { LAYOUTS, OUTSIDE_BACKDROPS } from "../codecs/roomGraph";
 import { CHARACTER_NAMES } from "../codecs/constants";
 import { blitSprite } from "./roomRender";
 import { ROOM_H, ROOM_W } from "./hdOverlay";
@@ -115,34 +115,40 @@ export function slotsOf(sec: SalSection): CharSlot[] {
   return out;
 }
 
-/** Every slot of a SAL file (for views from outside, which several layouts share), once each. */
-export function allSlots(sal: SalFile): CharSlot[] {
+/**
+ * Where a view from outside (VIL3, DS0, DF2 …) takes its characters' slots:
+ * the SAL file, and the sections of every layout's room 1 (the room drawn on
+ * the view, sheet nibble 0) that shows it. A village's smuggler stands at a
+ * slot of VILG.SAL section 0, a fortress's men at sections 0–3 (by type),
+ * a type 0x30 place's at section 4.
+ */
+export function viewSlotSource(view: string): { sal: string; sections: number[] } | null {
+  const up = view.toUpperCase();
+  const name = up.endsWith(".HSQ") ? up : `${up}.HSQ`;
+  for (const [k, list] of Object.entries(OUTSIDE_BACKDROPS)) {
+    if (!list.includes(name)) continue;
+    const sal = k.replace(/#.*$/, "");
+    const own30 = k.endsWith("#0x30");
+    const sections = new Set<number>();
+    for (const l of LAYOUTS)
+      if (l.salFile === sal && l.types.includes(0x30) === own30) for (const r of l.rooms) if (!r.sheet) sections.add(r.salSection);
+    return { sal, sections: [...sections].sort((a, b) => a - b) };
+  }
+  return null;
+}
+
+/** The slots of several sections (a view's), once each. */
+export function viewSlots(sal: SalFile, sections: readonly number[]): CharSlot[] {
   const seen = new Set<string>();
   const out: CharSlot[] = [];
-  sal.sections.forEach((_, i) => {
+  for (const i of sections)
     for (const s of sectionSlots(sal, i)) {
       const k = `${s.x},${s.y},${s.flags}`;
       if (seen.has(k)) continue;
       seen.add(k);
-      out.push(s);
+      out.push({ ...s, index: out.length });
     }
-  });
   return out;
-}
-
-/** The SAL file and section a room's HD id stands for, or the SAL file of a view ("all" its slots). */
-export function slotSourceOf(id: string): { sal: string; section: number | "all" } | null {
-  let m = /^room\/([A-Z0-9_]+)\/0x([0-9A-F]{1,2})$/.exec(id);
-  if (m) {
-    const v = roomView(parseInt(m[2], 16));
-    return { sal: `${m[1]}.SAL`, section: v.sheet ? v.salSection : "all" };
-  }
-  m = /^view\/([A-Z0-9_]+)$/.exec(id);
-  if (m) {
-    const name = `${m[1]}.HSQ`;
-    for (const [k, list] of Object.entries(OUTSIDE_BACKDROPS)) if (list.includes(name)) return { sal: k.replace(/#.*$/, ""), section: "all" };
-  }
-  return null;
 }
 
 /** One look as the game would draw it at one slot: its pixels and their colours. */
@@ -212,6 +218,8 @@ export interface CharHit {
 
 /** A look shows if the frame has at least this share of its pixels (others in front and the cursor cover the rest). */
 export const CHAR_SHOWN = 0.6;
+/** A figure isn't another one's if more than this share of the pixels it shows are that one's. */
+export const CHAR_OVERLAP = 0.3;
 /** Mid-dissolve a figure is looked for once this many of its pixels are drawn (a pass draws one of every 16). */
 export const MIN_DRAWN = 8;
 
@@ -227,7 +235,9 @@ export function showsColour(frame: Uint8Array, o: number, c: number, gain: numbe
 
 /**
  * The characters a frame (RGB or RGBA, `stride` 3 or 4) shows, from the
- * stamps of its room: at most one per look and one per slot, best first,
+ * stamps of its room: one per slot, best first, and none mostly on pixels a
+ * better one already took (the same look can stand at several slots: the
+ * troop leaders after the first, ids 0x10…, share the Fremen's three looks),
  * returned in the game's drawing order (later slots on top).
  */
 export function findCharacters(frame: Uint8Array, stride: number, stamps: CharStamp[], gain = 1, drawn?: (i: number) => boolean): CharHit[] {
@@ -255,16 +265,27 @@ export function findCharacters(frame: Uint8Array, stride: number, stamps: CharSt
     if (score >= CHAR_SHOWN) cands.push({ stamp: st, score });
   }
   cands.sort((a, b) => b.score - a.score || b.stamp.pix.length - a.stamp.pix.length);
-  const looks = new Set<number>();
   const slots = new Set<string>();
+  const taken = new Uint8Array(ROOM_W * ROOM_H);
   const hits: CharHit[] = [];
   for (const c of cands) {
     const sk = `${c.stamp.slot.x},${c.stamp.slot.y},${c.stamp.slot.flags}`;
-    if (looks.has(c.stamp.look) || slots.has(sk)) continue;
-    looks.add(c.stamp.look);
-    slots.add(sk);
+    if (slots.has(sk)) continue;
     const seen = new Uint8Array(c.stamp.pix.length);
-    for (let j = 0; j < seen.length; j++) seen[j] = (!drawn || drawn(c.stamp.pix[j])) && showsColour(frame, c.stamp.pix[j] * stride, c.stamp.col[j], gain) ? 1 : 0;
+    let shown = 0;
+    let over = 0;
+    for (let j = 0; j < seen.length; j++) {
+      const i = c.stamp.pix[j];
+      if ((!drawn || drawn(i)) && showsColour(frame, i * stride, c.stamp.col[j], gain)) {
+        seen[j] = 1;
+        shown++;
+        if (taken[i]) over++;
+      }
+    }
+    // the same figure seen again from a slot next to its own
+    if (over > shown * CHAR_OVERLAP) continue;
+    slots.add(sk);
+    for (let j = 0; j < seen.length; j++) if (seen[j]) taken[c.stamp.pix[j]] = 1;
     hits.push({ stamp: c.stamp, score: c.score, seen });
   }
   // The game draws the slots in their order in the section; views mix
