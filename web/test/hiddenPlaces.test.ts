@@ -1,7 +1,7 @@
 /**
  * Places the game never reveals (codecs/constants.ts NEVER_FOUND): every
  * chapter's routine run on a save from the start, what is still hidden
- * after it and why, and the Save editor's reveal (DuneSave.revealPlace,
+ * after it and why, and the Save editor's reveal (story.ts revealPlace,
  * loc_0425B) with the place then entered by the rebuilt game.
  *
  * Run: npm test   (from web/)
@@ -14,7 +14,7 @@ import { loadCondit } from "../src/codecs/condit";
 import { NEVER_FOUND, SAVE_OFFSETS } from "../src/codecs/constants";
 import { decodeMap } from "../src/codecs/map";
 import { DuneSave } from "../src/codecs/save";
-import { revealPlace } from "../src/engine/encounters";
+import { revealPlace } from "../src/engine/story";
 import { GameMemory } from "../src/engine/memory";
 import { setGamePhase } from "../src/engine/story";
 import { makeCtx } from "../src/engine/talk";

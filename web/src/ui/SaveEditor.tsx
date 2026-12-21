@@ -5,7 +5,7 @@ import type { Troop } from "../codecs/save";
 import { downloadBytes, hex, LoadBar, NumberField, Panel, Tag } from "./shared";
 import { GameMemory } from "../engine/memory";
 import { location } from "../engine/world";
-import { revealPlace, storyPlace } from "../engine/encounters";
+import { revealPlace, storyPlace } from "../engine/story";
 import { useIncoming, useOpenIn } from "./routing";
 
 const sideOf = (t: Troop) => (t.harkonnen ? "harkonnen" : t.yours ? "yours" : "fremen");
