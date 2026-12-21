@@ -34,6 +34,7 @@ import {
   STATION_POINTER_DS,
   STATION_POINTER_WAS,
   STATION_SIZE,
+  STATION_VERSION,
   stationDo,
   stationFound,
   stationInView,
@@ -41,6 +42,7 @@ import {
   stationRoom,
   stationRumour,
   stationSeen,
+  stationState,
   stationStatus,
   stationVisit,
   type StationChoiceId,
@@ -49,15 +51,20 @@ import { makeCtx } from "../src/engine/talk";
 import { enterAt, WorldMap } from "../src/engine/travel";
 import { location, locations, roomInfo } from "../src/engine/world";
 import { SceneFiles } from "../src/engine/scene";
-import { hdCharPath, hdSpotsPath } from "../src/game/hdChars";
+import { gatewayFrom, leadsOn, spotAt, stationSpots } from "../src/engine/stationSpots";
+import { atlasKey, hdCharPath, hdSpotsPath, packAtlas, parseSpots, spotKey } from "../src/game/hdChars";
 import { EVENT_KINDS } from "../src/engine/encounters";
 import { QUEST_CHARS, VILLAGE_TILES } from "../src/engine/villages";
 import { hdEventPath } from "../src/game/hdEvents";
 import { hdRoomPath, hdViewPath, parseHdPath, REF_SKY } from "../src/game/hdOverlay";
 import {
   agePixels,
+  NEW_LOOK,
   parseStationPath,
+  slotNow,
+  slotOf,
   standInSource,
+  STATION_MAIN,
   STATION_SLOTS,
   stationFilesKey,
   stationHdFiles,
@@ -184,11 +191,11 @@ if (!existsSync(stilgar) || !["MAP.HSQ", "TABLAT.BIN", "CONDIT.HSQ"].every((f) =
     const m5 = memOf(stilgar);
     ensureStation(m5, R, rng(3));
     m5.set8(SLOT_DS + 0x0a, 0);
-    m5.set8(STATION_DS + 3 + 45, 1); // the generator runs
+    m5.set8(STATION_DS + 3 + 60, 1); // the generator runs
     m5.set8(SLOT_DS + 8, 0x2f);
     const held = !ensureStation(m5, R) && !isStation(m5) && m5.u8(SLOT_DS + 8) === 0x2f;
     m5.set8(SLOT_DS + 8, 7);
-    ok("taken by the Harkonnens it's their fortress; won back, the station as you left it", held && ensureStation(m5, R) && isStation(m5) && (m5.u8(STATION_DS + 3 + 45) & 1) === 1);
+    ok("taken by the Harkonnens it's their fortress; won back, the station as you left it", held && ensureStation(m5, R) && isStation(m5) && (m5.u8(STATION_DS + 3 + 60) & 1) === 1);
   }
 
   const condit = loadCondit(read(join(GD, "CONDIT.HSQ")));
@@ -283,13 +290,13 @@ if (!existsSync(stilgar) || !["MAP.HSQ", "TABLAT.BIN", "CONDIT.HSQ"].every((f) =
     ok("running or a slow hand: it's awake until the next day", awake && missed && !visit(mem).choices[0].blocked);
     const c0 = mem.u8(0x29);
     const caught = act(mem, "catch", 0x100);
-    ok("caught by hand: the way is open and the Fremen hear of it", /open/.test(caught) && mem.u8(0x29) === Math.min(0xc8, c0 + deeds.seeker) && visit(mem).choices.map((c) => c.id).join() === "hand,mouse,worm,thorn");
+    ok("caught by hand: the way is open and the Fremen hear of it", /open/.test(caught) && mem.u8(0x29) === Math.min(0xc8, c0 + deeds.seeker) && visit(mem).choices.map((c) => c.id).join() === "hand,mouse,worm,thorn,knock");
     if (drank) mem.set8(0x0a, mem.u8(0x0a) | 2);
     act(mem, "worm");
-    const jammed = visit(mem).choices.every((c) => /jammed/.test(c.blocked ?? "")) && go(mem, "right") === ROOM.gallery;
+    const jammed = visit(mem).choices.slice(0, 4).every((c) => /jammed/.test(c.blocked ?? "")) && go(mem, "right") === ROOM.gallery;
     mem.set16(2, mem.u16(2) + R.jam * 16);
     act(mem, "mouse");
-    ok("the vault: a wrong sign jams the dial for 2 days, the right one opens it", jammed && visit(mem).choices.length === 0 && go(mem, "right") === ROOM.vault);
+    ok("the vault: a wrong sign jams the dial for 2 days, the right one opens it", jammed && visit(mem).choices.map((c) => c.id).join() === "knock" && go(mem, "right") === ROOM.vault);
     const b0 = cell(0x1a);
     act(mem, "bulbs");
     ok(
@@ -297,17 +304,17 @@ if (!existsSync(stilgar) || !["MAP.HSQ", "TABLAT.BIN", "CONDIT.HSQ"].every((f) =
       cell(0x1a) === b0 + R.vault.bulbs && visit(mem).choices.length === 0 && act(mem, "atomics") === "" && go(mem, "left") === ROOM.gallery && go(mem, "right") === ROOM.gallery,
     );
     // the weather room and the garden
-    ok("the weather room is up from the gallery, its shutter down", go(mem, "up") === ROOM.weather && go(mem, "right") === ROOM.weather);
+    ok("the weather room is up the stairs from the hangar, its shutter down", go(mem, "down", "right", "right") === ROOM.weather && go(mem, "right") === ROOM.weather);
     act(mem, "shutter");
     ok("the shutter up, the garden is on the right", go(mem, "right") === ROOM.garden && roomInfo(mem)!.sectionByte === 0x76 && /0 of 3/.test(visit(mem).text));
-    go(mem, "left", "down", "down", "left", "up");
+    go(mem, "left", "left", "left", "left", "up");
     const g0 = mem.u8(0x29);
     for (let i = 0; i < R.waterings; i++) {
       act(mem, "garden");
       mem.set16(2, mem.u16(2) + R.pump * 16);
     }
     ok("three waterings and it blooms: another picture, and the Fremen hear of it", mem.u8(0x29) === Math.min(0xc8, g0 + deeds.garden) && /all the water/.test(choice(mem, "garden")!.blocked ?? ""));
-    go(mem, "down", "right", "up", "up", "right");
+    go(mem, "down", "right", "right", "right", "right");
     const s0 = cell(0x1a);
     act(mem, "seeds");
     ok("in flower: seedlings every 4 days", roomInfo(mem)!.sectionByte === BLOOM_SECTION && cell(0x1a) === s0 + R.bulbs[0] && /again in 4 days/.test(choice(mem, "seeds")!.blocked ?? ""));
@@ -321,7 +328,7 @@ if (!existsSync(stilgar) || !["MAP.HSQ", "TABLAT.BIN", "CONDIT.HSQ"].every((f) =
       const troops = () => Array.from({ length: 68 }, (_, i) => mem.u8(0x8aa + 27 * i + 0x1a)).reduce((a, b) => a + b, 0);
       const t0 = troops();
       const said = act(mem, "storm", 0);
-      ok("a storm over the closest fortress buries a share of its men", troops() < t0 && /men\)/.test(said) && !!choice(mem, "sands")!.blocked, `${t0 - troops()} men, ${before}`);
+      ok("a storm over the closest fortress buries a share of its men", troops() < t0 && /of its \d+ Harkonnens/.test(said) && !!choice(mem, "sands")!.blocked, `${t0 - troops()} men, ${before}`);
     } else skip("a storm over a fortress", `no fortress on Stilgar.SAV's map (${storm.blocked})`);
     mem.set16(2, mem.u16(2) + R.weather * 16);
     for (const l of near.slice(0, 5)) mem.set8(l.ds + 0x0a, mem.u8(l.ds + 0x0a) & ~0x40);
@@ -329,8 +336,7 @@ if (!existsSync(stilgar) || !["MAP.HSQ", "TABLAT.BIN", "CONDIT.HSQ"].every((f) =
     const u0 = un();
     act(mem, "sands");
     ok("reading the sands prospects the three closest sietches", u0 - un() === 3, `${u0} → ${un()}`);
-    ok("every choice fits the game's menu", ["READ THE LOGBOOK", "PUMP IT TO THE SIETCHES", "MEND THE OLD ORNITHOPTER", "SNATCH IT OUT OF THE AIR"].every((x) => x.length <= 26));
-  }
+      }
 
   {
     // every sign opens with its own riddle only
@@ -347,6 +353,242 @@ if (!existsSync(stilgar) || !["MAP.HSQ", "TABLAT.BIN", "CONDIT.HSQ"].every((f) =
         if ((go(mem, "right") === ROOM.vault) === (i === s)) right++;
       }
     ok("the vault's sign is one of four, and only that one opens it", right === 16);
+  }
+
+  // ---- down the shaft ------------------------------------------------------
+  /** the station opened as far as the gallery (the seeker gone), Paul in the gallery */
+  const deep = () => {
+    const { mem, map } = inside(1);
+    for (const l of locations(mem)) if (l.kind < 0x20 && l.n !== SLOT) mem.set8(l.ds + 0x14, 9);
+    // nobody with him, before the Water of Life, unless a check says so
+    for (let i = 0; i < 16; i++) mem.set8(0xfd8 + 16 * i + 0x0f, mem.u8(0xfd8 + 16 * i + 0x0f) & ~0x40);
+    mem.set8(0x0a, mem.u8(0x0a) & ~2);
+    go(mem, "up", "right");
+    act(mem, "harvester");
+    go(mem, "left", "up");
+    act(mem, "still");
+    return { mem, map };
+  };
+  /** a character comes along (flag 0x40), or stays */
+  const follow = (mem: GameMemory, id: number, on = true) => {
+    for (let i = 0; i < 16; i++) {
+      const c = 0xfd8 + 16 * i;
+      if (mem.u8(c + 0x0e) === id) mem.set8(c + 0x0f, on ? mem.u8(c + 0x0f) | 0x40 : mem.u8(c + 0x0f) & ~0x40);
+    }
+  };
+  const down = (mem: GameMemory) => {
+    go(mem, "up");
+    mem.set8(0x2a, Math.max(mem.u8(0x2a), R.climb));
+    act(mem, "stairs");
+    return go(mem, "up");
+  };
+  const ids = (mem: GameMemory) => visit(mem).choices.map((c) => c.id).join();
+  const motivation = (mem: GameMemory) => Array.from({ length: 68 }, (_, i) => 0x8aa + 27 * i).filter((t) => !(mem.u8(t + 3) & 0xa0) && !(mem.u8(t + 0x10) & 0x80) && mem.u8(t + 0x1a) > 0);
+
+  {
+    // the first station's saves: nine rooms, the weather room up from the gallery
+    const OLD_ROOMS = [
+      [0x01, 2, 0xfe, 0xfd, 0xfc],
+      [0x73, 6, 5, 1, 3],
+      [0x72, 4, 2, 0, 0],
+      [0x7d, 0, 0, 3, 0],
+      [0x79, 0, 0, 0, 2],
+      [0x77, 7, 6, 2, 0], // the seeker gone; the vault emptied: its door shut again
+      [0x7b, 0, 9, 6, 0],
+      [0x7a, 0, 0, 0, 6],
+      [0x7c, 0, 0, 0, 7], // in flower
+    ].flat();
+    // flags: power, seeker, crates, logbook, dial, shutter, bloom; seen 2–9; the mouse; 3 waterings; pump in 2 days; bulbs taken
+    const first = (mem: GameMemory, flags = 0xbf) => {
+      ensureStation(mem, R, rng(1));
+      for (let i = 0; i < STATION_SIZE; i++) mem.set8(STATION_DS + i, 0);
+      [0x52, 0x53, 1, ...OLD_ROOMS].forEach((b, i) => mem.set8(STATION_DS + i, b));
+      const pump = mem.u16(2) + 32;
+      [flags, 0xfc, 0x03, 1, 3, 0, 0, 0, 0, pump & 0xff, pump >> 8, 0, 0, 0, 0, 1].forEach((b, i) => mem.set8(STATION_DS + 48 + i, b));
+      mem.set8(SLOT_DS + 0x0a, mem.u8(SLOT_DS + 0x0a) & 0x7f);
+      return mem;
+    };
+    const mem = first(memOf(stilgar));
+    mem.set16(4, (STATION_KIND << 8) | ROOM.weather);
+    mem.set16(6, (SLOT << 8) | 0x80);
+    const was = !isStation(mem);
+    const up = ensureStation(mem, R, rng(3));
+    ok("a save with the first station gets the new rooms, even with Paul in one of them", was && up && isStation(mem) && stationRoom(mem) === ROOM.weather && !ensureStation(mem, R, rng(3)));
+    ok(
+      "…and everything done there stays done",
+      go(mem, "right") === ROOM.garden && roomInfo(mem)!.sectionByte === BLOOM_SECTION && go(mem, "left", "left") === ROOM.hangar && ids(mem) === "mend" && go(mem, "left", "left") === ROOM.quarters && !choice(mem, "crates") &&
+        go(mem, "up") === ROOM.cistern && /again in 2 days/.test(choice(mem, "pump")!.blocked ?? "") && /all the water/.test(choice(mem, "garden")!.blocked ?? "") === false,
+      stationStatus(mem, R) ?? "",
+    );
+    ok("…the vault it had emptied stays shut, and the way on leads to the shaft", go(mem, "down", "right", "up", "right") === ROOM.gallery && !choice(mem, "mouse") && !visit(mem).first && go(mem, "up") === ROOM.shaft && visit(mem).first);
+    const held = first(memOf(stilgar));
+    held.set8(SLOT_DS + 8, 0x2f);
+    ok("held by the Harkonnens it's brought up to date too, for when it's won back", ensureStation(held, R) && !isStation(held) && held.u8(STATION_DS + 2) === STATION_VERSION && held.u8(SLOT_DS + 8) === 0x2f);
+  }
+
+  {
+    const { mem } = deep();
+    ok("the hatch over the hangar opens with the power, the gallery goes on down once the seeker's gone", go(mem, "up") === ROOM.shaft && go(mem, "down") === ROOM.gallery && go(mem, "down", "right", "right") === ROOM.weather && go(mem, "left") === ROOM.hangar);
+    go(mem, "left");
+    const plate = act(mem, "plate");
+    const b0 = sum(mem, 0x1a);
+    const under = act(mem, "lift");
+    ok("the gate hall: the plate hums, the satchel under the wall plate holds seedlings and a warning, once", /hums/.test(plate) && !!choice(mem, "plate") && sum(mem, 0x1a) === b0 + R.satchel[0] && /knocking/.test(under) && !choice(mem, "lift"));
+    go(mem, "up");
+    const k = act(mem, "knock");
+    ok("the gallery: something knocks back, once", /knocks twice/.test(k) && !choice(mem, "knock"));
+    // the shaft
+    go(mem, "up");
+    mem.set8(0x2a, R.climb - 1);
+    const why = choice(mem, "stairs")!.blocked ?? "";
+    ok("the shaft: the stairs need someone who climbs worms, and it says so", /climbs worms/.test(why) && /climbs worms/.test(act(mem, "stairs")) && go(mem, "up") === ROOM.shaft && /Nobody hears it land/.test(act(mem, "stone")) && !!choice(mem, "stone"));
+    follow(mem, 5);
+    const stilgarCan = !choice(mem, "stairs")!.blocked;
+    follow(mem, 5, false);
+    follow(mem, 7);
+    const chaniCan = !choice(mem, "stairs")!.blocked;
+    follow(mem, 7, false);
+    mem.set8(0x2a, R.climb);
+    ok("…Stilgar, Chani, or Paul himself once he rides worms", stilgarCan && chaniCan && !choice(mem, "stairs")!.blocked);
+    act(mem, "stairs");
+    ok("the way down is open, and back", !choice(mem, "stairs") && go(mem, "up") === ROOM.wormHall && go(mem, "down") === ROOM.shaft && go(mem, "up") === ROOM.wormHall);
+  }
+
+  {
+    // the worm hall
+    const a = deep().mem;
+    ok("the worm hall: the last door waits for a choice about the teeth", down(a) === ROOM.wormHall && go(a, "up") === ROOM.wormHall && ids(a) === "teeth,rest,blue");
+    const [k0, c0] = [sum(a, 0x16), a.u8(0x29)];
+    const t = act(a, "teeth");
+    ok("taking the teeth: krys knives, less charisma, and the door opens by itself", sum(a, 0x16) === k0 + R.teeth[0] && a.u8(0x29) === Math.max(1, c0 + deeds.wormTeeth) && /slides aside/.test(t) && !choice(a, "teeth") && !choice(a, "rest") && go(a, "up") === ROOM.machine);
+    ok("the machine speaks of what he did with them", /You took the teeth/.test(visit(a).text));
+    const b = deep().mem;
+    down(b);
+    const c1 = b.u8(0x29);
+    act(b, "rest");
+    ok("laying them to rest: more charisma, the door opens too", b.u8(0x29) === Math.min(0xc8, c1 + deeds.wormRest) && go(b, "up") === ROOM.machine && /laid the teeth to rest/.test(visit(b).text));
+    follow(b, 5);
+    follow(b, 7);
+    ok("the Fremen with him stop at the door", /Stilgar and Chani stop at the door/.test(visit(b).text), visit(b).text.slice(0, 60));
+    follow(b, 5, false);
+    // the blue water
+    go(b, "down");
+    const withChani = !choice(b, "blue")!.blocked;
+    follow(b, 7, false);
+    const smell = /smells of death/.test(choice(b, "blue")!.blocked ?? "");
+    b.set8(0x0a, b.u8(0x0a) | 2);
+    const troops = motivation(b);
+    for (const x of troops) b.set8(x + 0x15, 30);
+    const said = act(b, "blue");
+    const up = troops.filter((x) => b.u8(x + 0x15) === 30 + R.blue[0]).length;
+    ok("the blue water: Chani or the Water of Life, then one sietch's troops share it, once", withChani && smell && up > 0 && up < troops.length && troops.every((x) => [30, 30 + R.blue[0]].includes(b.u8(x + 0x15))) && /motivation up by 20/.test(said) && !choice(b, "blue"), `${up} of ${troops.length} troops`);
+  }
+
+  {
+    // the machine
+    const at = () => {
+      const { mem } = deep();
+      down(mem);
+      act(mem, "rest");
+      go(mem, "up");
+      stationSeen(mem, ROOM.machine);
+      return mem;
+    };
+    const harkonnens = (mem: GameMemory) => Array.from({ length: 68 }, (_, i) => 0x8aa + 27 * i).filter((t) => mem.u8(t + 0x10) & 0x80).reduce((n, t) => n + mem.u8(t + 0x1a), 0);
+    const mem = at();
+    const f = choice(mem, "ask")!;
+    if (f.blocked) skip("the machine's victories", f.blocked);
+    else {
+      const c0 = (mem.set8(0x29, 100), 100);
+      const [h0, words] = [harkonnens(mem), act(mem, "ask", 0)];
+      const m = /(\d+) of (\d+) Harkonnens/.exec(words);
+      ok("asked for a victory: a garrison marches out, and it costs charisma", !!m && h0 - harkonnens(mem) === +m[1] && +m[1] / +m[2] > 0.3 && mem.u8(0x29) === c0 + deeds.machineUsed, m?.[0]);
+      ok("…again in 5 days; it can still be sealed or broken", /again in 5 days/.test(choice(mem, "ask")!.blocked ?? "") && !choice(mem, "seal")!.blocked);
+      go(mem, "down", "down", "down", "down");
+      ok("…and the plate in the gate hall stands open", stationRoom(mem) === ROOM.gate && /stands open/.test(act(mem, "plate")) && /plates stands open/.test((go(mem, "up"), visit(mem).text)));
+      ok("the map's line has it", / the machine in 5 days/.test(stationStatus(mem, R) ?? ""), stationStatus(mem, R) ?? "");
+      go(mem, "up", "up", "up");
+      for (let i = 1; i < R.asks; i++) {
+        mem.set16(2, mem.u16(2) + R.ask * 16);
+        act(mem, "ask", 0);
+      }
+      ok("after the third it can't be sealed or broken any more", stationState(mem)!.machine === 1 && /not to you/.test(choice(mem, "seal")!.blocked ?? "") && /doors/.test(choice(mem, "break")!.blocked ?? ""));
+      ok("…and leaving is still possible", go(mem, "down") === ROOM.wormHall);
+    }
+    const sealed = at();
+    const c1 = sealed.u8(0x29);
+    act(sealed, "seal");
+    ok(
+      "sealed: shut for good behind him, a little charisma, the weather room goes on working",
+      visit(sealed).choices.length === 0 && sealed.u8(0x29) === Math.min(0xc8, c1 + deeds.machineSealed) && go(sealed, "down") === ROOM.wormHall && go(sealed, "up") === ROOM.wormHall && go(sealed, "down", "down", "down", "right", "right") === ROOM.weather && !/dead/.test(choice(sealed, "storm")!.blocked ?? "") && !/machine/.test(stationStatus(sealed, R) ?? ""),
+    );
+    const broken = at();
+    for (const l of locations(broken)) broken.set8(l.ds + 0x19, 0);
+    const none = /only an atomic/.test(choice(broken, "break")!.blocked ?? "");
+    const home = nearestSietch(broken, freshMap(), (l) => !(l.status & 0x80) && l.kind < 0x20 && l.n !== SLOT)!.place;
+    broken.set8(home.ds + 0x19, 1);
+    const troops = motivation(broken);
+    for (const x of troops) broken.set8(x + 0x15, 30);
+    broken.set8(0x29, 100);
+    act(broken, "break");
+    const step = ((100 + deeds.machineBroken) >> 2) - (100 >> 2);
+    ok("broken: it takes an atomic, every troop hears of it", none && broken.u8(home.ds + 0x19) === 0 && broken.u8(0x29) === 100 + deeds.machineBroken && troops.every((x) => broken.u8(x + 0x15) === 30 + step + R.morale), `${troops.length} troops`);
+    ok(
+      "…the room stays, dead; the weather room's storms and sands are over for good",
+      visit(broken).choices.length === 0 && go(broken, "down", "up") === ROOM.machine && go(broken, "down", "down", "down", "down", "right", "right") === ROOM.weather && /dials are dead/.test(choice(broken, "storm")!.blocked ?? "") && /dials are dead/.test(choice(broken, "sands")!.blocked ?? "") && !/weather/.test(stationStatus(broken, R) ?? ""),
+    );
+  }
+
+  {
+    // the menu, and what can be clicked
+    const { mem } = deep();
+    const names = new Set<string>();
+    const bad: string[] = [];
+    let n = 0;
+    const look = () => {
+      const v = stationVisit(mem, R);
+      for (const c of v?.choices ?? []) names.add(c.action);
+      for (const s of stationSpots(mem)) {
+        n++;
+        const all = (v?.choices ?? []).map((c) => c.id as string);
+        if (!s.areas.every(([x0, x1, y0, y1]) => x0 >= 0 && x1 <= 320 && y0 >= 0 && y1 < 152 && x0 < x1 && y0 < y1)) bad.push(`${s.id}: area`);
+        if (s.act && !all.includes(s.act)) bad.push(`${s.id}: ${s.act} isn't a choice here`);
+        if (s.menu && !s.menu.every((m) => all.includes(m))) bad.push(`${s.id}: menu`);
+        if (!s.look && !s.act && !leadsOn(mem, s)) bad.push(`${s.id}: nothing to see`);
+      }
+    };
+    const walk = (...dirs: Dir[]) => dirs.forEach((d) => (go(mem, d), look()));
+    look();
+    walk("down");
+    act(mem, "lift");
+    look();
+    walk("up");
+    const vault = spotAt(stationSpots(mem), 290, 70);
+    act(mem, "mouse");
+    look();
+    act(mem, "knock");
+    look();
+    walk("up");
+    mem.set8(0x2a, R.climb);
+    const stairs = spotAt(stationSpots(mem), 300, 80);
+    const first = stairs?.act === "stairs" && !leadsOn(mem, stairs);
+    act(mem, "stairs");
+    const then = leadsOn(mem, spotAt(stationSpots(mem), 300, 80)!);
+    look();
+    walk("up");
+    act(mem, "teeth");
+    mem.set8(0x0a, mem.u8(0x0a) | 2);
+    act(mem, "blue");
+    look();
+    walk("up");
+    act(mem, "ask");
+    walk("down", "down", "down", "right", "left", "down");
+    ok("what the pictures' things do exists in each room, whatever was done", bad.length === 0 && n > 80, bad.join("; ") || `${n} looks`);
+    ok("the vault's door opens the menu on its signs, the stairs are climbed, then lead down", vault?.id === "vault" && vault.menu?.length === 4 && first && then);
+    ok("a small thing wins over the big one round it, and the bare wall is nothing", spotAt([{ id: "a", name: "", areas: [[0, 100, 0, 100]], look: "" }, { id: "b", name: "", areas: [[10, 20, 10, 20]], look: "" }], 15, 15)?.id === "b" && spotAt(stationSpots(mem), 200, 140) === null);
+    ok("on foot the gateway in its picture leads back, near and far", gatewayFrom(2)[0].way === "up" && spotAt(gatewayFrom(2), 243, 60) !== null && spotAt(gatewayFrom(3), 243, 60) !== null && spotAt(gatewayFrom(4), 243, 50) === null && gatewayFrom(5).length === 0);
+    for (const c of ["PUMP IT TO THE SIETCHES", "SNATCH IT OUT OF THE AIR", "MEND THE OLD ORNITHOPTER"]) names.add(c);
+    ok("every choice fits the game's menu", [...names].every((x) => x.length <= 26) && names.size > 18, `${names.size} choices`);
   }
 
   {
@@ -373,7 +615,7 @@ if (!existsSync(stilgar) || !["MAP.HSQ", "TABLAT.BIN", "CONDIT.HSQ"].every((f) =
   const f = (path: string, n = 1) => ({ path, blob: blob(n) });
   ok(
     "a path for every picture, read back",
-    STATION_SLOTS.length === 12 &&
+    STATION_MAIN.length === 15 && STATION_SLOTS.length === 18 &&
       STATION_SLOTS.every((s) => ["PNG", "jpeg", "webp"].every((e) => {
         const p = parseStationPath(stationPicturePath(s.slot, e));
         return p?.slot === s.slot && !p.spots && p.sky === (s.views ? REF_SKY : null);
@@ -382,8 +624,8 @@ if (!existsSync(stilgar) || !["MAP.HSQ", "TABLAT.BIN", "CONDIT.HSQ"].every((f) =
       parseStationPath("HD/STATION/GATE@09.PNG") === null,
   );
   // each room's picture goes over the cave its record names, and only one does
-  const rooms = STATION_SLOTS.filter((s) => s.section !== null);
-  ok("each indoor picture goes over a cave of its own", rooms.length === 9 && new Set(rooms.map((s) => s.section)).size === 9);
+  const rooms = STATION_MAIN.filter((s) => s.section !== null);
+  ok("each indoor picture goes over a cave of its own", rooms.length === 12 && new Set(rooms.map((s) => s.section)).size === 12);
   ok(
     "every prompt says what the room shows and where its ways on are",
     STATION_SLOTS.every((s) => {
@@ -395,7 +637,7 @@ if (!existsSync(stilgar) || !["MAP.HSQ", "TABLAT.BIN", "CONDIT.HSQ"].every((f) =
   const own = [f("HD/STATION/DOOR@09.PNG", 11), f("HD/STATION/NEAR@09.PNG", 12), f("HD/STATION/GATE.PNG", 13)];
   const sietch = [f(hdViewPath("DS0", REF_SKY), 21), f(hdViewPath("DS3", REF_SKY), 22), f(hdViewPath("DN24", REF_SKY), 23), f(hdRoomPath("SIET", 0x73), 24), f(hdRoomPath("SIET", 0x72), 25), f(hdRoomPath("PALACE", 0x5e), 26), f(hdCharPath(3), 27)];
   const madeFrom: string[] = [];
-  const set = await stationHdFiles([...own, ...sietch], async (src, slot) => {
+  const set = await stationHdFiles([...own, ...sietch], NEW_LOOK, async (src, slot) => {
     madeFrom.push(`${slot}<${src.path}`);
     return blob(99);
   });
@@ -407,6 +649,27 @@ if (!existsSync(stilgar) || !["MAP.HSQ", "TABLAT.BIN", "CONDIT.HSQ"].every((f) =
   ok("only its views are recoloured by height", set.filter((x) => x.band).map((x) => x.blob.size).sort().join() === "11,12,12");
   ok("the set is made again when a picture changes, not for other files", stationFilesKey([...own, ...sietch]) !== stationFilesKey([...sietch, f("HD/STATION/GATE.PNG", 14)]) && stationFilesKey(own) === stationFilesKey([...own, f("WORLD/EVENTS.JSON", 5)]));
   ok("a slot's own picture is found, its stand-in only when the profile has it", stationPicture(own, "GATE")?.blob.size === 13 && stationPicture(own, "VAULT") === null && standInSource(sietch, "VAULT") === null && standInSource(sietch, "QUARTERS")?.blob.size === 26);
+
+  // the looks rooms take later: the same cave, another file
+  const later = [...own, f("HD/STATION/GATEOPEN.PNG", 31), f("HD/STATION/MACHINE.PNG", 32), f("HD/STATION/GATE.JSON", 33)];
+  const at = async (machine: 0 | 1 | 2 | 3) => {
+    const made: string[] = [];
+    const out = await stationHdFiles(later, { machine }, async (src, slot) => (made.push(`${slot}<${src.path}`), blob(77)));
+    const size = (id: string) => out.filter((x) => parseHdPath(x.path)?.id === id).map((x) => x.blob.size).join();
+    return { gate: size("room/SIET/0x73"), machine: size("room/SIET/0x78"), made: made.join(), spots: out.some((x) => x.path === hdRoomPath("SIET", 0x73, "JSON")) };
+  };
+  const [l0, l1, l3] = [await at(0), await at(1), await at(3)];
+  ok("the machine used: the gate hall's open plate, the people where they stood", l0.gate === "13" && l1.gate === "31" && l3.gate === "13" && l1.spots && l1.machine === "32");
+  ok("the machine broken: its own picture darkened until there's another", l0.made === "" && l3.made === "MACHINEBROKEN<HD/STATION/MACHINE.PNG" && l3.machine === "77");
+  ok("the set is made again when a room looks different, not otherwise", stationFilesKey(later) !== stationFilesKey(later, { machine: 1 }) && stationFilesKey(sietch) === stationFilesKey(sietch, { machine: 1 }) && stationFilesKey(later) === stationFilesKey(later, { machine: 2 }));
+  const opened: string[] = [];
+  await stationHdFiles([f("HD/STATION/GATE.PNG", 13), f("HD/STATION/GALLERY.PNG", 14)], { machine: 1 }, async (src, slot) => (opened.push(`${slot}<${src.path}`), blob(5)));
+  ok("not painted open: the plates are drawn open on the pictures of the rooms, and what's in them can still be clicked", opened.sort().join() === "GALLERYOPEN<HD/STATION/GALLERY.PNG,GATEOPEN<HD/STATION/GATE.PNG" && slotOf(own, { room: 2 }, { machine: 1 })?.own === true && slotOf(own, { room: 6 }, { machine: 1 })?.own === false, opened.join());
+  ok(
+    "which picture is on the screen, and whether it's the profile's own",
+    slotOf(own, { room: 2 }, NEW_LOOK)?.own === true && slotOf(own, { room: 6 }, NEW_LOOK)?.own === false && slotOf(later, { room: 2 }, { machine: 1 })?.slot === "GATEOPEN" && slotOf(own, { room: 9, bloom: true }, NEW_LOOK)?.slot === "BLOOM" &&
+      slotOf(own, { room: 1 }, NEW_LOOK)?.slot === "DOOR" && slotOf(own, { steps: 2 }, NEW_LOOK)?.slot === "NEAR" && slotOf(own, { steps: 3 }, NEW_LOOK)?.slot === "FAR" && slotNow(own, new GameMemory(new Uint8Array(0x20000))) === null,
+  );
 
   const px = new Uint8ClampedArray([200, 40, 40, 255, 40, 200, 40, 255]);
   agePixels(px, 2, 1, { colour: 0, light: 0.5, tint: [1, 1, 1] });
@@ -423,9 +686,24 @@ if (!existsSync(stilgar) || !["MAP.HSQ", "TABLAT.BIN", "CONDIT.HSQ"].every((f) =
     }
     const want = STATION_SLOTS.map((s) => (s.views ? `view/${s.views[0]}` : `room/SIET/0x${s.section!.toString(16).toUpperCase()}`));
     ok("in each room the game draws the cave the picture goes over", ids.join() === want.join(), ids.join(" "));
+    // the pack's places for people are for the slots those caves have
+    const PACK = join(ROOT, "packs/remastered/HD/STATION");
+    for (const s of STATION_MAIN.filter((x) => existsSync(join(PACK, `${x.slot}.JSON`)))) {
+      const slots = (await stationScene(files, s.slot, 6))!.slots.map(spotKey).sort();
+      const spots = parseSpots(readFileSync(join(PACK, `${s.slot}.JSON`), "utf8"));
+      ok(`the pack places everyone who can stand in ${s.name.toLowerCase()}`, Object.keys(spots).sort().join() === slots.join() && existsSync(join(PACK, `${s.slot}.PNG`)), `${slots.length} spots`);
+    }
     const index = indexPlayHd(set);
     ok("the Play tab finds the door's picture, marked for the height recolour", !!index.pictures.get("view/DS0")?.some((g) => g.file.band));
   }
+}
+
+// ---- the characters' texture (game/hdChars.ts) ------------------------------
+{
+  const pics = [{ look: 5, path: "HD/CHAR/0X05.PNG", size: 10 }, { look: 7, path: "HD/CHAR/0X07.PNG", size: 11 }];
+  const a = packAtlas([{ key: 5, w: 300, h: 400 }, { key: 7, w: 200, h: 400 }]);
+  const b = packAtlas([{ key: 5, w: 260, h: 400 }, { key: 7, w: 200, h: 400 }]);
+  ok("the same pictures packed at other places are another texture", atlasKey(pics, a.rects) !== atlasKey(pics, b.rects) && atlasKey(pics, a.rects) === atlasKey(pics, packAtlas([{ key: 5, w: 300, h: 400 }, { key: 7, w: 200, h: 400 }]).rects));
 }
 
 // ---- packs keep every HD file (game/profiles.ts) --------------------------
@@ -474,7 +752,8 @@ if (!existsSync(stilgar) || !["MAP.HSQ", "TABLAT.BIN", "CONDIT.HSQ"].every((f) =
       return {
         wrote,
         write: async (off: number, b: Uint8Array) => put(off, b.length),
-        writeDiff: async (_a: GameMemory, _b: GameMemory, off: number, size: number) => put(off, size),
+        // (like the link's: nothing to write where nothing changed)
+        writeDiff: async (a: GameMemory, b: GameMemory, off: number, size: number) => !Array.from({ length: size }, (_, i) => a.u8(off + i) !== b.u8(off + i)).some(Boolean) || put(off, size),
         writeChanges: async () => (put(-1, 0) ? 1 : -1),
       };
     };

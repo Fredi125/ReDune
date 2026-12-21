@@ -183,7 +183,7 @@ export function PlacePicker(props: {
             </span>
             <span className="place-text">
               <b>Old station</b>
-              <span className="muted">Celimyn-Tuek, 8 rooms</span>
+              <span className="muted">Celimyn-Tuek, 11 rooms</span>
               <span className={"place-hd" + (props.station.done ? " some" : "") + (props.station.done === props.station.of ? " all" : "")}>
                 HD {props.station.done} of {props.station.of}
               </span>

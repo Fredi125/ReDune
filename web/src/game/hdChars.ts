@@ -798,6 +798,20 @@ export interface AtlasRect {
 }
 
 /**
+ * What an atlas holds and where: its files and each picture's place. The
+ * same files can be packed differently (once before the game's files are
+ * loaded, unfitted, then again), so the places belong to the key: the
+ * texture is only uploaded when it changes (renderer.ts setCharAtlas).
+ */
+export const atlasKey = (pics: readonly { look: number; path: string; size: number }[], rects: ReadonlyMap<number, AtlasRect>) =>
+  pics
+    .map((p) => {
+      const r = rects.get(p.look);
+      return `${p.look}:${p.path}:${p.size}:${r ? `${r.x},${r.y},${r.w},${r.h}` : ""}`;
+    })
+    .join("|");
+
+/**
  * Shelf-pack the character pictures into one texture `width` wide, each
  * scaled down to at most `maxH` tall (a figure is rarely over 400 screen
  * pixels tall), `pad` pixels apart so mipmaps don't bleed.

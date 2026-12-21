@@ -50,7 +50,7 @@ import { isVoicePath } from "../game/resources";
 import { FILTERS, GameRenderer, type FilterId, type FrameOverlay } from "../game/renderer";
 import { buildMask, drawnTest, isHdPath, mosaicMask, mosaicMatch, ROOM_H, ROOM_W, SCREEN_H, type Plate } from "../game/hdOverlay";
 import { hdPictures, loadHdRooms, type CharAtlas, type HdRoomsLoaded } from "../game/hdRooms";
-import { stationHdFiles } from "../game/hdStation";
+import { stationHdFiles, type StationLook } from "../game/hdStation";
 import { findCharacters, placeCharacters, type CharLayer } from "../game/hdChars";
 import { colourStamps, findVehicles, placeVehicles, vehicleColourMap } from "../game/hdVehicles";
 import { bandTransfer, colourTransfer, coloursImage, frameVotes, lightOf, pickKey, REF_SKY, findRoomLit, relightAll, skyName } from "../game/hdSky";
@@ -343,7 +343,7 @@ export function GameStudio(props: { active?: boolean }) {
   // The old testing station (engine/station.ts) has a set of its own, over the
   // caves and views the game draws there: loaded once it's on your map, used
   // instead of the profile's while the live link says it's what you see.
-  const [stationNow, setStationNow] = useState({ found: false, inView: false });
+  const [stationNow, setStationNow] = useState<{ found: boolean; inView: boolean; machine: StationLook["machine"] }>({ found: false, inView: false, machine: 0 });
   const [stationRooms, setStationRooms] = useState<HdRoomsLoaded | null>(null);
   const profileAtlas = hdRooms?.charAtlas ?? null;
   useEffect(() => {
@@ -353,7 +353,7 @@ export function GameStudio(props: { active?: boolean }) {
     }
     let live = true;
     const source = assetSourceOver(() => ({ profile: overrides, profileName: profile?.name || "", base: filesRef.current }));
-    stationHdFiles(hdFiles)
+    stationHdFiles(hdFiles, { machine: stationNow.machine })
       .then((set) => loadHdRooms(set, source, { prefix: "station/", ownRooms: true, charAtlas: profileAtlas }))
       .then(
         (r) => live && setStationRooms(r),
@@ -362,7 +362,7 @@ export function GameStudio(props: { active?: boolean }) {
     return () => {
       live = false;
     };
-  }, [stationNow.found, hdRooms]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [stationNow.found, stationNow.machine, hdRooms]); // eslint-disable-line react-hooks/exhaustive-deps
   hdRef.current.on = settings.hd;
   const hdList = (stationNow.inView ? stationRooms : hdRooms)?.rooms || NO_ROOMS;
   if (hdRef.current.rooms !== hdList) {

@@ -313,7 +313,7 @@ export function motivationDown(mem: GameMemory, t: number, al: number): void {
 }
 
 /** loc_06F56: every troop working for you + al motivation. */
-function allMotivationUp(mem: GameMemory, al: number): void {
+export function allMotivationUp(mem: GameMemory, al: number): void {
   for (let t = TROOPS_FIRST; t < TROOPS_END; t += TROOP_SIZE) if (!(mem.u8(t + 3) & 0xa0)) motivationUp(mem, t, al);
 }
 

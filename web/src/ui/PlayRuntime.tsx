@@ -6,6 +6,8 @@
  * phrases, and save back in the game's own format.
  */
 import { ensureStation, ROOM_NAMES, stationDo, stationFound, stationInView, stationRumour, stationSeen, stationVisit, TALKERS, type StationChoice, type StationVisit } from "../engine/station";
+import { gatewayFrom, leadsOn, spotAt, stationSpots, type StationSpot } from "../engine/stationSpots";
+import { NEW_LOOK, slotNow, slotOf, stationLook } from "../game/hdStation";
 import { useStationHd } from "./useStationHd";
 import { bindWorld, reportText } from "../engine/hourly";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -612,7 +614,8 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
   }, [hdIndex, files]);
   // At the old testing station its own pictures go over the caves and views the game has there (game/hdStation.ts).
   const stationFiles = useMemo(() => profiles.active?.files ?? [], [profiles.active?.files]);
-  const stationSet = useStationHd(!!mem && hdOn && stationFound(mem), stationFiles, files);
+  const stationLooks = mem ? stationLook(mem) : NEW_LOOK;
+  const stationSet = useStationHd(!!mem && hdOn && stationFound(mem), stationFiles, files, stationLooks);
   const atStation = !!mem && stationInView(mem);
   const hd = atStation ? stationSet : profileHd;
   const showing = cut ? null : sun && sunScene && !sunScene.missing.includes(SUN_PICTURE) ? sunScene : scene;
@@ -688,6 +691,16 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
     };
   }, [trailPic, hdOn, showing, cut, eventPic]);
   const hdShown = (!!hdFrame || !!eventFrame || !!trailFrame) && hdOn && !cut;
+  // The things to click in the old station's pictures (engine/stationSpots.ts):
+  // only where the profile's own picture of the room is what you see.
+  const spots: StationSpot[] = (() => {
+    if (!mem || !atStation || bookOpen || !hdShown || !hdFrame || hdFrame.scene !== showing || eventFrame || trailFrame || sun) return [];
+    if (place(mem).inside) return slotNow(stationFiles, mem)?.own ? stationSpots(mem) : [];
+    const steps = +(/^view\/DS([1-4])$/.exec(hdTargetOf(hdFrame.scene)?.id ?? "")?.[1] ?? 0);
+    return steps && slotOf(stationFiles, { steps }, stationLooks)?.own ? gatewayFrom(steps) : [];
+  })();
+  const [spotOver, setSpotOver] = useState<string | null>(null);
+  const overSpot = spotOver ? spots.find((s) => s.id === spotOver) ?? null : null;
   useEffect(() => {
     const c = hdCanvas.current;
     const f = eventFrame ?? trailFrame ?? hdFrame?.frame;
@@ -980,10 +993,32 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
     return o >= 0 && mem ? characters(mem)[figureRecord(o)] : null;
   };
   /** a click on a figure: talk to him; a Fremen chief with the troop of his figure (loc_0937E, as his menu line) */
+  /** The pointer over the picture: who's there, else what. */
+  const overXY = (x: number, y: number) => {
+    const who = atXY(x, y)?.name ?? null;
+    setHover(who);
+    setSpotOver(who ? null : spotAt(spots, x, y)?.id ?? null);
+  };
+  /** A click on something in the old station's picture: the way on when it's open, what it does or stands for, else a look at it. */
+  const clickSpot = (s: StationSpot) => {
+    if (!mem || talk?.asking || busy) return;
+    if (s.way && leadsOn(mem, s)) return go(s.way);
+    const v = stationVisit(mem, events.rules.station);
+    const act = v?.choices.find((c) => c.id === s.act);
+    if (act) return stationChoice(act);
+    setTalk(null);
+    setLog((g) => [...g, { who: "Paul", text: "", you: true, note: `looks at ${s.name}` }, { who: s.name.replace(/^./, (c) => c.toUpperCase()), text: s.look }]);
+    if (s.menu && v?.choices.some((c) => s.menu!.includes(c.id))) setMenu({ kind: "station" });
+    setMenuPageNo(0);
+  };
   const clickXY = (x: number, y: number) => {
     const o = ownerXY(x, y);
     const c = atXY(x, y);
-    if (!c) return;
+    if (!c) {
+      const s = spotAt(spots, x, y);
+      if (s) clickSpot(s);
+      return;
+    }
     if (mem && (c.id === 0x0e || c.id === 0x0f)) chooseTroopPerson(mem, c.id, o > 15 ? o - 15 : 0, texts?.cf ? makeCtx(texts.cf, mem, phraseText) : undefined);
     startTalk(c.id);
   };
@@ -991,7 +1026,6 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
     const r = e.currentTarget.getBoundingClientRect();
     return [Math.floor(((e.clientX - r.left) / r.width) * 320), Math.floor(((e.clientY - r.top) / r.height) * ROOM_ROWS)] as const;
   };
-  const at = (e: React.MouseEvent<HTMLCanvasElement>) => atXY(...xyOf(e));
 
   const p = mem ? place(mem) : null;
   const info = mem ? roomInfo(mem) : null;
@@ -1581,8 +1615,8 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
     } else if (h.kind === "centre") note("the palace plan isn't rebuilt yet");
   };
   const roomUnder = {
-    move: (x: number, y: number) => setHover(atXY(x, y)?.name ?? null),
-    leave: () => setHover(null),
+    move: overXY,
+    leave: () => (setHover(null), setSpotOver(null)),
     click: clickXY,
   };
 
@@ -1776,9 +1810,9 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
                 width={320}
                 height={ROOM_ROWS}
                 data-testid="walk-canvas"
-                style={{ width: "100%", imageRendering: "pixelated", display: hdShown ? "none" : "block", cursor: hover ? "pointer" : "default", background: "#000" }}
-                onMouseMove={(e) => setHover(at(e)?.name ?? null)}
-                onMouseLeave={() => setHover(null)}
+                style={{ width: "100%", imageRendering: "pixelated", display: hdShown ? "none" : "block", cursor: hover || overSpot ? "pointer" : "default", background: "#000" }}
+                onMouseMove={(e) => overXY(...xyOf(e))}
+                onMouseLeave={() => (setHover(null), setSpotOver(null))}
                 onClick={(e) => clickXY(...xyOf(e))}
               />
               <canvas
@@ -1786,15 +1820,39 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
                 data-testid="walk-hd"
                 data-path={eventFrame?.path ?? trailFrame?.path ?? hdFrame?.frame.path ?? ""}
                 data-clue={clue ? `${clue.clue.phase}/${clue.clue.kind}` : ""}
-                style={{ width: "100%", aspectRatio: "320 / 152", display: hdShown ? "block" : "none", cursor: hover ? "pointer" : "default", background: "#000" }}
-                onMouseMove={(e) => setHover(at(e)?.name ?? null)}
-                onMouseLeave={() => setHover(null)}
+                style={{ width: "100%", aspectRatio: "320 / 152", display: hdShown ? "block" : "none", cursor: hover || overSpot ? "pointer" : "default", background: "#000" }}
+                onMouseMove={(e) => overXY(...xyOf(e))}
+                onMouseLeave={() => (setHover(null), setSpotOver(null))}
                 onClick={(e) => clickXY(...xyOf(e))}
               />
               {hover && (
                 <div className="small" style={{ position: "absolute", left: 8, top: 8, background: "#000a", padding: "2px 6px", borderRadius: 4 }}>
                   talk to {hover}
                 </div>
+              )}
+              {overSpot && (
+                <>
+                  {overSpot.areas.map(([x0, x1, y0, y1], i) => (
+                    <div
+                      key={i}
+                      data-testid="station-spot"
+                      style={{
+                        position: "absolute",
+                        left: `${(x0 / 320) * 100}%`,
+                        width: `${((x1 - x0 + 1) / 320) * 100}%`,
+                        top: `${(y0 / ROOM_ROWS) * 100}%`,
+                        height: `${((y1 - y0 + 1) / ROOM_ROWS) * 100}%`,
+                        border: "1px solid #ffd27a99",
+                        borderRadius: 6,
+                        boxSizing: "border-box",
+                        pointerEvents: "none",
+                      }}
+                    />
+                  ))}
+                  <div className="small" data-testid="station-spot-name" style={{ position: "absolute", left: 8, top: 8, background: "#000a", padding: "2px 6px", borderRadius: 4, pointerEvents: "none" }}>
+                    {overSpot.name}
+                  </div>
+                </>
               )}
               <canvas
                 ref={overlay}
@@ -1881,7 +1939,7 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
                   {station.choices.length ? "The choices are in the menu under the picture." : "Nothing more to do here."}
                   {station.choices.some((c) => c.info || c.blocked) && (
                     <ul style={{ margin: "4px 0 0", paddingLeft: 18 }} data-testid="station-choices">
-                      {station.choices.map((c) => (
+                      {station.choices.filter((c) => c.info || c.blocked).map((c) => (
                         <li key={c.id} className={c.blocked ? "choice-blocked" : undefined} data-blocked={c.blocked ? "1" : undefined}>
                           <b>{c.action}</b>{c.blocked ? <>: can't — {c.blocked}.</> : c.info ? `: ${c.info}` : ""}
                         </li>

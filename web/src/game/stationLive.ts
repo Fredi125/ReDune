@@ -21,6 +21,7 @@ import {
   stationFound,
   stationInView,
   stationRumour,
+  stationState,
   type StationRules,
 } from "../engine/station";
 import { SLOT_DS } from "../engine/spareSlot";
@@ -39,6 +40,8 @@ export interface StationLiveView {
   found: boolean;
   /** its pictures are what you see (station.ts stationInView) */
   inView: boolean;
+  /** the machine (station.ts stationState): some rooms look different by it */
+  machine: 0 | 1 | 2 | 3;
   /** why it can't be there */
   off: string | null;
 }
@@ -47,16 +50,17 @@ export interface StationLiveView {
 export async function keepStation(link: Pick<MemLink, "write" | "writeDiff">, mem: GameMemory, word: number, rules: StationRules): Promise<StationLiveView> {
   const view = (off: string | null = null): StationLiveView => {
     const on = isStation(mem);
-    return { on, found: on && stationFound(mem), inView: on && stationInView(mem), off };
+    return { on, found: on && stationFound(mem), inView: on && stationInView(mem), machine: stationState(mem)?.machine ?? 0, off };
   };
   if (word !== STATION_POINTER && word !== STATION_POINTER_WAS)
-    return { on: false, found: false, inView: false, off: `not this version of the game (DS:0x1402 = ${word.toString(16)})` };
+    return { on: false, found: false, inView: false, machine: 0, off: `not this version of the game (DS:0x1402 = ${word.toString(16)})` };
   const setWord = (v: number) => (word === v ? Promise.resolve(true) : link.write(STATION_POINTER_DS, Uint8Array.of(v & 0xff, v >> 8)));
   const before = mem.clone();
   const changed = ensureStation(mem, rules);
+  // the rooms, then the word that points at them, then the record that sends you there
+  // (a save with the first station gets its new rooms, the Harkonnens' fortress or not)
+  if (changed && !(await link.writeDiff(before, mem, STATION_DS, STATION_SIZE))) return { ...view(), on: false };
   if (isStation(mem)) {
-    // the rooms, then the word that points at them, then the record that sends you there
-    if (changed && !(await link.writeDiff(before, mem, STATION_DS, STATION_SIZE))) return { ...view(), on: false };
     if (!(await setWord(STATION_POINTER))) return { ...view(), on: false };
     if (changed) await link.writeDiff(before, mem, SLOT_DS, LOCATION_SIZE);
   } else {

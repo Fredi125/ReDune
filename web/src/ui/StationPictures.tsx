@@ -15,6 +15,7 @@ import { hdMime, ROOM_H, ROOM_W } from "../game/hdOverlay";
 import {
   standInPicture,
   standInSource,
+  STATION_MAIN,
   STATION_SLOTS,
   stationPicture,
   stationPicturePath,
@@ -34,15 +35,22 @@ import { useStationHd } from "./useStationHd";
 const PREVIEW_W = 480;
 
 /** The way through it, as you walk it (stationLayout.ts STATION_NEW_ROOMS). */
-const PLAN = `              Weather room ── Garden
+const PLAN = `              The last room
+                   │
+               Worm hall
+                   │
+                 Shaft
                    │
   Cistern     Long gallery ── Seed vault
      │             │
-  Quarters ─── Gate hall ──── Hangar
+  Quarters ─── Gate hall ──── Hangar ── Weather room ── Garden
                    │
               At the door
                    │
         1–2, then 3–4 steps south`;
+/** A set per look the rooms take later, for those cards. */
+const USED = { machine: 1 } as const;
+const BROKEN = { machine: 3 } as const;
 
 const toBlob = (c: HTMLCanvasElement): Promise<Blob | null> => new Promise((res) => c.toBlob(res, "image/png"));
 const extOf = (name: string) => /\.(jpe?g|webp)$/i.exec(name)?.[1] ?? "png";
@@ -53,6 +61,8 @@ export function StationPictures(props: { source: AssetSource }) {
   const all = useMemo(() => pf.active?.files ?? [], [pf.active?.files]);
   const files = useMemo(() => new SceneFiles((n) => source.find(n).then((f) => f?.bytes ?? null)), [source]);
   const hd = useStationHd(true, all, files);
+  const hdUsed = useStationHd(true, all, files, USED);
+  const hdBroken = useStationHd(true, all, files, BROKEN);
   const events = useEventRules("rooms");
   const [pending, setPending] = useState<boolean | null>(null);
   const on = pending ?? events.rules.station.on;
@@ -65,7 +75,7 @@ export function StationPictures(props: { source: AssetSource }) {
   const input = useRef<HTMLInputElement>(null);
   const forSlot = useRef<StationSlot>("GATE");
   const picOf = (slot: StationSlot) => stationPicture(all, slot);
-  const done = STATION_SLOTS.filter((s) => picOf(s.slot)).length;
+  const done = STATION_MAIN.filter((s) => picOf(s.slot)).length;
 
   const toggle = async (v: boolean) => {
     setPending(v);
@@ -80,7 +90,7 @@ export function StationPictures(props: { source: AssetSource }) {
     );
   };
 
-  /** Outside: another picture of the station if there is one (the same building), else the game's view. Inside: the room that stands in, else the game's cave. */
+  /** A later look: the picture of the room as it was. Outside: another picture of the station if there is one (the same building), else the game's view. Inside: the room that stands in, else the game's cave. */
   const template = async (slot: StationSlot) => {
     const s = stationSlot(slot)!;
     const c = document.createElement("canvas");
@@ -88,10 +98,14 @@ export function StationPictures(props: { source: AssetSource }) {
     c.height = HD_TEMPLATE.h;
     const ctx = c.getContext("2d")!;
     ctx.imageSmoothingQuality = "high";
-    const other = s.views ? STATION_SLOTS.find((o) => o.views && o.slot !== slot && picOf(o.slot)) : null;
-    const stand = s.views ? null : standInSource(all, slot);
+    const other = s.later
+      ? (picOf(s.later.of) ? stationSlot(s.later.of) : null)
+      : s.views
+        ? STATION_SLOTS.find((o) => o.views && o.slot !== slot && picOf(o.slot))
+        : null;
+    const stand = s.views || other ? null : standInSource(all, s.later?.of ?? slot);
     const pic = other ? picOf(other.slot) : null;
-    const blob = pic ? new Blob([pic.blob], { type: hdMime(pic.path) }) : stand ? await standInPicture(stand, slot) : null;
+    const blob = pic ? new Blob([pic.blob], { type: hdMime(pic.path) }) : stand ? await standInPicture(stand, s.later?.of ?? slot) : null;
     if (blob) {
       const bmp = await createImageBitmap(blob);
       ctx.drawImage(bmp, 0, 0, c.width, c.height);
@@ -113,11 +127,15 @@ export function StationPictures(props: { source: AssetSource }) {
     if (b) downloadBytes(`STATION_${slot}_${c.width}x${c.height}.png`, new Uint8Array(await b.arrayBuffer()));
     const door = !s.views && picOf("DOOR");
     setMsg(
-      other
+      s.later
+        ? other
+          ? `Template: your picture “${other.name}”: the prompt asks for the same picture with that one change.`
+          : `“${stationSlot(s.later.of)!.name}” isn't painted yet: paint that one first, this is the same room later.`
+        : other
         ? `Template: your picture “${other.name}”, so the generator paints the same building.`
         : s.views
           ? "Template: the game's own view from there, for its size and horizon."
-          : `Template: ${stand ? "the room that stands in for it" : "the cave the game draws there"}, for its size and camera.${door ? " Attach your picture “At the door” too (⤓ on its card): the inside is built of the same iron." : ""}`,
+          : `Template: ${stand ? "the room that stands in for it" : "the cave the game draws there"}, for its size and camera.${s.room >= 11 && picOf("SHAFT") ? " Attach your picture “Shaft” too (⤓ on its card): the metal down there is the same." : door ? " Attach your picture “At the door” too (⤓ on its card): the inside is built of the same iron." : ""}`,
     );
   };
   const prompt = (slot: StationSlot) => {
@@ -149,7 +167,7 @@ export function StationPictures(props: { source: AssetSource }) {
       <div className="row" style={{ alignItems: "center", flexWrap: "wrap", gap: 8 }}>
         <b>🏚 The old station at Celimyn-Tuek</b>
         <span className="muted small">
-          {done} of {STATION_SLOTS.length} painted
+          {done} of {STATION_MAIN.length} painted
         </span>
         <label className="row small" style={{ gap: 6, alignItems: "center" }} title="Off: Celimyn-Tuek stays the hidden sietch of the original (saved in the profile's WORLD/EVENTS.JSON)">
           <input type="checkbox" checked={on} data-testid="station-on" onChange={(e) => void toggle(e.currentTarget.checked)} />
@@ -167,7 +185,9 @@ export function StationPictures(props: { source: AssetSource }) {
         <div className="muted small" style={{ flex: "1 1 320px", lineHeight: 1.5 }}>
           Celimyn-Tuek is on the original's map but nobody ever finds it. With this on, it's a botanical testing station from before the
           spice: spotted from the air or heard of in the desert from chapter 0x{(events.rules.station.from ?? DEFAULT_STATION.from).toString(16).toUpperCase()} on,
-          then walked room by room like the palace. The ways on open as you work them out. A room you haven't painted shows a room of your
+          then walked room by room like the palace. The ways on open as you work them out, and from the long gallery on they lead down. In
+          the Play tab the things in the gate hall's, the gallery's, the shaft's and the worm hall's pictures can be clicked, where they are
+          in the remastered pack. A room you haven't painted shows a room of your
           profile that has its shape, drained and rusted, and the game's cave without one. The views from outside are painted in daylight and
           recoloured for the hour.
         </div>
@@ -198,15 +218,18 @@ export function StationPictures(props: { source: AssetSource }) {
           const id = `station-pic-${s.slot.toLowerCase()}`;
           return (
             <div key={s.slot} className="col" style={{ gap: 4 }} data-testid={id}>
-              <StationPreview files={files} hd={hd} slot={s.slot} hour={s.views ? hour : 6} own={!!pic} />
-              <div className="muted small">{s.where}</div>
+              <StationPreview files={files} hd={s.later ? (s.later.machine === 1 ? hdUsed : hdBroken) : hd} slot={s.slot} hour={s.views ? hour : 6} own={!!pic} made={!pic && !!s.later && !!standInSource(all, s.slot)} />
+              <div className="muted small">
+                {s.where}
+                {s.later ? " (optional: until then it's made from the room's own picture)" : ""}
+              </div>
               <PictureButtons
                 name={s.name}
                 id={id}
                 path={pic?.path ?? null}
                 busy={busy === s.slot}
                 disabled={busy !== null}
-                templateTitle={s.views ? "Another picture of the station if you have one, else the game's view from there" : "The room that stands in for it, for the size and the camera"}
+                templateTitle={s.later ? "Your picture of the room as it was before" : s.views ? "Another picture of the station if you have one, else the game's view from there" : "The room that stands in for it, for the size and the camera"}
                 onTemplate={() => void template(s.slot)}
                 onPrompt={() => prompt(s.slot)}
                 onAdd={() => {
@@ -229,8 +252,8 @@ export function StationPictures(props: { source: AssetSource }) {
 }
 
 /** What the station shows there at the hour: your picture, the room that stands in, or what the game draws. */
-function StationPreview(props: { files: SceneFiles; hd: PlayHd | null; slot: StationSlot; hour: number; own: boolean }) {
-  const { files, hd, slot, hour, own } = props;
+function StationPreview(props: { files: SceneFiles; hd: PlayHd | null; slot: StationSlot; hour: number; own: boolean; made: boolean }) {
+  const { files, hd, slot, hour, own, made } = props;
   const ref = useRef<HTMLCanvasElement>(null);
   const [note, setNote] = useState("");
   useEffect(() => {
@@ -260,12 +283,12 @@ function StationPreview(props: { files: SceneFiles; hd: PlayHd | null; slot: Sta
         ctx.drawImage(small, 0, 0, c.width, c.height);
       }
       const outside = !!stationSlot(slot)!.views;
-      setNote(own ? "your picture" : frame ? (outside ? "not painted: your sietch from there" : "not painted: a room that stands in") : outside ? "not painted: the game's sietch" : "not painted: the game's cave");
+      setNote(own ? "your picture" : made ? "not painted: made from the room's picture" : frame ? (outside ? "not painted: your sietch from there" : "not painted: a room that stands in") : outside ? "not painted: the game's sietch" : "not painted: the game's cave");
     })().catch(() => live && setNote("couldn't draw it"));
     return () => {
       live = false;
     };
-  }, [files, hd, slot, hour, own]);
+  }, [files, hd, slot, hour, own, made]);
   return (
     <div style={{ position: "relative" }}>
       <canvas ref={ref} style={{ width: "100%", display: "block", borderRadius: 4, background: "#000", aspectRatio: `${ROOM_W} / ${ROOM_H}` }} data-testid={`station-preview-${slot.toLowerCase()}`} />

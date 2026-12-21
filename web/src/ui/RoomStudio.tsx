@@ -38,7 +38,7 @@ import { hdDone, hdIdsOf, PlacePicker } from "./RoomPlaces";
 import { EventPictures } from "./EventPictures";
 import { VehiclePictures } from "./VehiclePictures";
 import { StationPictures } from "./StationPictures";
-import { STATION_SLOTS, stationPicture } from "../game/hdStation";
+import { STATION_MAIN, stationPicture } from "../game/hdStation";
 import { VEHICLES, vehicleFiles } from "../game/hdVehicles";
 import { DESERT_VIEWS, DesertViews, desertViewsDone } from "./DesertViews";
 import { eventFiles, eventSlots } from "../game/hdEvents";
@@ -305,7 +305,7 @@ export function RoomStudio(props: { active?: boolean } = {}) {
   const toggleExtra = (k: NonNullable<typeof extra>) => () => setExtra((v) => (v === k ? null : k));
   const meetingPics = useMemo(() => eventFiles(pf.active?.files ?? []).size, [pf.active?.files]);
   const vehiclePics = useMemo(() => vehicleFiles(pf.active?.files ?? []).size, [pf.active?.files]);
-  const stationPics = useMemo(() => STATION_SLOTS.filter((s) => stationPicture(pf.active?.files ?? [], s.slot)).length, [pf.active?.files]);
+  const stationPics = useMemo(() => STATION_MAIN.filter((s) => stationPicture(pf.active?.files ?? [], s.slot)).length, [pf.active?.files]);
   const [placeMsg, setPlaceMsg] = useState("");
   const openPlace = async (name: string) => {
     setPlaceBusy(name);
@@ -608,7 +608,7 @@ export function RoomStudio(props: { active?: boolean } = {}) {
         desert={{ done: desertViewsDone(hdIds), of: DESERT_VIEWS.length, open: extra === "desert", onToggle: toggleExtra("desert") }}
         meetings={{ done: meetingPics, of: eventSlots(), open: extra === "meetings", onToggle: toggleExtra("meetings") }}
         vehicles={{ done: vehiclePics, of: VEHICLES.length, open: extra === "vehicles", onToggle: toggleExtra("vehicles") }}
-        station={{ done: stationPics, of: STATION_SLOTS.length, open: extra === "station", onToggle: toggleExtra("station") }}
+        station={{ done: stationPics, of: STATION_MAIN.length, open: extra === "station", onToggle: toggleExtra("station") }}
       />
       {extra === "desert" ? (
         <DesertViews source={source} />

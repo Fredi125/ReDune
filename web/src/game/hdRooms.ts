@@ -23,6 +23,7 @@ import {
   keyBackground,
   lookOutline,
   lookSprites,
+  atlasKey,
   makeStamps,
   slotCovers,
   packAtlas,
@@ -478,7 +479,7 @@ export async function buildCharAtlas(
     rects.set(p.look, { x: r.x / packed.width, y: r.y / packed.height, w: r.w / packed.width, h: r.h / packed.height });
     paths.set(p.look, p.path);
   }
-  const key = pics.map((p) => `${p.look}:${p.path}:${files.get(p.look)!.blob.size}`).join("|");
+  const key = atlasKey(pics.map((p) => ({ look: p.look, path: p.path, size: files.get(p.look)!.blob.size })), packed.rects);
   return { key, image: atlas as TexImageSource, width: packed.width, height: packed.height, rects, paths };
 }
 

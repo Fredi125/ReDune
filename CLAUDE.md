@@ -656,22 +656,31 @@ python3 tools/condit_decompiler.py samples/CONDIT.HSQ --chains
   placed by dragging with save / cancel / undo, each person's own
   template and prompt).
   **The old testing station** (Dec 2026, `engine/station.ts` +
-  `stationLayout.ts` / `stationRules.ts`, docs/engine.md): Celimyn-Tuek
-  (record 69, never found in the original) is an abandoned botanical
-  station you walk through like the palace: place kind 0x1F, whose layout
-  word DS:0x1402 (0x134C in the EXE, not saved) points at nine room
-  records of ours at DS:0xBC09 in the saved spare bytes 0xBC06..0xBC6D
-  ("RS", 1), which also hold its state, so it goes with the save. Found
-  from chapter 0x48 (from the air, or told of by people met in the
-  desert). Doors open as you work them out: generator (a harvester's
-  or ornithopter's cell) → long gallery (hunter-seeker) → vault (a sign
-  from the logbook's riddle, one of three crates) and weather room (storm
-  over a fortress / prospecting, every 4 days) → garden (3 waterings from
-  the cistern, then bulbs); the cistern's pump fills the two closest
-  wind-traps every 3 days. EVENTS.JSON `station`; pictures
-  `HD/STATION/<SLOT>.PNG` (`game/hdStation.ts`: put over the sietch's caves
-  and views only while the station is what you see; a room not painted
-  borrows one of the profile's, aged), Rooms tab → 🏚 Old station
+  `stationLayout.ts` / `stationRules.ts` / `stationSpots.ts`,
+  docs/engine.md): Celimyn-Tuek (record 69, never found in the original) is
+  an abandoned botanical station you walk through like the palace: place
+  kind 0x1F, whose layout word DS:0x1402 (0x134C in the EXE, not saved)
+  points at twelve room records of ours at DS:0xBC09 in the saved spare
+  bytes 0xBC06..0xBC6D ("RS", version 2; 19 left), which also hold its
+  state, so it goes with the save (version 1, nine rooms, is updated on
+  opening). Found from chapter 0x48 (from the air, or told of by people met
+  in the desert). Doors open as you work them out (`setDoors`): generator
+  (a harvester's or ornithopter's cell) → long gallery (hunter-seeker;
+  right the vault: a sign from the logbook's riddle, one of three crates)
+  and hangar → weather room (storm over a fortress / prospecting, every 4
+  days) → garden (3 waterings from the cistern, then bulbs); down from the
+  gallery the shaft (stairs from GameStage 0x4F, or Stilgar / Chani), the
+  worm hall (the teeth taken or laid to rest, the blue water) and the last
+  room: a thinking machine (a victory every 5 days for charisma −6, sealed,
+  or broken with an atomic, which ends the storms); the cistern's pump fills
+  the two closest wind-traps every 3 days. EVENTS.JSON `station` +
+  `charisma` deeds; pictures `HD/STATION/<SLOT>.PNG` (`game/hdStation.ts`:
+  put over the sietch's caves and views only while the station is what you
+  see; a room not painted borrows one of the profile's, aged; later looks
+  GATEOPEN / GALLERYOPEN / MACHINEBROKEN by the machine's state, drawn from
+  the room's picture until painted), clickable in the Play tab
+  (`stationSpots`, areas of the remastered pack's pictures; "look closer"
+  buttons in the Game tab), Rooms tab → 🏚 Old station
   (`ui/StationPictures.tsx`: switch, plan, template, prompt, add); the
   Game tab puts it into the running original (`game/stationLive.ts`,
   nothing written when DS:0x1402 isn't 0x134C or ours; checked with a
@@ -679,6 +688,15 @@ python3 tools/condit_decompiler.py samples/CONDIT.HSQ --chains
   every HD folder now (`HD_FOLDER_FILES`): village squares, quest people,
   new places' pictures and the camp's looks used to be lost when a pack
   was loaded or shared.
+- [ ] **All quests in the game's own interface, like the old station** (user
+  request, Dec 2026, to start once the current state is stable): the desert
+  meetings, permanent spots, village squares and the Mothers' council as the
+  station does it. Play tab: their choices are in the game's menu already
+  (`meetingItems`); to do: things to click in their pictures (like
+  `engine/stationSpots.ts`: areas per picture, a look at each) and the
+  dimmed reasons listed the same way. Game tab: the choices in the game's
+  menu panel look (`game/panelRender.ts`) over the paused game instead of
+  our box.
 - [ ] Stage 2: own emulator core with replacement gfx/music/sound drivers + a
   harness that diffs against the original. Stage 3: HD presentation. Stage 4:
   gradual logic port.

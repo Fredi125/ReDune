@@ -200,10 +200,13 @@ screen), sharp, on transparency, e.g. `CHAR_02_Thufir_Hawat_162x540.png`.
   Rooms tab → 🏜 Desert meetings → 🏘 Village squares.
 - **The old testing station** (`HD/STATION/<SLOT>.PNG`,
   `game/hdStation.ts`; Rooms tab → 🏚 Old station): GATE, QUARTERS, CISTERN,
-  HANGAR, GALLERY, CONTROL, VAULT, GARDEN and BLOOM, and from outside
-  `DOOR@09`, `NEAR@09`, `FAR@09` (daylight, recoloured by height). The game
-  draws a sietch's caves and views there; these go over them only at the
-  station. A room without one borrows a room of the profile, aged.
+  HANGAR, GALLERY, CONTROL, VAULT, GARDEN and BLOOM, SHAFT, WORMHALL and
+  MACHINE, and from outside `DOOR@09`, `NEAR@09`, `FAR@09` (daylight,
+  recoloured by height). The game draws a sietch's caves and views there;
+  these go over them only at the station. A room without one borrows a room
+  of the profile, aged. GATEOPEN, GALLERYOPEN and MACHINEBROKEN are the same
+  rooms later (made from the room's picture until they're painted);
+  `<SLOT>.JSON` places the people left there.
 - **Quest trails** (`HD/TRAIL/<PHASE>_<KIND>.PNG`, `game/trailClues.ts`):
   a path square's clue (DUNES_CAIRN, GREEN_DEWTRAP …); without a picture
   the clue is drawn over the desert view, with one it replaces the view in

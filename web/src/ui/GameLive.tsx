@@ -82,6 +82,8 @@ import { parsePlaces, PLACES_PATH, type PackPlace } from "../engine/places";
 import { HOME_KEY } from "../engine/spareSlot";
 import { SpareLive, type SpareView } from "../game/spareLive";
 import { ROOM_NAMES, stationDo, stationSeen, stationVisit, TALKERS, type StationChoice, type StationVisit } from "../engine/station";
+import { leadsOn, stationSpots, type StationSpot } from "../engine/stationSpots";
+import { slotNow } from "../game/hdStation";
 import { keepStation, STATION_RANGE, type StationLiveView, tellOfStation } from "../game/stationLive";
 import { gameStatus } from "../engine/status";
 import { EventsEditor } from "./PlayDesert";
@@ -150,6 +152,8 @@ const STATION_WAIT_MS = 1500;
 /** The old station's page over the paused game: what's in the room, what came of your choices. */
 interface StationPage {
   visit: StationVisit;
+  /** things in the room's own picture there's only something to see of (engine/stationSpots.ts) */
+  looks: StationSpot[];
   lines: string[];
 }
 
@@ -257,7 +261,7 @@ export function GameLive(props: {
   /** a meeting is open (the Game tab then hides its own "paused" button) */
   onMeeting: (open: boolean) => void;
   /** the old station: on your map (its pictures are worth loading), and what you see now (they're used) */
-  onStation?: (s: { found: boolean; inView: boolean }) => void;
+  onStation?: (s: { found: boolean; inView: boolean; machine: 0 | 1 | 2 | 3 }) => void;
   /** HD pictures are on (the meetings' own pictures are shown then) */
   hdOn?: boolean;
   /** where the game's picture is in the overlay host (CSS pixels) and the frame's height, for the meeting's picture */
@@ -318,7 +322,8 @@ export function GameLive(props: {
   const onStation = props.onStation;
   const stationFoundNow = !!station?.found;
   const stationInViewNow = !!station?.inView;
-  useEffect(() => onStation?.({ found: stationFoundNow, inView: stationInViewNow }), [stationFoundNow, stationInViewNow]); // eslint-disable-line react-hooks/exhaustive-deps
+  const machineNow = station?.machine ?? 0;
+  useEffect(() => onStation?.({ found: stationFoundNow, inView: stationInViewNow, machine: machineNow }), [stationFoundNow, stationInViewNow, machineNow]); // eslint-disable-line react-hooks/exhaustive-deps
   // the game has been on a while (then the screen says if the link isn't there)
   const lateRef = useRef(false);
   const [, setLate] = useState(false);
@@ -659,7 +664,7 @@ export function GameLive(props: {
       if (rulesReady.current && !meetingRef.current && !stationPageRef.current) {
         const sv = await keepStation(link, mem, sw[0] | (sw[1] << 8), rulesRef.current.station);
         if (stop) return;
-        setStation((was) => (was && was.on === sv.on && was.found === sv.found && was.inView === sv.inView && was.off === sv.off ? was : sv));
+        setStation((was) => (was && was.on === sv.on && was.found === sv.found && was.inView === sv.inView && was.machine === sv.machine && was.off === sv.off ? was : sv));
         stationRoomRef.current(mem, !!(screen.flag & 0x80));
       }
       observeRef.current(mem, steps);
@@ -766,6 +771,11 @@ export function GameLive(props: {
   };
   const stationRoomRef = useRef(stationRoomNow);
   stationRoomRef.current = stationRoomNow;
+  /** What can be looked at closer: only with the profile's own picture of the room on the screen (a stand-in shows another). */
+  const looksOf = (mem: GameMemory, v: StationVisit): StationSpot[] =>
+    props.hdOn !== false && slotNow(profiles.active?.files ?? [], mem)?.own
+      ? stationSpots(mem).filter((s) => s.look && !(s.act && v.choices.some((c) => c.id === s.act)) && !leadsOn(mem, s))
+      : [];
   /** Pause the game and show what's in the room. */
   const openStation = async () => {
     if (!link || meetingRef.current || stationPageRef.current) return;
@@ -779,7 +789,7 @@ export function GameLive(props: {
     const before = got.mem.clone();
     stationSeen(got.mem, v.room);
     await link.writeChanges(before, got.mem);
-    const page = { visit: v, lines: [v.text] };
+    const page = { visit: v, looks: looksOf(got.mem, v), lines: [v.text] };
     stationPageRef.current = page;
     setStationPage(page);
     props.onMeeting(true);
@@ -803,7 +813,7 @@ export function GameLive(props: {
     const text = stationDo(got.mem, rulesRef.current.station, c.id, events.rules.charisma);
     const n = await link.writeChanges(before, got.mem);
     const after = n < 0 ? page.visit : stationVisit(got.mem, rulesRef.current.station) ?? page.visit;
-    setStationPage({ visit: after, lines: [...page.lines, n < 0 ? "The game's memory couldn't be written: nothing was changed." : text] });
+    setStationPage({ visit: after, looks: looksOf(got.mem, after), lines: [...page.lines, n < 0 ? "The game's memory couldn't be written: nothing was changed." : text] });
   };
 
   /** A choice in a meeting: on the game's memory read now (the game is paused), written back after. */
@@ -1049,7 +1059,7 @@ export function GameLive(props: {
   const stationBox = props.overlayHost
     ? stationPage
       ? createPortal(
-          <div className="game-meeting" data-testid="game-station" data-room={stationPage.visit.room} onPointerDown={(e) => e.stopPropagation()} onKeyDown={(e) => e.stopPropagation()}>
+          <div className="game-meeting station-page" data-testid="game-station" data-room={stationPage.visit.room} onPointerDown={(e) => e.stopPropagation()} onKeyDown={(e) => e.stopPropagation()}>
             <p>
               <b>{stationPage.visit.name.replace(/^./, (c) => c.toUpperCase())}</b> <span className="muted small">(the old station, not in the original)</span>
             </p>
@@ -1058,7 +1068,7 @@ export function GameLive(props: {
             ))}
             {stationPage.visit.choices.some((c) => c.info || c.blocked) && (
               <ul className="game-meeting-choices" data-testid="game-station-choices">
-                {stationPage.visit.choices.map((c) => (
+                {stationPage.visit.choices.filter((c) => c.info || c.blocked).map((c) => (
                   <li key={c.id} className={c.blocked ? "choice-blocked" : undefined}>
                     <b>{c.action}</b>: {c.blocked ? <>can't — {c.blocked}.</> : c.info}
                   </li>
@@ -1075,6 +1085,16 @@ export function GameLive(props: {
                 ▶ Back to the game
               </button>
             </div>
+            {stationPage.looks.length > 0 && (
+              <div className="row small" style={{ gap: 4, flexWrap: "wrap", justifyContent: "center", marginTop: 6 }} data-testid="station-looks">
+                <span className="muted">look closer:</span>
+                {stationPage.looks.map((s) => (
+                  <button key={s.id} className="btn tiny" data-testid={`look-${s.id}`} onClick={() => setStationPage({ ...stationPage, lines: [...stationPage.lines, s.look] })}>
+                    {s.name.replace(/^(the|a|an) /, "")}
+                  </button>
+                ))}
+              </div>
+            )}
           </div>,
           props.overlayHost,
         )

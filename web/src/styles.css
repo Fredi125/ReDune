@@ -206,6 +206,8 @@ tr.clickable:hover { background: #ffffff08; cursor: pointer; }
 li.choice-blocked { color: #a3927a; }
 li.choice-blocked b { color: var(--muted); }
 .game-meeting.with-picture { top: auto; bottom: 8px; transform: translateX(-50%); max-height: 46%; background: #120c06e0; }
+/* the old station's page: wide and low, over the game's menu, so the room stays in view */
+.game-meeting.station-page { top: auto; bottom: 8px; transform: translateX(-50%); width: min(920px, calc(100% - 24px)); max-height: 60%; background: #120c06e8; }
 .game-hud-map { position: absolute; top: 36px; right: 8px; width: min(30%, 300px); padding: 4px; border-radius: 6px; background: #0b0805d9; border: 1px solid var(--border-hi); font-size: 11px; z-index: 4; cursor: default; }
 .game-hud-line { min-height: 1.3em; margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .game-hud-line.wrap { white-space: normal; }

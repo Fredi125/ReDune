@@ -19,8 +19,8 @@ import type { GameMemory } from "./memory";
 import { charismaDown, charismaUp } from "./troopWork";
 import { characters } from "./world";
 
-export type Deed = "water" | "passBy" | "rescue" | "patrol" | "test" | "cistern" | "botanists" | "deserters" | "child" | "childRefused" | "seeker" | "garden";
-export const DEED_NAMES: Deed[] = ["water", "passBy", "rescue", "patrol", "test", "cistern", "botanists", "deserters", "child", "childRefused", "seeker", "garden"];
+export type Deed = "water" | "passBy" | "rescue" | "patrol" | "test" | "cistern" | "botanists" | "deserters" | "child" | "childRefused" | "seeker" | "garden" | "wormTeeth" | "wormRest" | "machineUsed" | "machineSealed" | "machineBroken";
+export const DEED_NAMES: Deed[] = ["water", "passBy", "rescue", "patrol", "test", "cistern", "botanists", "deserters", "child", "childRefused", "seeker", "garden", "wormTeeth", "wormRest", "machineUsed", "machineSealed", "machineBroken"];
 
 /** What each deed is, and its raw charisma by default (the game shows half). */
 export const DEEDS: Record<Deed, { label: string; def: number }> = {
@@ -36,6 +36,11 @@ export const DEEDS: Record<Deed, { label: string; def: number }> = {
   childRefused: { label: "turning a sick child's mother away", def: -2 },
   seeker: { label: "catching the hunter-seeker in the old station by hand", def: 2 },
   garden: { label: "bringing the old station's garden into flower", def: 4 },
+  wormTeeth: { label: "taking the teeth of the dead worm under the old station", def: -4 },
+  wormRest: { label: "laying the dead worm's teeth to rest", def: 4 },
+  machineUsed: { label: "asking the machine under the old station for a victory", def: -6 },
+  machineSealed: { label: "sealing the machine in", def: 2 },
+  machineBroken: { label: "breaking the machine", def: 8 },
 };
 export const MAX_DEED = 20;
 
@@ -74,9 +79,9 @@ export const HARAH = 0x08;
 
 export const COMPANION_HELP: Record<number, string> = {
   [GURNEY]: "a patrol fight: your Fremen fight one army level better",
-  [STILGAR]: "a patrol fight one level better too; half as many stray Fremen again join; at a spice blow the worm comes half as often; a troop the Reverend Mothers raise after the Water of Life: a quarter more men",
+  [STILGAR]: "a patrol fight one level better too; half as many stray Fremen again join; at a spice blow the worm comes half as often; a troop the Reverend Mothers raise after the Water of Life: a quarter more men; in the old station's shaft he climbs the stairs without maker hooks",
   [THUFIR]: "stealing laser guns: the sentries see you half as often; he tells a deserter's lie",
-  [CHANI]: "the Reverend Mothers' test: she strikes out one wrong answer; a sick child in a village needs half the water",
+  [CHANI]: "the Reverend Mothers' test: she strikes out one wrong answer; a sick child in a village needs half the water; under the old station she climbs the stairs and knows the blue water",
   [HARAH]: "a cistern: half as much water again",
 };
 

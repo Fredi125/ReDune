@@ -420,22 +420,33 @@ same buttons as the meetings (⤓ template, 📋 prompt, 🖼 add…, ⤓, ✕),
 station's on/off switch. The prompt says what the room shows and where its
 ways on are, so the compass matches the picture. Attach the ⤓ template (for
 the size and the camera) and, for a room, your picture of the door too: the
-inside is built of the same rusted iron.
+inside is built of the same rusted iron. For the last room attach the shaft's
+picture: the metal down there is the same.
 
 | Picture | File | What to paint |
 |---|---|---|
 | At the door | `HD/STATION/DOOR@09.PNG` | the foot of the rusted walls, a great dark doorway in the middle |
 | Close by | `HD/STATION/NEAR@09.PNG` | the station across a hundred paces of sand |
 | From afar | `HD/STATION/FAR@09.PNG` | the whole station small under the sky |
-| Gate hall | `HD/STATION/GATE.PNG` | iron plates and drifts of sand; a steel door ahead, doorways left and right |
+| Gate hall | `HD/STATION/GATE.PNG` | leaning iron ribs and drifts of sand, a fallen wall plate, one clean round plate low on the right; a dark doorway ahead, gaps between the ribs left and right |
 | Quarters | `HD/STATION/QUARTERS.PNG` | stripped bunks, a logbook, smugglers' crates; stairs down in the back wall, a doorway on the right |
 | Cistern | `HD/STATION/CISTERN.PNG` | a black lake under an iron ceiling, an old pump, two pipes |
-| Hangar | `HD/STATION/HANGAR.PNG` | a fallen roof, an ancient ornithopter under a tarpaulin, a generator; a doorway on the left |
-| Long gallery | `HD/STATION/GALLERY.PNG` | iron arches and weak lamps; a door at the far end, a round vault door with four signs on the right |
-| Weather room | `HD/STATION/CONTROL.PNG` | brass dials and levers under dust; an iron shutter on the right |
+| Hangar | `HD/STATION/HANGAR.PNG` | a fallen roof, an ancient ornithopter under a tarpaulin, a generator; a doorway on the left, a stairway up to a hatch on the right |
+| Long gallery | `HD/STATION/GALLERY.PNG` | iron ribs running down into darkness, round plates without rust along both walls (the nearest on the right is the vault door) |
+| Weather room | `HD/STATION/CONTROL.PNG` | brass dials and levers under dust; an iron shutter on the right, the hatch back down on the left |
 | Seed vault | `HD/STATION/VAULT.PNG` | three crates on a plinth, wires to the blades over the door; the round door on the left |
 | Garden, dead | `HD/STATION/GARDEN.PNG` | a buried greenhouse, grey beds, one green shoot; the shutter on the left |
 | Garden, in flower | `HD/STATION/BLOOM.PNG` | the same greenhouse, green and full of water |
+| Shaft | `HD/STATION/SHAFT.PNG` | a vast round pit under an iron dome, dark metal without rust below the rim, eight round openings, cables down the middle; stairs down on the right |
+| Worm hall | `HD/STATION/WORMHALL.PNG` | a dead worm hung head down over a basin stained blue, winches, glass vessels, a rack of teeth; a doorway right of the middle |
+| The last room | `HD/STATION/MACHINE.PNG` | a bare round room of the same dark metal, a tall still machine without a face in the middle, round plates turned towards the viewer |
+| Gate hall, the plate open | `HD/STATION/GATEOPEN.PNG` | optional: the gate hall's picture with the round plate open |
+| Long gallery, a plate open | `HD/STATION/GALLERYOPEN.PNG` | optional: the gallery's picture with the third plate on the left open |
+| The last room, broken | `HD/STATION/MACHINEBROKEN.PNG` | optional: the last room's picture with the machine a dark, rusting heap |
+
+The four painted rooms can be clicked in the Play tab, at the places read off
+the remastered pack's pictures (`engine/stationSpots.ts`): keep things where
+they are when you repaint one.
 
 ## Quest trails (the squares of a path)
 

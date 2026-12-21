@@ -894,12 +894,17 @@ Not in the original: the sietch nobody finds is an abandoned building you
 walk through room by room, like the palace (`engine/station.ts`). It's one
 of the Emperor's botanical testing stations from before the spice, used
 later by the smugglers of the house of Tuek. "Iron rusts only where there
-is water."
+is water." It stands on something much older, dark metal that never rusts:
+in the shaft below it the botanists hung a worm, drowned it and took its
+teeth and its Water of Life. What told them how is a thinking machine from
+before the Butlerian Jihad, and when they understood what they were
+listening to they left in one night. The round plates on the walls are how
+it watches; the weather room can lean on storms because it does it.
 
 **Where it lives.** Record 69 with place kind (+8) **0x1F**, which no place
 of the game has. loc_03EFE @0x3EFE finds a room's exits through a word per
 kind at DS:0x13C4 + 2 · kind; for 0x1F that's **DS:0x1402**, 0x134C in the
-EXE (a sietch's layout). The station's nine records of 5 bytes
+EXE (a sietch's layout). The station's twelve records of 5 bytes
 `[section, up, right, down, left]` sit at **DS:0xBC09**, in 0x68 bytes
 DS:0xBC06..0xBC6D at the end of the saved dialogue area that DIALOGUE.HSQ
 (0x1190 of 0x11F8 bytes) doesn't fill: zero in every sample save, read by
@@ -907,25 +912,38 @@ nothing, and saved with the game.
 
 | Offset | Size | What |
 |---|---|---|
-| 0xBC06 | 3 | "RS", version 1 |
-| 0xBC09 | 45 | the rooms' records, changed as doors open |
-| 0xBC36 | 1 | flags: 1 power, 2 seeker gone, 4 crates, 8 logbook, 0x10 vault open, 0x20 shutter, 0x40 ornithopter mended, 0x80 bloom told |
-| 0xBC37 | 2 | rooms whose page was read (a bit each) |
-| 0xBC39 | 1 | the vault's sign, 0–3 |
-| 0xBC3A | 1 | waterings |
-| 0xBC3B | 10 | hours (DS:2) when the dial, the gallery, the pump, the weather room and the seedlings are ready again (0 = now) |
-| 0xBC45 | 1 | what was taken from the vault (1–3) |
+| 0xBC06 | 3 | "RS", version 2 |
+| 0xBC09 | 60 | the rooms' records, changed as doors open (`setDoors`, from what follows) |
+| 0xBC45 | 1 | flags: 1 power, 2 seeker gone, 4 crates, 8 logbook, 0x10 vault open, 0x20 shutter, 0x40 ornithopter mended, 0x80 garden in flower |
+| 0xBC46 | 2 | rooms whose page was read (a bit each) |
+| 0xBC48 | 1 | the vault's sign, 0–3 |
+| 0xBC49 | 1 | waterings |
+| 0xBC4A | 10 | hours (DS:2) when the dial, the gallery, the pump, the weather room and the seedlings are ready again (0 = now) |
+| 0xBC54 | 1 | what was taken from the vault (1–3) |
+| 0xBC55 | 1 | flags: 1 the stairs climbed, 2 the blue water shared, 4 something knocked back, 8 the satchel found |
+| 0xBC56 | 1 | the worm's teeth: 1 taken, 2 laid to rest |
+| 0xBC57 | 1 | the machine: 0 untouched, 1 used, 2 sealed, 3 broken |
+| 0xBC58 | 3 | victories it gave; the hour it can be asked again |
+
+19 bytes are left. Version 1 (Dec 2026) had nine rooms, 45 bytes, and its
+state 15 bytes lower, with the weather room up from the gallery: such a save
+is brought up to date as it's opened, in either tab, wherever Paul is
+(`update`), and what was done stays done.
 
 So everything done there goes with the save, and loading an older one brings
 the older station back. In plain DOSBox, without our tool, DS:0x1402 is the
 EXE's and the rooms are a sietch's caves; nothing else changes.
 
 ```
-              7 Weather room ── 9 Garden
+             12 The last room
+                   │
+             11 Worm hall
+                   │
+             10 Shaft
                    │
   4 Cistern   6 Long gallery ── 8 Seed vault
      │             │
-  3 Quarters ─ 2 Gate hall ──── 5 Hangar
+  3 Quarters ─ 2 Gate hall ──── 5 Hangar ── 7 Weather room ── 9 Garden
                    │
               1 At the door
 ```
@@ -938,19 +956,23 @@ sietch, or told of by people met in the desert (`stationRumour`, once). On
 foot only with a pack's longer walks (WORLD/DESERT.JSON): the original's
 steps never leave the place you came from. Its store is empty at first.
 
-* **Gate hall.** The steel door ahead opens once the generator runs.
+* **Gate hall.** The steel door ahead opens once the generator runs. LOOK
+  AT THE PLATE (what it's like says what became of the machine); under the
+  fallen wall plate a satchel: 1–2 bulbs and a warning, once.
 * **Quarters.** The logbook's riddle names the vault's sign (one of four,
   drawn when the station is made). The smugglers' crates: 2–3 laser guns
   and 2–3 krys knives for the closest sietch.
 * **Cistern.** With power, every 3 days: 20–35 water for each of the two
   closest wind-traps with room, or water for the garden.
 * **Hangar.** A power cell out of a free harvester or ornithopter of the
-  closest sietch with one starts the generator. For 500 kg the old
+  closest sietch with one starts the generator, which also opens the hatch
+  to the weather room. For 500 kg the old
   ornithopter is mended: a free one parked at the station.
 * **Long gallery.** A hunter-seeker hunts what moves: STAND STILL gets you
   past; snatching it is even odds (sure after the Water of Life, +charisma);
   running never works. A failure shuts the gallery for a day. Then the
-  vault's dial with the four signs: a wrong one jams it for 2 days.
+  vault's dial with the four signs: a wrong one jams it for 2 days. KNOCK
+  ON A PLATE: something knocks back, once.
 * **Seed vault.** Three crates, one can be taken: 10 bulbs, 3 weirding
   modules or 1 atomic. Then it shuts for good.
 * **Weather room.** The shutter to the garden. Every 4 days one of: a storm
@@ -958,8 +980,28 @@ steps never leave the place you came from. Its store is empty at first.
   spice at the three closest sietches prospected.
 * **Garden.** Three waterings bring it into flower (charisma, another
   picture: section 0x7C); then 4–6 bulbs every 4 days.
+* **Shaft.** Its stairs are taller than a man: from GameStage 0x4F (`climb`,
+  Paul's maker hooks), or with Stilgar or Chani along.
+* **Worm hall.** The last door opens by itself once you choose about the
+  teeth: 3–5 krys knives for the closest sietch and charisma −4, or +4 for
+  laying them to rest. The blue water, once, after the Water of Life or with
+  Chani: motivation +20–40 for your troops at one sietch.
+* **The last room.** The machine speaks of what you did with the teeth; the
+  Fremen with you stay outside. ASK IT FOR A VICTORY, every 5 days: 40–60 %
+  of the closest Harkonnen garrison marches into the desert, charisma −6;
+  after the third it can't be sealed or broken any more. SEAL IT IN:
+  charisma +2, shut for good. BREAK IT: a free atomic of the closest sietch
+  with one (the seed vault can supply it), charisma +8, motivation +15 for
+  every troop, and the weather room's storms and sands stop for good.
 
 A room's page opens by itself the first time, later with 🔎 Look round.
+**The pictures can be clicked** in the Play tab (`engine/stationSpots.ts`):
+the ways on, what the choices are about (a click makes a harmless one at
+once and opens the menu on the others), and things there's only something
+to see of. The areas are read off the remastered pack's pictures, so they
+count only where the profile's own picture is shown; on foot the gateway in
+NEAR and FAR leads back. In the Game tab the same looks are a row of
+buttons under the page ("look closer").
 What can't be done is dimmed with its reason. The map's card shows what's
 ready (`stationStatus`). Switched off (Rooms tab → 🏚 Old station, or
 `on: false`), Celimyn-Tuek is the original's hidden sietch again, once
@@ -968,7 +1010,8 @@ Paul isn't inside. The numbers, WORLD/EVENTS.JSON `station`:
 ```json
 { "station": { "on": true, "from": 72, "rumour": true, "lasers": [2, 3], "krys": [2, 3], "repair": 500,
     "water": [20, 35], "pump": 3, "jam": 2, "vault": { "atomics": 1, "weirding": 3, "bulbs": 10 },
-    "storm": [15, 30], "weather": 4, "waterings": 3, "bulbs": [4, 6], "seeds": 4 } }
+    "storm": [15, 30], "weather": 4, "waterings": 3, "bulbs": [4, 6], "seeds": 4,
+    "satchel": [1, 2], "climb": 79, "teeth": [3, 5], "blue": [20, 40], "victory": [40, 60], "ask": 5, "asks": 3, "morale": 15 } }
 ```
 
 **Its pictures** (`game/hdStation.ts`, `HD/STATION/<SLOT>.PNG`). The game
@@ -977,7 +1020,12 @@ DS0–DS4), so its pictures go over those, in a set of files of their own
 (`stationHdFiles`) used only while the station is what you see
 (`stationInView`): the profile's own caves stay the sietches'. A room
 nobody painted takes a room of the profile with its shape, drained and
-rusted. The outside views aren't painted over the sietch's, so they're
+rusted. All twelve caves of a sietch are taken, so a room that looks
+different later keeps its section byte and gets another file
+(`StationLook`, the machine's state): GATEOPEN and GALLERYOPEN once it was
+used, MACHINEBROKEN. Until they're painted they're made from the room's own
+picture (`openPlate` draws the hatch open). `HD/STATION/<SLOT>.JSON` says
+where people left there stand. The outside views aren't painted over the sietch's, so they're
 recoloured for the hour by height (`bandTransfer`).
 
 **In the original** (`game/stationLive.ts`): the live link writes the rooms,
@@ -989,7 +1037,8 @@ Checked with `test/station.test.ts` and in headless Chromium: the Play tab
 through every room and choice, and the Game tab with a stand-in
 DNCDPRG.EXE (a data segment from Stilgar.SAV and the frames the game would
 draw): the link puts it in, each room shows its picture, the choices write
-the program's memory, a sietch afterwards has its own pictures back. Not
+the program's memory (a game with the version 1 station gets the new rooms),
+a sietch afterwards has its own pictures back. Not
 yet checked with the real game.
 
 ### The status panel

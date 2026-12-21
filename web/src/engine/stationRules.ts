@@ -27,6 +27,20 @@ export interface StationRules {
   waterings: number;
   bulbs: [number, number];
   seeds: number;
+  /** the satchel under the fallen wall plate in the gate hall: bulbs, from..to */
+  satchel: [number, number];
+  /** the shaft's stairs: from this GameStage Paul climbs them with his maker hooks (before it Stilgar or Chani must be with him; 0: anyone can) */
+  climb: number;
+  /** the worm's teeth: krys knives, from..to */
+  teeth: [number, number];
+  /** the blue water: motivation each of your troops there gains, from..to */
+  blue: [number, number];
+  /** a victory from the machine: how many of a garrison's men it sends into the desert (%), days between two, and after how many it can't be sealed or broken any more */
+  victory: [number, number];
+  ask: number;
+  asks: number;
+  /** breaking the machine: motivation every troop of yours gains */
+  morale: number;
 }
 export const DEFAULT_STATION: StationRules = {
   on: true,
@@ -44,6 +58,14 @@ export const DEFAULT_STATION: StationRules = {
   waterings: 3,
   bulbs: [4, 6],
   seeds: 4,
+  satchel: [1, 2],
+  climb: 0x4f,
+  teeth: [3, 5],
+  blue: [20, 40],
+  victory: [40, 60],
+  ask: 5,
+  asks: 3,
+  morale: 15,
 };
 export const copyStation = (r: StationRules): StationRules => ({
   ...r,
@@ -53,6 +75,10 @@ export const copyStation = (r: StationRules): StationRules => ({
   vault: { ...r.vault },
   storm: [...r.storm],
   bulbs: [...r.bulbs],
+  satchel: [...r.satchel],
+  teeth: [...r.teeth],
+  blue: [...r.blue],
+  victory: [...r.victory],
 });
 
 /** WORLD/EVENTS.JSON `station`: the settings that are right; the wrong ones are reported and keep their default. */
@@ -70,12 +96,12 @@ export function readStation(v: unknown, problems: string[]): StationRules {
     if (typeof o[k] === "boolean") r[k] = o[k] as boolean;
     else problems.push(`station.${k} should be true or false`);
   };
-  const num = (k: "from" | "repair" | "pump" | "jam" | "weather" | "waterings" | "seeds", lo: number, hi: number) => {
+  const num = (k: "from" | "repair" | "pump" | "jam" | "weather" | "waterings" | "seeds" | "climb" | "ask" | "asks" | "morale", lo: number, hi: number) => {
     if (o[k] === undefined) return;
     if (int(o[k], lo, hi)) r[k] = o[k] as number;
     else problems.push(`station.${k} should be a whole number from ${lo} to ${hi}`);
   };
-  const range = (k: "lasers" | "krys" | "water" | "storm" | "bulbs", hi: number) => {
+  const range = (k: "lasers" | "krys" | "water" | "storm" | "bulbs" | "satchel" | "teeth" | "blue" | "victory", hi: number) => {
     const x = o[k];
     if (x === undefined) return;
     if (Array.isArray(x) && x.length === 2 && int(x[0], 0, hi) && int(x[1], 0, hi) && x[0] <= x[1]) r[k] = [x[0], x[1]];
@@ -95,6 +121,14 @@ export function readStation(v: unknown, problems: string[]): StationRules {
   range("water", 250);
   range("storm", 100);
   range("bulbs", 50);
+  num("climb", 0, 0xff);
+  num("ask", 1, 1000);
+  num("asks", 1, 200);
+  num("morale", 0, 100);
+  range("satchel", 50);
+  range("teeth", 50);
+  range("blue", 100);
+  range("victory", 100);
   if (o.vault !== undefined) {
     const x = o.vault as Record<string, unknown> | null;
     if (!x || typeof x !== "object" || Array.isArray(x)) problems.push("station.vault should be an object");
