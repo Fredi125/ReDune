@@ -878,7 +878,7 @@ export function GameLive(props: {
   const infoBox =
     mapInfoNow && iv && snap?.screen
       ? createPortal(
-          <div style={{ position: "absolute", left: iv.x, top: iv.y, width: iv.w, height: iv.h }} data-testid="game-map-info-box">
+          <div style={{ position: "absolute", left: iv.x, top: iv.y, width: iv.w, height: iv.h, pointerEvents: "none" }} data-testid="game-map-info-box">
             <MapInfoLayer
               info={mapInfoNow}
               pos={(lon, lat) => {
