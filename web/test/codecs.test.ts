@@ -222,7 +222,7 @@ import { evalExpr, evalCondit, type VarStore } from "../src/codecs/conditVM";
 import { buildDosboxConf, checkArgs, fitRect, KEY_CODES, mouseButton, pointerToDos } from "../src/game/config";
 import { buildPlate, buildMask, drawnTest, findRoom, matchFrame, ENTER, hdRoomId, hdRoomPath, parseHdRoomPath, isHdPath, hdViewPath, parseHdPath, pictureLight, skyFileOfRef, transitionMatch, ROOM_W, ROOM_H, SCREEN_H, hdViewId, MOSAIC_BANDS, MOSAIC_OFFSETS, mosaicMask, mosaicMatch, mosaicSource, type Mosaic, type MosaicBands, type Plate } from "../src/game/hdOverlay";
 import { bandTransfer, colourTransfer, coloursImage, findRoomLit, frameVotes, lightOf, packPalette, pickKey, refImage, refStats, relightPlate, skyLitPalette, SKY_IDS, tintPicture, indexHistogram } from "../src/game/hdSky";
-import { checkGameFiles, collectGameFiles, hideDatEntries, readZip, writeZip } from "../src/game/files";
+import { checkGameFiles, collectGameFiles, hideDatEntries, modifiedOf, readZip, saveClock, writeZip } from "../src/game/files";
 import {
   MANIFEST,
   exportProfileZip,
@@ -1581,6 +1581,8 @@ console.log("\nGame tab (DOSBox config, input, file loading):");
     ch.setUint32(0, 0x02014b50, true); ch.setUint16(10, e.method, true); ch.setUint32(16, crc, true);
     ch.setUint32(20, body.length, true); ch.setUint32(24, e.data.length, true); ch.setUint16(28, name.length, true);
     ch.setUint32(42, off, true);
+    // the EXE dated 21 Dec 2026, 14:32:10 (MS-DOS date and time), the archive undated
+    if (e.method === 0) ch.setUint16(12, (14 << 11) | (32 << 5) | 5, true), ch.setUint16(14, (46 << 9) | (12 << 5) | 21, true);
     parts.push(new Uint8Array(lh.buffer), name, body);
     central.push(new Uint8Array(ch.buffer), name);
     off += 30 + name.length + body.length;
@@ -1593,6 +1595,22 @@ console.log("\nGame tab (DOSBox config, input, file loading):");
   const zset = collectGameFiles(zipped);
   const datText = await zset.get("DUNE.DAT")?.blob.text();
   ok("zip: stored + deflated entries read back", checkGameFiles(zset).ready && datText === "dat ".repeat(500), `${zipped.length} entries`);
+  ok(
+    "zip: an entry's date is kept (MS-DOS date/time, local), none when it has none",
+    zset.get("DNCDPRG.EXE")?.modified === new Date(2026, 11, 21, 14, 32, 10).getTime() && zset.get("DUNE.DAT")?.modified === undefined,
+  );
+  {
+    const picked = new File(["x"], "DUNE37S1.SAV", { lastModified: 1766327530000 });
+    const g = { path: "DUNE37S1.SAV", blob: picked as Blob };
+    ok("a picked file's date: modified, else the File's own; a plain Blob has none", modifiedOf(g) === 1766327530000 && modifiedOf({ path: "A", blob: blob("a") }) === undefined && modifiedOf({ path: "A", blob: blob("a"), modified: 5 }) === 5);
+    const stilgarSav = join(ROOT, "Stilgar.SAV");
+    if (existsSync(stilgarSav)) {
+      const bytes = readFileSync(stilgarSav);
+      const c = await saveClock(new Blob([bytes]));
+      const sv = new DuneSave(new Uint8Array(bytes));
+      ok("a save's clock from its first word (DS:2), as the Save editor reads it", !!c && c.day === sv.day && c.hour === sv.hour, `day ${c?.day}, hour ${c?.hour}`);
+    }
+  }
   let zipErr = "";
   try {
     await readZip(new Blob(["not a zip at all"]));

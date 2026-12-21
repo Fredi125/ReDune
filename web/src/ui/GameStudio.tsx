@@ -39,6 +39,8 @@ import {
   keyOf,
   readZip,
   sha256Hex,
+  modifiedOf,
+  saveClock,
   type GameFile,
   type GameFileSet,
 } from "../game/files";
@@ -83,6 +85,8 @@ const DEFAULTS: Settings = {
 };
 const SETTINGS_KEY = "redune.game.settings";
 const REMEMBER_KEY = "redune.game.remember";
+/** whether the profile's list of changed files is unfolded (folded by default) */
+const PROFILE_FILES_KEY = "redune.game.profileFiles";
 const CYCLE_OPTIONS: { v: CyclesSetting; label: string }[] = [
   { v: 10000, label: "10 000 (slow PC)" },
   { v: 20000, label: "20 000 (recommended)" },
@@ -150,6 +154,42 @@ function ScreenshotMenu(props: { disabled: boolean; onShot: (original: boolean) 
 }
 
 /** Four corners pointing out. */
+/**
+ * When a save was written (date and time on this computer) and the game's own
+ * clock in it (day and hour, the file's first word DS:2).
+ */
+function SaveWhen({ file }: { file: GameFile }) {
+  const [clock, setClock] = useState<{ day: number; hour: number } | null>(null);
+  useEffect(() => {
+    let live = true;
+    saveClock(file.blob)
+      .then((c) => live && setClock(c))
+      .catch(() => {});
+    return () => {
+      live = false;
+    };
+  }, [file.blob]);
+  const at = modifiedOf(file);
+  const when = at ? new Date(at) : null;
+  return (
+    <span className="small" data-testid="save-when" style={{ whiteSpace: "nowrap" }}>
+      {when ? (
+        <span title={when.toLocaleString()}>{when.toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })}</span>
+      ) : (
+        <span className="muted" title="Kept before saves had dates: the date shows from the next time the game writes this save.">
+          date unknown
+        </span>
+      )}
+      {clock && (
+        <span className="muted" title="The game's clock in this save">
+          {" "}
+          · day {clock.day}, hour {clock.hour}
+        </span>
+      )}
+    </span>
+  );
+}
+
 function FullscreenIcon() {
   return (
     <svg className="icon" viewBox="0 0 16 16" width="14" height="14" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
@@ -174,6 +214,12 @@ export function GameStudio(props: { active?: boolean }) {
   const repoPacks = useRepoPacks();
   // On unless the player turned it off: the files only ever live in this browser.
   const [remember, setRemember] = useState<boolean>(() => readLocal(REMEMBER_KEY, { on: true }).on);
+  const [profileFilesOpen, setProfileFilesOpen] = useState<boolean>(() => readLocal(PROFILE_FILES_KEY, { open: false }).open);
+  const toggleProfileFiles = () =>
+    setProfileFilesOpen((v) => {
+      writeLocal(PROFILE_FILES_KEY, { open: !v });
+      return !v;
+    });
   const [settings, setSettings] = useState<Settings>(() => readLocal(SETTINGS_KEY, DEFAULTS));
   const [exeInfo, setExeInfo] = useState<{ hash: string; version: string | null } | null>(null);
   const [status, setStatus] = useState("");
@@ -508,7 +554,7 @@ export function GameStudio(props: { active?: boolean }) {
     if (/\.ZIP$/.test(path)) {
       addEntries([{ path, blob }], path);
     } else if (isSave(path) || path === "DNCDPRG.EXE") {
-      addFiles([{ path, blob }]);
+      addFiles([{ path, blob, modified: Date.now() }]);
       setStatus(
         isSave(path)
           ? `${path} added to your game files. Start Dune and load it from the game's own load menu.`
@@ -850,7 +896,7 @@ export function GameStudio(props: { active?: boolean }) {
           const old = new Uint8Array(await prev.blob.arrayBuffer());
           if (old.every((b, i) => b === bytes[i])) continue;
         }
-        changed.push({ path: name, blob: new Blob([bytes.slice().buffer]) });
+        changed.push({ path: name, blob: new Blob([bytes.slice().buffer]), modified: Date.now() });
         lastSave.current = name;
       }
       if (changed.length) {
@@ -1399,8 +1445,46 @@ export function GameStudio(props: { active?: boolean }) {
                 ↺ Back to original game
               </button>
             </div>
+            {profile.files.length > 0 &&
+              (() => {
+                // the folded line: how many files of each kind, their size, and any HD picture not used
+                const hdN = profile.files.filter((f) => isHdPath(f.path)).length;
+                const worldN = profile.files.filter((f) => isWorldFile(f.path)).length;
+                const gameN = profile.files.length - hdN - worldN;
+                const bytes = profile.files.reduce((n, f) => n + f.blob.size, 0);
+                const unused = hdRooms ? profile.files.filter((f) => isHdPath(f.path) && hdRooms.problems.some((r) => r.path === f.path)).length : 0;
+                const last = Math.max(...profile.files.map((f) => f.updated));
+                const parts = [
+                  gameN && `${gameN} game file${gameN === 1 ? "" : "s"}`,
+                  hdN && `${hdN} HD picture${hdN === 1 ? "" : "s"}`,
+                  worldN && `${worldN} world file${worldN === 1 ? "" : "s"}`,
+                ].filter(Boolean);
+                return (
+                  <div className="row small" style={{ marginTop: 8, gap: 8 }}>
+                    <button
+                      className="btn"
+                      onClick={toggleProfileFiles}
+                      aria-expanded={profileFilesOpen}
+                      data-testid="profile-files-toggle"
+                      title={profileFilesOpen ? "Fold the list of changed files" : "Show every changed file (edit, download or put back the original)"}
+                    >
+                      {profileFilesOpen ? "▾ Hide" : "▸ Show"} the {profile.files.length} changed file{profile.files.length === 1 ? "" : "s"}
+                    </button>
+                    <span className="muted">
+                      {parts.join(", ")} · {formatSize(bytes)} · last change{" "}
+                      {new Date(last).toLocaleString(undefined, { dateStyle: "short", timeStyle: "short" })}
+                    </span>
+                    {unused > 0 && (
+                      <span className="warn">
+                        {unused} HD picture{unused === 1 ? "" : "s"} not used{profileFilesOpen ? "" : ": show the files to see why"}
+                      </span>
+                    )}
+                  </div>
+                );
+              })()}
             {profile.files.length ? (
-              <table style={{ marginTop: 8 }}>
+              profileFilesOpen && (
+                <table style={{ marginTop: 8 }} data-testid="profile-files">
                 <tbody>
                   {profile.files.map((f) => {
                     const k = keyOf(f.path);
@@ -1450,6 +1534,7 @@ export function GameStudio(props: { active?: boolean }) {
                   })}
                 </tbody>
               </table>
+              )
             ) : (
               <div className="small muted" style={{ marginTop: 8 }}>
                 No changes yet. Edit something in a Studio tab (Text, Sprites, Rooms, Music, …) and press “▶ Use in game”.
@@ -1557,6 +1642,7 @@ export function GameStudio(props: { active?: boolean }) {
                 <tr key={k}>
                   <td className="mono">{f.path}</td>
                   <td className="muted">{formatSize(f.blob.size)}</td>
+                  <td>{isSave(k) && <SaveWhen file={f} />}</td>
                   <td>
                     {k === "DNCDPRG.EXE" &&
                       (exeInfo ? (
@@ -1602,7 +1688,7 @@ export function GameStudio(props: { active?: boolean }) {
               ))}
               {otherCount > 0 && (
                 <tr>
-                  <td className="muted small" colSpan={4}>
+                  <td className="muted small" colSpan={5}>
                     + {otherCount.toLocaleString()} other file{otherCount === 1 ? "" : "s"}
                     {voiceRows ? ` (${voiceRows.toLocaleString()} voices)` : ""}
                   </td>

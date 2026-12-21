@@ -321,7 +321,7 @@ python3 tools/condit_decompiler.py samples/CONDIT.HSQ --chains
   Scale2x / Scale4x (EPX passes) / CRT, 4:3 or square, integer scaling; own
   AudioWorklet ring buffer; keyboard (GLFW codes) + absolute mouse (0..1).
   Folder / files / zip / drag-drop loading, IndexedDB cache (on by default,
-  opt-out), saves copied out every 2 s while running, on page hide and on Stop; Archive → "▶ Play in Game tab", Save editor ↔ Game.
+  opt-out), saves copied out every 2 s while running, on page hide and on Stop (dated when copied, kept with the file; the table shows each save's date and its game clock, DS:2 = the file's first word); Archive → "▶ Play in Game tab", Save editor ↔ Game.
   Verified with a self-made DOS test COM (mode 13h, int 33h, int 16h, OPL tone,
   file write) in headless Chromium, dev + production build, 300 MB DUNE.DAT boots
   in ~1.2 s. **Not yet verified with the real DNCDPRG.EXE** (not in gamedata/).
