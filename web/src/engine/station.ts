@@ -727,7 +727,7 @@ export function roomPage(mem: GameMemory, rules: StationRules, room: number, dee
       const busy = wait(mem, PRESS_AT);
       const cells = [there(mem, 0) ? "" : "a harvester", there(mem, 1) ? "" : "an ornithopter"].filter(Boolean);
       return visit(
-        `Half the roof has come down with the dune on top of it. ${mended ? "Where the old ornithopter stood there's only an oil stain." : "An ornithopter older than any you've flown sits under a tarpaulin with a broken wing."} ${power ? "Behind it the generator runs, and a few lamps burn yellow along the wall." : "Behind it stands a generator, whole, with its power cell long dead. Any machine's cell would start it."}${press ? " Along the back wall the press is warm, and there's metal in its jaws." : power ? " Along the back wall stands a press for forging machine parts, whole, but without a cutting head." : ""} ${up} Behind you an iron stair goes down through the floor, and the air that comes up it is damp.`,
+        `Half the roof has come down with the dune on top of it. ${mended ? "Of the old ornithopter there's only the tarpaulin left, and a broken wing." : "An ornithopter older than any you've flown sits under a tarpaulin with a broken wing."} ${power ? "Behind it the generator runs, and a few lamps burn yellow along the wall." : "Behind it stands a generator, whole, with its power cell long dead. Any machine's cell would start it."}${press ? " Along the back wall the press is warm, and there's metal in its jaws." : power ? " Along the back wall stands a press for forging machine parts, whole, but without a cutting head." : ""} ${up} Behind you an iron stair goes down through the floor, and the air that comes up it is damp.`,
         [
           ...(power
             ? []

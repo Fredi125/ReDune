@@ -89,7 +89,8 @@ import { HOME_KEY, SLOT } from "../engine/spareSlot";
 import { SpareLive, type SpareView } from "../game/spareLive";
 import { ROOM_NAMES, stationDo, stationSeen, stationVisit, TALKERS, type StationChoice, type StationVisit } from "../engine/station";
 import { keepFind, type StationWorld } from "../engine/robot";
-import { leadsOn, spotAt, stationSpots, type StationSpot } from "../engine/stationSpots";
+import { leadsOn, spotAt, stationSpots, type StationSpot, wayWords } from "../engine/stationSpots";
+import { eventSpots, type MeetingSpot, meetingSpotAt, squareSpots } from "../engine/meetingSpots";
 import { lookKey, NEW_LOOK, slotNow, type StationLook } from "../game/hdStation";
 import { putStationFigure } from "../game/stationFigure";
 import { keepStation, openDoors, STATION_RANGES, type StationLiveView, tellOfStation, workRooms } from "../game/stationLive";
@@ -623,7 +624,7 @@ export function GameLive(props: {
     };
   }, [hdIndex, sceneFiles, onTile]);
   const tileMeeting = meeting && isFind(meeting.e) && meeting.e.village && tile && meeting.e.village.tile === tile.tile ? meeting.e : null;
-  const [tileCanvas, setTileCanvas] = useState<{ canvas: HTMLCanvasElement; hd: boolean } | null>(null);
+  const [tileCanvas, setTileCanvas] = useState<{ canvas: HTMLCanvasElement; hd: boolean; path: string | null; owner: Int16Array } | null>(null);
   useEffect(() => {
     const mem = snapRef.current?.mem;
     if (!tile || !mem) {
@@ -864,11 +865,19 @@ export function GameLive(props: {
   };
   const stationRoomRef = useRef(stationRoomNow);
   stationRoomRef.current = stationRoomNow;
-  /** What can be looked at closer: only with the profile's own picture of the room on the screen (a stand-in shows another). */
+  /** What can be clicked in the room: only with the profile's own picture of it on the screen (a stand-in shows another). */
   const looksOf = (mem: GameMemory, v: StationVisit): StationSpot[] =>
     props.hdOn !== false && slotNow(profiles.active?.files ?? [], mem)?.own
-      ? stationSpots(mem).filter((s) => s.look && !(s.act && v.choices.some((c) => c.id === s.act)) && !leadsOn(mem, s))
+      ? stationSpots(mem, v.choices).map((s) => (leadsOn(mem, s) ? { ...s, look: wayWords(mem, s), menu: undefined, act: undefined } : s))
       : [];
+  /** A click on something in the room: what it does when that costs nothing, else a look at it (what costs something is a line of the menu). */
+  const lookAtSpot = (s: StationSpot) => {
+    const page = stationPage;
+    if (!page) return;
+    const act = page.visit.choices.find((c) => c.id === s.act);
+    if (act && !act.blocked) return void chooseStation(act);
+    setStationPage({ ...page, lines: [...page.lines, act ? itemWords({ ...act, text: act.action })! : s.look] });
+  };
   /** Pause the game and show what's in the room. */
   const openStation = async () => {
     if (!link || meetingRef.current || stationPageRef.current) return;
@@ -1102,6 +1111,24 @@ export function GameLive(props: {
       { id: "refuse", text: "REFUSE", run: () => void choose("refuse") },
     ];
   };
+  /** What can be clicked in the meeting's picture (engine/meetingSpots.ts): the profile's own, or the people on a village's square. */
+  const meetingLooks = (m: Meeting): { spots: MeetingSpot[]; at: (x: number, y: number) => MeetingSpot | null } => {
+    const sq = isFind(m.e) ? m.e.village : undefined;
+    const own = !!tileCanvas?.path?.toUpperCase().startsWith("HD/VILLAGE/");
+    const spots = sq ? (tileCanvas ? squareSpots(sq.view, sq.tile, m.e).filter((s) => own || s.figure !== undefined) : []) : eventCanvas ? eventSpots(m.e.kind, m.e, isFind(m.e) ? m.e.camp?.stage : undefined) : [];
+    const figure = (x: number, y: number) => {
+      const n = sq && tileCanvas ? OWNER_FIGURE - tileCanvas.owner[y * 320 + x] : -1;
+      return n >= 0 && n < 16 ? n : -1;
+    };
+    return { spots, at: (x, y) => meetingSpotAt(spots, x, y, figure) };
+  };
+  /** A click on one of them: what's lying there is taken, else a look at it. */
+  const lookInMeeting = (m: Meeting, s: MeetingSpot) => {
+    const act = s.act ? m.choices?.find((c) => c.id === s.act) : undefined;
+    if (act && !act.blocked) return void choose(act.id);
+    setMeeting({ ...m, lines: [...m.lines, act ? itemWords({ ...act, text: act.action })! : s.look] });
+  };
+  const looks = meeting && meeting.e.stage !== "done" ? meetingLooks(meeting) : null;
   const overlay =
     meeting && props.overlayHost
       ? createPortal(
@@ -1121,6 +1148,7 @@ export function GameLive(props: {
             lines={meeting.lines}
             most={linesOver(meeting.e.figures)}
             items={meetingItems(meeting)}
+            spots={looks?.spots.map((s) => ({ id: s.id, name: s.name, at: (x: number, y: number) => looks.at(x, y)?.id === s.id, run: () => lookInMeeting(meeting, s) }))}
             onRead={meeting.e.stage === "done" ? () => void choose("close") : undefined}
             onLeave={meeting.e.stage === "done" ? () => void choose("close") : isFind(meeting.e) ? () => void choose("walk") : undefined}
             testid="game-meeting"
@@ -1149,7 +1177,7 @@ export function GameLive(props: {
               id: s.id,
               name: s.name,
               at: (x: number, y: number) => spotAt(stationPage.looks, x, y)?.id === s.id,
-              run: () => setStationPage({ ...stationPage, lines: [...stationPage.lines, s.look] }),
+              run: () => lookAtSpot(s),
             }))}
             onLeave={closeStation}
             testid="game-station"

@@ -66,14 +66,14 @@ export function villageTileScene(mem: GameMemory, files: SceneFiles, view: numbe
  * with the people at their spots (PlayHd.compose); without, the game's
  * pixels at 320×152 (scale it up sharp).
  */
-export async function drawVillageTile(scene: Scene, hd: PlayHd | null): Promise<{ canvas: HTMLCanvasElement; hd: boolean; path: string | null }> {
+export async function drawVillageTile(scene: Scene, hd: PlayHd | null): Promise<{ canvas: HTMLCanvasElement; hd: boolean; path: string | null; /** who's where, 320×152 (scene.ts OWNER_FIGURE − n: the n-th of the people) */ owner: Int16Array }> {
   const frame = hd ? await hd.compose(scene, null, undefined, true) : null;
-  if (frame) return { canvas: frame.canvas as HTMLCanvasElement, hd: true, path: frame.path };
+  if (frame) return { canvas: frame.canvas as HTMLCanvasElement, hd: true, path: frame.path, owner: frame.owner };
   const c = document.createElement("canvas");
   c.width = ROOM_W;
   c.height = ROOM_H;
   c.getContext("2d")!.putImageData(new ImageData(sceneRgba(scene, ROOM_H), ROOM_W, ROOM_H), 0, 0);
-  return { canvas: c, hd: false, path: null };
+  return { canvas: c, hd: false, path: null, owner: scene.owner };
 }
 
 /** What each village's close view shows (VIL1..6), for the prompts. */

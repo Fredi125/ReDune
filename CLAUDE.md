@@ -49,6 +49,7 @@ dune1992-re/
 │   ├── src/game/           ← Game tab: DOSBox boot (emulators pkg), WebGL filters, audio, input, file loading, live memory link
 │   ├── src/engine/         ← the game's logic rebuilt (Play tab): memory, world (walk), events (leave/arrive), talk, lines, actions, story (chapters, book), smuggler (shop, bills), travel (map, flying), places (new places from packs), desert (on foot), troops, encounters (desert meetings), villages (village squares: market day, a sick child), station + robot (the old testing station), panel (menus, compass, dial), globe (map screen, globe, results), density (SEE SPICE DENSITY), mapTroops (troops on the map), troopTalk (FIND PROSPECTORS, troop contacts), troopOrders (occupation, equipment, moving troops), hourly + troopWork (the hourly update), emperor (shipments, messages), raids, news, ending, music (songs, sounds), random, scene, text
 │   ├── test/stationBoard.test.ts ← the old station's status board: what's on it at every stage
+│   ├── test/spots.test.ts  ← things to click in the station's, the meetings' and the villages' pictures
 │   ├── test/transitions.test.ts ← HD pictures through every screen effect, the ornithopter's flight
 │   └── test/codecs.test.ts ← Byte-for-byte cross-check against lib/ using gamedata (83 checks)
 ├── docs/               ← Technical documentation
@@ -664,7 +665,7 @@ python3 tools/condit_decompiler.py samples/CONDIT.HSQ --chains
   bubble stays above their heads (`linesOver`).
   **The old testing station** (Dec 2026, `engine/station.ts` +
   `stationWest.ts` / `stationUse.ts` / `stationLayout.ts` / `stationRules.ts` /
-  `stationHelp.ts` / `stationSpots.ts`, docs/engine.md): Celimyn-Tuek (record 69, never found in the original) is
+  `stationHelp.ts` / `stationSpots.ts` / `stationThings.ts`, docs/engine.md): Celimyn-Tuek (record 69, never found in the original) is
   an abandoned botanical station you walk through like the palace: place
   kind 0x1F, whose layout word DS:0x1402 (0x134C in the EXE, not saved)
   points at 44 room records of ours in 256 unused zero bytes of the EXE's
@@ -747,8 +748,16 @@ python3 tools/condit_decompiler.py samples/CONDIT.HSQ --chains
   their choices are the lines of its menu, with what a choice takes or why it
   can't be made while the pointer is on it (`game/bubble.ts`,
   `ui/QuestScreen.tsx`; Play tab in the menu itself, Game tab drawn over the
-  paused game in the colours its panel has). Still open: things to click in
-  the meetings' pictures like the station's (`engine/stationSpots.ts`).
+  paused game in the colours its panel has).
+- [x] **Things to click in every picture** (Dec 2026, docs/engine.md): all 44
+  station rooms (`engine/stationSpots.ts` + `stationThings.ts`: `way`, `act` =
+  done at once because it costs nothing, `menu` = opens the menu on it,
+  `look`), the desert meetings', the camp's and the village squares' pictures
+  (`engine/meetingSpots.ts`; people on a square by their figure), both tabs.
+  Areas = the Remaster pack's pictures (320×152): repaint a room with another
+  layout and they move. A spy among the deserters can be told by looking.
+  `test/spots.test.ts` walks every room at 18 stages: each choice has its
+  thing, each way its place, nothing hidden, everything says something.
 - [ ] **The robot's third ending, "Hand it over"** (user, Dec 2026: wait, it
   might break lots of game mechanics): the machine gets its pattern back and
   the ninety-nine moulds close. Needs a design with the user before it's

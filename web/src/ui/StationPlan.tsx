@@ -3,7 +3,9 @@
  * `stationPlan`), once the plan from the records office is in your hands: the
  * rooms you've been in (brighter with their lamps on), the ways you've seen
  * and not taken, the shut doors.
- * Over the game's picture in both tabs, folded away with a click.
+ * Over the game's picture in both tabs, folded away with a click. What's
+ * behind it can still be pointed at and clicked (`under`): the plan passes
+ * it on, and fades while there's something there.
  */
 import { useMemo } from "react";
 import type { GameMemory } from "../engine/memory";
@@ -17,8 +19,8 @@ const H = 13;
 const DX = 27;
 const DY = 20;
 
-export function StationPlan(props: { mem: GameMemory; rev: unknown; open: boolean; onOpen: (v: boolean) => void; at?: { left: number; top: number } }) {
-  const { mem, open, onOpen } = props;
+export function StationPlan(props: { mem: GameMemory; rev: unknown; open: boolean; onOpen: (v: boolean) => void; at?: { left: number; top: number }; under?: { move: (e: React.MouseEvent) => void; click: (e: React.MouseEvent) => void; leave: () => void; /** there's something at the pointer */ over: boolean } }) {
+  const { mem, open, onOpen, under } = props;
   const here = stationRoom(mem);
   const plan = useMemo(() => (here !== null && hasPlan(mem) ? stationPlan(mem) : null), [mem, props.rev, here]); // eslint-disable-line react-hooks/exhaustive-deps
   if (!plan || here === null) return null;
@@ -50,7 +52,18 @@ export function StationPlan(props: { mem: GameMemory; rev: unknown; open: boolea
   const at = (x: number, y: number) => ({ x: (x - x0) * DX + 8 + W / 2, y: (y - y0) * DY + 8 + H / 2 });
   const name = (n: number) => (ROOM_NAMES[n] ?? "").replace(/^(the|a) /, "");
   return (
-    <div className="station-plan" data-testid="station-plan-view" style={props.at} {...stop} onClick={(e) => e.stopPropagation()}>
+    <div
+      className="station-plan"
+      data-testid="station-plan-view"
+      style={{ ...props.at, ...(under?.over ? { opacity: 0.4, cursor: "pointer" } : null) }}
+      {...stop}
+      onMouseMove={under?.move}
+      onMouseLeave={under?.leave}
+      onClick={(e) => {
+        e.stopPropagation();
+        under?.click(e);
+      }}
+    >
       <svg width={w} height={h} viewBox={`0 0 ${w} ${h}`} style={{ display: "block", maxWidth: "100%" }}>
         {plan.ways.map((way) => {
           const [ax, ay] = STATION_PLAN[way.from];
@@ -102,7 +115,14 @@ export function StationPlan(props: { mem: GameMemory; rev: unknown; open: boolea
       </svg>
       <div className="station-plan-foot">
         <span data-testid="station-plan-here">{name(here)}</span>
-        <button className="station-plan-hide" title="Fold the plan away" onClick={() => onOpen(false)}>
+        <button
+          className="station-plan-hide"
+          title="Fold the plan away"
+          onClick={(e) => {
+            e.stopPropagation();
+            onOpen(false);
+          }}
+        >
           –
         </button>
       </div>

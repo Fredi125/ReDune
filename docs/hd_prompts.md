@@ -506,9 +506,10 @@ room as it was, with its lamps on if you have that one.
 | Drying room, a seed school | `HD/STATION/DRYINGINUSE.PNG` | trays of wet soil with seedlings under the hanging plants |
 | Records office, a chart room | `HD/STATION/RECORDSINUSE.PNG` | the floor clear, charts of the dunes from ceiling to floor |
 
-The four painted rooms can be clicked in the Play tab, at the places read off
-the Remaster pack's pictures (`engine/stationSpots.ts`): keep things where
-they are when you repaint one.
+All of the station's rooms can be clicked, and so can the desert meetings'
+pictures (`HD/EVENT/`) and the village squares, at the places read off the
+Remaster pack's pictures (`engine/stationSpots.ts`, `stationThings.ts`,
+`meetingSpots.ts`): keep things where they are when you repaint one.
 
 ## Quest trails (the squares of a path)
 

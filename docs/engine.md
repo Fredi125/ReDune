@@ -533,6 +533,19 @@ the save the game wrote last.
 
 ### Meetings in the desert
 
+**Their pictures can be clicked, too** (`engine/meetingSpots.ts`, both tabs):
+four to seven things in each of the fifteen `HD/EVENT/` pictures (the camp in
+all five looks) and on each of the twelve village squares, there with a
+meeting or, in the Play tab, without one. A click says what there is to see,
+often a hint at what a choice is about; only what's lying there for the
+taking is taken by it (the spice cache, a wreck's weapons rack, an old
+cistern). The people on a village's square are found by their figure,
+wherever `HD/VILLAGE/<TILE><n>.JSON` puts them. A **spy among the
+deserters** gives himself away to whoever looks closely: one of the three
+nearest has something that doesn't fit (before: only Paul's powers or Thufir
+could tell). The areas are the Remaster pack's, as in the old station.
+Tests: `web/test/spots.test.ts`.
+
 Not in the original: `WORLD/EVENTS.JSON` in the profile, every meeting on
 unless the file turns it off (switches on each meeting's card in the Rooms
 tab → 🏜 Desert meetings, in the Play tab's desert panel and the Game tab's
@@ -1206,13 +1219,22 @@ the machine's room, SEND IT IN: the machine is broken as by an atomic, and
 the robot with it.
 
 A room's page opens by itself the first time, later with 🔎 Look round.
-**The pictures can be clicked** in the Play tab (`engine/stationSpots.ts`):
-the ways on, what the choices are about (a click makes a harmless one at
-once and opens the menu on the others), and things there's only something
-to see of. The areas are read off the Remaster pack's pictures, so they
-count only where the profile's own picture is shown; on foot the gateway in
-STEP1–STEP4 leads back. In the Game tab they're clicked in the picture while
-the room's page is open.
+**The pictures can be clicked** in every room (`engine/stationSpots.ts` the
+gate hall and the way down to the worm, `stationThings.ts` all the others;
+about 285 things): the ways on, what the choices are about, and things
+there's only something to see of. What costs nothing is done at once (a tag
+off its hook, a drawer, the logbook: `act`), what costs something or can be
+done only once opens the menu on it (`menu`), and one that can't be done yet
+says why. Each room follows what was done in it: a find that's taken leaves
+a bare hook, the robot sits, stands or is gone, your people can be spoken to
+in the rooms in use. Every choice has its thing and every way its place, but
+for the ways behind you (the compass has those). With the station's plan in
+your hands a way says where it leads, for the rooms you've been in. The
+areas are read off the Remaster pack's pictures, so they count only where
+the profile's own picture is shown; on foot the gateway in STEP1–STEP4 leads
+back. In the Game tab they're clicked in the picture while the room's page is
+open (a way only says where it goes: the game does the walking). The plan on
+the screen lets the pointer through to what's behind it.
 What can't be done is dimmed with its reason. The map's card shows what's
 ready (`stationStatus`). Switched off (Rooms tab → 🏚 Old station, or
 `on: false`), Celimyn-Tuek is the original's hidden sietch again, once

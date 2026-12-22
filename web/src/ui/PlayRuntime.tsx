@@ -7,6 +7,7 @@
  */
 import { ensureStation, ROOM_NAMES, roomsWork, stationDo, stationFound, stationInView, stationRumour, stationSeen, stationVisit, stationWalked, TALKERS, type StationChoice, type StationVisit } from "../engine/station";
 import { gatewayFrom, leadsOn, spotAt, stationSpots, type StationSpot } from "../engine/stationSpots";
+import { eventSpots, type MeetingSpot, meetingSpotAt, squareSpots } from "../engine/meetingSpots";
 import { keepFind, type StationWorld } from "../engine/robot";
 import { NEW_LOOK, slotNow, slotOf, stationLook } from "../game/hdStation";
 import { StationBoard, useBox } from "./StationBoard";
@@ -717,16 +718,16 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
     };
   }, [trailPic, hdOn, showing, cut, eventPic]);
   const hdShown = (!!hdFrame || !!eventFrame || !!trailFrame) && hdOn && !cut;
+  const stationWorld = (): StationWorld => ({ map: travel?.map ?? null, rules: events.rules, done: footMaps.current.done });
   // The things to click in the old station's pictures (engine/stationSpots.ts):
   // only where the profile's own picture of the room is what you see.
   const spots: StationSpot[] = (() => {
     if (!mem || !atStation || bookOpen || !hdShown || !hdFrame || hdFrame.scene !== showing || eventFrame || trailFrame || sun) return [];
-    if (place(mem).inside) return slotNow(stationFiles, mem)?.own ? stationSpots(mem) : [];
+    if (place(mem).inside) return slotNow(stationFiles, mem)?.own ? stationSpots(mem, stationVisit(mem, events.rules.station, events.rules.charisma, stationWorld())?.choices) : [];
     const steps = +(/^view\/DS([1-4])$/.exec(hdTargetOf(hdFrame.scene)?.id ?? "")?.[1] ?? 0);
     return steps && slotOf(stationFiles, { steps }, stationLooks)?.own ? gatewayFrom(steps) : [];
   })();
   const [spotOver, setSpotOver] = useState<string | null>(null);
-  const overSpot = spotOver ? spots.find((s) => s.id === spotOver) ?? null : null;
   useEffect(() => {
     const c = hdCanvas.current;
     const f = eventFrame ?? trailFrame ?? hdFrame?.frame;
@@ -922,7 +923,6 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
   };
   const roomTitle = (room: number) => (ROOM_NAMES[room] ?? "The old station").replace(/^./, (c) => c.toUpperCase());
   /** what the station's robot searches: the desert, the meetings' rules, the quest log */
-  const stationWorld = (): StationWorld => ({ map: travel?.map ?? null, rules: events.rules, done: footMaps.current.done });
   /** What the old station's room holds, as a line of the log (its page won't open by itself again). */
   const looked = (v: StationVisit): Said => {
     if (mem) stationSeen(mem, v.room);
@@ -1040,7 +1040,22 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
   const overXY = (x: number, y: number) => {
     const who = atXY(x, y)?.name ?? null;
     setHover(who);
-    setSpotOver(who ? null : spotAt(spots, x, y)?.id ?? null);
+    setSpotOver(who ? null : (spots.length ? spotAt(spots, x, y) : meetingSpotAt(meetSpots, x, y, figureXY))?.id ?? null);
+  };
+  /** which of the people met here is drawn at (x, y): their place in the meeting's figures, or -1 */
+  const figureXY = (x: number, y: number) => {
+    const n = eventFrame ? -1 : OWNER_FIGURE - ownerXY(x, y);
+    return n >= 0 && n < 16 ? n : -1;
+  };
+  /** A click on something in a meeting's picture or on a village's square: what's lying there is taken, else a look at it. */
+  const clickMeeting = (s: MeetingSpot) => {
+    // (`busy` is about walking on: a meeting makes it true)
+    if (!mem || sun || cut) return;
+    const act = s.act && meeting && isFind(meeting) ? findChoices(mem, meeting, events.rules).find((c) => c.id === s.act) : undefined;
+    if (act && !act.blocked) return meetingChoice(act.id);
+    const words = act ? itemWords({ ...act, text: act.action })! : s.look;
+    tell(words);
+    setLog((g) => [...g, { who: "Paul", text: "", you: true, note: `looks at ${s.name}` }, { who: s.name.replace(/^./, (c) => c.toUpperCase()), text: words }]);
   };
   /** A click on something in the old station's picture: the way on when it's open, what it does or stands for, else a look at it. */
   const clickSpot = (s: StationSpot) => {
@@ -1048,11 +1063,12 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
     if (s.way && leadsOn(mem, s)) return go(s.way);
     const v = stationVisit(mem, events.rules.station, events.rules.charisma, stationWorld());
     const act = v?.choices.find((c) => c.id === s.act);
-    if (act) return stationChoice(act);
+    if (act && !act.blocked) return stationChoice(act);
     setTalk(null);
-    tell(s.look);
-    setLog((g) => [...g, { who: "Paul", text: "", you: true, note: `looks at ${s.name}` }, { who: s.name.replace(/^./, (c) => c.toUpperCase()), text: s.look }]);
-    if (s.menu && v?.choices.some((c) => s.menu!.includes(c.id))) setMenu({ kind: "station" });
+    const words = act ? itemWords({ ...act, text: act.action })! : s.look;
+    tell(words);
+    setLog((g) => [...g, { who: "Paul", text: "", you: true, note: `looks at ${s.name}` }, { who: s.name.replace(/^./, (c) => c.toUpperCase()), text: words }]);
+    if (s.menu) setMenu({ kind: "station" });
     setMenuPageNo(0);
   };
   const clickXY = (x: number, y: number) => {
@@ -1060,16 +1076,26 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
     const c = atXY(x, y);
     if (!c) {
       const s = spotAt(spots, x, y);
+      const m = s ? null : meetingSpotAt(meetSpots, x, y, figureXY);
       if (s) clickSpot(s);
+      else if (m) clickMeeting(m);
       return;
     }
     if (mem && (c.id === 0x0e || c.id === 0x0f)) chooseTroopPerson(mem, c.id, o > 15 ? o - 15 : 0, texts?.cf ? makeCtx(texts.cf, mem, phraseText) : undefined);
     startTalk(c.id);
   };
-  const xyOf = (e: React.MouseEvent<HTMLCanvasElement>) => {
-    const r = e.currentTarget.getBoundingClientRect();
+  const xyOf = (e: React.MouseEvent, on: Element = e.currentTarget) => {
+    const r = on.getBoundingClientRect();
     return [Math.floor(((e.clientX - r.left) / r.width) * 320), Math.floor(((e.clientY - r.top) / r.height) * ROOM_ROWS)] as const;
   };
+
+  /** the station's plan lies over part of the picture: what's behind it stays clickable */
+  const behind = (f: (x: number, y: number) => void) => (e: React.MouseEvent) => {
+    if (!pictureEl) return;
+    const [x, y] = xyOf(e, pictureEl);
+    if (y < ROOM_ROWS) f(x, y);
+  };
+  const underPlan = { move: behind((x, y) => overXY(x, y)), click: behind((x, y) => clickXY(x, y)), leave: () => (setHover(null), setSpotOver(null)), over: !!hover || !!spotOver };
 
   const p = mem ? place(mem) : null;
   const info = mem ? roomInfo(mem) : null;
@@ -1125,6 +1151,20 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
   // with the original's steps: your map (a save made out there starts it where you stand)
   const footNow = foot && mem && isOriginalDesert(rules) ? footMapOf(mem) : null;
   if (footNow && mem && !footNow.walked.size) footStepTo(footNow, mem.u16(4), mem.u16(6));
+  // The things to click in a meeting's own picture, at the botanists' camp and on
+  // a village's square (engine/meetingSpots.ts): only where the profile's picture
+  // of it is what you see; the people on a square are there without one, too.
+  const meetSpots: MeetingSpot[] = (() => {
+    if (!footNow || bookOpen || cut || sun || mapOpen) return [];
+    const sq = villageHere(footNow);
+    if (sq) {
+      const own = hdShown && hdFrame?.scene === showing && hdFrame.frame.path.toUpperCase().startsWith("HD/VILLAGE/");
+      return squareSpots(sq.view, sq.tile, meeting).filter((x) => own || x.figure !== undefined);
+    }
+    if (!eventFrame || !hdShown) return [];
+    return camp ? eventSpots("botanists", meeting, camp.stage) : meeting ? eventSpots(meeting.kind, meeting) : [];
+  })();
+  const overSpot = spotOver ? spots.find((s) => s.id === spotOver) ?? meetSpots.find((s) => s.id === spotOver) ?? null : null;
   const saveRules = (r: DesertRules) => {
     profiles.addFiles([{ path: DESERT_PATH, blob: new Blob([desertRulesJson(r)], { type: "application/json" }) }], "play");
   };
@@ -1937,7 +1977,7 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
               )}
               {mem && atStation && place(mem).inside && !speaking && !bookOpen && !closeUpImg && !cut && !endText && (
                 <>
-                  {!stationBoardOpen && <StationPlan mem={mem} rev={rev} open={plan} onOpen={(v) => (setPlan(v), keepPlanOpen(v))} />}
+                  {!stationBoardOpen && <StationPlan mem={mem} rev={rev} open={plan} onOpen={(v) => (setPlan(v), keepPlanOpen(v))} under={underPlan} />}
                   <StationBoard mem={mem} rev={rev} rules={events.rules.station} font={questArt?.small ?? null} palette={screenPal} view={pictureBox} open={stationBoardOpen} onOpen={setStationBoardOpen} />
                 </>
               )}

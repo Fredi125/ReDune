@@ -7,10 +7,15 @@
  * off the Remaster pack's pictures; they count only where a profile's own
  * picture of the slot is what you see (a stand-in shows another room). The
  * menu and the compass do everything without them.
+ *
+ * This file has the first rooms, and what a click does; stationThings.ts the
+ * things in all the others.
  */
 import type { Dir } from "../codecs/roomGraph";
 import type { GameMemory } from "./memory";
-import { ROOM, stationRoom, stationState, type StationChoiceId, type StationState } from "./station";
+import { DEFAULT_STATION, hasPlan, ROOM, ROOM_NAMES, stationRoom, stationState, stationVisit, type StationChoiceId, type StationState } from "./station";
+import { walked } from "./stationLayout";
+import { THINGS, type Make } from "./stationThings";
 import { place, roomInfo } from "./world";
 
 /** x0, x1, y0, y1 */
@@ -22,15 +27,13 @@ export interface StationSpot {
   areas: readonly SpotArea[];
   /** it leads on that way, when it's open */
   way?: Dir;
-  /** a choice of the room that a click makes at once (nothing it does can be regretted) */
+  /** a choice of the room that a click makes at once (nothing it does can be regretted); gone once it isn't a choice there any more */
   act?: StationChoiceId;
-  /** choices it stands for: a click opens the menu on them */
+  /** choices it stands for, of those there are now: a click opens the menu on them */
   menu?: readonly StationChoiceId[];
-  /** what there is to see, now */
+  /** what there is to see, now ("" when it only leads on, or does what it does) */
   look: string;
 }
-
-type Make = (s: StationState) => StationSpot[];
 
 const PLATE_LOOK = (s: StationState) =>
   s.machine === 3
@@ -41,17 +44,29 @@ const PLATE_LOOK = (s: StationState) =>
         ? "You knock again. This time nothing answers. It knows you're here already."
         : "Smooth and dark and clean, set into the rusted wall like an eye.";
 
+/** The first rooms: at the door, the gate hall, and the way down to the worm. */
 const ROOM_SPOTS: Partial<Record<number, Make>> = {
   [ROOM.outside]: () => [{ id: "gateway", name: "the gateway", areas: [[188, 233, 24, 129]], way: "up", look: "" }],
   [ROOM.gate]: (s) => [
     { id: "far", name: "the doorway at the far end", areas: [[158, 173, 64, 96]], way: "up", look: "A steel door with no handle and no keyhole. The lamp over it is dead: it wants power." },
-    { id: "plate", name: "the round plate", areas: [[270, 289, 66, 104]], act: "plate", look: "" },
+    { id: "left", name: "the way between the ribs on the left", areas: [[98, 131, 42, 101]], way: "left", look: "" },
+    { id: "right", name: "the way between the ribs on the right", areas: [[196, 232, 42, 101]], way: "right", look: "" },
+    { id: "plate", name: s.machine === 1 ? "the open plate" : "the round plate", areas: s.machine === 1 ? [[250, 289, 62, 104]] : [[270, 289, 66, 104]], act: "plate", look: "" },
     {
       id: "wallplate",
       name: "the fallen wall plate",
       areas: [[3, 99, 83, 116]],
       act: s.satchel ? undefined : "lift",
       look: "The wall plate lies where you let it fall. There's nothing under it now but sand.",
+    },
+    {
+      id: "ribs",
+      name: "the iron ribs",
+      areas: [
+        [66, 96, 14, 104],
+        [232, 254, 14, 104],
+      ],
+      look: "They lean in over you, one after the other. Nobody builds like that. It was round once, and the dune has been sitting on it.",
     },
   ],
   [ROOM.gallery]: (s) => [
@@ -79,17 +94,21 @@ const ROOM_SPOTS: Partial<Record<number, Make>> = {
     {
       id: "plate2",
       name: "a round plate",
-      areas: [
-        [79, 91, 63, 99],
-        [229, 241, 63, 99],
-      ],
+      areas:
+        s.machine === 1
+          ? [[229, 241, 63, 99]]
+          : [
+              [79, 91, 63, 99],
+              [229, 241, 63, 99],
+            ],
       act: s.seeker && !s.knocked && s.machine < 2 ? "knock" : undefined,
       look: PLATE_LOOK(s),
     },
     {
       id: "plate3",
+      // (the pictures show the second one open)
       name: s.machine === 1 ? "the open plate" : "the third plate on the left",
-      areas: [[107, 115, 74, 98]],
+      areas: s.machine === 1 ? [[78, 113, 60, 102]] : [[107, 115, 74, 98]],
       look:
         s.machine === 1
           ? "It stands open. The dark behind it goes back further than your arm, and the air that comes out of it is clean and cold."
@@ -178,11 +197,41 @@ const ROOM_SPOTS: Partial<Record<number, Make>> = {
   ],
 };
 
-/** The things in the picture of the station's room you're in (or at its door), front to back. */
-export function stationSpots(mem: GameMemory): StationSpot[] {
+/** The rooms whose pictures have things to click in them (at the door, `ROOM.outside`, too). */
+export const spotRooms = (): number[] => [...new Set([...Object.keys(ROOM_SPOTS), ...Object.keys(THINGS)].map(Number))].sort((a, b) => a - b);
+
+/**
+ * The things in the picture of the station's room you're in (or at its door),
+ * front to back. `choices`: what can be done there now (its page's); a thing
+ * keeps only what's among them. With the station's plan in your hands the ways
+ * say where they lead, for the rooms you've been in.
+ */
+export function stationSpots(mem: GameMemory, choices: readonly { id: string }[] = stationVisit(mem, DEFAULT_STATION)?.choices ?? []): StationSpot[] {
   const room = stationRoom(mem);
   const s = room === null ? null : stationState(mem);
-  return s ? ROOM_SPOTS[room!]?.(s) ?? [] : [];
+  const make = room === null ? undefined : ROOM_SPOTS[room] ?? THINGS[room];
+  if (!s || !make) return [];
+  const can = (id: StationChoiceId) => choices.some((c) => c.id === id);
+  const plan = hasPlan(mem);
+  return make(s, can)
+    .filter((x): x is StationSpot => !!x)
+    .map((x) => {
+      const menu = x.menu?.filter(can);
+      const to = plan && x.way && leadsOn(mem, x) ? leadsTo(mem, x) : null;
+      return { ...x, act: x.act && can(x.act) ? x.act : undefined, menu: menu?.length ? menu : undefined, name: to && walked(mem, to) ? `${x.name}: ${ROOM_NAMES[to]}` : x.name };
+    });
+}
+
+/** The room of the station a way leads to, or null (out into the desert). */
+function leadsTo(mem: GameMemory, s: StationSpot): number | null {
+  const way = s.way ? roomInfo(mem)?.ways[s.way] : null;
+  return way?.kind === "room" ? way.room : null;
+}
+/** What there is to say of a way that's open, where a click can't go there itself (over the original game). */
+export function wayWords(mem: GameMemory, s: StationSpot): string {
+  const to = leadsTo(mem, s);
+  if (to === null) return "It leads out into the desert.";
+  return walked(mem, to) ? `That's the way to ${ROOM_NAMES[to]}.` : "You haven't been that way yet.";
 }
 
 /** It leads somewhere now: out, or to another room (a shut door leads back into its own). */
