@@ -47,6 +47,7 @@ import {
   stationVisit,
   type StationChoiceId,
 } from "../src/engine/station";
+import { dripsHere } from "../src/engine/music";
 import { keepFind, robotState, squaresTo, type StationWorld } from "../src/engine/robot";
 import { type QuestLog as QuestLogType, parseSpotKey, QuestLog, spotShown } from "../src/engine/footMap";
 import { footMapNow, spotsNow } from "../src/engine/encounters";
@@ -243,6 +244,18 @@ if (!existsSync(stilgar) || !["MAP.HSQ", "TABLAT.BIN", "CONDIT.HSQ"].every((f) =
     for (const d of dirs) tryWalk(condit, mem, d, () => "");
     return stationRoom(mem);
   };
+  /** the shortest way through the rooms that are open now */
+  const walkTo = (mem: GameMemory, to: number) => {
+    const from = stationRoom(mem)!;
+    const ways = new Map<number, Dir[]>([[from, []]]);
+    for (const room of ways.keys())
+      (["up", "right", "down", "left"] as const).forEach((d, i) => {
+        const next = mem.u8(STATION_DS + 3 + (room - 1) * 5 + 1 + i);
+        if (next > 1 && next <= 16 && !ways.has(next)) ways.set(next, [...ways.get(room)!, d]);
+      });
+    const way = ways.get(to);
+    return way ? go(mem, ...way) : null;
+  };
   const act = (mem: GameMemory, id: StationChoiceId, v = 0) => stationDo(mem, R, id, deeds, rng(v));
   const visit = (mem: GameMemory) => stationVisit(mem, R)!;
   const choice = (mem: GameMemory, id: StationChoiceId) => visit(mem).choices.find((c) => c.id === id);
@@ -256,8 +269,13 @@ if (!existsSync(stilgar) || !["MAP.HSQ", "TABLAT.BIN", "CONDIT.HSQ"].every((f) =
     ok("its page opens by itself only once", !visit(mem).first && !/testing stations/.test(visit(mem).text));
     // the closed doors
     ok("no power: the steel door leads back into the gate hall, with its arrow", go(mem, "up") === ROOM.gate && roomInfo(mem)!.ways.up.kind === "room");
-    ok("the quarters are to the left, the cistern up from them, and back", go(mem, "left") === ROOM.quarters && go(mem, "up") === ROOM.cistern && go(mem, "down") === ROOM.quarters && go(mem, "right") === ROOM.gate);
-    ok("the hangar is to the right, and back", go(mem, "right") === ROOM.hangar && go(mem, "left") === ROOM.gate);
+    ok("the quarters are to the left, and back", go(mem, "left") === ROOM.quarters && go(mem, "up") === ROOM.quarters && go(mem, "right") === ROOM.gate);
+    ok("the hangar is to the right, the cistern down from it, and back", go(mem, "right") === ROOM.hangar && go(mem, "down") === ROOM.cistern && go(mem, "up") === ROOM.hangar && go(mem, "left") === ROOM.gate);
+    ok(
+      "the game's rings and drips (its room 4) are over the cistern's water and nowhere else, its troops (room 2) in the quarters",
+      Array.from({ length: 16 }, (_, i) => i + 1).every((r) => (mem.set8(4, r), dripsHere(mem) === (r === ROOM.cistern))) && (mem.set8(4, ROOM.gate), ROOM.quarters === 2) && roomInfo((mem.set8(4, ROOM.cistern), mem))!.sectionByte === 0x7d,
+    );
+    mem.set8(4, ROOM.gate);
     ok("down is out again", go(mem, "down") === ROOM.outside);
     ok("quests and gifts don't take it for a sietch", nearestSietch(mem, map, (l) => l.n === SLOT) === null && !isSietch(location(mem, SLOT)!));
   }
@@ -291,7 +309,7 @@ if (!existsSync(stilgar) || !["MAP.HSQ", "TABLAT.BIN", "CONDIT.HSQ"].every((f) =
     act(mem, "crates");
     ok("the crates: laser guns and krys knives for the closest sietch, once", cell(0x17) - l0 === R.lasers[0] && cell(0x16) - k0 === R.krys[0] && !choice(mem, "crates"));
     // the cistern
-    go(mem, "up");
+    walkTo(mem, ROOM.cistern);
     for (const l of near) mem.set8(l.ds + 0x1b, 0);
     const traps = near.filter((l) => l.status & 0x20);
     const pumped = act(mem, "pump");
@@ -303,7 +321,7 @@ if (!existsSync(stilgar) || !["MAP.HSQ", "TABLAT.BIN", "CONDIT.HSQ"].every((f) =
     mem.set16(2, mem.u16(2) + R.pump * 16);
     ok("the second pipe runs nowhere until the garden is found", !choice(mem, "pump")!.blocked && /wall/.test(choice(mem, "garden")!.blocked ?? ""));
     // the gallery
-    ok("with power the gallery is up from the gate hall", go(mem, "down", "right", "up") === ROOM.gallery);
+    ok("with power the gallery is up from the gate hall", go(mem, "up", "left", "up") === ROOM.gallery);
     ok("the hunter-seeker keeps both doors", go(mem, "up") === ROOM.gallery && go(mem, "right") === ROOM.gallery && visit(mem).choices.map((c) => c.id).join() === "still,catch,run");
     act(mem, "run");
     const awake = visit(mem).choices.every((c) => /tomorrow/.test(c.blocked ?? ""));
@@ -333,14 +351,14 @@ if (!existsSync(stilgar) || !["MAP.HSQ", "TABLAT.BIN", "CONDIT.HSQ"].every((f) =
     ok("the weather room is up the stairs from the hangar, its shutter down", go(mem, "down", "right", "right") === ROOM.weather && go(mem, "right") === ROOM.weather);
     act(mem, "shutter");
     ok("the shutter up, the garden is on the right", go(mem, "right") === ROOM.garden && roomInfo(mem)!.sectionByte === 0x76 && /0 of 3/.test(visit(mem).text));
-    go(mem, "left", "left", "left", "left", "up");
+    walkTo(mem, ROOM.cistern);
     const g0 = mem.u8(0x29);
     for (let i = 0; i < R.waterings; i++) {
       act(mem, "garden");
       mem.set16(2, mem.u16(2) + R.pump * 16);
     }
     ok("three waterings and it blooms: another picture, and the Fremen hear of it", mem.u8(0x29) === Math.min(0xc8, g0 + deeds.garden) && /all the water/.test(choice(mem, "garden")!.blocked ?? ""));
-    go(mem, "down", "right", "right", "right", "right");
+    walkTo(mem, ROOM.garden);
     const s0 = cell(0x1a);
     act(mem, "seeds");
     ok("in flower: seedlings every 4 days", roomInfo(mem)!.sectionByte === BLOOM_SECTION && cell(0x1a) === s0 + R.bulbs[0] && /again in 4 days/.test(choice(mem, "seeds")!.blocked ?? ""));
@@ -443,10 +461,10 @@ if (!existsSync(stilgar) || !["MAP.HSQ", "TABLAT.BIN", "CONDIT.HSQ"].every((f) =
     ok(
       "…and everything done there stays done",
       go(mem, "right") === ROOM.garden && roomInfo(mem)!.sectionByte === BLOOM_SECTION && go(mem, "left", "left") === ROOM.hangar && ids(mem) === "mend,main" && go(mem, "left", "left") === ROOM.quarters && !choice(mem, "crates") &&
-        go(mem, "up") === ROOM.cistern && /again in 2 days/.test(choice(mem, "pump")!.blocked ?? "") && /all the water/.test(choice(mem, "garden")!.blocked ?? "") === false,
+        walkTo(mem, ROOM.cistern) === ROOM.cistern && /again in 2 days/.test(choice(mem, "pump")!.blocked ?? "") && /all the water/.test(choice(mem, "garden")!.blocked ?? "") === false,
       stationStatus(mem, R) ?? "",
     );
-    ok("…the vault it had emptied stays shut, and the way on leads to the shaft", go(mem, "down", "right", "up", "right") === ROOM.gallery && !choice(mem, "mouse") && !visit(mem).first && go(mem, "up") === ROOM.shaft && visit(mem).first);
+    ok("…the vault it had emptied stays shut, and the way on leads to the shaft", walkTo(mem, ROOM.gallery) === ROOM.gallery && go(mem, "right") === ROOM.gallery && !choice(mem, "mouse") && !visit(mem).first && go(mem, "up") === ROOM.shaft && visit(mem).first);
     // the second station's: twelve rooms, its state a byte or word each
     const second = (mem: GameMemory) => {
       ensureStation(mem, R, rng(1));
@@ -503,6 +521,27 @@ if (!existsSync(stilgar) || !["MAP.HSQ", "TABLAT.BIN", "CONDIT.HSQ"].every((f) =
         go(three, "up", "up", "up", "up") === ROOM.machine && /again in 4 days/.test(choice(three, "ask")!.blocked ?? "") && go(three, "down", "right", "right") === ROOM.robot && ids(three) === "arm",
       `${ids(three)} | ${stationStatus(three, R)}`,
     );
+    // the fourth's: the same bytes, three rooms under other numbers
+    for (const [was, now] of [[4, ROOM.gate], [3, ROOM.quarters], [2, ROOM.cistern], [6, ROOM.gallery]] as const) {
+      const four = deep().mem;
+      stationSeen(four, ROOM.quarters);
+      const state = Array.from({ length: STATION_SIZE - 83 }, (_, i) => four.u8(STATION_DS + 83 + i));
+      four.set8(STATION_DS + 2, 4);
+      const rooms = [0x01, 4, 0xfe, 0xfd, 0xfc, 0x72, 0, 0, 3, 0, 0x7d, 2, 4, 0, 0, 0x73, 6, 5, 1, 3];
+      rooms.forEach((b, i) => four.set8(STATION_DS + 3 + i, b));
+      // read then: the cistern, the quarters, the hangar, the gallery (a bit each)
+      four.set16(STATION_DS + 84, (1 << 2) | (1 << 3) | (1 << 5) | (1 << 6));
+      four.set16(4, (STATION_KIND << 8) | was);
+      four.set16(6, (SLOT << 8) | 0x80);
+      const ok4 = !isStation(four) && ensureStation(four, R, rng(0)) && isStation(four) && !ensureStation(four, R, rng(0));
+      const read = [2, 3, 4, 5, 6, 7].filter((r) => (four.set8(4, r), !visit(four).first));
+      four.set8(4, now);
+      ok(
+        `a save with the fourth station, Paul in what was room ${was}: still there, everything kept`,
+        ok4 && stationRoom(four) === now && state.every((b, i) => i === 1 || i === 2 || four.u8(STATION_DS + 83 + i) === b) && read.join() === [ROOM.quarters, ROOM.cistern, ROOM.hangar, ROOM.gallery].join() && walkTo(four, ROOM.shaft) === ROOM.shaft && walkTo(four, ROOM.cistern) === ROOM.cistern && walkTo(four, ROOM.quarters) === ROOM.quarters,
+        read.join(),
+      );
+    }
     const held = first(memOf(stilgar));
     held.set8(SLOT_DS + 8, 0x2f);
     ok("held by the Harkonnens it's brought up to date too, for when it's won back", ensureStation(held, R) && !isStation(held) && held.u8(STATION_DS + 2) === STATION_VERSION && held.u8(SLOT_DS + 8) === 0x2f);
@@ -592,21 +631,21 @@ if (!existsSync(stilgar) || !["MAP.HSQ", "TABLAT.BIN", "CONDIT.HSQ"].every((f) =
     const dark = [ROOM.glass, ROOM.globe, ROOM.moulds].map(deepText);
     mem.set8(4, ROOM.quarters);
     ok("the quarters: a work list on the wall, once there's light", /third pipe/i.test(act(mem, "worklist")) && /a troop has to come here/.test(act(mem, "worklist")) && !!choice(mem, "worklist"));
-    go(mem, "up");
+    walkTo(mem, ROOM.cistern);
     ok("the cistern's third pipe waits for the main line", /main line/.test(choice(mem, "pipe")!.blocked ?? "") && !choice(mem, "flood"));
-    go(mem, "down", "right", "right");
+    walkTo(mem, ROOM.hangar);
     const nobody = choice(mem, "main")!.blocked ?? "";
     send(R.crew - 1, 0, 1);
     const few = choice(mem, "main")!.blocked ?? "";
     send(R.crew);
     const bare = choice(mem, "main")!.blocked ?? "";
-    const seat = go(mem, "left", "left", "up") === ROOM.cistern && roomSeating(mem).leaders.length === 1 && /made their camp/.test(visit(mem).text);
-    ok("the troop's leader sits by the water, and he lets Paul through every door (he'd stop him on the way to a room above 3)", seat && go(mem, "down", "right") === ROOM.gate && !roomSeating(mem).leaders.length && go(mem, "up", "down", "right") === ROOM.hangar);
+    const seat = go(mem, "left", "left") === ROOM.quarters && roomSeating(mem).leaders.length === 1 && /moved in/.test(visit(mem).text);
+    ok("the troop's leader sits in the quarters, and he lets Paul through every door (he'd stop him on the way to a room above 3)", seat && go(mem, "right") === ROOM.gate && !roomSeating(mem).leaders.length && go(mem, "up", "down", "right", "down", "up") === ROOM.hangar);
     ok("the main line: no troop there, too few men, or none of the machines with them, and it says which", /no troop of yours is here/.test(nobody) && few.includes(`you have ${R.crew - 1} here`) && /haven't got a harvester or an ornithopter/.test(bare) && !choice(mem, "press"));
     send(R.crew, 0, 1);
     const line = act(mem, "main");
     ok("the troop's harvester and ornithopter go into it, out of its hands and the store", /lamps/.test(line) && !holds(0) && !holds(1) && !store(0) && !store(1) && stationState(mem)!.main && !choice(mem, "main") && ids(mem).includes("press"));
-    ok("the ways down are lit from then on", go(mem, "left", "up") === ROOM.gallery && /Lamps burn/.test(visit(mem).text) && go(mem, "up") === ROOM.shaft && /rim are lit/.test(visit(mem).text) && go(mem, "down", "down", "left", "up") === ROOM.cistern);
+    ok("the ways down are lit from then on", go(mem, "left", "up") === ROOM.gallery && /Lamps burn/.test(visit(mem).text) && go(mem, "up") === ROOM.shaft && /rim are lit/.test(visit(mem).text) && walkTo(mem, ROOM.cistern) === ROOM.cistern);
     const lit = [ROOM.glass, ROOM.globe, ROOM.moulds].map(deepText);
     mem.set8(4, ROOM.cistern);
     ok("and the rooms below have woken up a little too", lit.every((t, i) => t !== dark[i] && t.startsWith(dark[i]) && /main line came on|main line on/.test(t)));
@@ -638,7 +677,7 @@ if (!existsSync(stilgar) || !["MAP.HSQ", "TABLAT.BIN", "CONDIT.HSQ"].every((f) =
     mem.set16(2, mem.u16(2) + R.pump * 16);
     ok("it can't get richer than the game allows", /as rich as it gets/.test(choice(mem, "flood")!.blocked ?? ""));
     // the press
-    go(mem, "down", "right", "right");
+    walkTo(mem, ROOM.hangar);
     send(R.crew);
     const blunt = choice(mem, "press")!.blocked ?? "";
     send(R.crew, 3);
@@ -877,7 +916,7 @@ if (!existsSync(stilgar) || !["MAP.HSQ", "TABLAT.BIN", "CONDIT.HSQ"].every((f) =
       mem.set8(x + 0x1a, 5);
       mem.set8(x + 0x19, 0);
       mem.set8(x + 0x15, 40);
-      go(mem, "left", "left", "up");
+      walkTo(mem, ROOM.cistern);
       const dug = act(mem, "pipe");
       ok("…with too few men there: it does it too, and they don't like it", id > 0 && stationRoom(mem) === ROOM.cistern && /The robot goes in head first/.test(dug) && /motivation down by 5/.test(dug) && mem.u8(x + 0x15) === 35, dug.slice(-120));
       mem.set8(x + 0x1a, R.crew);
@@ -887,10 +926,10 @@ if (!existsSync(stilgar) || !["MAP.HSQ", "TABLAT.BIN", "CONDIT.HSQ"].every((f) =
       mem.set8(x + 0x1a, 5);
       later(mem, 4);
       mem.set8(SLOT_DS + 0x1a, R.feed);
-      go(mem, "down", "right", "up", "up", "up", "right", "right");
+      walkTo(mem, ROOM.robot);
       const there = stationRoom(mem) === ROOM.robot;
       act(mem, "carry");
-      go(mem, "left", "left", "down", "down", "down", "left", "up");
+      walkTo(mem, ROOM.cistern);
       ok("…and while it's out the men are wanted again", there && stationRoom(mem) === ROOM.cistern && /it takes 30 men, and you have 5 here/.test(choice(mem, "flood")!.blocked ?? ""), choice(mem, "flood")!.blocked ?? "");
     }
     {
@@ -1225,7 +1264,7 @@ if (!existsSync(stilgar) || !["MAP.HSQ", "TABLAT.BIN", "CONDIT.HSQ"].every((f) =
 
   ok(
     "a room you can only leave the way you came asks for no door, one that leads on for its ways; nothing keeps the middle clear",
-    STATION_MAIN.filter((s) => s.section !== null).every((s) => /show no door/.test(stationPrompt(s.slot)) === ["CISTERN", "MACHINE"].includes(s.slot) && !/middle clear/.test(stationPrompt(s.slot))) && !/from outside is attached/.test(stationPrompt("MACHINE")),
+    STATION_MAIN.filter((s) => s.section !== null).every((s) => /show no door/.test(stationPrompt(s.slot)) === (s.slot === "MACHINE") && !/middle clear/.test(stationPrompt(s.slot))) && !/from outside is attached/.test(stationPrompt("MACHINE")),
   );
 
   const own = [f("HD/STATION/DOOR@09.PNG", 11), f("HD/STATION/NEAR@09.PNG", 12), f("HD/STATION/GATE.PNG", 13)];
@@ -1250,7 +1289,7 @@ if (!existsSync(stilgar) || !["MAP.HSQ", "TABLAT.BIN", "CONDIT.HSQ"].every((f) =
     ok("the way back can be clicked on them, not on one that's from closer in", slotOf(far, { steps: 2 }, NEW_LOOK)?.own === true && slotOf(own, { steps: 3 }, NEW_LOOK)?.own === false);
     ok("only sietch views, and none of the station: the profile's sietch from there", (await stationHdFiles(sietch, NEW_LOOK, async () => null)).filter((x) => parseHdPath(x.path)?.view).map((x) => x.blob.size).join() === "23,21,22");
   }
-  ok("a room not painted takes the room that stands in, never the sietch's cave", sizeAt("room/SIET/0x7D") === "99" && madeFrom.join() === `QUARTERS<${hdRoomPath("PALACE", 0x5e)}`, madeFrom.join());
+  ok("a room not painted takes the room that stands in, never the sietch's cave", sizeAt("room/SIET/0x72") === "99" && madeFrom.join() === `QUARTERS<${hdRoomPath("PALACE", 0x5e)}`, madeFrom.join());
   ok("the desert, the characters stay; other rooms don't", sizeAt("view/DN24") === "23" && set.some((x) => x.path === hdCharPath(3)) && !set.some((x) => x.path.includes("PALACE")));
   ok("only its views are recoloured by height", set.filter((x) => x.band).map((x) => x.blob.size).sort().join() === "11,12,12,12,12");
   ok("the set is made again when a picture changes, not for other files", stationFilesKey([...own, ...sietch]) !== stationFilesKey([...sietch, f("HD/STATION/GATE.PNG", 14)]) && stationFilesKey(own) === stationFilesKey([...own, f("WORLD/EVENTS.JSON", 5)]));
@@ -1265,7 +1304,7 @@ if (!existsSync(stilgar) || !["MAP.HSQ", "TABLAT.BIN", "CONDIT.HSQ"].every((f) =
     return { gate: size("room/SIET/0x73"), machine: size("room/SIET/0x78"), made: made.join(), spots: out.some((x) => x.path === hdRoomPath("SIET", 0x73, "JSON")) };
   };
   const [l0, l1, l3] = [await at(0), await at(1), await at(3)];
-  ok("the machine used: the gate hall's open plate, the people where they stood", l0.gate === "13" && l1.gate === "31" && l3.gate === "13" && l1.spots && l1.machine === "32");
+  ok("the machine used: the gate hall's open plate, the people where they stood", l0.gate === "13" && l1.gate === "31" && l3.gate === "13" && l1.spots && l1.machine === "32", JSON.stringify([l0, l1, l3]));
   ok("the machine broken: its own picture darkened until there's another", l0.made === "" && l3.made === "MACHINEBROKEN<HD/STATION/MACHINE.PNG" && l3.machine === "77");
   ok("the set is made again when a room looks different, not otherwise", stationFilesKey(later) !== stationFilesKey(later, { machine: 1 }) && stationFilesKey(sietch) === stationFilesKey(sietch, { machine: 1 }) && stationFilesKey(later) === stationFilesKey(later, { machine: 2 }));
   {
@@ -1299,7 +1338,7 @@ if (!existsSync(stilgar) || !["MAP.HSQ", "TABLAT.BIN", "CONDIT.HSQ"].every((f) =
       const out = await stationHdFiles(files, look, async (src, slot, how) => (made.push(`${slot}<${src.path.split("/").pop()}:${Object.keys(how ?? {}).filter((k) => how![k as keyof typeof how]).join("+")}`), blob(90)));
       return { made: made.sort().join(), size: (c: number) => out.filter((x) => parseHdPath(x.path)?.id === parseHdPath(hdRoomPath("SIET", c))!.id).map((x) => x.blob.size).join(), spots: out.filter((x) => /JSON$/.test(x.path)).length };
     };
-    const [gate, gallery, quarters] = [0x73, 0x77, 0x7d];
+    const [gate, gallery, quarters] = [0x73, 0x77, 0x72];
     const own4 = [f("HD/STATION/GATE.PNG", 13), f("HD/STATION/GATE.JSON", 3), f("HD/STATION/GALLERY.PNG", 14), f(hdRoomPath("PALACE", 0x5e), 15)];
     const off = await from(own4, { machine: 0 });
     const on = await from(own4, { machine: 0, power: true });

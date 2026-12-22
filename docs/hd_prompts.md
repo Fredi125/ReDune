@@ -429,8 +429,8 @@ metal down there is the same.
 | At the door | `HD/STATION/DOOR@09.PNG` | the foot of the rusted walls, a great dark doorway in the middle |
 | 1 to 4 steps back | `HD/STATION/STEP1@09.PNG` … `STEP4@09.PNG` | the same station from further and further away across the dunes, the doorway at the same place and smaller each time (a step without a picture is cut out of one from further away; `NEAR@09` and `FAR@09` are the older names of the first and the last) |
 | Gate hall | `HD/STATION/GATE.PNG` | leaning iron ribs and drifts of sand, a fallen wall plate, one clean round plate low on the right; a dark doorway ahead, gaps between the ribs left and right |
-| Quarters | `HD/STATION/QUARTERS.PNG` | stripped bunks, a logbook, smugglers' crates; stairs down in the back wall, a doorway on the right |
-| Cistern | `HD/STATION/CISTERN.PNG` | a black lake under an iron ceiling, a wide platform in front (your troops camp there) with an old pump, three pipes, the third going down into the floor |
+| Quarters | `HD/STATION/QUARTERS.PNG` | stripped bunks, a logbook, smugglers' crates; a doorway on the right (your troops sit here) |
+| Cistern | `HD/STATION/CISTERN.PNG` | a black lake under an iron ceiling, a wide platform in front with an old pump, three pipes, the third going down into the floor; a stair up in the far wall (the game runs rings over the water) |
 | Hangar | `HD/STATION/HANGAR.PNG` | a fallen roof, an ancient ornithopter under a tarpaulin, a generator; a doorway on the left, a stairway up to a hatch on the right |
 | Long gallery | `HD/STATION/GALLERY.PNG` | iron ribs running down into darkness, round plates without rust along both walls (the nearest on the right is the vault door) |
 | Weather room | `HD/STATION/CONTROL.PNG` | brass dials and levers under dust; an iron shutter on the right, the hatch back down on the left |

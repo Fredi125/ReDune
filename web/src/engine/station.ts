@@ -109,12 +109,12 @@ const STORE = 0x14;
 const STORE_SIZE = 7;
 
 /** The rooms, by the game's number (1 = the view from outside). */
-export const ROOM = { outside: 1, cistern: 2, quarters: 3, gate: 4, hangar: 5, gallery: 6, weather: 7, vault: 8, garden: 9, shaft: 10, wormHall: 11, machine: 12, glass: 13, globe: 14, moulds: 15, robot: 16 } as const;
+export const ROOM = { outside: 1, quarters: 2, gate: 3, cistern: 4, hangar: 5, gallery: 6, weather: 7, vault: 8, garden: 9, shaft: 10, wormHall: 11, machine: 12, glass: 13, globe: 14, moulds: 15, robot: 16 } as const;
 export const ROOM_NAMES: Record<number, string> = {
   1: "at the door",
-  2: "the cistern",
-  3: "the quarters",
-  4: "the gate hall",
+  2: "the quarters",
+  3: "the gate hall",
+  4: "the cistern",
   5: "the hangar",
   6: "the long gallery",
   7: "the weather room",
@@ -246,8 +246,8 @@ function fresh(mem: GameMemory, sign: number): void {
   setPick(mem, SIGN, sign);
 }
 
-/** Rooms 2 (the gate hall, once) and 4 (the cistern) changed places: a room's number now. */
-const nowRoom = (room: number) => (room === 2 ? ROOM.gate : room === 4 ? ROOM.cistern : room);
+/** A room's number now, from the number it had in version `v`: rooms 2–4 were the gate hall, the quarters and the cistern, and in version 4 the cistern, the quarters and the gate hall. */
+const nowRoom = (v: number, room: number) => (room < 2 || room > 4 ? room : [v === 4 ? ROOM.cistern : ROOM.gate, ROOM.quarters, v === 4 ? ROOM.gate : ROOM.cistern][room - 2]);
 
 /**
  * A save with an older station: the sixteen rooms as they are now, with
@@ -259,11 +259,24 @@ const nowRoom = (room: number) => (room === 2 ? ROOM.gate : room === 4 ? ROOM.ci
  * machine, victories, the machine's hour. The third, after its sixteen:
  * flags, rooms seen (word), the four choices in a byte, waterings, victories,
  * the hours of the gallery, the pump, the weather room, the seedlings and the
- * machine (words), flags 2 and the robot.
+ * machine (words), flags 2 and the robot. The fourth keeps it all where it is
+ * now; only three rooms had other numbers.
  */
 function update(mem: GameMemory): boolean {
   const v = oldStation(mem);
   if (!v) return false;
+  if (v === 4) {
+    const old = Array.from({ length: STATION_SIZE - STATE }, (_, i) => mem.u8(at(STATE + i)));
+    const was = mem.u16(at(SEEN));
+    fresh(mem, 0);
+    old.forEach((b, i) => mem.set8(at(STATE + i), b));
+    let read = 0;
+    for (let room = 1; room <= STATION_ROOMS; room++) if (was & seenBit(room)) read |= seenBit(nowRoom(v, room));
+    mem.set16(at(SEEN), read);
+    setDoors(mem);
+    movePeople(mem, v);
+    return true;
+  }
   const from = 3 + { 1: 9, 2: 12, 3: 16 }[v] * 5;
   const kept = { 1: 16, 2: 22, 3: 18 }[v];
   const old = Array.from({ length: 22 }, (_, i) => (i < kept ? mem.u8(at(from + i)) : 0));
@@ -271,7 +284,7 @@ function update(mem: GameMemory): boolean {
   fresh(mem, v === 3 ? old[3] & 3 : old[3]);
   mem.set8(at(FLAGS), old[0]);
   let read = 0;
-  for (let room = 1; room <= STATION_ROOMS; room++) if (word(1) & seenBit(room) && (room < 16 || v === 3)) read |= seenBit(nowRoom(room));
+  for (let room = 1; room <= STATION_ROOMS; room++) if (word(1) & seenBit(room) && (room < 16 || v === 3)) read |= seenBit(nowRoom(v, room));
   mem.set16(at(SEEN), read & ~seenBit(ROOM.outside));
   setWatered(mem, old[4]);
   if (v === 3) {
@@ -293,14 +306,17 @@ function update(mem: GameMemory): boolean {
     mem.set16(at(ASK_AT), word(20));
   }
   setDoors(mem);
-  // who is where: DS:4 and the rooms before (DS:0x0B, DS:0x0D), and the characters' own (+0 the room and kind, +2 the place)
+  movePeople(mem, v);
+  return true;
+}
+/** Whoever is in the station stays in the same room under its new number: DS:4 and the rooms before (DS:0x0B, DS:0x0D), and the characters' own (+0 the room and kind, +2 the place). */
+function movePeople(mem: GameMemory, v: number): void {
   const here = (SLOT << 8) | 0x80;
-  if (mem.u16(6) === here && mem.u8(5) === STATION_KIND) for (const a of [4, 0x0b, 0x0d]) mem.set8(a, nowRoom(mem.u8(a)));
+  if (mem.u16(6) === here && mem.u8(5) === STATION_KIND) for (const a of [4, 0x0b, 0x0d]) mem.set8(a, nowRoom(v, mem.u8(a)));
   for (let i = 0; i < CHARACTER_COUNT; i++) {
     const c = CHARACTERS + CHARACTER_SIZE * i;
-    if (mem.u16(c + 2) === here && mem.u8(c + 1) === STATION_KIND) mem.set8(c, nowRoom(mem.u8(c)));
+    if (mem.u16(c + 2) === here && mem.u8(c + 1) === STATION_KIND) mem.set8(c, nowRoom(v, mem.u8(c)));
   }
-  return true;
 }
 
 /**
@@ -694,7 +710,7 @@ export function stationVisit(mem: GameMemory, rules: StationRules, deeds: DeedRu
       const to = closest(mem);
       const crates = has(mem, F_CRATES);
       return visit(
-        `Bunks for thirty, stripped to the springs. The botanists left in a hurry, and smugglers found the place after them: ${crates ? "their crates stand open and empty" : "their crates are stacked to the ceiling, the mark of the Tueks burnt into the lids"}. A logbook lies on the last bunk. Narrow stairs lead down, and the air that comes up them is damp.${power ? " The lamps are on over the bunks, and by the doorway they've brought a blackboard out of the dark." : ""}`,
+        `Bunks for thirty, stripped to the springs. The botanists left in a hurry, and smugglers found the place after them: ${crates ? "their crates stand open and empty" : "their crates are stacked to the ceiling, the mark of the Tueks burnt into the lids"}. A logbook lies on the last bunk.${crewMen(mem) ? " Your people have moved in between them: there are stillsuits hung up to dry, and nobody has taken the bunk with the book." : ""}${power ? " The lamps are on over the bunks, and by the doorway they've brought a blackboard out of the dark." : ""}`,
         [
           c("log", "READ THE LOGBOOK", has(mem, F_LOG) ? "read it again" : "the last page is marked"),
           ...(power ? [c("worklist", "READ THE WORK LIST", "a board by the doorway, now that there's light")] : []),
@@ -713,7 +729,7 @@ export function stationVisit(mem: GameMemory, rules: StationRules, deeds: DeedRu
       const food = feedFrom(mem, rules.feed);
       const d = mem.u8(SLOT_DS + DENSITY);
       return visit(
-        `The stairs end at the edge of black water. A whole lake of it under the iron floor, enough to rust the station from the inside for a thousand years. ${power ? "The old pump over it is humming." : "An old pump stands over it, dead."} Three pipes leave it: one follows the wall out towards the desert, one goes up into the rock, and ${pipe ? "the third goes straight down, and hums." : "the third goes straight down into the floor, choked with sand."}${crewMen(mem) ? " Your people have made their camp up here, as close to all that water as they dare." : ""}`,
+        `The stair ends at the edge of black water. A whole lake of it under the iron floor, enough to rust the station from the inside for a thousand years. ${power ? "The old pump over it is humming." : "An old pump stands over it, dead."} Three pipes leave it: one follows the wall out towards the desert, one goes up into the rock, and ${pipe ? "the third goes straight down, and hums." : "the third goes straight down into the floor, choked with sand."}${crewMen(mem) ? " Some of your people have come down to look at it. They stand well back from the edge, and nobody has said a word yet." : ""} Somewhere out there it drips, and rings run over the black.`,
         [
           c(
             "pump",
@@ -753,7 +769,7 @@ export function stationVisit(mem: GameMemory, rules: StationRules, deeds: DeedRu
       const busy = wait(mem, PRESS_AT);
       const cells = [there(mem, 0) ? "" : "a harvester", there(mem, 1) ? "" : "an ornithopter"].filter(Boolean);
       return visit(
-        `Half the roof has come down with the dune on top of it. ${mended ? "Where the old ornithopter stood there's only an oil stain." : "An ornithopter older than any you've flown sits under a tarpaulin with a broken wing."} ${power ? "Behind it the generator runs, and a few lamps burn yellow along the wall." : "Behind it stands a generator, whole, with its power cell long dead. Any machine's cell would start it."}${press ? " Along the back wall the press is warm, and there's metal in its jaws." : power ? " Along the back wall stands a press for forging machine parts, whole, but without a cutting head." : ""} ${up}`,
+        `Half the roof has come down with the dune on top of it. ${mended ? "Where the old ornithopter stood there's only an oil stain." : "An ornithopter older than any you've flown sits under a tarpaulin with a broken wing."} ${power ? "Behind it the generator runs, and a few lamps burn yellow along the wall." : "Behind it stands a generator, whole, with its power cell long dead. Any machine's cell would start it."}${press ? " Along the back wall the press is warm, and there's metal in its jaws." : power ? " Along the back wall stands a press for forging machine parts, whole, but without a cutting head." : ""} ${up} Behind you an iron stair goes down through the floor, and the air that comes up it is damp.`,
         [
           ...(power
             ? []

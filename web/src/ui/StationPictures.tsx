@@ -43,7 +43,7 @@ import { useStationHd } from "./useStationHd";
 
 const PREVIEW_W = 480;
 
-/** Where each room lies on the plan, from the ways that lead to it (up = one row up). */
+/** Where each room lies on the plan, from the ways that lead to it (up = one row up, down = one row down). */
 const PLACES = (() => {
   const at = new Map<number, { x: number; y: number }>([[1, { x: 0, y: 0 }]]);
   const todo = [1];
@@ -63,6 +63,7 @@ const PLACES = (() => {
       if (r[3] === room) at.set(from, { x, y: y - 1 });
       else if (r[4] === room) at.set(from, { x: x + 1, y });
       else if (r[2] === room) at.set(from, { x: x - 1, y });
+      else if (r[1] === room) at.set(from, { x, y: y + 1 });
       else return;
       todo.push(from);
     });

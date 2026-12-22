@@ -663,11 +663,12 @@ python3 tools/condit_decompiler.py samples/CONDIT.HSQ --chains
   an abandoned botanical station you walk through like the palace: place
   kind 0x1F, whose layout word DS:0x1402 (0x134C in the EXE, not saved)
   points at sixteen room records of ours at DS:0xBC09 in the saved spare
-  bytes 0xBC06..0xBC6D ("RS", version 4, all used), which also
-  hold its state, so it goes with the save (`update` brings versions 1–3 up
-  to date). ⚠ Room 2 is the cistern, the gate hall 4: the game seats troops
-  in room 2 and their leader stops you before any room above 3 (DIALOGUE
-  entry 124). Found from chapter 0x48 (from the air, or told of by people met
+  bytes 0xBC06..0xBC6D ("RS", version 5, all used), which also
+  hold its state, so it goes with the save (`update` brings versions 1–4 up
+  to date). ⚠ Room 2 must be the quarters and room 4 the cistern:
+  the game seats troops in room 2 and their leader stops you before any room
+  above 3 (DIALOGUE entry 124), and in a sietch's room 4 it runs water rings
+  and a drip (`room_frame_task` @0xC0B6). Found from chapter 0x48 (from the air, or told of by people met
   in the desert). Doors open as you work them out (`setDoors`): generator
   (a harvester's or ornithopter's cell) → long gallery (hunter-seeker;
   right the vault: a sign from the logbook's riddle, one of three crates)

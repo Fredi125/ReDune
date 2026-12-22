@@ -913,7 +913,7 @@ nothing, and saved with the game.
 
 | Offset | Size | What |
 |---|---|---|
-| 0xBC06 | 3 | "RS", version 4 |
+| 0xBC06 | 3 | "RS", version 5 |
 | 0xBC09 | 80 | the rooms' records, changed as doors open (`setDoors`, from what follows) |
 | 0xBC59 | 1 | flags: 1 power, 2 seeker gone, 4 crates, 8 logbook, 0x10 vault open, 0x20 shutter, 0x40 ornithopter mended, 0x80 garden in flower |
 | 0xBC5A | 2 | rooms whose page was read (a bit each; bit 0 = room 16) |
@@ -928,7 +928,7 @@ nothing, and saved with the game.
 Older saves are brought up to date as they're opened, in either tab,
 wherever Paul is (`update`), and what was done stays done: version 1 had
 nine rooms, version 2 twelve, version 3 these sixteen with the gate hall as
-room 2. Whoever stood in a room whose number changed is still in it.
+room 2, version 4 with it as room 4. Whoever stood in a room whose number changed is still in it.
 
 So everything done there goes with the save, and loading an older one brings
 the older station back. In plain DOSBox, without our tool, DS:0x1402 is the
@@ -941,22 +941,31 @@ EXE's and the rooms are a sietch's caves; nothing else changes.
                              │
                              10 Shaft
                              │
-                 2 Cistern   6 Long gallery ─ 8 Seed vault
-                 │           │
-                 3 Quarters ─ 4 Gate hall ─── 5 Hangar ─ 7 Weather room ─ 9 Garden
+                             6 Long gallery ─ 8 Seed vault
                              │
-                             1 At the door
+              2 Quarters ─── 3 Gate hall ─── 5 Hangar ─── 7 Weather room ─ 9 Garden
+                             │                │
+                             1 At the door    4 Cistern
 ```
 
-**Why the gate hall is room 4**: the game seats a place's troops in room 2
-(loc_03127), and their leader stops you on the way to any room above 3
-unless Stilgar is there (DIALOGUE entry 124, "Wait… I haven't finished
-yet!"; its condition reads DS:0x0C, the room you head for). With the gate
-hall as room 2 a troop there shut the rest of the station off. The cistern's
-only way out is room 3, so your people camp by the water and Paul walks past
-them freely. A sietch has twelve caves to draw and the first twelve rooms
-use them all up; 13–16 have those of rooms 9, 3, 7 and the garden in flower
-again, and which of the two is meant follows from how deep you are.
+**Two rooms have to be where they are**, because the game does something of
+its own in every sietch room of that number:
+
+* **Room 2**: it seats the place's troops there (loc_03127), and their
+  leader stops you on the way to any room above 3 unless Stilgar is there
+  (DIALOGUE entry 124, "Wait… I haven't finished yet!"; its condition reads
+  DS:0x0C, the room you head for). So it's the quarters, whose only way out
+  is room 3: your people have the bunks and Paul walks past them freely. As
+  room 2 the gate hall was shut off by a troop there.
+* **Room 4**: a sietch's pool. `room_frame_task` @0xC0B6 (added @0x3A7C for
+  room 4 of any place kind below 0x20) lets a ring run over the picture every
+  12 ticks (DN386's second effect table, 0x0C @0x2646) and drips when it comes
+  round. So it's the cistern, with the pool's own cave (0x7D). As room 4 the
+  gate hall had rings running over its sand.
+
+A sietch has twelve caves to draw and the first twelve rooms use them all up;
+13–16 have those of rooms 9, 4, 7 and the garden in flower again, and which
+of the two is meant follows from how deep you are.
 
 A shut way leads back into the same room until it opens (the compass is
 only redrawn when the room changes).
