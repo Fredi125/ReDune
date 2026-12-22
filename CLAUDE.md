@@ -556,8 +556,8 @@ python3 tools/condit_decompiler.py samples/CONDIT.HSQ --chains
   `engine/placeBox.ts`; docs/engine.md "A place's box"): a click near a
   place (loc_05C76 / loc_05E6D) opens its box (loc_05FB0: size by level
   loc_06252, kind, name, water and drops, the battle's balance or the
-  equipment) with GO THERE FLYING AN ORNI (flies there) / Cancel; riding
-  a worm there not rebuilt. **A troop's box** (Dec 2026,
+  equipment) with GO THERE FLYING AN ORNI or RIDING A WORM / Cancel.
+  **A troop's box** (Dec 2026,
   `engine/troopBox.ts`; docs/engine.md "A troop's box"): a right click on
   one of your troops in Paul's reach (loc_05CE4 → loc_078BC / loc_078E9;
   in the Play tab the pointer over it too): where it is or goes, the job,
@@ -907,7 +907,8 @@ python3 tools/condit_decompiler.py samples/CONDIT.HSQ --chains
   gives the view's colours). **Taking off and landing** (`game/ornyFlight.ts`:
   loc_047FB, ORNYTK.HSQ, 34 poses): made from the parked painting at load
   (cut into hull, wing, legs; wing refitted per pose, legs bent), found and
-  drawn in pieces in the Game tab (the Play tab doesn't play it yet).
+  drawn in pieces in the Game tab, played by the Play tab
+  (`game/films.ts`).
   `parsePortrait` now reads the last piece group (it was dropped).
   Everything else (sprites, UI, fonts, video) still needs the own-core hooks.
 
