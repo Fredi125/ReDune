@@ -638,35 +638,54 @@ export const KEEP = 0.5;
 
 const rivalCache = new WeakMap<Plate[], Map<Plate, Plate[]>>();
 
+/** A plate drawn as a frame of the game (RGB). */
+const plateFrames = new WeakMap<Plate, Uint8Array>();
+function frameOf(q: Plate): Uint8Array {
+  let f = plateFrames.get(q);
+  if (!f) {
+    f = new Uint8Array(ROOM_W * SCREEN_H * 3);
+    for (let i = 0; i < ROOM_W * ROOM_H; i++) {
+      if (!q.valid[i]) continue;
+      for (let k = 0; k < 3; k++) {
+        const v = q.rgb6[i * 3 + k];
+        f[i * 3 + k] = (v << 2) | (v >> 4);
+      }
+    }
+    plateFrames.set(q, f);
+  }
+  return f;
+}
+/** Whether two plates could pass for each other, by pair: a set shares most of its plates with the one before (the old station's). */
+const pairs = new WeakMap<Plate, WeakMap<Plate, boolean>>();
+function alike(a: Plate, b: Plate): boolean {
+  let of = pairs.get(a);
+  if (!of) pairs.set(a, (of = new WeakMap()));
+  let yes = of.get(b);
+  if (yes === undefined) {
+    yes = matchFrame(frameOf(a), 3, ROOM_W, SCREEN_H, b).score >= KEEP || matchFrame(frameOf(b), 3, ROOM_W, SCREEN_H, a).score >= KEEP;
+    of.set(b, yes);
+    let back = pairs.get(b);
+    if (!back) pairs.set(b, (back = new WeakMap()));
+    back.set(a, yes);
+  }
+  return yes;
+}
+
 /**
  * The plates that could pass for this one on the lower KEEP threshold: drawn
  * as a frame, either room scores ≥ KEEP against the other. Worked out once per
- * set of plates (a profile's pictures).
+ * set of plates (a profile's pictures), and once per pair of them.
  */
 export function rivalsOf(plates: Plate[], p: Plate): Plate[] {
   let map = rivalCache.get(plates);
   if (!map) {
-    map = new Map();
-    const frames = plates.map((q) => {
-      const f = new Uint8Array(ROOM_W * SCREEN_H * 3);
-      for (let i = 0; i < ROOM_W * ROOM_H; i++) {
-        if (!q.valid[i]) continue;
-        for (let k = 0; k < 3; k++) {
-          const v = q.rgb6[i * 3 + k];
-          f[i * 3 + k] = (v << 2) | (v >> 4);
-        }
-      }
-      return f;
-    });
-    for (const q of plates) map.set(q, []);
+    map = new Map(plates.map((q) => [q, []]));
     for (let a = 0; a < plates.length; a++)
-      for (let b = a + 1; b < plates.length; b++) {
-        const ab = matchFrame(frames[a], 3, ROOM_W, SCREEN_H, plates[b]).score;
-        const ba = ab >= KEEP ? ab : matchFrame(frames[b], 3, ROOM_W, SCREEN_H, plates[a]).score;
-        if (Math.max(ab, ba) < KEEP) continue;
-        map.get(plates[a])!.push(plates[b]);
-        map.get(plates[b])!.push(plates[a]);
-      }
+      for (let b = a + 1; b < plates.length; b++)
+        if (alike(plates[a], plates[b])) {
+          map.get(plates[a])!.push(plates[b]);
+          map.get(plates[b])!.push(plates[a]);
+        }
     rivalCache.set(plates, map);
   }
   return map.get(p) ?? [];

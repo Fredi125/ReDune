@@ -191,12 +191,14 @@ else {
     push(hd, a, 300);
     return hd;
   };
+  /** The room an overlay's picture is of: its key without the light and without the set's mark ("next/", below). */
+  const idOf = (key: string | undefined) => key?.replace(/@..$/, "").replace(/^next\//, "");
   /** Which HD picture a screen pixel shows: a room's id, "old", or "" (the game's own). */
   const shows = (s: HdShown, i: number): string => {
     const y = (i / W) | 0;
     const row = (squash: number | undefined) => (squash ? flipRows(FLIP_HEIGHT.indexOf(squash))[y] : y);
     const a = s.overlay ? row(s.overlay.squash) : -1;
-    if (s.overlay && a >= 0 && s.overlay.mask[a * W + (i % W)] === 0) return s.overlay.key.replace(/@..$/, "");
+    if (s.overlay && a >= 0 && s.overlay.mask[a * W + (i % W)] === 0) return idOf(s.overlay.key)!;
     const b = s.old ? row(s.old.squash) : -1;
     return s.old && b >= 0 && (!s.old.mask || s.old.mask[b * W + (i % W)]) ? "old" : "";
   };
@@ -243,8 +245,8 @@ else {
     });
     push(hd, b.px, (now += 15));
     const end = push(hd, b.px, now + STILL_MS + 40);
-    const done = !end.old && (b.id ? end.overlay?.key.replace(/@..$/, "") === b.id : !end.overlay);
-    return { worst, people, done };
+    const done = !end.old && (b.id ? idOf(end.overlay?.key) === b.id : !end.overlay);
+    return { worst, people, done, key: end.overlay?.key ?? "" };
   };
   const pct = (r: { worst: number; people: number; done: boolean }) => `original ${(100 * r.worst).toFixed(1)}%, people ${(100 * r.people).toFixed(1)}%${r.done ? "" : ", didn't settle"}`;
 
@@ -268,6 +270,10 @@ else {
     const later = loaded.rooms.filter((x) => x.id !== "view/DS0");
     const r = play(outside, throne, dissolve, undefined, { frame: 3, first: loaded.rooms.filter((x) => x.id !== throne.id), rooms: later });
     ok("dissolve while another set of pictures comes in (the old station's door): the old picture stays to the end", r.worst < 0.01 && r.done, pct(r));
+    // a step inside the station: the same caves with other pictures on some of them (stationSet.ts)
+    const step = loaded.rooms.map((x) => ({ ...x, key: `next/${x.id}` }));
+    const inside = [3, 12, 20].map((frame) => play(cave, throne, dissolve, undefined, { frame, first: loaded.rooms, rooms: step }));
+    ok("dissolve while only the pictures change (a step inside it): followed as if nothing had", inside.every((x) => x.worst < 0.01 && x.people < 0.12 && x.done && x.key === `next/${throne.id}`), inside.map(pct).join(" "));
   }
   // 0x04: the flip (Paul's mirror)
   const flip = (which: 1 | 2, order: number[]): Step[] => order.map((s): Step => (i) => { const y = flipRows(s)[(i / W) | 0]; return y < 0 ? [0, i] : [which, y * W + (i % W)]; });

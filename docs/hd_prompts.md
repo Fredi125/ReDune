@@ -417,8 +417,10 @@ people stand.
 
 Rooms tab → place cards → **🏚 Old station**: a card per picture with the
 same buttons as the meetings (⤓ template, 📋 prompt, 🖼 add…, ⤓, ✕), and the
-station's on/off switch. The prompt says what the room shows and where its
-ways on are, so the compass matches the picture. Attach the ⤓ template (for
+station's on/off switch. Its plan is drawn like the Location map (each room
+with its picture, number and HD badge); a click leads to the room's card. The
+prompt says what the room shows and where its ways on are, so the compass
+matches the picture. Attach the ⤓ template (for
 the size and the camera) and, for a room, your picture of the door too: the
 inside is built of the same rusted iron. For the machine room and the four
 rooms beside the worm hall attach the shaft's or the worm hall's picture: the
@@ -429,6 +431,7 @@ metal down there is the same.
 | At the door | `HD/STATION/DOOR@09.PNG` | the foot of the rusted walls, a great dark doorway in the middle |
 | 1 to 4 steps back | `HD/STATION/STEP1@09.PNG` … `STEP4@09.PNG` | the same station from further and further away across the dunes, the doorway at the same place and smaller each time (a step without a picture is cut out of one from further away; `NEAR@09` and `FAR@09` are the older names of the first and the last) |
 | Gate hall | `HD/STATION/GATE.PNG` | leaning iron ribs and drifts of sand, a fallen wall plate, one clean round plate low on the right; a dark doorway ahead, gaps between the ribs left and right |
+| West corridor | `HD/STATION/CORRIDOR.PNG` | an iron corridor seen from the side, HOME in chalk with an arrow to the left; it goes on at both edges, a stair up in the far wall |
 | Quarters | `HD/STATION/QUARTERS.PNG` | stripped bunks, a logbook, smugglers' crates; a doorway on the right (your troops sit here) |
 | Cistern | `HD/STATION/CISTERN.PNG` | a black lake under an iron ceiling, a wide platform in front with an old pump, three pipes, the third going down into the floor; a stair up in the far wall (the game runs rings over the water) |
 | Hangar | `HD/STATION/HANGAR.PNG` | a fallen roof, an ancient ornithopter under a tarpaulin, a generator; a doorway on the left, a stairway up to a hatch on the right |
@@ -440,6 +443,7 @@ metal down there is the same.
 | Shaft | `HD/STATION/SHAFT.PNG` | a vast round pit under an iron dome, dark metal without rust below the rim, eight round openings, cables down the middle; stairs down on the right |
 | Worm hall | `HD/STATION/WORMHALL.PNG` | a dead worm hung head down over a basin stained blue, winches, glass vessels, a rack of teeth; a doorway right of the middle, and a way on at each edge of the picture (📋 "add the ways left and right" puts those into a picture painted before) |
 | Machine room | `HD/STATION/MACHINE.PNG` | a bare round room of the same dark metal, a tall still machine without a face in the middle, round plates turned towards the viewer |
+| Smooth passage | `HD/STATION/SMOOTHWAY.PNG` | a low round passage of the dark metal, a groove worn into its floor, old prints of bare feet going left |
 | Glass hall | `HD/STATION/GLASS.PNG` | rows of tall glass columns, an empty harness in the shape of a man in each |
 | Globe | `HD/STATION/GLOBE.PNG` | a walkway round a dark chamber, Arrakis with seas and green coasts hanging in it, lit from inside |
 | Hall of moulds | `HD/STATION/MOULDS.PNG` | open moulds in the shape of men along both walls, the last one on the right wider open |
@@ -451,6 +455,32 @@ metal down there is the same.
 | Gate hall, the plate open | `HD/STATION/GATEOPEN.PNG` | optional: the gate hall's picture with the round plate open |
 | Long gallery, a plate open | `HD/STATION/GALLERYOPEN.PNG` | optional: the gallery's picture with the third plate on the left open |
 | Machine room, broken | `HD/STATION/MACHINEBROKEN.PNG` | optional: the machine room's picture with the machine a dark, rusting heap |
+
+**The west wing** has a card for each of its rooms (`game/hdStationWest.ts`),
+but they needn't all be painted. Worth painting first, because each has
+something of its own in it or because others are made from it:
+
+| Picture | File | What it shows |
+|---|---|---|
+| Passage | `PASSAGE` | the plain passage, nothing to tell it from any other |
+| Crossing | `CROSSING` | three dark ways that look the same, an empty lantern; the dark passage, the crossing in the sand, the buried passage and the filter room are made from it, mirrored and in another tone |
+| Mess hall | `MESS` | thirty places, nine of them still laid |
+| Locker room | `LOCKERS` | the board with thirty hooks, nine of them empty |
+| Foot of the tower | `TOWER` | a winding iron stair, a steel door on the left, the fuse cabinet; the far tower's foot is made from it |
+| Signal room | `SIGNAL` | an ancient transmitter, windows sanded blind |
+| Tank room | `TANKS` | six glass tanks of sand, something alive in the last one |
+| Behind the front wall | `OUTER` | slits of daylight, sand |
+| Crawler bay | `CRAWLER` | the botanists' crawler up to its windows in sand |
+| Sand lock | `LOCK` | a round iron door on the left, pegs for nine water cans |
+| Lamp room | `LAMP` | a glass room over the desert, a great lamp, a figure in the chair |
+| Inside a buttress | `BUTTRESS` | a narrow cell between leaning walls, a mouse's nest; the smuggler's den is made from it |
+
+The rest: `KITCHEN`, `WASH`, `RECORDS` (the stores are made from it),
+`DARKWAY`, `DRYING`, `INFIRMARY`, `FILTERS`, `FARTOWER`, `WALLWAY` (the sanded
+passage is made from it), `SANDCROSS`, `SANDWAY`, `BOOTS`, `STORES`, `DEN`. With
+the west line on, `<NAME>ON` (lamps are lit in the picture there is until
+it's painted); later `LAMPREST` (the empty chair), `LAMPON` (the lamp burning),
+`CRAWLEROUT`, `SANDWAYOPEN`.
 
 The four painted rooms can be clicked in the Play tab, at the places read off
 the Remaster pack's pictures (`engine/stationSpots.ts`): keep things where

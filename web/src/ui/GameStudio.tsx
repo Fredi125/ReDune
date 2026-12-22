@@ -49,9 +49,10 @@ import { catchWorkers, type MemLink } from "../game/memLink";
 import { isVoicePath } from "../game/resources";
 import { FILTERS, GameRenderer, type FilterId } from "../game/renderer";
 import { HdFrames, STILL_MS } from "../game/hdFrames";
-import { hdRoomPath, isHdPath, parseHdPath, ROOM_W, SCREEN_H } from "../game/hdOverlay";
+import { isHdPath, ROOM_W, SCREEN_H } from "../game/hdOverlay";
 import { hdPictures, loadHdRooms, type HdRoomsLoaded } from "../game/hdRooms";
-import { SHARED_CAVES, sharedFiles, stationHdFiles, type StationLook } from "../game/hdStation";
+import { lookKey, NEW_LOOK, type StationLook } from "../game/hdStation";
+import { StationSet } from "../game/stationSet";
 import { skyName } from "../game/hdSky";
 import { assetSourceOver } from "../game/assetSource";
 import { DosAudio } from "../game/audio";
@@ -299,39 +300,40 @@ export function GameStudio(props: { active?: boolean }) {
       live = false;
     };
   }, [hdFiles, overrides, baseSig]); // eslint-disable-line react-hooks/exhaustive-deps
-  // The old testing station (engine/station.ts) has a set of its own, over the
-  // caves and views the game draws there: loaded once it's on your map, used
-  // instead of the profile's while the live link says it's what you see. Four
-  // of its caves are drawn for two rooms each, one upstairs and one below:
-  // both pictures are ready, and how deep you are says which is meant.
-  const [stationNow, setStationNow] = useState<{ found: boolean; inView: boolean; machine: StationLook["machine"]; robot: boolean | "away"; power: boolean; main: boolean; deep: boolean }>({ found: false, inView: false, machine: 0, robot: false, power: false, main: false, deep: false });
-  const [stationRooms, setStationRooms] = useState<{ up: HdRoomsLoaded["rooms"]; deep: HdRoomsLoaded["rooms"]; all: HdRoomsLoaded["rooms"] } | null>(null);
+  // The old testing station (engine/station.ts) has pictures of its own, over
+  // the caves and views the game draws there: read once it's on your map, used
+  // instead of the profile's while the live link says it's what you see. A cave
+  // stands for several rooms there, so the set follows the room you're in
+  // (game/stationSet.ts).
+  const [stationNow, setStationNow] = useState<{ found: boolean; inView: boolean; look: StationLook }>({ found: false, inView: false, look: NEW_LOOK });
+  const [stationRooms, setStationRooms] = useState<HdRoomsLoaded["rooms"] | null>(null);
   const profileAtlas = hdRooms?.charAtlas ?? null;
+  const stationSet = useMemo(() => {
+    if (!stationNow.found || !hdFiles.length || !hdRooms) return null;
+    const source = assetSourceOver(() => ({ profile: overrides, profileName: profile?.name || "", base: filesRef.current }));
+    return new StationSet(hdFiles, source, { charAtlas: profileAtlas });
+  }, [stationNow.found, hdRooms]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
-    if (!stationNow.found || !hdFiles.length || !hdRooms) {
+    if (!stationSet) {
       setStationRooms(null);
       return;
     }
     let live = true;
-    const source = assetSourceOver(() => ({ profile: overrides, profileName: profile?.name || "", base: filesRef.current }));
-    const look = { machine: stationNow.machine, robot: stationNow.robot, power: stationNow.power, main: stationNow.main };
-    const options = { ownRooms: true, charAtlas: profileAtlas };
-    Promise.all([
-      stationHdFiles(hdFiles, look).then((set) => loadHdRooms(set, source, { prefix: "station/", ...options })),
-      stationHdFiles(hdFiles, { ...look, deep: true }).then((set) => loadHdRooms(sharedFiles(set), source, { prefix: "station/deep/", ...options })),
-    ]).then(
-      ([{ rooms: up }, { rooms: below }]) => {
-        const shared = new Set([...SHARED_CAVES].map((c) => parseHdPath(hdRoomPath("SIET", c))!.id));
-        if (live) setStationRooms({ up, deep: [...up.filter((r) => !shared.has(r.id)), ...below], all: [...up, ...below] });
+    const { look } = stationNow;
+    stationSet.load(look).then(
+      (rooms) => {
+        if (!live) return;
+        setStationRooms(rooms);
+        void stationSet.ahead(look, () => live).catch(() => {});
       },
       () => live && setStationRooms(null),
     );
     return () => {
       live = false;
     };
-  }, [stationNow.found, stationNow.machine, stationNow.robot, stationNow.power, stationNow.main, hdRooms]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [stationSet, lookKey(stationNow.look)]); // eslint-disable-line react-hooks/exhaustive-deps
   hd.on = settings.hd;
-  const hdList = (stationNow.inView ? (stationNow.deep ? stationRooms?.deep : stationRooms?.up) : hdRooms?.rooms) || NO_ROOMS;
+  const hdList = (stationNow.inView ? stationRooms : hdRooms?.rooms) || NO_ROOMS;
   hd.setRooms(hdList);
   // (which rooms look alike: worked out once per set, ahead of the first step)
   useEffect(() => {
@@ -663,7 +665,7 @@ export function GameStudio(props: { active?: boolean }) {
 
   // Upload the pictures to the GPU as soon as they're loaded, not on first sight.
   useEffect(() => {
-    rendererRef.current?.preloadOverlays([...hdPictures(hdRooms?.rooms || []), ...hdPictures(stationRooms?.all || [])]);
+    rendererRef.current?.preloadOverlays([...hdPictures(hdRooms?.rooms || []), ...hdPictures(stationRooms || [])]);
     rendererRef.current?.setCharAtlas(hdRooms?.charAtlas ?? null);
     hd.charAtlas = hdRooms?.charAtlas ?? null;
   }, [hdRooms, stationRooms]);
@@ -675,7 +677,7 @@ export function GameStudio(props: { active?: boolean }) {
     const r = rendererRef.current;
     if (!f || !r || runRef.current === "idle") return;
     showFrame(r, f);
-  }, [hdRooms, stationRooms, stationNow.inView, stationNow.deep, settings.hd, patchRev]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [hdRooms, stationRooms, stationNow.inView, settings.hd, patchRev]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const start = async () => {
     if (!check.ready || run !== "idle" || argsError) return;

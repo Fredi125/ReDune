@@ -9,13 +9,14 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { sceneRgba, SceneFiles } from "../engine/scene";
-import { DEEP_FROM, STATION_NEW_ROOMS } from "../engine/stationLayout";
+import { isDeepRoom, isWestRoom } from "../engine/stationLayout";
 import { DEFAULT_STATION } from "../engine/stationRules";
 import type { AssetSource } from "../game/assetSource";
 import { keyOf } from "../game/files";
 import { hdMime, ROOM_H, ROOM_W } from "../game/hdOverlay";
 import {
   lookFor,
+  parseStationPath,
   pictureFor,
   standInPicture,
   standInSource,
@@ -29,6 +30,7 @@ import {
   stationSlot,
   stepSource,
   zoomRect,
+  type StationFile,
   type StationLook,
   type StationSlot,
   type StationSlotInfo,
@@ -38,46 +40,30 @@ import { HOURS, PictureButtons } from "./EventPictures";
 import { HD_TEMPLATE } from "./HdPicture";
 import { useProfiles } from "./ProfileContext";
 import { downloadBytes } from "./shared";
+import { StationMap } from "./StationMap";
 import { useEventRules } from "./useEventRules";
 import { useStationHd } from "./useStationHd";
 
 const PREVIEW_W = 480;
+/** A room on the plan, sharp on a dense screen too. */
+const THUMB_W = 180;
 
-/** Where each room lies on the plan, from the ways that lead to it (up = one row up, down = one row down). */
-const PLACES = (() => {
-  const at = new Map<number, { x: number; y: number }>([[1, { x: 0, y: 0 }]]);
-  const todo = [1];
-  while (todo.length) {
-    const room = todo.shift()!;
-    const { x, y } = at.get(room)!;
-    const [, up, right, , left] = STATION_NEW_ROOMS[room - 1];
-    for (const [to, dx, dy] of [[up, 0, -1], [right, 1, 0], [left, -1, 0]] as const)
-      if (to >= 1 && to <= STATION_NEW_ROOMS.length && !at.has(to)) {
-        at.set(to, { x: x + dx, y: y + dy });
-        todo.push(to);
-      }
-    // (a door that's still shut leads back into its own room: the way in from the other side tells where it is)
-    STATION_NEW_ROOMS.forEach((r, i) => {
-      const from = i + 1;
-      if (at.has(from)) return;
-      if (r[3] === room) at.set(from, { x, y: y - 1 });
-      else if (r[4] === room) at.set(from, { x: x + 1, y });
-      else if (r[2] === room) at.set(from, { x: x - 1, y });
-      else if (r[1] === room) at.set(from, { x, y: y + 1 });
-      else return;
-      todo.push(from);
-    });
-  }
-  return at;
-})();
-
-/** One slot for each of the looks the cards show (hdStation.ts `lookFor`): the rooms upstairs and below, and as they are later. */
-const LOOKS = (["GATE", "SHAFT", "GATEON", "GALLERYON", "SHAFTON", "GATEOPEN", "MACHINEBROKEN", "ROBOTAWAKE", "ROBOTGONE"] as const).map((slot) => lookFor(stationSlot(slot)!));
-const lookKey = (l: StationLook) => [l.machine, l.robot ?? false, !!l.power, !!l.main, !!l.deep].join();
+/** What the views from outside look like (rooms are drawn from their pictures). */
+const OUTSIDE: StationLook = { machine: 0, room: 1 };
 
 /** The cards, in the order the player comes to see them. */
 const GROUPS: { name: string; about: string; has: (s: StationSlotInfo) => boolean }[] = [
-  { name: "As you find it", about: "", has: (s) => !s.later },
+  { name: "As you find it", about: "Outside, the gate hall and what's right of it, and the way down.", has: (s) => !s.later && !isWestRoom(s.room) },
+  {
+    name: "The west wing",
+    about: "The corridor to the quarters, the passages others are made from, and the big rooms: the ones worth painting first.",
+    has: (s) => !s.later && isWestRoom(s.room) && !s.spare,
+  },
+  {
+    name: "The west wing, what can wait",
+    about: "Smaller rooms, and passages that are meant to look like the last one: until you paint them they take another room's picture, often mirrored and in another light.",
+    has: (s) => !s.later && isWestRoom(s.room) && !!s.spare,
+  },
   {
     name: "With the power on",
     about: "Once the generator runs. Optional: until you paint one, the lamps are lit in the picture you have of the room.",
@@ -89,9 +75,14 @@ const GROUPS: { name: string; about: string; has: (s: StationSlotInfo) => boolea
     has: (s) => !!s.later && "main" in s.later,
   },
   {
+    name: "With the west line on",
+    about: "Light in the west wing, once three fuses are in the tower's cabinet. Optional, as above.",
+    has: (s) => !!s.later && "west" in s.later,
+  },
+  {
     name: "Later",
-    about: "After the machine was used or broken, and with the robot awake or out. Optional: until you paint one, it's made from the picture you have of the room.",
-    has: (s) => !!s.later && ("machine" in s.later || "robot" in s.later),
+    about: "After something was done there: the machine used or broken, the robot awake or out, the lamp mended, the sand dug away. Optional: until you paint one, it's made from the picture you have of the room, or the room stays as it was.",
+    has: (s) => !!s.later && !("power" in s.later || "main" in s.later || "west" in s.later),
   },
 ];
 
@@ -103,8 +94,7 @@ export function StationPictures(props: { source: AssetSource }) {
   const pf = useProfiles();
   const all = useMemo(() => pf.active?.files ?? [], [pf.active?.files]);
   const files = useMemo(() => new SceneFiles((n) => source.find(n).then((f) => f?.bytes ?? null)), [source]);
-  const sets = LOOKS.map((look) => useStationHd(true, all, files, look)); // eslint-disable-line react-hooks/rules-of-hooks -- always the same looks
-  const hdFor = (s: StationSlotInfo) => sets[LOOKS.findIndex((l) => lookKey(l) === lookKey(lookFor(s)))] ?? null;
+  const outside = useStationHd(true, all, files, OUTSIDE);
   const events = useEventRules("rooms");
   const [pending, setPending] = useState<boolean | null>(null);
   const on = pending ?? events.rules.station.on;
@@ -197,7 +187,7 @@ export function StationPictures(props: { source: AssetSource }) {
         ? `Template: your picture “${other.name}”, so the generator paints the same building.`
         : s.views
           ? "Template: the game's own view from there, for its size and horizon."
-          : `Template: ${stand ? "the room that stands in for it" : "the cave the game draws there"}, for its size and camera.${s.room > DEEP_FROM && (picOf("SHAFT") || picOf("WORMHALL")) ? ` Attach your ${picOf("WORMHALL") && s.slot !== "WORMHALL" ? "picture “Worm hall”" : "picture “Shaft”"} too (⤓ on its card): the metal down there is the same.` : door ? " Attach your picture “At the door” too (⤓ on its card): the inside is built of the same iron." : ""}`,
+          : `Template: ${stand ? "the room that stands in for it" : "the cave the game draws there"}, for its size and camera.${isDeepRoom(s.room) && s.slot !== "SHAFT" && (picOf("SHAFT") || picOf("WORMHALL")) ? ` Attach your ${picOf("WORMHALL") && s.slot !== "WORMHALL" ? "picture “Worm hall”" : "picture “Shaft”"} too (⤓ on its card): the metal down there is the same.` : door ? " Attach your picture “At the door” too (⤓ on its card): the inside is built of the same iron." : ""}`,
     );
   };
   const prompt = (slot: StationSlot) => {
@@ -215,7 +205,28 @@ export function StationPictures(props: { source: AssetSource }) {
     );
   };
   const cards = useRef(new Map<StationSlot, HTMLDivElement>());
+  // the rooms on the plan: small copies of what the cards draw, a few at a time
+  const [thumbs, setThumbs] = useState<ReadonlyMap<StationSlot, string>>(new Map());
+  const drawn = useRef(new Map<StationSlot, string>());
+  const flush = useRef(0);
+  const onDrawn = (slot: StationSlot, preview: HTMLCanvasElement) => {
+    const c = document.createElement("canvas");
+    c.width = THUMB_W;
+    c.height = Math.round((THUMB_W * ROOM_H) / ROOM_W);
+    const ctx = c.getContext("2d")!;
+    ctx.imageSmoothingQuality = "high";
+    ctx.drawImage(preview, 0, 0, c.width, c.height);
+    drawn.current.set(slot, c.toDataURL("image/jpeg", 0.85));
+    if (!flush.current)
+      flush.current = window.setTimeout(() => {
+        flush.current = 0;
+        setThumbs(new Map(drawn.current));
+      }, 150);
+  };
+  useEffect(() => () => window.clearTimeout(flush.current), []);
+  const [picked, setPicked] = useState<StationSlot | null>(null);
   const show = (slot: StationSlot) => {
+    setPicked(slot);
     const el = cards.current.get(slot);
     if (!el) return;
     el.scrollIntoView({ behavior: "smooth", block: "center" });
@@ -243,8 +254,14 @@ export function StationPictures(props: { source: AssetSource }) {
     const step = s.step ? stepSource(all, s.step) : null;
     if (step) return step.zoom > 1 ? `not painted: cut out of “${stationSlot(`STEP${step.step}`)!.name}”` : `not painted: your picture “${stationSlot(`STEP${step.step}`)!.name}”`;
     // (the workshop without its robot is never made from the picture with the robot in it: a room stands in)
-    if (!s.later || ("robot" in s.later && s.later.robot === "away") || !pictureFor(all, s.slot, lookFor(s))) return null;
-    return s.lamps ? "not painted: the room's picture with its lamps lit" : s.relit ? "not painted: the room's picture, a little brighter" : "not painted: made from the room's picture";
+    const from = pictureFor(all, s.slot, lookFor(s));
+    if (!from) return s.onlyPainted ? "not painted: the room stays as it was" : null;
+    if (s.like && !s.later && from.how?.sharp) {
+      const slot = parseStationPath(from.file.path)?.slot;
+      return slot ? `not painted: “${stationSlot(slot)!.name}”${from.how.flip ? ", mirrored" : ""}` : null;
+    }
+    if (!s.later || ("robot" in s.later && s.later.robot === "away")) return null;
+    return s.lamps ? "not painted: the room with its lamps lit" : s.relit ? "not painted: the room's picture, a little brighter" : "not painted: made from the room's picture";
   };
 
   return (
@@ -270,15 +287,16 @@ export function StationPictures(props: { source: AssetSource }) {
         <div className="muted small" style={{ flex: "1 1 320px", lineHeight: 1.5 }}>
           Celimyn-Tuek is on the original's map but nobody ever finds it. With this on, it's a botanical testing station from before the
           spice: spotted from the air or heard of in the desert from chapter 0x{(events.rules.station.from ?? DEFAULT_STATION.from).toString(16).toUpperCase()} on,
-          then walked room by room like the palace. The ways on open as you work them out, and from the long gallery on they lead down. In
+          then walked room by room like the palace. The ways on open as you work them out: from the long gallery on they lead down, and left of
+          the gate hall lies the west wing, a labyrinth of small finds. In
           the Play tab the things in the gate hall's, the gallery's, the shaft's and the worm hall's pictures can be clicked, where they are
           in the Remaster pack. A room you haven't painted shows a room of your
           profile that has its shape, drained and rusted, and the game's cave without one. The views from outside are painted in daylight and
           recoloured for the hour; a step you haven't painted is cut out of your picture from further away. Click a room on the plan to get to
           its card.
         </div>
-        <StationPlan painted={(slot) => !!picOf(slot)} onPick={show} />
       </div>
+      <StationMap painted={(slot) => !!picOf(slot)} instead={(s) => madeFrom(s) ?? "not painted: a room that stands in"} thumbs={thumbs} current={picked} onPick={show} />
       <input
         ref={input}
         type="file"
@@ -317,7 +335,7 @@ export function StationPictures(props: { source: AssetSource }) {
                     else cards.current.delete(s.slot);
                   }}
                 >
-                  <StationPreview files={files} hd={hdFor(s)} slot={s.slot} hour={s.views ? hour : 6} own={!!pic} made={pic ? null : madeFrom(s)} />
+                  <StationPreview all={all} files={files} hd={outside} slot={s.slot} hour={s.views ? hour : 6} own={!!pic} made={pic ? null : madeFrom(s)} onDrawn={s.later ? undefined : onDrawn} />
                   <div className="muted small">
                     {s.where}
                   </div>
@@ -358,63 +376,36 @@ export function StationPictures(props: { source: AssetSource }) {
   );
 }
 
-/** The station's rooms as they lie to each other, with what's painted (✓); the entrance is at the bottom. */
-function StationPlan(props: { painted: (slot: StationSlot) => boolean; onPick: (slot: StationSlot) => void }) {
-  const all = [...PLACES.values()];
-  const [x0, y0] = [Math.min(...all.map((p) => p.x)), Math.min(...all.map((p) => p.y))];
-  // a column (row) per room and one between two for the way
-  const col = (x: number) => (x - x0) * 2 + 1;
-  const row = (y: number) => (y - y0) * 2 + 1;
-  const mark = (slots: StationSlotInfo[]) => {
-    const n = slots.filter((s) => props.painted(s.slot)).length;
-    return n === slots.length ? " ✓" : slots.length > 1 ? ` ${n}/${slots.length}` : "";
-  };
-  const cell = (key: string, name: string, slots: StationSlotInfo[], gridColumn: number, gridRow: number) => {
-    const done = slots.every((s) => props.painted(s.slot));
-    const next = slots.find((s) => !props.painted(s.slot)) ?? slots[0];
-    return (
-      <button key={key} className="btn tiny" style={{ gridColumn, gridRow, width: "100%", opacity: done ? 1 : 0.85, borderStyle: done ? "solid" : "dashed", whiteSpace: "nowrap" }} data-testid={`station-plan-${key}`} title={next.where} onClick={() => props.onPick(next.slot)}>
-        {name}
-        {mark(slots)}
-      </button>
-    );
-  };
-  const line = (key: string, gridColumn: number, gridRow: number, across: boolean) => (
-    <span key={key} style={{ gridColumn, gridRow, background: "currentColor", opacity: 0.4, alignSelf: "center", justifySelf: "center", width: across ? "100%" : 1, height: across ? 1 : "100%", minWidth: across ? 10 : 1, minHeight: across ? 1 : 10 }} />
-  );
-  const steps = STATION_MAIN.filter((s) => s.step);
-  const door = PLACES.get(1)!;
-  const rooms = [...PLACES].map(([room, p]) => {
-    const slots = STATION_MAIN.filter((s) => s.room === room && !s.step);
-    return cell(String(room), slots[0].name.replace(/,.*/, ""), slots, col(p.x), row(p.y));
-  });
-  const ways = [...PLACES].flatMap(([room, p]) =>
-    [...PLACES]
-      .filter(([to, q]) => (q.x === p.x + 1 && q.y === p.y) || (q.x === p.x && q.y === p.y + 1) ? linked(room, to) : false)
-      .map(([to, q]) => line(`${room}-${to}`, q.x > p.x ? col(p.x) + 1 : col(p.x), q.x > p.x ? row(p.y) : row(p.y) + 1, q.x > p.x)),
-  );
-  return (
-    <div style={{ overflowX: "auto", maxWidth: "100%" }}>
-      <div className="small" data-testid="station-plan" style={{ display: "inline-grid", gridAutoColumns: "auto", justifyItems: "center", alignItems: "center" }}>
-        {rooms}
-        {ways}
-        {line("1-steps", col(door.x), row(door.y) + 1, false)}
-        {cell("steps", "1–4 steps back", steps, col(door.x), row(door.y) + 2)}
-      </div>
-    </div>
-  );
-}
-/** A way leads from one room to the other, in either direction. */
-const linked = (a: number, b: number) => STATION_NEW_ROOMS[a - 1].slice(1).includes(b) || STATION_NEW_ROOMS[b - 1].slice(1).includes(a);
+/** (only the views from outside need the set) */
+const isView = (slot: StationSlot) => !!stationSlot(slot)!.views;
 
 /** What the station shows there at the hour: your picture, the room that stands in, or what the game draws. */
-function StationPreview(props: { files: SceneFiles; hd: PlayHd | null; slot: StationSlot; hour: number; own: boolean; /** what it's made from instead */ made: string | null }) {
-  const { files, hd, slot, hour, own, made } = props;
+function StationPreview(props: { all: readonly StationFile[]; files: SceneFiles; hd: PlayHd | null; slot: StationSlot; hour: number; own: boolean; /** what it's made from instead */ made: string | null; onDrawn?: (slot: StationSlot, c: HTMLCanvasElement) => void }) {
+  const { all, files, hd, slot, hour, own, made, onDrawn } = props;
   const ref = useRef<HTMLCanvasElement>(null);
   const [note, setNote] = useState("");
   useEffect(() => {
     let live = true;
     (async () => {
+      const info = stationSlot(slot)!;
+      // a room: its picture, the one it takes, or the room that stands in
+      const pic = info.views ? null : pictureFor(all, slot, lookFor(info)) ?? (info.later ? pictureFor(all, info.later.of) : null);
+      const blob = pic && (pic.how ? await standInPicture(pic.file, slot, pic.how) : new Blob([pic.file.blob], { type: hdMime(pic.file.path) }));
+      if (blob) {
+        const bmp = await createImageBitmap(blob);
+        const c = ref.current;
+        if (live && c) {
+          c.width = PREVIEW_W;
+          c.height = Math.round((PREVIEW_W * ROOM_H) / ROOM_W);
+          const ctx = c.getContext("2d")!;
+          ctx.imageSmoothingQuality = "high";
+          ctx.drawImage(bmp, 0, 0, c.width, c.height);
+          onDrawn?.(slot, c);
+          setNote(own ? "your picture" : made ?? "not painted: a room that stands in");
+        }
+        bmp.close();
+        return;
+      }
       const scene = await stationScene(files, slot, hour);
       if (!live) return;
       if (!scene || scene.missing.length) {
@@ -438,13 +429,14 @@ function StationPreview(props: { files: SceneFiles; hd: PlayHd | null; slot: Sta
         ctx.imageSmoothingEnabled = false;
         ctx.drawImage(small, 0, 0, c.width, c.height);
       }
+      onDrawn?.(slot, c);
       const outside = !!stationSlot(slot)!.views;
       setNote(own ? "your picture" : frame && made ? made : frame ? (outside ? "not painted: your sietch from there" : "not painted: a room that stands in") : outside ? "not painted: the game's sietch" : "not painted: the game's cave");
     })().catch(() => live && setNote("couldn't draw it"));
     return () => {
       live = false;
     };
-  }, [files, hd, slot, hour, own, made]);
+  }, [all, files, isView(slot) ? hd : null, slot, hour, own, made]); // eslint-disable-line react-hooks/exhaustive-deps
   return (
     <div style={{ position: "relative" }}>
       <canvas ref={ref} style={{ width: "100%", display: "block", borderRadius: 4, background: "#000", aspectRatio: `${ROOM_W} / ${ROOM_H}` }} data-testid={`station-preview-${slot.toLowerCase()}`} />

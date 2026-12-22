@@ -201,9 +201,12 @@ screen), sharp, on transparency, e.g. `CHAR_02_Thufir_Hawat_162x540.png`.
 - **The old testing station** (`HD/STATION/<SLOT>.PNG`,
   `game/hdStation.ts`; Rooms tab → 🏚 Old station): GATE, QUARTERS, CISTERN,
   HANGAR, GALLERY, CONTROL, VAULT, GARDEN and BLOOM, SHAFT, WORMHALL,
-  MACHINE, GLASS, GLOBE, MOULDS and ROBOT, and from outside `DOOR@09` and
+  MACHINE, SMOOTHWAY, GLASS, GLOBE, MOULDS and ROBOT, the west wing's 27 (CORRIDOR,
+  PASSAGE, CROSSING …: `game/hdStationWest.ts`; many take another one's
+  picture, mirrored and toned, until they have their own), and from outside `DOOR@09` and
   `STEP1@09` … `STEP4@09` (daylight, recoloured by height). The game draws a
-  sietch's caves and views there; these go over them only at the station. A
+  sietch's caves and views there, one cave for several rooms; the pictures of
+  the room you're in and of those next to it go over them. A
   room without one borrows a room of the profile, aged; a step without one
   is cut out of the picture from further away. The same rooms later:
   `<ROOM>ON` with the power or the main line on, GATEOPEN, GALLERYOPEN,
@@ -249,7 +252,10 @@ picture stays where the game hasn't drawn over it yet, the new one comes in
 on the pixels that are its own, whatever the effect: dissolves, the map's
 blocks, the comm room's fizzle, Paul's visions (in and out), the flip of his
 mirror (squeezed), a half-copied frame, another set of pictures coming in at
-the old station's door. A sietch pool's coarse rings become smooth ones.
+the old station's door. A sietch pool's coarse rings become smooth ones. The
+upscaling filter blends only the game's own pixels where a picture covers the
+others (`renderer.ts` `ownPixels`), so no original colour fringes them, in a
+dissolve least of all.
 Measured with the driver's own recordings, original art left in the worst
 frame: 0–3 % (before: up to 100 % in the flip and on the way back from a
 vision), but one frame when the palette changes under a vision's largest

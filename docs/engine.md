@@ -905,18 +905,32 @@ it watches; the weather room can lean on storms because it does it.
 **Where it lives.** Record 69 with place kind (+8) **0x1F**, which no place
 of the game has. loc_03EFE @0x3EFE finds a room's exits through a word per
 kind at DS:0x13C4 + 2 · kind; for 0x1F that's **DS:0x1402**, 0x134C in the
-EXE (a sietch's layout). The station's sixteen records of 5 bytes
-`[section, up, right, down, left]` sit at **DS:0xBC09**, in 0x68 bytes
-DS:0xBC06..0xBC6D at the end of the saved dialogue area that DIALOGUE.HSQ
-(0x1190 of 0x11F8 bytes) doesn't fill: zero in every sample save, read by
-nothing, and saved with the game.
+EXE (a sietch's layout).
+
+*What was done* there is saved: 0x68 bytes, **DS:0xBC06..0xBC6D**, at the end
+of the saved dialogue area that DIALOGUE.HSQ (0x1190 of 0x11F8 bytes) doesn't
+fill: zero in every sample save and read by nothing.
+
+*The rooms*, 44 records of 5 bytes `[section, up, right, down, left]`, follow
+from that (`stationRoomRecord`, `DOORS` in `engine/stationLayout.ts`) and
+aren't saved. The running game finds them at **DS:0x2306..0x2405**: 256 zero
+bytes in the EXE's own data after a file name. No instruction and no table
+in the EXE points into them, no copy or clear runs over them, and they're
+still zero in a memory dump of the running game. That's room for 51. (Until
+version 5 the rooms sat in the saved bytes, and sixteen filled them.)
 
 | Offset | Size | What |
 |---|---|---|
-| 0xBC06 | 3 | "RS", version 5 |
-| 0xBC09 | 80 | the rooms' records, changed as doors open (`setDoors`, from what follows) |
+| 0xBC06 | 3 | "RS", version 6 |
+| 0xBC09 | 6 | rooms whose page was read (a bit each, room 1's first) |
+| 0xBC0F | 8 | the west wing's tiny finds (a bit each, `FINDS` in `stationWest.ts`) |
+| 0xBC17 | 2 | the west wing: 1 the west line, 2 the sand dug through, 4 the far tower's key, 8 Wen laid to rest, 0x10 the lamp lit, 0x20 the old call off, 0x40 the little makers released, 0x80 the crawler dug out |
+| 0xBC19 | 1 | how far the mouse is on its way |
+| 0xBC1A | 4 | hours when the signal room and the lamp are ready again |
+| 0xBC1E | 6 | rooms you've set foot in (a bit each): the plan |
+| 0xBC24 | 53 | free |
 | 0xBC59 | 1 | flags: 1 power, 2 seeker gone, 4 crates, 8 logbook, 0x10 vault open, 0x20 shutter, 0x40 ornithopter mended, 0x80 garden in flower |
-| 0xBC5A | 2 | rooms whose page was read (a bit each; bit 0 = room 16) |
+| 0xBC5A | 2 | free (the rooms read, until version 5) |
 | 0xBC5C | 1 | two bits each: the vault's sign; what was taken from it; the worm's teeth (1 taken, 2 laid to rest); the machine (1 used, 2 sealed, 3 broken) |
 | 0xBC5D | 1 | waterings (low half), victories the machine gave (high half) |
 | 0xBC5E | 12 | hours (DS:2) when the gallery or the dial, the pump, the weather room, the seedlings, the machine and the press are ready again (0 = now) |
@@ -927,45 +941,59 @@ nothing, and saved with the game.
 
 Older saves are brought up to date as they're opened, in either tab,
 wherever Paul is (`update`), and what was done stays done: version 1 had
-nine rooms, version 2 twelve, version 3 these sixteen with the gate hall as
-room 2, version 4 with it as room 4. Whoever stood in a room whose number changed is still in it.
+nine rooms, version 2 twelve, versions 3 to 5 sixteen, with the gate hall as
+room 2, 4 and 3. Whoever stood in a room whose number changed is still in it.
 
 So everything done there goes with the save, and loading an older one brings
 the older station back. In plain DOSBox, without our tool, DS:0x1402 is the
 EXE's and the rooms are a sietch's caves; nothing else changes.
 
 ```
-                             12 Machine room
-                             │
-  14 Globe ── 13 Glass hall ─ 11 Worm hall ── 15 Moulds ── 16 Workshop
-                             │
-                             10 Shaft
-                             │
-                             6 Long gallery ─ 8 Seed vault
-                             │
-              2 Quarters ─── 3 Gate hall ─── 5 Hangar ─── 7 Weather room ─ 9 Garden
-                             │                │
-                             1 At the door    4 Cistern
+                                                                                   12 Machine room
+                                                                                   │
+                                    14 Globe ── 13 Glass hall ── 44 Smooth ─────── 11 Worm hall ── 15 Moulds ── 16 Workshop
+                                                                    passage        │
+                                                                                   10 Shaft
+                                                                                   │
+ 36 Lamp room      29 Infirmary 26 Signal  23 Lockers ─ 21 Wash ──── 19 Kitchen    │
+ │                 │            │  room    │              house       │            │
+ 35 Far ─ 28 Drying 27 Dark ═══ 25 Tower ─ 22 Crossing ─ 20 Passage ─ 18 Mess      6 Long gallery ─ 8 Seed vault
+ │ tower  │  room ─┤ passage    │          │                           │  hall      │
+ 34 Sand ─ 33 Filter 32 Crawler 30 Tanks   24 Records    2 Quarters ─ 3 West ───── 17 Gate hall ─── 5 Hangar ─ 7 Weather ─ 9 Garden
+   lock   │  room ─┤  bay                  │                           │  corridor  │                │         room
+          41 Stores ─ 40 Buried ═ 39 Sanded ─ 38 Crossing ─ 37 Wall ─ 31 Outer      1 At the door    4 Cistern
+                      passage     passage       in the sand    passage   passage
+                                  │                            │
+                                  43 Den                       42 Buttress
 ```
 
-**Two rooms have to be where they are**, because the game does something of
+(═ shut at first; from the dark passage a chute drops into the crawler bay,
+one way.)
+
+**Three rooms have the numbers they have**, because the game does something of
 its own in every sietch room of that number:
 
 * **Room 2**: it seats the place's troops there (loc_03127), and their
   leader stops you on the way to any room above 3 unless Stilgar is there
   (DIALOGUE entry 124, "Wait… I haven't finished yet!"; its condition reads
   DS:0x0C, the room you head for). So it's the quarters, whose only way out
-  is room 3: your people have the bunks and Paul walks past them freely. As
-  room 2 the gate hall was shut off by a troop there.
+  is **room 3**, the corridor: your people have the bunks and Paul walks past
+  them freely. As room 2 the gate hall was shut off by a troop there.
 * **Room 4**: a sietch's pool. `room_frame_task` @0xC0B6 (added @0x3A7C for
   room 4 of any place kind below 0x20) lets a ring run over the picture every
   12 ticks (DN386's second effect table, 0x0C @0x2646) and drips when it comes
   round. So it's the cistern, with the pool's own cave (0x7D). As room 4 the
   gate hall had rings running over its sand.
 
-A sietch has twelve caves to draw and the first twelve rooms use them all up;
-13–16 have those of rooms 9, 4, 7 and the garden in flower again, and which
-of the two is meant follows from how deep you are.
+A sietch has twelve caves to draw, so each stands for several rooms here. A
+room and all the rooms next to it have different ones, though: with the room
+you're in known, a cave can only be one of them, and that's whose HD picture
+goes over it (`game/hdStation.ts` `roomsAround`; the Game tab keeps the caves'
+plates and changes only the pictures on them, `game/stationSet.ts`).
+
+The game keeps nothing by room number that 44 of them could run over: its
+one list by room (@0x1985, the picture of who's where) leaves out those above
+12, and an exit is a signed byte.
 
 A shut way leads back into the same room until it opens (the compass is
 only redrawn when the room changes).
@@ -978,6 +1006,8 @@ steps never leave the place you came from. Its store is empty at first.
 * **Gate hall.** The steel door ahead opens once the generator runs. LOOK
   AT THE PLATE (what it's like says what became of the machine); under the
   fallen wall plate a satchel: 1–2 bulbs and a warning, once.
+* **The west corridor** leads from the gate hall to the quarters, and up and
+  down into the west wing (below).
 * **Quarters.** The logbook's riddle names the vault's sign (one of four,
   drawn when the station is made). With power, the work list on the board
   by the doorway: the three jobs below. The smugglers' crates: 2–3 laser guns
@@ -1006,6 +1036,9 @@ steps never leave the place you came from. Its store is empty at first.
   teeth: 3–5 krys knives for the closest sietch and charisma −4, or +4 for
   laying them to rest. The blue water, once, after the Water of Life or with
   Chani: motivation +20–40 for your troops at one sietch.
+* **Smooth passage**, between the worm hall and the glass hall: a groove worn
+  into dark metal by feet, and prints of twenty-one bare pairs of them that
+  all go one way.
 * **Glass hall, globe, hall of moulds.** Nothing to win there: glass columns
   with empty harnesses, Arrakis as it was with its seas, moulds in the shape
   of men. Each has two things to look at.
@@ -1022,6 +1055,47 @@ steps never leave the place you came from. Its store is empty at first.
   charisma +2, shut for good. BREAK IT: a free atomic of the closest sietch
   with one (the seed vault can supply it), charisma +8, motivation +15 for
   every troop, and the weather room's storms and sands stop for good.
+
+**The west wing** (`engine/stationWest.ts`). From outside the station is
+mostly the long wall that runs off to the left with its slits and buttresses,
+and two round towers behind it. That's these 26 rooms and the corridor: a
+labyrinth of two rows that keep meeting, with dead ends, a one-way chute and
+doors that open late. Many rooms are only passed through, and nearly every one
+has something small in it: `FINDS`, thirty of them, each once. Pouches of
+spice (30–150 kg), a krys knife or two, a laser gun, bulbs, water for a
+wind-trap; and what the wing's own business needs:
+
+* **The west line.** Three fuses lie in the wash house, the records office
+  and the smuggler's den. In the cabinet at the near tower's foot, with the
+  generator running, they light the wing, open the steel door there and show
+  what couldn't be seen in the dark.
+* **The second shift.** Nine people never came off on the last night. Eight
+  of their tags hang where they worked (the roster in the locker room says
+  where); on the board there they give up the far tower's key. Up there is the
+  ninth, Wen, who kept the lamp lit for the others. LAY WEN TO REST: charisma
+  +4 (`wen`).
+* **The lamp.** With its spare lens (in the stores) and the west line it burns
+  again: charisma +4 (`lamp`), and every 4 days people who saw it join your
+  closest troop (10–25).
+* **The signal room.** Once the old call is switched off, every 4 days one
+  of: LISTEN TO THE HARKONNENS (everything about the closest place of theirs
+  you don't know all of, kept like what spies learn), or SPEAK TO YOUR PEOPLE
+  (motivation +3–6 for every troop).
+* **The mouse** is always one room ahead (`MOUSE_WAY`: its page opens by
+  itself where it is). Follow it home and it shares its seeds, and Paul's
+  power goes up by 1 (once he has his powers).
+* **The tanks.** Once the third pipe is clear, the little makers go down it:
+  spice density +15–25 at the station.
+* **The infirmary's** medicines: 10–20 men of the closest troop back on
+  their feet.
+* **Work for a troop** (or the robot): dig through the sand, which joins the
+  two ends of the passage behind the wall, and dig out the botanists' own
+  crawler, a harvester for the station.
+* **The sand lock** lets you out into the desert to the west; it only opens
+  from inside.
+* **The plan** hangs in the records office. Once taken, both tabs draw the
+  rooms you've been in, the ways you've seen and not taken and the shut doors
+  over a corner of the picture (`stationPlan`, `ui/StationPlan.tsx`).
 
 **Work for a troop.** The station is a sietch of the game's, so MOVE TROOP
 reaches it, and a troop there can mine the field it lies on by the game's own

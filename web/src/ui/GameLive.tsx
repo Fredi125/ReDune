@@ -69,6 +69,7 @@ import { keyOf } from "../game/files";
 import { emulatorsBase } from "../game/emulator";
 import { type MemLink, whyNoLink } from "../game/memLink";
 import { FootMapView, QuestsNow } from "./FootMapView";
+import { keepPlanOpen, planOpen, StationPlan } from "./StationPlan";
 import { StatusPanel } from "./StatusPanel";
 import { infoOptions, MapInfoLayer, useInfoSettings } from "./MapInfoLayer";
 import { mapInfo, noteIntel } from "../engine/mapInfo";
@@ -88,9 +89,9 @@ import { SpareLive, type SpareView } from "../game/spareLive";
 import { ROOM_NAMES, stationDo, stationSeen, stationVisit, TALKERS, type StationChoice, type StationVisit } from "../engine/station";
 import { keepFind, type StationWorld } from "../engine/robot";
 import { leadsOn, spotAt, stationSpots, type StationSpot } from "../engine/stationSpots";
-import { slotNow } from "../game/hdStation";
+import { lookKey, NEW_LOOK, slotNow, type StationLook } from "../game/hdStation";
 import { putStationFigure } from "../game/stationFigure";
-import { keepStation, STATION_RANGE, type StationLiveView, tellOfStation } from "../game/stationLive";
+import { keepStation, openDoors, STATION_RANGES, type StationLiveView, tellOfStation } from "../game/stationLive";
 import { gameStatus } from "../engine/status";
 import { EventsEditor } from "./PlayDesert";
 import { useProfiles } from "./ProfileContext";
@@ -191,15 +192,22 @@ function Quest(props: Omit<Parameters<typeof QuestScreen>[0], "art" | "palette">
   );
 }
 /** A few words over the running game, at the top left of its picture, in a strip of its bubble (else plain); with `onClick` a button. */
+const noteScale = (view: { w: number }) => Math.max(1, (view.w / 320) * 0.75);
 function Note(props: { art: QuestArt | null; palette: Map<number, RGB> | null; view: { x: number; y: number; w: number }; text: string; testid: string; title?: string; onClick?: () => void }) {
   const { art, palette, view, text, testid, title, onClick } = props;
   const style = { position: "absolute", left: view.x + 8, top: view.y + 8, zIndex: 4 } as const;
-  if (art && palette) return <BubbleLabel art={art} palette={palette} text={text} scale={Math.max(1, (view.w / 320) * 0.75)} width={250} style={style} testid={testid} title={title} onClick={onClick} />;
+  if (art && palette) return <BubbleLabel art={art} palette={palette} text={text} scale={noteScale(view)} width={250} style={style} testid={testid} title={title} onClick={onClick} />;
   return (
     <div className="game-camp-note" data-testid={testid} style={style} title={title} onClick={onClick}>
       {text}
     </div>
   );
+}
+
+/** Right under a one-line Note. */
+function underNote(art: QuestArt | null, view: { x: number; y: number; w: number }) {
+  const h = art ? (art.small.height + 6) * noteScale(view) : 24;
+  return { left: view.x + 8, top: Math.round(view.y + 8 + h + 5) };
 }
 
 /** A canvas drawn from another (the picture is made once, shown here). */
@@ -306,7 +314,7 @@ export function GameLive(props: {
   /** a meeting is open (the Game tab then hides its own "paused" button) */
   onMeeting: (open: boolean) => void;
   /** the old station: on your map (its pictures are worth loading), and what you see now (they're used) */
-  onStation?: (s: { found: boolean; inView: boolean; machine: 0 | 1 | 2 | 3; robot: boolean | "away"; power: boolean; main: boolean; deep: boolean }) => void;
+  onStation?: (s: { found: boolean; inView: boolean; look: StationLook }) => void;
   /** what goes into each frame of the game before it's shown (the station's figure on the map screen; `out` is a copy of `frame`), or null */
   onFramePatch?: (patch: FramePatch | null) => void;
   /** HD pictures are on (the meetings' own pictures are shown then) */
@@ -371,17 +379,14 @@ export function GameLive(props: {
   const [stationHere, setStationHere] = useState<{ room: number; name: string } | null>(null);
   const stationSince = useRef<{ room: number; at: number } | null>(null);
   const [stationPage, setStationPage] = useState<StationPage | null>(null);
+  const [plan, setPlan] = useState(planOpen);
   const stationPageRef = useRef<StationPage | null>(null);
   stationPageRef.current = stationPage;
   const onStation = props.onStation;
   const stationFoundNow = !!station?.found;
   const stationInViewNow = !!station?.inView;
-  const machineNow = station?.machine ?? 0;
-  const robotNow = station?.robot ?? false;
-  const powerNow = !!station?.power;
-  const mainNow = !!station?.main;
-  const deepNow = !!station?.deep;
-  useEffect(() => onStation?.({ found: stationFoundNow, inView: stationInViewNow, machine: machineNow, robot: robotNow, power: powerNow, main: mainNow, deep: deepNow }), [stationFoundNow, stationInViewNow, machineNow, robotNow, powerNow, mainNow, deepNow]); // eslint-disable-line react-hooks/exhaustive-deps
+  const stationLookNow = station?.look ?? NEW_LOOK;
+  useEffect(() => onStation?.({ found: stationFoundNow, inView: stationInViewNow, look: stationLookNow }), [stationFoundNow, stationInViewNow, lookKey(stationLookNow)]); // eslint-disable-line react-hooks/exhaustive-deps
   // the game has been on a while (then the screen says if the link isn't there)
   const lateRef = useRef(false);
   const [, setLate] = useState(false);
@@ -721,7 +726,7 @@ export function GameLive(props: {
         }
         setStatus({ kind: "linked", ds: link.ds! });
       }
-      const got = await link.snapshot([[STEPS_DS, 1], [MAP_FLAG_DS, 1], [MAP_VIEW_DS, 4], [PICKED_DS, 2], [BOX_PLACE_DS, 2], [BOX_RECT_DS, 8], [LEADER_BOX_DS, 2], STATION_RANGE]);
+      const got = await link.snapshot([[STEPS_DS, 1], [MAP_FLAG_DS, 1], [MAP_VIEW_DS, 4], [PICKED_DS, 2], [BOX_PLACE_DS, 2], [BOX_RECT_DS, 8], [LEADER_BOX_DS, 2], ...STATION_RANGES]);
       if (stop) return;
       if (!got) {
         timer = window.setTimeout(tick, POLL_MS);
@@ -729,7 +734,7 @@ export function GameLive(props: {
       }
       const mem = got.mem;
       const steps = got.extra[0][0];
-      const [, fl, vw, pk, bp, br, lb, sw] = got.extra;
+      const [, fl, vw, pk, bp, br, lb, stationWord, stationRooms] = got.extra;
       const w = (a: Uint8Array, i: number) => s16(a[i] | (a[i + 1] << 8));
       const screen: MapScreen = {
         flag: fl[0],
@@ -742,9 +747,9 @@ export function GameLive(props: {
       };
       // the old testing station in Celimyn-Tuek's record (before anything reads the places)
       if (rulesReady.current && !meetingRef.current && !stationPageRef.current) {
-        const sv = await keepStation(link, mem, sw[0] | (sw[1] << 8), rulesRef.current.station);
+        const sv = await keepStation(link, mem, stationWord, stationRooms, rulesRef.current.station);
         if (stop) return;
-        setStation((was) => (was && was.on === sv.on && was.found === sv.found && was.inView === sv.inView && was.machine === sv.machine && was.robot === sv.robot && was.power === sv.power && was.main === sv.main && was.deep === sv.deep && was.off === sv.off ? was : sv));
+        setStation((was) => (was && was.on === sv.on && was.found === sv.found && was.inView === sv.inView && lookKey(was.look) === lookKey(sv.look) && was.off === sv.off ? was : sv));
         stationRoomRef.current(mem, !!(screen.flag & 0x80));
       }
       observeRef.current(mem, steps);
@@ -893,6 +898,7 @@ export function GameLive(props: {
     const world = stationWorld();
     const text = stationDo(got.mem, rulesRef.current.station, c.id, events.rules.charisma, undefined, world);
     const n = await link.writeChanges(before, got.mem);
+    if (n > 0) await openDoors(link, got.mem);
     if (n >= 0) keepFind(got.mem, world);
     const after = n < 0 ? page.visit : stationVisit(got.mem, rulesRef.current.station, rulesRef.current.charisma, stationWorld()) ?? page.visit;
     setStationPage({ visit: after, looks: looksOf(got.mem, after), lines: [...page.lines, n < 0 ? "The game's memory couldn't be written: nothing was changed." : text] });
@@ -1289,6 +1295,12 @@ export function GameLive(props: {
         )
       : null;
 
+  // In the old station, once its plan was found: the rooms you know of, over the game.
+  const planBox =
+    mem && props.overlayHost && stationHere && !stationPage && !meeting && !onMapScreen
+      ? createPortal(<StationPlan mem={mem} rev={snap!.rev} open={plan} onOpen={(v) => (setPlan(v), keepPlanOpen(v))} at={lookAt ? underNote(questArt?.art ?? null, lookAt) : undefined} />, props.overlayHost)
+      : null;
+
   // On the game screen when the link isn't there after a while: without it there's no map.
   const linkChip =
     on && props.overlayHost && status.kind !== "linked" && lateRef.current && !chipHidden
@@ -1370,6 +1382,7 @@ export function GameLive(props: {
     <div className="panel small" style={{ marginTop: 8 }} data-testid="game-live">
       {overlay}
       {stationBox}
+      {planBox}
       {infoBox}
       {spareBox}
       {trailBox}

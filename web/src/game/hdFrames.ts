@@ -206,21 +206,31 @@ export class HdFrames {
   private come = new Tally();
   private work: Uint8Array | null = null;
 
-  /** The rooms with HD pictures (nothing happens when they're the same). True when they changed. */
+  /**
+   * The rooms with HD pictures (nothing happens when they're the same). True
+   * when they changed. What it knows of the rooms that stay is kept: at every
+   * step in the old station a few of them change (stationSet.ts), and it goes
+   * on following the frame. Another set can also come in just as the game
+   * draws one out: what's on the screen is still the old one then.
+   */
   setRooms(rooms: readonly HdRoom[]): boolean {
     if (this.rooms === rooms) return false;
+    const had = new Set(this.plates);
     this.rooms = rooms;
     this.plates = rooms.map((x) => x.plate);
-    this.last = null;
-    this.clean = null;
-    this.light = REF_SKY; // the loader colours sky-lit plates for daytime
-    this.lastVotes.fill(-2);
+    const here = new Set(this.plates);
+    const known = (p: Plate | null) => (p && here.has(p) ? p : null);
+    if (rooms.some((r) => r.sky && !had.has(r.plate))) {
+      // views it hasn't seen: all of them in one light again (the loader colours them for daytime)
+      this.light = REF_SKY;
+      relightAll(rooms, REF_SKY);
+      this.lastVotes.fill(-2);
+    }
     this.tintKey = "";
-    this.lastRoom = null;
-    this.kept = null;
-    // Another set of pictures can come in just as the game draws one out (the
-    // old station's, at its door): what's on the screen is still the old one.
-    const known = (p: Plate | null) => (p && this.plates.includes(p) ? p : null);
+    this.last = known(this.last);
+    this.lastRoom = known(this.lastRoom);
+    if (this.clean && !here.has(this.clean.plate)) this.clean = null;
+    if (this.kept && !here.has(this.kept.plate)) this.kept = null;
     this.shown = { ...this.shown, plate: known(this.shown.plate) };
     if (this.still) this.still.plate = known(this.still.plate);
     return true;

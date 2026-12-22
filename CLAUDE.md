@@ -659,18 +659,21 @@ python3 tools/condit_decompiler.py samples/CONDIT.HSQ --chains
   placed by dragging with save / cancel / undo, each person's own
   template and prompt).
   **The old testing station** (Dec 2026, `engine/station.ts` +
-  `stationLayout.ts` / `stationRules.ts` / `stationSpots.ts`,
-  docs/engine.md): Celimyn-Tuek (record 69, never found in the original) is
+  `stationWest.ts` / `stationLayout.ts` / `stationRules.ts` /
+  `stationHelp.ts` / `stationSpots.ts`, docs/engine.md): Celimyn-Tuek (record 69, never found in the original) is
   an abandoned botanical station you walk through like the palace: place
   kind 0x1F, whose layout word DS:0x1402 (0x134C in the EXE, not saved)
-  points at sixteen room records of ours at DS:0xBC09 in the saved spare
-  bytes 0xBC06..0xBC6D ("RS", version 5, all used), which also
-  hold its state, so it goes with the save (`update` brings versions 1–4 up
-  to date). ⚠ Room 2 must be the quarters and room 4 the cistern:
+  points at 44 room records of ours in 256 unused zero bytes of the EXE's
+  data, DS:0x2306..0x2405 (room for 51). They're worked out from what was
+  done there, which alone is saved, in the spare bytes DS:0xBC06..0xBC6D
+  ("RS", version 6; `update` brings versions 1–5 up to date). ⚠ Room 2 must
+  be the quarters, room 3 the corridor they open to and room 4 the cistern:
   the game seats troops in room 2 and their leader stops you before any room
   above 3 (DIALOGUE entry 124), and in a sietch's room 4 it runs water rings
-  and a drip (`room_frame_task` @0xC0B6). Found from chapter 0x48 (from the air, or told of by people met
-  in the desert). Doors open as you work them out (`setDoors`): generator
+  and a drip (`room_frame_task` @0xC0B6). Twelve caves serve all 44: a room
+  and those next to it always have different ones, so the room you're in says
+  whose HD picture a cave gets (`roomsAround`, `game/stationSet.ts`). Found from chapter 0x48 (from the air, or told of by people met
+  in the desert). Doors open as you work them out (`DOORS`): generator
   (a harvester's or ornithopter's cell) → long gallery (hunter-seeker;
   right the vault: a sign from the logbook's riddle, one of three crates)
   and hangar → weather room (storm over a fortress / prospecting, every 4
@@ -678,8 +681,8 @@ python3 tools/condit_decompiler.py samples/CONDIT.HSQ --chains
   gallery the shaft (stairs from GameStage 0x4F, or Stilgar / Chani), the
   worm hall (the teeth taken or laid to rest, the blue water) and the machine
   room: a thinking machine (a victory every 5 days for charisma −6, sealed,
-  or broken with an atomic, which ends the storms); left of the worm hall the
-  glass hall and the globe, right the hall of moulds and the workshop with a
+  or broken with an atomic, which ends the storms); left of the worm hall a
+  smooth passage, the glass hall and the globe, right the hall of moulds and the workshop with a
   robot to mend (harvester + ornithopter + laser gun, charisma −10); the
   **robot** awake (`engine/robot.ts`) goes out on one job at a time: search
   (3–4 days: one permanent spot not met yet, into the quest log), fortress
@@ -688,20 +691,29 @@ python3 tools/condit_decompiler.py samples/CONDIT.HSQ --chains
   home it does the 30 men's work (troops there −5 motivation); its story
   "Who won?": three memories (glass, globe, moulds; Thufir one), then let it
   go or send it in to break the machine; the cistern's pump fills
-  the two closest wind-traps every 3 days. **Work for a troop there** (30 men
+  the two closest wind-traps every 3 days. **The west wing** (`stationWest.ts`):
+  a corridor from the gate hall to the quarters and 26 rooms behind it, a
+  labyrinth with 30 tiny finds: three fuses (the west line: light, the steel
+  door), eight tags on the board (the far tower's key), Wen laid to rest and
+  the lamp mended (men join every 4 days), the signal room (listen to the
+  Harkonnens / speak to your people), the mouse, the tanks, sand and a crawler
+  to dig out, and the plan (both tabs draw where you've been:
+  `ui/StationPlan.tsx`). **Work for a troop there** (30 men
   and what they brought): couple the main line (light below), clear the third
   pipe → flood the deep sand every 3 days (spice density +30–50, a worm
   25 %), set up the press → a harvester / ornithopter / laser gun / weirding
   module out of spice every 2 days. EVENTS.JSON `station` +
   `charisma` deeds; pictures `HD/STATION/<SLOT>.PNG` (`game/hdStation.ts`:
   put over the sietch's caves and views only while the station is what you
-  see; a room not painted borrows one of the profile's, aged; later looks
+  see; a room not painted borrows one of the profile's, aged, or another station
+  room's, mirrored and toned: `game/hdStationWest.ts`; later looks
   `<ROOM>ON` with the power / main line, GATEOPEN / GALLERYOPEN /
   MACHINEBROKEN by the machine's state, ROBOTAWAKE / ROBOTGONE, made from the room's
   picture until painted: `pictureFor`, `lightPixels`; STEP1–STEP4 from
   outside), clickable in both tabs
   (`stationSpots`, areas of the Remaster pack's pictures), Rooms tab → 🏚 Old station
-  (`ui/StationPictures.tsx`: switch, plan, template, prompt, add); the
+  (`ui/StationPictures.tsx`: switch, template, prompt, add; the plan with a
+  picture per room like the Location map: `ui/StationMap.tsx`); the
   Game tab puts it into the running original (`game/stationLive.ts`,
   nothing written when DS:0x1402 isn't 0x134C or ours; checked with a
   stand-in EXE, not the real game yet). **On the map screens** it has a

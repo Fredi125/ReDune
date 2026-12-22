@@ -44,15 +44,18 @@ import {
   stationSeen,
   stationState,
   stationStatus,
+  hasPlan,
   stationVisit,
+  stationWalked,
   type StationChoiceId,
 } from "../src/engine/station";
 import { dripsHere } from "../src/engine/music";
+import { FINDS, MOUSE_WAY } from "../src/engine/stationWest";
 import { keepFind, robotState, squaresTo, type StationWorld } from "../src/engine/robot";
 import { type QuestLog as QuestLogType, parseSpotKey, QuestLog, spotShown } from "../src/engine/footMap";
 import { footMapNow, spotsNow } from "../src/engine/encounters";
 import { FootMaps } from "../src/engine/footMap";
-import { DEEP_FROM, STATION_NEW_ROOMS } from "../src/engine/stationLayout";
+import { isDeepRoom, isWestRoom, opensLater, roomsNextTo, STATION_NEW_ROOMS, STATION_PLAN, STATION_ROOMS, STATION_ROOMS_DS, STATION_ROOMS_FREE, stationPlan, stationRoomRecord, stationRoomTable } from "../src/engine/stationLayout";
 import { trainable } from "../src/engine/council";
 import { loadSpriteFile } from "../src/codecs/sprite";
 import { mapMarkers, type MapMarker } from "../src/engine/globe";
@@ -78,8 +81,6 @@ import {
   lookFor,
   NEW_LOOK,
   parseStationPath,
-  SHARED_CAVES,
-  sharedFiles,
   slotNow,
   pictureFor,
   slotOf,
@@ -99,12 +100,13 @@ import {
   zoomRect,
   type StationFile,
   type StationLook,
+  type StationSlotInfo,
 } from "../src/game/hdStation";
 import { hdVehiclePath, VEHICLES } from "../src/game/hdVehicles";
 import { questCharPath, villageSpotsPath, villageTilePath } from "../src/game/hdVillage";
 import { hdTargetOf, indexPlayHd, placePicturePath, placeSpotsPath } from "../src/game/playHd";
 import { importProfileEntries, isHdFile } from "../src/game/profiles";
-import { keepStation, STATION_POINTER, tellOfStation } from "../src/game/stationLive";
+import { keepStation, openDoors, STATION_POINTER, STATION_RANGES, tellOfStation } from "../src/game/stationLive";
 import { TRAIL_CLUES } from "../src/engine/footMap";
 import { hdTrailPath } from "../src/game/trailClues";
 import { cardLines, kindText } from "../src/game/mapCard";
@@ -189,7 +191,7 @@ if (!existsSync(stilgar) || !["MAP.HSQ", "TABLAT.BIN", "CONDIT.HSQ"].every((f) =
       for (const ds of [SLOT_DS + 8, SLOT_DS + 0x0b, ...Array.from({ length: 7 }, (_, i) => SLOT_DS + 0x14 + i), ...Array.from({ length: STATION_SIZE }, (_, i) => STATION_DS + i)]) if (allowed(ds)) m2.set8(ds, m2.u8(ds) ^ 0xff);
       s2.data.forEach((b, i) => b !== was[i] && mine.add(i));
     }
-    ok("switched on: only the record's kind, store and gate and the free bytes change", put && !again && isStation(mem) && !stationFound(mem) && changed.length > 20 && changed.every((i) => mine.has(i)), `${changed.length} bytes`);
+    ok("switched on: only the record's kind, store and gate and the free bytes change", put && !again && isStation(mem) && !stationFound(mem) && changed.length > 5 && changed.every((i) => mine.has(i)), `${changed.length} bytes`);
     ok("its gate lets the game spot it from the air from the chapter in the rules", mem.u8(SLOT_DS + 0x0b) === R.from && mem.u8(SLOT_DS + 8) === STATION_KIND);
     const saved = new GameMemory(new DuneSave(sav.serialize()).data);
     ok("a save keeps it", isStation(saved) && Buffer.from(bytes(saved)).equals(Buffer.from(bytes(mem))));
@@ -250,8 +252,8 @@ if (!existsSync(stilgar) || !["MAP.HSQ", "TABLAT.BIN", "CONDIT.HSQ"].every((f) =
     const ways = new Map<number, Dir[]>([[from, []]]);
     for (const room of ways.keys())
       (["up", "right", "down", "left"] as const).forEach((d, i) => {
-        const next = mem.u8(STATION_DS + 3 + (room - 1) * 5 + 1 + i);
-        if (next > 1 && next <= 16 && !ways.has(next)) ways.set(next, [...ways.get(room)!, d]);
+        const next = stationRoomRecord(mem, room)![1 + i];
+        if (next > 1 && next <= STATION_ROOMS && !ways.has(next)) ways.set(next, [...ways.get(room)!, d]);
       });
     const way = ways.get(to);
     return way ? go(mem, ...way) : null;
@@ -269,11 +271,11 @@ if (!existsSync(stilgar) || !["MAP.HSQ", "TABLAT.BIN", "CONDIT.HSQ"].every((f) =
     ok("its page opens by itself only once", !visit(mem).first && !/testing stations/.test(visit(mem).text));
     // the closed doors
     ok("no power: the steel door leads back into the gate hall, with its arrow", go(mem, "up") === ROOM.gate && roomInfo(mem)!.ways.up.kind === "room");
-    ok("the quarters are to the left, and back", go(mem, "left") === ROOM.quarters && go(mem, "up") === ROOM.quarters && go(mem, "right") === ROOM.gate);
+    ok("the corridor is to the left, the quarters at its end, and back", go(mem, "left") === ROOM.corridor && go(mem, "left") === ROOM.quarters && go(mem, "up") === ROOM.quarters && go(mem, "right", "right") === ROOM.gate);
     ok("the hangar is to the right, the cistern down from it, and back", go(mem, "right") === ROOM.hangar && go(mem, "down") === ROOM.cistern && go(mem, "up") === ROOM.hangar && go(mem, "left") === ROOM.gate);
     ok(
       "the game's rings and drips (its room 4) are over the cistern's water and nowhere else, its troops (room 2) in the quarters",
-      Array.from({ length: 16 }, (_, i) => i + 1).every((r) => (mem.set8(4, r), dripsHere(mem) === (r === ROOM.cistern))) && (mem.set8(4, ROOM.gate), ROOM.quarters === 2) && roomInfo((mem.set8(4, ROOM.cistern), mem))!.sectionByte === 0x7d,
+      Array.from({ length: STATION_ROOMS }, (_, i) => i + 1).every((r) => (mem.set8(4, r), dripsHere(mem) === (r === ROOM.cistern))) && (mem.set8(4, ROOM.gate), ROOM.quarters === 2) && roomInfo((mem.set8(4, ROOM.cistern), mem))!.sectionByte === 0x7d,
     );
     mem.set8(4, ROOM.gate);
     ok("down is out again", go(mem, "down") === ROOM.outside);
@@ -302,7 +304,7 @@ if (!existsSync(stilgar) || !["MAP.HSQ", "TABLAT.BIN", "CONDIT.HSQ"].every((f) =
     ok("the old ornithopter: 500 kg of parts, and it's parked outside", poor && mem.u16(0xa0) === 10 && mem.u8(SLOT_DS + 0x15) === 1 && !choice(mem, "mend"));
     stationSeen(mem, ROOM.hangar);
     // the quarters
-    go(mem, "left", "left");
+    go(mem, "left", "left", "left");
     const log = act(mem, "log");
     ok("the logbook's last page gives the vault's sign as a riddle", log.includes(SIGNS[1].log) && !/mouse/i.test(SIGNS[1].log));
     const [l0, k0] = [cell(0x17), cell(0x16)];
@@ -460,7 +462,7 @@ if (!existsSync(stilgar) || !["MAP.HSQ", "TABLAT.BIN", "CONDIT.HSQ"].every((f) =
     ok("a save with the first station gets the new rooms, even with Paul in one of them", was && up && isStation(mem) && stationRoom(mem) === ROOM.weather && !ensureStation(mem, R, rng(3)));
     ok(
       "…and everything done there stays done",
-      go(mem, "right") === ROOM.garden && roomInfo(mem)!.sectionByte === BLOOM_SECTION && go(mem, "left", "left") === ROOM.hangar && ids(mem) === "mend,main" && go(mem, "left", "left") === ROOM.quarters && !choice(mem, "crates") &&
+      go(mem, "right") === ROOM.garden && roomInfo(mem)!.sectionByte === BLOOM_SECTION && go(mem, "left", "left") === ROOM.hangar && ids(mem) === "mend,main" && go(mem, "left", "left", "left") === ROOM.quarters && !choice(mem, "crates") &&
         walkTo(mem, ROOM.cistern) === ROOM.cistern && /again in 2 days/.test(choice(mem, "pump")!.blocked ?? "") && /all the water/.test(choice(mem, "garden")!.blocked ?? "") === false,
       stationStatus(mem, R) ?? "",
     );
@@ -492,7 +494,7 @@ if (!existsSync(stilgar) || !["MAP.HSQ", "TABLAT.BIN", "CONDIT.HSQ"].every((f) =
     ok(
       "a save with the second station gets the rooms beside the worm hall, everything done there kept",
       upTwo && stationRoom(two) === ROOM.machine && st.power && st.seeker && st.stairs && st.blue && st.teeth === 1 && st.machine === 1 && st.robot === 0 && !st.met === false && /again in 4 days/.test(choice(two, "ask")!.blocked ?? "") &&
-        go(two, "down", "left") === ROOM.glass && visit(two).first && go(two, "right", "down", "up", "up") === ROOM.machine && !visit(two).first,
+        go(two, "down", "left") === ROOM.smoothPassage && visit(two).first && go(two, "left") === ROOM.glass && visit(two).first && go(two, "right", "right", "down", "up", "up") === ROOM.machine && !visit(two).first,
       stationStatus(two, R) ?? "",
     );
     ok(
@@ -576,6 +578,272 @@ if (!existsSync(stilgar) || !["MAP.HSQ", "TABLAT.BIN", "CONDIT.HSQ"].every((f) =
   }
 
   {
+    // the west wing: how it lies
+    const all = Array.from({ length: STATION_ROOMS }, (_, i) => i + 1);
+    const D = [[0, -1], [1, 0], [0, 1], [-1, 0]];
+    ok(
+      "the plan and the ways agree: up, right, down and left lead to the room that lies there, and no two rooms lie on each other",
+      all.every((n) => STATION_NEW_ROOMS[n - 1].slice(1).every((to, i) => to < 1 || to > STATION_ROOMS || (STATION_PLAN[to][0] === STATION_PLAN[n][0] + D[i][0] && STATION_PLAN[to][1] === STATION_PLAN[n][1] + D[i][1]))) &&
+        new Set(all.map((n) => STATION_PLAN[n].join())).size === STATION_ROOMS && Object.keys(STATION_PLAN).length === STATION_ROOMS,
+    );
+    /** rooms you can get to from `from` with the doors as they are */
+    const reach = (rec: (n: number) => ArrayLike<number>, from: number) => {
+      const got = new Set([from]);
+      for (const n of got) for (let i = 1; i < 5; i++) if (rec(n)[i] >= 1 && rec(n)[i] <= STATION_ROOMS) got.add(rec(n)[i]);
+      return got;
+    };
+    const open = (n: number) => STATION_NEW_ROOMS[n - 1];
+    ok("a corridor between the gate hall and the quarters, with a way up and a way down", open(ROOM.gate)[4] === ROOM.corridor && open(ROOM.corridor).slice(1).join() === [ROOM.mess, ROOM.gate, ROOM.outerPassage, ROOM.quarters].join() && ROOM.corridor === 3 && ROOM.quarters === 2 && open(ROOM.quarters).slice(1).join() === "0,3,0,0");
+    ok("most of the station lies to the left of the gate hall", all.filter((n) => STATION_PLAN[n][0] < 0 && !isDeepRoom(n)).length === 28 && all.filter((n) => STATION_PLAN[n][0] > 0 && !isDeepRoom(n)).length === 5 && all.filter(isWestRoom).length === 27);
+    const { mem } = inside();
+    const now = (n: number) => stationRoomRecord(mem, n)!;
+    const at0 = reach(now, ROOM.gate);
+    ok("with everything open every room can be reached", reach(open, ROOM.outside).size === STATION_ROOMS);
+    ok("wherever you get to, with every door shut or open, you get out again", [...at0].every((n) => reach(now, n).has(ROOM.outside)) && all.every((n) => reach(open, n).has(ROOM.outside)));
+    ok("at first the near half of the wing is open, dark: the steel door, the sand, the far tower's gate keep the rest", all.filter((n) => isWestRoom(n) && at0.has(n)).length === 17 && [ROOM.darkPassage, ROOM.lock, ROOM.lamp, ROOM.crawler, ROOM.stores].every((n) => !at0.has(n)), `${all.filter((n) => isWestRoom(n) && at0.has(n)).length} of 27 rooms`);
+    ok(
+      "the doors drawn dashed on the Rooms tab's plan are the ones a new station has shut",
+      all.every((n) => open(n).slice(1).every((to, i) => to < 1 || to > STATION_ROOMS || opensLater(n, to) === (now(n)[i + 1] !== to || (open(to).includes(n, 1) && now(to)[1 + ((i + 2) % 4)] !== n)))) && all.some((n) => roomsNextTo(n).some((to) => opensLater(n, to))),
+    );
+    ok("it's a labyrinth: ways round, dead ends, and one way that only goes down", (() => {
+      const west = all.filter(isWestRoom);
+      const ways = west.flatMap((n) => open(n).slice(1).filter((to) => west.includes(to)).map((to) => [n, to]));
+      const one = ways.filter(([a, b]) => !open(b).slice(1).includes(a));
+      return one.length === 1 && one[0].join() === [ROOM.darkPassage, ROOM.crawler].join() && west.filter((n) => roomsNextTo(n).length === 1).length >= 5 && (ways.length - 1) / 2 + 1 - (west.length - 1) >= 6;
+    })());
+    ok("no room of it is the game's own: rings only over the cistern, seats only in the quarters", !isWestRoom(4) && !isWestRoom(2));
+  }
+  const wing = (set: (mem: GameMemory) => void = () => {}) => {
+    const { mem } = inside();
+    go(mem, "up", "left");
+    set(mem);
+    return mem;
+  };
+  const near = (mem: GameMemory) => locations(mem).filter((l) => l.kind < 0x20 && l.n !== SLOT && !(l.status & 0x80));
+  const take = (mem: GameMemory, room: number, ...what: StationChoiceId[]) => (walkTo(mem, room), what.map((id) => act(mem, id)));
+  const POWER = (mem: GameMemory) => mem.set8(STATION_DS + 83, mem.u8(STATION_DS + 83) | 1);
+  const FUSE_ROOMS = [[ROOM.wash, "find-fuse1"], [ROOM.records, "find-fuse2"], [ROOM.farCell, "find-fuse3"]] as const;
+  const TAG_ROOMS = [[ROOM.kitchen, "casque"], [ROOM.wash, "maud"], [ROOM.signal, "iskan"], [ROOM.infirmary, "halloran"], [ROOM.tanks, "ferez"], [ROOM.crawler, "dorrin"], [ROOM.drying, "orsi"], [ROOM.lock, "anselm"]] as const;
+  {
+    // the fuses: light, and the steel door
+    const mem = wing();
+    ok("the corridor: up to the mess hall, down behind the wall, each with its page", stationRoom(mem) === ROOM.corridor && /quarters are at its left end/.test(visit(mem).text) && go(mem, "up") === ROOM.mess && /Nine are still laid/.test(visit(mem).text) && go(mem, "down", "down") === ROOM.outerPassage && go(mem, "up") === ROOM.corridor);
+    walkTo(mem, ROOM.tower);
+    const nothing = choice(mem, "fuses")!.blocked ?? "";
+    POWER(mem);
+    const none = choice(mem, "fuses")!.blocked ?? "";
+    for (const [room, id] of FUSE_ROOMS.slice(0, 2)) take(mem, room, id);
+    walkTo(mem, ROOM.tower);
+    const two = choice(mem, "fuses")!.blocked ?? "";
+    const shut = go(mem, "left") === ROOM.tower;
+    const last = take(mem, ...FUSE_ROOMS[2])[0];
+    walkTo(mem, ROOM.mess);
+    const dark = choice(mem, "find-bench");
+    walkTo(mem, ROOM.tower);
+    const said = act(mem, "fuses");
+    ok(
+      "the west line: the generator, then three fuses from the rooms around, and the cabinet says what's missing",
+      /generator/.test(nothing) && /you have none/.test(none) && /you have 2/.test(two) && shut && /3 of 3/.test(last) && /lit/.test(said) && !choice(mem, "fuses") && stationState(mem)!.west && go(mem, "left") === ROOM.darkPassage,
+    );
+    walkTo(mem, ROOM.mess);
+    ok("with light there's more to see", !dark && !!choice(mem, "find-bench") && !!choice(mem, "look-names") && /Wen/.test(act(mem, "look-names")));
+    // the chute, and the way out through the lock
+    walkTo(mem, ROOM.darkPassage);
+    ok("the chute only goes down", go(mem, "down") === ROOM.crawler && go(mem, "up") === ROOM.crawler && roomInfo(mem)!.ways.up.kind === "none" && go(mem, "left") === ROOM.filters);
+    walkTo(mem, ROOM.lock);
+    const out = roomInfo(mem)!.ways.left;
+    ok("the sand lock lets you out into the desert, to the west", out.kind === "outside" && out.exit === 0xfc);
+  }
+  {
+    // the second shift
+    const mem = wing((m) => (POWER(m), m.set16(STATION_DS + 17, 1)));
+    walkTo(mem, ROOM.farTower);
+    const shut = go(mem, "up") === ROOM.farTower;
+    walkTo(mem, ROOM.lockers);
+    const none = choice(mem, "tags")!.blocked ?? "";
+    ok("the roster says who worked where", TAG_ROOMS.every(([, id]) => act(mem, "look-roster").toLowerCase().includes(id)) && /did not come off/.test(act(mem, "look-roster")));
+    const said = TAG_ROOMS.map(([room, id]) => take(mem, room, `find-${id}`)[0]);
+    walkTo(mem, ROOM.lockers);
+    const hung = act(mem, "tags");
+    ok("eight tags, each where its owner worked, open the board, and the far tower", shut && /you have 0 of the 8/.test(none) && said.every((t, i) => t.toLowerCase().includes(TAG_ROOMS[i][1])) && /only Wen's is missing/.test(said[7]) && /Far tower/.test(hung) && !choice(mem, "tags") && walkTo(mem, ROOM.farTower) === ROOM.farTower && go(mem, "up") === ROOM.lamp);
+    // the lamp
+    const early = choice(mem, "lens")!.blocked ?? "";
+    const c0 = mem.u8(0x29);
+    const rest = act(mem, "layToRest");
+    const noLens = choice(mem, "lens")!.blocked ?? "";
+    ok("the lamp room: Wen first, then the lamp, which wants its lens", /Wen/.test(early) && /words|nights/.test(rest) && mem.u8(0x29) === Math.min(0xc8, c0 + deeds.wen) && !choice(mem, "layToRest") && /spare one in the stores/.test(noLens) && !stationState(mem)!.wen);
+    take(mem, ROOM.stores, "find-lens");
+    walkTo(mem, ROOM.lamp);
+    stationSeen(mem, ROOM.lamp);
+    const c1 = mem.u8(0x29);
+    act(mem, "lens");
+    const wait1 = choice(mem, "bringIn")!.blocked ?? "";
+    mem.set16(2, mem.u16(2) + R.west.nights * 16);
+    const men = () => Array.from({ length: 68 }, (_, i) => 0x8aa + 27 * i).filter((t) => !(mem.u8(t + 0x10) & 0x80)).reduce((n, t) => n + mem.u8(t + 0x1a), 0);
+    const m0 = men();
+    const came = act(mem, "bringIn");
+    ok("the lamp lit: people come in out of the desert, every few nights", stationState(mem)!.lamp && mem.u8(0x29) === Math.min(0xc8, c1 + deeds.lamp) && /again in 4 days/.test(wait1) && men() === m0 + R.west.lamp[0] && /men\)/.test(came) && /again in 4 days/.test(choice(mem, "bringIn")!.blocked ?? ""), came.slice(-60));
+    // the signal room
+    walkTo(mem, ROOM.signal);
+    const before = visit(mem).choices.map((c) => c.id).join();
+    act(mem, "callOff");
+    const v = motivation(mem).map((t) => mem.u8(t + 0x15));
+    act(mem, "speak");
+    const up = motivation(mem).every((t, i) => mem.u8(t + 0x15) === Math.min(100, v[i] + R.west.voice[0]));
+    const rest2 = choice(mem, "listen")!.blocked ?? "";
+    mem.set16(2, mem.u16(2) + R.west.signal * 16);
+    const log = new QuestLog();
+    const world = { map: null, rules: DEFAULT_EVENTS, done: log } as unknown as StationWorld;
+    const l = stationVisit(mem, R, deeds, world)!.choices.find((c) => c.id === "listen")!;
+    const heard = stationDo(mem, R, "listen", deeds, rng(0), world);
+    mem.set16(2, mem.u16(2) + R.west.signal * 16);
+    const l2 = stationVisit(mem, R, deeds, world)!.choices.find((c) => c.id === "listen")!;
+    ok("the signal room: the old call off first; then Paul's voice in every sietch, or the Harkonnens' in his ear, a different place each time", before === "callOff" && up && /cool down/.test(rest2) && !l.blocked && /men in \d+ troop|one man in/.test(heard) && l2.info !== l.info, `${l.info} | ${heard.slice(80, 200)}`);
+    ok("the map's card says when the set and the lamp have something", /signal room ready/.test(stationStatus(mem, R)!) && /somebody has seen the lamp/.test(stationStatus(mem, R)!), stationStatus(mem, R)!);
+  }
+  {
+    // the mouse
+    const mem = wing();
+    const way = [ROOM.northPassage, ROOM.crossing, ROOM.records, ROOM.southCrossing, ROOM.wallPassage];
+    walkTo(mem, ROOM.cell);
+    stationSeen(mem, ROOM.cell);
+    const out0 = /Whoever lives here is out/.test(stationVisit(wing((m) => m.set8(4, ROOM.cell)), R)!.text) && !choice(mem, "find-nest");
+    walkTo(mem, ROOM.crossing);
+    const notYet = !/mouse/.test(visit(mem).text);
+    const met = way.map((room) => {
+      walkTo(mem, room);
+      stationSeen(mem, room);
+      return room;
+    });
+    const again = way.map((room, i) => {
+      const m = wing((x) => (x.set8(STATION_DS + 19, i), x.set8(4, room)));
+      stationSeen(m, room);
+      const gone = !/mouse/.test(visit(m).text);
+      m.set8(STATION_DS + 19, i);
+      const v = visit(m);
+      return gone && v.first && /mouse/i.test(v.text);
+    });
+    walkTo(mem, ROOM.cell);
+    mem.set16(0x1176, 9);
+    const b0 = sum(mem, 0x1a);
+    const nest = act(mem, "find-nest");
+    ok("the mouse goes ahead from room to room, waits in the next one, and its page opens there by itself", out0 && notYet && met.length === 5 && again.every(Boolean), again.join());
+    ok("…and at the end it's at home: seedlings, and Paul hears a little further", /Muad'Dib/.test(nest) && sum(mem, 0x1a) === b0 + 2 && mem.u16(0x1176) === 10 && !choice(mem, "find-nest"));
+  }
+  {
+    // the tiny finds: each once, and it says what it was
+    const mem = wing((m) => (POWER(m), m.set16(STATION_DS + 17, 0xff), m.set8(STATION_DS + 19, MOUSE_WAY.length)));
+    for (const l of near(mem)) mem.set8(l.ds + 0x1b, 0);
+    let n = 0;
+    const wrong: string[] = [];
+    const words: string[] = [];
+    for (const room of Array.from({ length: STATION_ROOMS }, (_, i) => i + 1).filter(isWestRoom)) {
+      mem.set8(4, room);
+      const pages = [visit(mem).text];
+      stationSeen(mem, room);
+      pages.push(visit(mem).text);
+      if (pages[0] === pages[1] || pages.some((t) => /undefined|NaN|\[object/.test(t))) wrong.push(`page ${room}`);
+      for (const c of visit(mem).choices) {
+        words.push(c.action);
+        if (c.blocked) wrong.push(`${c.id}: ${c.blocked}`);
+        const said = act(mem, c.id);
+        if (!said || /undefined|NaN|\[object|\bnull\b/.test(said)) wrong.push(`${c.id}: ${said}`);
+        if (!c.id.startsWith("find-")) continue;
+        n++;
+        if (choice(mem, c.id)) wrong.push(`${c.id} again`);
+      }
+    }
+    ok("thirty tiny finds, each once, each said in words", n === FINDS.length && n === 30 && wrong.length === 0 && new Set(FINDS.map((f) => f.n)).size === n && FINDS.every((f) => f.n < 64), `${n}: ${wrong.join("; ")}`);
+    ok("their lines fit the game's menu", words.every((w) => w.length <= 26) && words.every((w) => w === w.toUpperCase()), words.filter((w) => w.length > 26).join());
+    ok("nearly every room has something in it", Array.from({ length: STATION_ROOMS }, (_, i) => i + 1).filter(isWestRoom).filter((r) => !FINDS.some((f) => f.room === r)).length <= 7);
+    const kgs = wing((m) => m.set16(0xa0, 0));
+    take(kgs, ROOM.northPassage, "find-plate");
+    take(kgs, ROOM.southCrossing, "find-corner");
+    ok("a pouch of spice is a pouch of spice", kgs.u16(0xa0) === 10);
+    const none = wing((m) => near(m).forEach((l) => m.set8(l.ds + 0x0a, m.u8(l.ds + 0x0a) | 0x80)));
+    walkTo(none, ROOM.mess);
+    ok("nowhere to send it: it stays where it is, and says why", /no sietch on your map/.test(choice(none, "find-knife")!.blocked ?? "") && /no sietch/.test(act(none, "find-knife")) && !!choice(none, "find-knife"));
+  }
+  {
+    // work for a troop, and the tanks
+    const mem = wing((m) => (POWER(m), m.set16(STATION_DS + 17, 1)));
+    const from = locations(mem).find((l) => l.n !== SLOT && l.kind < 0x20 && trainable(mem, l)[0] === 0x8aa + 27 * (mem.u8(l.ds + 9) - 1))!;
+    const id = mem.u8(from.ds + 9);
+    const t = 0x8aa + 27 * (id - 1);
+    walkTo(mem, ROOM.crawler);
+    const alone = choice(mem, "crawler")!.blocked ?? "";
+    walkTo(mem, ROOM.sanded);
+    const alone2 = choice(mem, "dig")!.blocked ?? "";
+    const shut = go(mem, "left") === ROOM.sanded;
+    mem.set8(from.ds + 9, mem.u8(t + 1));
+    mem.set8(t + 1, 0);
+    mem.set16(t + 4, SLOT_DS);
+    mem.set8(SLOT_DS + 9, id);
+    mem.set8(t + 0x1a, R.crew);
+    act(mem, "dig");
+    const through = go(mem, "left") === ROOM.buried && go(mem, "right") === ROOM.sanded && !choice(mem, "dig");
+    const h0 = mem.u8(SLOT_DS + 0x14);
+    take(mem, ROOM.crawler, "crawler");
+    ok("the sand and the crawler are work for a troop there: a way through, and a harvester for the station", /no troop of yours/.test(alone) && /no troop of yours/.test(alone2) && shut && through && mem.u8(SLOT_DS + 0x14) === h0 + 1 && !choice(mem, "crawler") && stationState(mem)!.dug && stationState(mem)!.crawler);
+    walkTo(mem, ROOM.tanks);
+    const choked = choice(mem, "makers")!.blocked ?? "";
+    mem.set8(STATION_DS + 100, mem.u8(STATION_DS + 100) | 0x20);
+    mem.set8(SLOT_DS + 0x12, 40);
+    act(mem, "makers");
+    ok("the little makers go down the third pipe once it's clear: more spice under the station", /third pipe/.test(choked) && mem.u8(SLOT_DS + 0x12) === 40 + R.west.makers[0] && !choice(mem, "makers"));
+    const men0 = mem.u8(t + 0x1a);
+    take(mem, ROOM.infirmary, "find-medicine");
+    ok("the infirmary's medicines put the sick of the troop there back on their feet", mem.u8(t + 0x1a) === men0 + R.west.sick[0]);
+  }
+  {
+    // the plan
+    const mem = wing((m) => stationWalked(m));
+    ok("no plan before it's found", !hasPlan(mem));
+    walkTo(mem, ROOM.records);
+    act(mem, "find-plan");
+    stationWalked(mem);
+    const p = stationPlan(mem);
+    const been = p.rooms.filter((x) => x.been).map((x) => x.room).sort((a, b) => a - b).join();
+    ok(
+      "the plan shows the rooms you've been in, the ways you haven't taken, no more",
+      hasPlan(mem) && been === [ROOM.corridor, ROOM.records].join() && p.rooms.filter((x) => !x.been).map((x) => x.room).sort((a, b) => a - b).join() === [ROOM.quarters, ROOM.gate, ROOM.mess, ROOM.crossing, ROOM.outerPassage, ROOM.southCrossing].sort((a, b) => a - b).join(),
+      been,
+    );
+    for (const room of [ROOM.tower, ROOM.darkPassage, ROOM.gate]) stationWalked((mem.set8(4, room), mem));
+    const q = stationPlan(mem);
+    const way = (a: number, b: number) => q.ways.find((w) => (w.from === a && w.to === b) || (w.from === b && w.to === a));
+    ok("a shut door is a shut door, not what's behind it; the chute has one direction", way(ROOM.tower, ROOM.darkPassage)?.shut === true && way(ROOM.gate, ROOM.gallery)?.shut === true && !q.rooms.some((x) => x.room === ROOM.gallery) && way(ROOM.darkPassage, ROOM.crawler)?.oneWay === true && !way(ROOM.corridor, ROOM.mess)?.oneWay && new Set(q.ways.map((w) => [w.from, w.to].sort().join())).size === q.ways.length);
+    // a save holds all of it
+    const saved = new DuneSave(read(stilgar));
+    const m2 = new GameMemory(saved.data);
+    ensureStation(m2, R, rng(2));
+    for (let i = 0; i < STATION_SIZE; i++) m2.set8(STATION_DS + i, mem.u8(STATION_DS + i));
+    const back = new GameMemory(new DuneSave(saved.serialize()).data);
+    ok("a save keeps what was found, and the plan with it", hasPlan(back) && stationPlan(back).rooms.length === q.rooms.length);
+  }
+  {
+    // the fifth's: the gate hall was room 3 then
+    for (const [was, now] of [[2, ROOM.quarters], [3, ROOM.gate], [4, ROOM.cistern], [13, ROOM.glass], [16, ROOM.robot]] as const) {
+      const five = deep().mem;
+      const state = Array.from({ length: STATION_SIZE - 83 }, (_, i) => five.u8(STATION_DS + 83 + i));
+      for (let i = 3; i < 83; i++) five.set8(STATION_DS + i, i);
+      five.set8(STATION_DS + 2, 5);
+      // read then: the quarters, the gate hall, the cistern, the gallery, the workshop (bit 0)
+      five.set16(STATION_DS + 84, (1 << 2) | (1 << 3) | (1 << 4) | (1 << 6) | 1);
+      five.set16(4, (STATION_KIND << 8) | was);
+      five.set16(6, (SLOT << 8) | 0x80);
+      const done = !isStation(five) && ensureStation(five, R, rng(0)) && isStation(five) && !ensureStation(five, R, rng(0));
+      const read = Array.from({ length: STATION_ROOMS - 1 }, (_, i) => i + 2).filter((n) => (five.set8(4, n), !visit(five).first));
+      five.set8(4, now);
+      ok(
+        `a save with the fifth station, Paul in what was room ${was}: still there, everything kept, the west wing new`,
+        done && stationRoom(five) === now && state.every((b, i) => i === 1 || i === 2 || five.u8(STATION_DS + 83 + i) === b) && read.join() === [ROOM.quarters, ROOM.cistern, ROOM.gallery, ROOM.robot, ROOM.gate].join() && stationPlan(five).rooms.filter((x) => x.been).length === 5 && !hasPlan(five) && (now === ROOM.quarters ? go(five, "right", "right") === ROOM.gate : true),
+        read.join(),
+      );
+    }
+  }
+
+  {
     // the worm hall
     const a = deep().mem;
     ok("the worm hall: the last door waits for a choice about the teeth", down(a) === ROOM.wormHall && go(a, "up") === ROOM.wormHall && ids(a) === "teeth,rest,blue");
@@ -639,8 +907,8 @@ if (!existsSync(stilgar) || !["MAP.HSQ", "TABLAT.BIN", "CONDIT.HSQ"].every((f) =
     const few = choice(mem, "main")!.blocked ?? "";
     send(R.crew);
     const bare = choice(mem, "main")!.blocked ?? "";
-    const seat = go(mem, "left", "left") === ROOM.quarters && roomSeating(mem).leaders.length === 1 && /moved in/.test(visit(mem).text);
-    ok("the troop's leader sits in the quarters, and he lets Paul through every door (he'd stop him on the way to a room above 3)", seat && go(mem, "right") === ROOM.gate && !roomSeating(mem).leaders.length && go(mem, "up", "down", "right", "down", "up") === ROOM.hangar);
+    const seat = go(mem, "left", "left", "left") === ROOM.quarters && roomSeating(mem).leaders.length === 1 && /moved in/.test(visit(mem).text);
+    ok("the troop's leader sits in the quarters, and he lets Paul through to the corridor and everywhere from there (he'd stop him on the way to a room above 3)", seat && go(mem, "right") === ROOM.corridor && !roomSeating(mem).leaders.length && go(mem, "up", "down", "right", "up", "down", "right", "down", "up") === ROOM.hangar);
     ok("the main line: no troop there, too few men, or none of the machines with them, and it says which", /no troop of yours is here/.test(nobody) && few.includes(`you have ${R.crew - 1} here`) && /haven't got a harvester or an ornithopter/.test(bare) && !choice(mem, "press"));
     send(R.crew, 0, 1);
     const line = act(mem, "main");
@@ -738,7 +1006,7 @@ if (!existsSync(stilgar) || !["MAP.HSQ", "TABLAT.BIN", "CONDIT.HSQ"].every((f) =
       const said = want.map((id) => act(mem, id as StationChoiceId));
       return ids(mem) === want.join() && said.every((t) => t.length > 60) && Buffer.from(bytes(mem)).equals(was);
     };
-    ok("left of the worm hall: the glass hall, then the globe, and back, before anything is done about the teeth", go(mem, "left") === ROOM.glass && looks("glass", "marks") && go(mem, "left") === ROOM.globe && looks("arrakeen", "turn") && go(mem, "left", "up") === ROOM.globe && go(mem, "right", "right") === ROOM.wormHall);
+    ok("left of the worm hall: a passage, the glass hall, then the globe, and back, before anything is done about the teeth", go(mem, "left") === ROOM.smoothPassage && looks("groove", "prints") && /twenty-one/.test(act(mem, "prints")) && go(mem, "left") === ROOM.glass && looks("glass", "marks") && go(mem, "left") === ROOM.globe && looks("arrakeen", "turn") && go(mem, "left", "up") === ROOM.globe && go(mem, "right", "right", "right") === ROOM.wormHall);
     ok("right of it: the hall of moulds, then the workshop, and back", go(mem, "right") === ROOM.moulds && looks("hollow", "places") && go(mem, "right") === ROOM.robot && go(mem, "left", "left", "right", "right") === ROOM.robot);
     // the robot
     const near = locations(mem).filter((l) => l.kind < 0x20 && l.n !== SLOT);
@@ -938,14 +1206,14 @@ if (!existsSync(stilgar) || !["MAP.HSQ", "TABLAT.BIN", "CONDIT.HSQ"].every((f) =
         const { mem } = awake();
         go(mem, "left");
         const moulds = act(mem, "walkMoulds");
-        go(mem, "left", "left");
+        go(mem, "left", "left", "left");
         const glass = act(mem, "walkGlass");
         go(mem, "left");
         const offered = !!choice(mem, "walkGlobe");
         const globe = act(mem, "walkGlobe");
         const once = !choice(mem, "walkGlobe");
         go(mem, "right");
-        go(mem, "right");
+        go(mem, "right", "right");
         act(mem, "rest");
         go(mem, "right", "right");
         const shut = choice(mem, "sendIn")!.blocked ?? "";
@@ -984,7 +1252,7 @@ if (!existsSync(stilgar) || !["MAP.HSQ", "TABLAT.BIN", "CONDIT.HSQ"].every((f) =
       const him = Array.from({ length: 16 }, (_, i) => e.u8(0xfd8 + 16 * i + 0x0e)).indexOf(3);
       if (!choice(e, "thufir")) for (let i = 0; i < 16; i++) (follow(e, i), choice(e, "thufir") || follow(e, i, false));
       const asked = act(e, "thufir");
-      ok("Thufir asks it once: one memory less to walk for", without && him >= 0 && /Mentat/.test(asked) && robotState(e).memories.join() === "glass" && !choice(e, "thufir") && (go(e, "left", "left", "left"), !choice(e, "walkGlass")));
+      ok("Thufir asks it once: one memory less to walk for", without && him >= 0 && /Mentat/.test(asked) && robotState(e).memories.join() === "glass" && !choice(e, "thufir") && (walkTo(e, ROOM.glass) === ROOM.glass && !choice(e, "walkGlass")));
       // kept in the save
       const data = a.mem.data ? new GameMemory(a.mem.clone().data) : a.mem.clone();
       ok("it's all in the save", JSON.stringify(robotState(data)) === JSON.stringify(robotState(a.mem)) && robotState(data).memories.length === 3);
@@ -1221,7 +1489,7 @@ if (!existsSync(stilgar) || !["MAP.HSQ", "TABLAT.BIN", "CONDIT.HSQ"].every((f) =
   const f = (path: string, n = 1) => ({ path, blob: blob(n) });
   ok(
     "a path for every picture, read back",
-    STATION_MAIN.length === 21 && STATION_SLOTS.length === 36 &&
+    STATION_MAIN.length === 21 + 27 + 1 && new Set(STATION_SLOTS.map((s) => s.slot)).size === STATION_SLOTS.length &&
       STATION_SLOTS.every((s) => ["PNG", "jpeg", "webp"].every((e) => {
         const p = parseStationPath(stationPicturePath(s.slot, e));
         return p?.slot === s.slot && !p.spots && p.sky === (s.views ? REF_SKY : null);
@@ -1231,13 +1499,16 @@ if (!existsSync(stilgar) || !["MAP.HSQ", "TABLAT.BIN", "CONDIT.HSQ"].every((f) =
       parseStationPath("HD/STATION/FAR@09.PNG")?.slot === "STEP4" &&
       parseStationPath("HD/STATION/GATE@09.PNG") === null,
   );
-  // each room's picture goes over the cave its record names, and only one does
+  // each room's picture goes over the cave its record names
   const rooms = STATION_MAIN.filter((s) => s.section !== null);
-  const level = (deep: boolean) => rooms.filter((s) => !SHARED_CAVES.has(s.section!) || s.room >= DEEP_FROM === deep).map((s) => s.section);
+  const cavesRound = (n: number) => [n, ...roomsNextTo(n)].map((x) => STATION_NEW_ROOMS[x - 1][0]);
   ok(
-    "each indoor picture goes over a cave of its own, up here and below; two rooms with one cave lie far apart",
-    rooms.length === 16 && [level(false), level(true)].every((l) => new Set(l).size === l.length) && SHARED_CAVES.size === 4 && rooms.filter((s) => s.room >= DEEP_FROM - 4 && s.room <= 12 && SHARED_CAVES.has(s.section!)).every((s) => [ROOM.weather, ROOM.garden].includes(s.room as 7 | 9)),
-    [...SHARED_CAVES].map((c) => c.toString(16)).join(" "),
+    "every room has a picture of its own (the garden two), over the cave its record names; a room and all those next to it have different caves",
+    Array.from({ length: STATION_ROOMS - 1 }, (_, i) => i + 2).every((n) => rooms.filter((s) => s.room === n).length === (n === ROOM.garden ? 2 : 1) && rooms.some((s) => s.room === n && s.section === STATION_NEW_ROOMS[n - 1][0])) &&
+      STATION_NEW_ROOMS.every((_, i) => new Set(cavesRound(i + 1)).size === cavesRound(i + 1).length) &&
+      !cavesRound(ROOM.garden).includes(BLOOM_SECTION) && !cavesRound(ROOM.weather).includes(BLOOM_SECTION) &&
+      STATION_NEW_ROOMS.every((x, i) => i === 0 || (x[0] >= 0x72 && x[0] <= 0x7d)),
+    `${STATION_ROOMS} rooms, ${new Set(rooms.map((s) => s.section)).size} caves`,
   );
   {
     // the prompts and the plan of the rooms say the same: a way to the left or right is in the picture's description, and only then
@@ -1264,13 +1535,13 @@ if (!existsSync(stilgar) || !["MAP.HSQ", "TABLAT.BIN", "CONDIT.HSQ"].every((f) =
 
   ok(
     "a room you can only leave the way you came asks for no door, one that leads on for its ways; nothing keeps the middle clear",
-    STATION_MAIN.filter((s) => s.section !== null).every((s) => /show no door/.test(stationPrompt(s.slot)) === (s.slot === "MACHINE") && !/middle clear/.test(stationPrompt(s.slot))) && !/from outside is attached/.test(stationPrompt("MACHINE")),
+    STATION_MAIN.filter((s) => s.section !== null).every((s) => /show no door/.test(stationPrompt(s.slot)) === ["MACHINE", "SIGNAL", "INFIRMARY", "LAMP"].includes(s.slot) && !/middle clear/.test(stationPrompt(s.slot))) && !/from outside is attached/.test(stationPrompt("MACHINE")),
   );
 
   const own = [f("HD/STATION/DOOR@09.PNG", 11), f("HD/STATION/NEAR@09.PNG", 12), f("HD/STATION/GATE.PNG", 13)];
   const sietch = [f(hdViewPath("DS0", REF_SKY), 21), f(hdViewPath("DS3", REF_SKY), 22), f(hdViewPath("DN24", REF_SKY), 23), f(hdRoomPath("SIET", 0x73), 24), f(hdRoomPath("SIET", 0x72), 25), f(hdRoomPath("PALACE", 0x5e), 26), f(hdCharPath(3), 27)];
   const madeFrom: string[] = [];
-  const set = await stationHdFiles([...own, ...sietch], NEW_LOOK, async (src, slot) => {
+  const set = await stationHdFiles([...own, ...sietch], { machine: 0, room: ROOM.corridor }, async (src, slot) => {
     madeFrom.push(`${slot}<${src.path}`);
     return blob(99);
   });
@@ -1289,60 +1560,87 @@ if (!existsSync(stilgar) || !["MAP.HSQ", "TABLAT.BIN", "CONDIT.HSQ"].every((f) =
     ok("the way back can be clicked on them, not on one that's from closer in", slotOf(far, { steps: 2 }, NEW_LOOK)?.own === true && slotOf(own, { steps: 3 }, NEW_LOOK)?.own === false);
     ok("only sietch views, and none of the station: the profile's sietch from there", (await stationHdFiles(sietch, NEW_LOOK, async () => null)).filter((x) => parseHdPath(x.path)?.view).map((x) => x.blob.size).join() === "23,21,22");
   }
-  ok("a room not painted takes the room that stands in, never the sietch's cave", sizeAt("room/SIET/0x72") === "99" && madeFrom.join() === `QUARTERS<${hdRoomPath("PALACE", 0x5e)}`, madeFrom.join());
-  ok("the desert, the characters stay; other rooms don't", sizeAt("view/DN24") === "23" && set.some((x) => x.path === hdCharPath(3)) && !set.some((x) => x.path.includes("PALACE")));
+  ok("a room not painted takes the room that stands in, never the sietch's cave", sizeAt("room/SIET/0x72") === "99" && madeFrom.sort().join() === `OUTER<HD/STATION/GATE.PNG,QUARTERS<${hdRoomPath("PALACE", 0x5e)}`, madeFrom.join());
+  ok("the desert, the characters stay; other rooms don't", sizeAt("view/DN24") === "23" && set.some((x) => x.path === hdCharPath(3)) && !set.some((x) => x.path.includes("PALACE")) && set.filter((x) => x.path.includes("SIET")).length === 3);
   ok("only its views are recoloured by height", set.filter((x) => x.band).map((x) => x.blob.size).sort().join() === "11,12,12,12,12");
   ok("the set is made again when a picture changes, not for other files", stationFilesKey([...own, ...sietch]) !== stationFilesKey([...sietch, f("HD/STATION/GATE.PNG", 14)]) && stationFilesKey(own) === stationFilesKey([...own, f("WORLD/EVENTS.JSON", 5)]));
   ok("a slot's own picture is found, its stand-in only when the profile has it", stationPicture(own, "GATE")?.blob.size === 13 && stationPicture(own, "VAULT") === null && standInSource(sietch, "VAULT") === null && standInSource(sietch, "QUARTERS")?.blob.size === 26);
 
   // the looks rooms take later: the same cave, another file
   const later = [...own, f("HD/STATION/GATEOPEN.PNG", 31), f("HD/STATION/MACHINE.PNG", 32), f("HD/STATION/GATE.JSON", 33)];
-  const at = async (machine: 0 | 1 | 2 | 3) => {
+  /** the set round a room: what's over its cave, what was made, whether people have spots there */
+  const round = async (files: StationFile[], look: StationLook) => {
     const made: string[] = [];
-    const out = await stationHdFiles(later, { machine }, async (src, slot) => (made.push(`${slot}<${src.path}`), blob(77)));
-    const size = (id: string) => out.filter((x) => parseHdPath(x.path)?.id === id).map((x) => x.blob.size).join();
-    return { gate: size("room/SIET/0x73"), machine: size("room/SIET/0x78"), made: made.join(), spots: out.some((x) => x.path === hdRoomPath("SIET", 0x73, "JSON")) };
+    const out = await stationHdFiles(files, look, async (src, slot, how) => (made.push(`${slot}<${src.path.split("/").pop()}:${Object.keys(how ?? {}).filter((k) => how![k as keyof typeof how] && k !== "sharp").join("+")}`), blob(77)));
+    const size = (room: number) => out.filter((x) => parseHdPath(x.path)?.id === parseHdPath(hdRoomPath("SIET", STATION_NEW_ROOMS[room - 1][0]))!.id).map((x) => x.blob.size).join();
+    return { size, made: made.sort(), spots: out.filter((x) => /JSON$/.test(x.path)).length };
   };
-  const [l0, l1, l3] = [await at(0), await at(1), await at(3)];
-  ok("the machine used: the gate hall's open plate, the people where they stood", l0.gate === "13" && l1.gate === "31" && l3.gate === "13" && l1.spots && l1.machine === "32", JSON.stringify([l0, l1, l3]));
-  ok("the machine broken: its own picture darkened until there's another", l0.made === "" && l3.made === "MACHINEBROKEN<HD/STATION/MACHINE.PNG" && l3.machine === "77");
-  ok("the set is made again when a room looks different, not otherwise", stationFilesKey(later) !== stationFilesKey(later, { machine: 1 }) && stationFilesKey(sietch) === stationFilesKey(sietch, { machine: 1 }) && stationFilesKey(later) === stationFilesKey(later, { machine: 2 }));
+  const gate = (machine: 0 | 1 | 2 | 3) => round(later, { machine, room: ROOM.gate });
+  const [g0, g1, g3] = [await gate(0), await gate(1), await gate(3)];
+  ok("the machine used: the gate hall's open plate, the people where they stood", g0.size(ROOM.gate) === "13" && g1.size(ROOM.gate) === "31" && g3.size(ROOM.gate) === "13" && g1.spots === 1);
+  const [m0, m1, m3] = [await round(later, { machine: 0, room: ROOM.wormHall }), await round(later, { machine: 1, room: ROOM.wormHall }), await round(later, { machine: 3, room: ROOM.wormHall })];
+  ok("the machine broken: its own picture darkened until there's another", m0.made.length === 0 && m1.size(ROOM.machine) === "32" && m3.made.join() === "MACHINEBROKEN<MACHINE.PNG:age" && m3.size(ROOM.machine) === "77", m3.made.join());
+  const G = { room: ROOM.gate };
+  ok("the set is made again when a room looks different, not otherwise", stationFilesKey(later, { machine: 0, ...G }) !== stationFilesKey(later, { machine: 1, ...G }) && stationFilesKey(sietch, { machine: 0, ...G }) === stationFilesKey(sietch, { machine: 1, ...G }) && stationFilesKey(later, { machine: 0, ...G }) === stationFilesKey(later, { machine: 2, ...G }));
   {
-    // the caves two rooms have
-    const both = [f("HD/STATION/GARDEN.PNG", 41), f("HD/STATION/GLASS.PNG", 42), f("HD/STATION/ROBOT.PNG", 43), f("HD/STATION/ROBOT.JSON", 44), f("HD/STATION/GATE.PNG", 45), f(hdCharPath(3), 46)];
-    const on = async (look: StationLook) => {
-      const made: string[] = [];
-      const out = await stationHdFiles(both, look, async (src, slot) => (made.push(`${slot}<${src.path}`), blob(66)));
-      const size = (c: number) => out.filter((x) => parseHdPath(x.path)?.id === parseHdPath(hdRoomPath("SIET", c))!.id).map((x) => x.blob.size).join();
-      return { a: size(0x76), b: size(0x7c), gate: size(0x73), made: made.join(), shared: sharedFiles(out).map((x) => x.blob.size).sort().join() };
-    };
-    const [up, below, awake] = [await on({ machine: 0 }), await on({ machine: 0, deep: true }), await on({ machine: 0, deep: true, robot: true })];
-    ok("a cave two rooms have shows the garden upstairs, the glass hall below", up.a === "41" && up.b === "" && below.a === "42" && below.b === "43" && up.gate === "45" && below.gate === "45");
-    ok("the robot awake: its own picture, else the workshop's a little brighter", awake.b === "66" && awake.made === "ROBOTAWAKE<HD/STATION/ROBOT.PNG" && below.made === "");
-    ok("what the Game tab loads apart for the rooms below: their pictures and the characters", below.shared === "42,43,44,46", below.shared);
-    ok("the set is made again between up here and below, and when the robot wakes", new Set([{ machine: 0 }, { machine: 0, deep: true }, { machine: 0, deep: true, robot: true }].map((l) => stationFilesKey(both, l as StationLook))).size === 3);
-    const away: StationLook = { machine: 0, deep: true, robot: "away" };
+    // a cave stands for several rooms
+    const both = [f("HD/STATION/GARDEN.PNG", 41), f("HD/STATION/GLASS.PNG", 42), f("HD/STATION/ROBOT.PNG", 43), f("HD/STATION/ROBOT.JSON", 44), f("HD/STATION/TOWER.PNG", 45), f(hdCharPath(3), 46)];
+    const [up, below, west] = [await round(both, { machine: 0, room: ROOM.weather }), await round(both, { machine: 0, room: ROOM.smoothPassage }), await round(both, { machine: 0, room: ROOM.crossing })];
+    ok("one cave, three rooms: the garden from the weather room, the glass hall from the passage to it, the tower from the crossing", up.size(ROOM.garden) === "41" && below.size(ROOM.glass) === "42" && west.size(ROOM.tower) === "45" && new Set([ROOM.garden, ROOM.glass, ROOM.tower].map((n) => STATION_NEW_ROOMS[n - 1][0])).size === 1);
+    const awake = await round(both, { machine: 0, robot: true, room: ROOM.robot });
+    ok("the robot awake: its own picture, else the workshop's a little brighter", awake.size(ROOM.robot) === "77" && awake.made.join() === "ROBOTAWAKE<ROBOT.PNG:age" && awake.spots === 1);
+    const at = { machine: 0, room: ROOM.robot } as const;
+    ok("the set is made again at every step, and when the robot wakes", new Set([{ machine: 0, room: ROOM.gate }, { machine: 0, room: ROOM.weather }, at, { ...at, robot: true }].map((l) => stationFilesKey(both, l as StationLook))).size === 4);
+    const away: StationLook = { ...at, robot: "away" };
     ok(
       "the robot out: the empty workshop's picture, never the one it sits in",
       slotOf(both, { room: 16 }, away)?.slot === "ROBOTGONE" &&
         pictureFor([f("HD/STATION/ROBOT.PNG"), f("HD/STATION/ROBOTAWAKE.PNG")], "ROBOTGONE", away) === null &&
         pictureFor([f("HD/STATION/ROBOT.PNG"), f("HD/STATION/ROBOTGONE.PNG")], "ROBOTGONE", away)?.file.path === "HD/STATION/ROBOTGONE.PNG" &&
-        stationFilesKey(both, away) !== stationFilesKey(both, { machine: 0, deep: true, robot: true }),
+        stationFilesKey(both, away) !== stationFilesKey(both, { ...at, robot: true }),
     );
-    ok("which of the two rooms is on the screen follows from its number", slotOf(both, { room: 9 }, NEW_LOOK)?.slot === "GARDEN" && slotOf(both, { room: 13 }, { machine: 0, deep: true })?.slot === "GLASS" && slotOf(both, { room: 16 }, { machine: 0, deep: true, robot: true })?.slot === "ROBOTAWAKE");
+    ok("which of the rooms is on the screen follows from its number", slotOf(both, { room: 9 }, NEW_LOOK)?.slot === "GARDEN" && slotOf(both, { room: 13 }, NEW_LOOK)?.slot === "GLASS" && slotOf(both, { room: ROOM.tower }, NEW_LOOK)?.slot === "TOWER" && slotOf(both, { room: 16 }, { machine: 0, robot: true })?.slot === "ROBOTAWAKE");
+  }
+  {
+    // the west wing: one picture for several rooms
+    const pics = [f("HD/STATION/GATE.PNG", 13), f("HD/STATION/GALLERY.PNG", 14), f(hdRoomPath("HARK", 0xa7), 15), f(hdRoomPath("PALACE", 0x5e), 16)];
+    const how = (files: StationFile[], slot: StationSlotInfo["slot"], look: StationLook = NEW_LOOK) => {
+      const p = pictureFor(files, slot, look);
+      return p && { from: p.file.path.split("/").pop()!, flip: !!p.how?.flip, lamps: p.how?.lamps?.lamps.length ?? 0, light: p.how?.age ? +p.how.age.light.toFixed(3) : 1 };
+    };
+    const [cross, dark, boots, wall, sand, stores, far] = (["CROSSING", "DARKWAY", "BOOTS", "WALLWAY", "SANDWAY", "STORES", "FARTOWER"] as const).map((x) => how(pics, x)!);
+    ok(
+      "nothing painted there: the gate hall mirrored for a crossing, and what's like the crossing mirrored back, in the dark",
+      cross.from === "GATE.PNG" && cross.flip && dark.from === "GATE.PNG" && !dark.flip && dark.light < cross.light && !boots.flip && wall.from === "GATE.PNG" && !wall.flip && sand.flip && stores.from === "0X5E.PNG" && stores.flip && far.from === "0XA7.PNG" && far.flip,
+      JSON.stringify({ cross, dark, sand, stores, far }),
+    );
+    const some = [...pics, f("HD/STATION/CROSSING.PNG", 21), f("HD/STATION/RECORDS.PNG", 22)];
+    ok("a crossing painted goes for all of them, a room's own picture before it", how(some, "DARKWAY")!.from === "CROSSING.PNG" && how(some, "DARKWAY")!.flip && how(some, "SANDCROSS")!.from === "CROSSING.PNG" && how(some, "STORES")!.from === "RECORDS.PNG" && how([...some, f("HD/STATION/SANDCROSS.PNG", 23)], "SANDCROSS")!.light === 1 && pictureFor([...some, f("HD/STATION/SANDCROSS.PNG", 23)], "SANDCROSS")!.how === null);
+    ok("shared pictures can't be clicked like the room's own", slotOf(some, { room: ROOM.crossing }, NEW_LOOK)?.own === true && slotOf(some, { room: ROOM.southCrossing }, NEW_LOOK)?.own === false);
+    const west: StationLook = { machine: 0, power: true, west: true, room: ROOM.crossing };
+    ok("the west line on: the lamps are lit in whatever picture a room has", slotShown(some, stationSlot("CROSSING")!, west).slot === "CROSSINGON" && how(some, "CROSSINGON", west)!.lamps === 1 && how(some, "PASSAGEON", west)!.from === "GALLERY.PNG" && how(some, "PASSAGEON", west)!.lamps === 3 && slotShown(some, stationSlot("CROSSING")!, { machine: 0, power: true }).slot === "CROSSING");
+    ok("…in the dark passage they're smashed, and behind the wall it's day", ["DARKWAY", "OUTER", "WALLWAY", "SANDWAY", "BUTTRESS", "DEN"].every((x) => slotShown(some, stationSlot(x as "DEN")!, west).slot === x));
+    ok(
+      "what can't be made waits for its picture: the crawler gone, the sand dug away, the empty chair; the lamp lit can",
+      pictureFor([f("HD/STATION/CRAWLER.PNG")], "CRAWLEROUT") === null && slotShown([f("HD/STATION/CRAWLER.PNG")], stationSlot("CRAWLER")!, { machine: 0, crawler: true }).slot === "CRAWLER" && slotShown([f("HD/STATION/CRAWLEROUT.PNG")], stationSlot("CRAWLER")!, { machine: 0, crawler: true, west: true }).slot === "CRAWLEROUT" &&
+        slotShown([f("HD/STATION/LAMP.PNG")], stationSlot("LAMP")!, { machine: 0, lamp: "rest" }).slot === "LAMP" && slotShown([f("HD/STATION/LAMP.PNG")], stationSlot("LAMP")!, { machine: 0, lamp: "lit" }).slot === "LAMPON",
+    );
+    const near = await round(pics, { machine: 0, room: ROOM.crossing });
+    ok("only the rooms round you are made", near.made.map((m) => m.split("<")[0]).join() === "CROSSING,PASSAGE,RECORDS,TOWER", near.made.join(" "));
   }
   {
     // with the light on
     const from = async (files: StationFile[], look: StationLook) => {
-      const made: string[] = [];
-      const out = await stationHdFiles(files, look, async (src, slot, how) => (made.push(`${slot}<${src.path.split("/").pop()}:${Object.keys(how ?? {}).filter((k) => how![k as keyof typeof how]).join("+")}`), blob(90)));
-      return { made: made.sort().join(), size: (c: number) => out.filter((x) => parseHdPath(x.path)?.id === parseHdPath(hdRoomPath("SIET", c))!.id).map((x) => x.blob.size).join(), spots: out.filter((x) => /JSON$/.test(x.path)).length };
+      // (the gate hall and the gallery from the one, the quarters from the corridor)
+      const [a, b] = [await round(files, { ...look, room: ROOM.gate }), await round(files, { ...look, room: ROOM.corridor })];
+      const made = [...a.made, ...b.made.filter((m) => m.startsWith("QUARTERS"))].filter((m) => !m.startsWith("CORRIDOR"));
+      return { made: made.sort().join(), size: (n: number) => (n === ROOM.quarters ? b : a).size(n), spots: a.spots };
     };
-    const [gate, gallery, quarters] = [0x73, 0x77, 0x72];
+    const [gate, gallery, quarters] = [ROOM.gate, ROOM.gallery, ROOM.quarters];
     const own4 = [f("HD/STATION/GATE.PNG", 13), f("HD/STATION/GATE.JSON", 3), f("HD/STATION/GALLERY.PNG", 14), f(hdRoomPath("PALACE", 0x5e), 15)];
     const off = await from(own4, { machine: 0 });
     const on = await from(own4, { machine: 0, power: true });
-    ok("the power on: the lamps are lit in the pictures of the rooms upstairs, the gallery stays dark, people keep their spots", off.made === "QUARTERS<0X5E.PNG:age" && on.made === "GATEON<GATE.PNG:lamps,QUARTERSON<0X5E.PNG:age+lamps" && on.size(gallery) === "14" && on.size(gate) === "90" && on.size(quarters) === "90" && on.spots === 1, on.made);
+    ok("the power on: the lamps are lit in the pictures of the rooms upstairs, the gallery stays dark, people keep their spots", off.made === "QUARTERS<0X5E.PNG:age" && on.made === "GATEON<GATE.PNG:lamps,QUARTERSON<0X5E.PNG:age+lamps" && on.size(gallery) === "14" && on.size(gate) === "77" && on.size(quarters) === "77" && on.spots === 1, on.made);
     const main = await from(own4, { machine: 0, power: true, main: true });
     ok("…and the gallery's with the main line", main.made === "GALLERYON<GALLERY.PNG:lamps,GATEON<GATE.PNG:lamps,QUARTERSON<0X5E.PNG:age+lamps", main.made);
     const painted = await from([...own4, f("HD/STATION/GATEON.PNG", 21), f("HD/STATION/GALLERYON.PNG", 22)], { machine: 0, power: true, main: true });
@@ -1356,7 +1654,7 @@ if (!existsSync(stilgar) || !["MAP.HSQ", "TABLAT.BIN", "CONDIT.HSQ"].every((f) =
         plates[2].made === `GALLERYOPEN<GALLERYON.PNG:opens,GATEOPEN<GATEON.PNG:opens${q}` && plates[3].made === `GALLERYOPEN<GALLERYOPEN.PNG:lamps${q}` && plates[3].size(gate) === "24",
       plates.map((p) => p.made).join(" | "),
     );
-    ok("the set is made again when the light comes on", new Set([{ machine: 0 }, { machine: 0, power: true }, { machine: 0, power: true, main: true }, used, { ...used, main: true }].map((l) => stationFilesKey(own4, l as StationLook))).size === 5);
+    ok("the set is made again when the light comes on", new Set([{ machine: 0 }, { machine: 0, power: true }, { machine: 0, power: true, main: true }, used, { ...used, main: true }].map((l) => stationFilesKey(own4, { ...l, room: ROOM.gate } as StationLook))).size === 5);
     ok("every later look has a card's look that shows it", STATION_SLOTS.filter((s) => s.later).every((s) => slotShown([f(`HD/STATION/${s.slot}.PNG`)], stationSlot(s.later!.of)!, lookFor(s)).slot === s.slot));
     // the light itself
     const [w, h] = [320, 152];
@@ -1370,7 +1668,7 @@ if (!existsSync(stilgar) || !["MAP.HSQ", "TABLAT.BIN", "CONDIT.HSQ"].every((f) =
     ok("each prompt says what changes and that the rest stays", STATION_SLOTS.filter((s) => s.lamps).every((s) => /power has come back/.test(stationPrompt(s.slot)) && /must match the attached picture exactly/.test(stationPrompt(s.slot))));
   }
   const opened: string[] = [];
-  await stationHdFiles([f("HD/STATION/GATE.PNG", 13), f("HD/STATION/GALLERY.PNG", 14)], { machine: 1 }, async (src, slot) => (opened.push(`${slot}<${src.path}`), blob(5)));
+  await stationHdFiles([f("HD/STATION/GATE.PNG", 13), f("HD/STATION/GALLERY.PNG", 14)], { machine: 1, room: ROOM.gate }, async (src, slot) => (slot === "CORRIDOR" || opened.push(`${slot}<${src.path}`), blob(5)));
   ok("not painted open: the plates are drawn open on the pictures of the rooms, and what's in them can still be clicked", opened.sort().join() === "GALLERYOPEN<HD/STATION/GALLERY.PNG,GATEOPEN<HD/STATION/GATE.PNG" && slotOf(own, { room: ROOM.gate }, { machine: 1 })?.own === true && slotOf(own, { room: 6 }, { machine: 1 })?.own === false, opened.join());
   ok(
     "which picture is on the screen, and whether it's the profile's own",
@@ -1465,38 +1763,68 @@ if (!existsSync(stilgar) || !["MAP.HSQ", "TABLAT.BIN", "CONDIT.HSQ"].every((f) =
       };
     };
     const offs = (l: { wrote: [number, number][] }) => l.wrote.map((w) => w[0].toString(16)).join();
-    const order = [STATION_DS, STATION_POINTER_DS, SLOT_DS].map((x) => x.toString(16)).join();
+    const word = (v: number) => Uint8Array.of(v & 0xff, v >> 8);
+    const empty = new Uint8Array(STATION_ROOMS_FREE);
+    /** the 256 bytes with our rooms in them */
+    const filled = (mem: GameMemory) => (empty.slice().set(stationRoomTable(mem)), Uint8Array.from({ length: STATION_ROOMS_FREE }, (_, i) => stationRoomTable(mem)[i] ?? 0));
+    const order = [STATION_DS, STATION_ROOMS_DS, STATION_POINTER_DS, SLOT_DS].map((x) => x.toString(16)).join();
+    ok("the rooms go into 256 bytes the EXE has and never uses", STATION_ROOMS * 5 <= STATION_ROOMS_FREE && STATION_POINTER === 0x2306 && JSON.stringify(STATION_RANGES) === JSON.stringify([[0x1402, 2], [0x2306, 0x100]]));
     {
       const l = fake();
       const mem = fresh();
-      const v = await keepStation(l, mem, STATION_POINTER_WAS, R);
-      ok("put in: the rooms, then the word that points at them, then the record", v.on && !v.found && !v.inView && v.off === null && offs(l) === order, offs(l));
+      const v = await keepStation(l, mem, word(STATION_POINTER_WAS), empty, R);
+      ok("put in: what was done, the rooms, then the word that points at them, then the record", v.on && !v.found && !v.inView && v.off === null && offs(l) === order && l.wrote[1][1] === STATION_ROOMS * 5, offs(l));
       const again = fake();
-      await keepStation(again, mem, STATION_POINTER, R);
+      await keepStation(again, mem, word(STATION_POINTER), filled(mem), R);
       ok("nothing is written while it's as it should be", again.wrote.length === 0);
       const reloaded = fake();
-      await keepStation(reloaded, mem, STATION_POINTER_WAS, R);
-      ok("a save with the station in it, opened later: only the word", offs(reloaded) === STATION_POINTER_DS.toString(16));
+      await keepStation(reloaded, mem, word(STATION_POINTER_WAS), empty, R);
+      ok("a save with the station in it, opened later: the rooms and the word", offs(reloaded) === [STATION_ROOMS_DS, STATION_POINTER_DS].map((x) => x.toString(16)).join());
+      // a door opens: the rooms change, and only they
+      const was = filled(mem);
+      mem.set8(STATION_DS + 83, mem.u8(STATION_DS + 83) | 1);
+      const door = fake();
+      await keepStation(door, mem, word(STATION_POINTER), was, R);
+      const choice = fake();
+      await openDoors(choice, mem);
+      ok("a door opened: the rooms are written again, at once after a choice", offs(door) === STATION_ROOMS_DS.toString(16) && offs(choice) === STATION_ROOMS_DS.toString(16) && !was.every((b, i) => filled(mem)[i] === b));
+      mem.set8(STATION_DS + 83, mem.u8(STATION_DS + 83) & ~1);
       const gone = fake();
       const off = copyStation(R);
       off.on = false;
-      const w = await keepStation(gone, mem, STATION_POINTER, off);
+      const w = await keepStation(gone, mem, word(STATION_POINTER), filled(mem), off);
       ok("switched off: the record, then the original's word", !w.on && offs(gone) === [SLOT_DS, STATION_POINTER_DS].map((x) => x.toString(16)).join() && mem.u8(SLOT_DS + 8) === HOME_RECORD[8]);
     }
     {
+      const [l, l2] = [fake(), fake()];
+      const [mem, mem2] = [fresh(), fresh()];
+      const v = await keepStation(l, mem, word(0x1234), empty, R);
+      const taken = empty.slice();
+      taken[40] = 7;
+      const v2 = await keepStation(l2, mem2, word(STATION_POINTER_WAS), taken, R);
+      ok("another version of the game: nothing is written, and it says so", !v.on && l.wrote.length === 0 && /not this version/.test(v.off ?? "") && !isStation(mem) && !v2.on && l2.wrote.length === 0 && /isn't empty/.test(v2.off ?? "") && !isStation(mem2));
+    }
+    {
+      const [l, l2] = [fake(1), fake(2)];
+      const v = await keepStation(l, fresh(), word(STATION_POINTER_WAS), empty, R);
+      const v2 = await keepStation(l2, fresh(), word(STATION_POINTER_WAS), empty, R);
+      ok("the rooms or the word couldn't be written: the record isn't either, so nobody walks into missing rooms", !v.on && offs(l) === STATION_DS.toString(16) && !v2.on && offs(l2) === [STATION_DS, STATION_ROOMS_DS].map((x) => x.toString(16)).join());
+    }
+    {
+      // inside: the room you're in goes onto the plan
+      const mem = fresh();
+      await keepStation(fake(), mem, word(STATION_POINTER_WAS), empty, R);
+      mem.set16(4, (STATION_KIND << 8) | ROOM.gate);
+      mem.set16(6, (SLOT << 8) | 0x80);
       const l = fake();
-      const mem = fresh();
-      const v = await keepStation(l, mem, 0x1234, R);
-      ok("another version of the game: nothing is written, and it says so", !v.on && l.wrote.length === 0 && /not this version/.test(v.off ?? "") && !isStation(mem));
-    }
-    {
-      const l = fake(1);
-      const v = await keepStation(l, fresh(), STATION_POINTER_WAS, R);
-      ok("the word couldn't be written: the record isn't either, so nobody walks into missing rooms", !v.on && offs(l) === STATION_DS.toString(16));
+      const v = await keepStation(l, mem, word(STATION_POINTER), filled(mem), R);
+      const l2 = fake();
+      await keepStation(l2, mem, word(STATION_POINTER), filled(mem), R);
+      ok("walking through it: the room is kept, once, and the pictures are of the rooms round it", offs(l) === STATION_DS.toString(16) && l2.wrote.length === 0 && v.look.room === ROOM.gate && stationPlan(mem).rooms.filter((x) => x.been).map((x) => x.room).join() === String(ROOM.gate));
     }
     {
       const mem = fresh();
-      await keepStation(fake(), mem, STATION_POINTER_WAS, R);
+      await keepStation(fake(), mem, word(STATION_POINTER_WAS), empty, R);
       mem.set8(0x2a, R.from);
       const card = (station: string | null) => {
         const info = mapInfo(mem, null, { station });

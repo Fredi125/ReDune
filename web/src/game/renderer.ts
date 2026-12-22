@@ -104,13 +104,38 @@ uniform int uCharSlot[MAX_CHARS];
 uniform vec4 uCharTint[MAX_CHARS * 3];
 in vec2 vUv;
 out vec4 o;
-vec3 sharp(vec2 uv) {
+// Where the sharp filter reads the frame, in its pixels.
+vec2 sharpAt(vec2 uv) {
   vec2 texel = uv * uTexSize;
   vec2 scale = max(floor(uOutSize / uTexSize), vec2(1.0));
   vec2 cd = fract(texel) - 0.5;
   vec2 rr = 0.5 - 0.5 / scale;
   vec2 f = (cd - clamp(cd, -rr, rr)) * scale + 0.5;
-  return texture(uTex, (floor(texel) + f) / uTexSize).rgb;
+  return floor(texel) + f;
+}
+vec3 sharp(vec2 uv) {
+  return texture(uTex, sharpAt(uv) / uTexSize).rgb;
+}
+// The game's own pixels round a point of the frame, blended as the filter
+// does but without the ones an HD picture (or the one before) covers: their
+// colours would show as a fringe, most of all in a dissolve, where every
+// second pixel is covered.
+vec3 ownPixels(vec2 t, vec3 plain) {
+  vec2 b = t - 0.5, i = floor(b), w = b - i;
+  vec2 size = vec2(uHdOn == 1 ? textureSize(uMask, 0) : textureSize(uOldMask, 0));
+  vec3 sum = vec3(0.0);
+  float n = 0.0;
+  for (int k = 0; k < 4; k++) {
+    vec2 q = vec2(float(k & 1), float(k >> 1));
+    vec2 p = clamp(i + q, vec2(0.0), uTexSize - 1.0);
+    ivec2 f = ivec2((p + 0.5) / uTexSize * size);
+    float m = uHdOn == 1 ? step(0.5, texelFetch(uMask, f, 0).r) : 1.0;
+    if (uOldOn == 1 && uOldSquash >= 1.0) m *= 1.0 - step(0.5, texelFetch(uOldMask, f, 0).r);
+    m *= mix(1.0 - w.x, w.x, q.x) * mix(1.0 - w.y, w.y, q.y);
+    sum += texelFetch(uTex, ivec2(p), 0).rgb * m;
+    n += m;
+  }
+  return n > 0.004 ? sum / n : plain;
 }
 float coveredAt(ivec2 p, int slot) {
   p = clamp(p, ivec2(0), ivec2(${ROOM_W - 1}, ${ROOM_H - 1}));
@@ -175,6 +200,7 @@ void main() {
   } else {
     c = sharp(vUv);
   }
+  if (uMode != 0 && (uHdOn == 1 || uOldOn == 1) && vUv.y < ${ROOM_H / 200} && uSquash >= 1.0) c = ownPixels(uMode == 1 ? vUv * uTexSize : sharpAt(vUv), c);
   // HD picture behind the game's own foreground (mask: 1 = the game's pixel).
   if (uHdOn == 1) {
     vec2 r = (uv - uHdRect.xy) / uHdRect.zw;

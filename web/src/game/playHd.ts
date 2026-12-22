@@ -306,11 +306,14 @@ export interface HdFrame {
  * ones (per light) and the characters' atlas are kept between calls.
  */
 export class PlayHd {
-  private bitmaps = new Map<string, Promise<ImageBitmap | null>>();
+  /** decoded pictures by their file: sets that share one (the old station's, at every step) decode it once */
+  private static bitmaps = new WeakMap<Blob, Promise<ImageBitmap | null>>();
   private tinted = new Map<string, Canvas2D>();
   private stats = new Map<string, RefStats>();
   private spotsCache = new Map<string, Promise<Spots>>();
   private atlas: Promise<CharAtlas | null> | null = null;
+  /** …of the last set, for the next one with the same characters */
+  private static lastAtlas: { pers: SpriteFile | null; chars: Map<number, Blob>; atlas: Promise<CharAtlas | null> } | null = null;
   private covers = new WeakMap<Scene, Uint8Array>();
   readonly problems: { path: string; reason: string }[] = [];
 
@@ -330,13 +333,13 @@ export class PlayHd {
   }
 
   private bitmap(f: HdFile): Promise<ImageBitmap | null> {
-    let p = this.bitmaps.get(f.path);
+    let p = PlayHd.bitmaps.get(f.blob);
     if (!p) {
       p = createImageBitmap(new Blob([f.blob], { type: hdMime(f.path) })).catch((e) => {
         this.problems.push({ path: f.path, reason: `couldn't be read (${e instanceof Error ? e.message : e})` });
         return null;
       });
-      this.bitmaps.set(f.path, p);
+      PlayHd.bitmaps.set(f.blob, p);
     }
     return p;
   }
@@ -354,6 +357,10 @@ export class PlayHd {
 
   private charAtlas(): Promise<CharAtlas | null> {
     if (!this.index.chars.size) return Promise.resolve(null);
+    if (!this.atlas) {
+      const last = PlayHd.lastAtlas;
+      if (last && last.pers === this.pers && last.chars.size === this.index.chars.size && [...this.index.chars].every(([k, f]) => last.chars.get(k) === f.blob)) this.atlas = last.atlas;
+    }
     if (!this.atlas) {
       const outlines = new Map<number, Outline>();
       const fits = new Map<number, typeof fitVehiclePicture>();
@@ -381,6 +388,7 @@ export class PlayHd {
         if (o) outlines.set(look, o);
       }
       this.atlas = buildCharAtlas(this.index.chars, outlines, this.problems, fits, more).catch(() => null);
+      PlayHd.lastAtlas = { pers: this.pers, chars: new Map([...this.index.chars].map(([k, f]) => [k, f.blob])), atlas: this.atlas };
     }
     return this.atlas;
   }

@@ -5,10 +5,11 @@
  * put them, talk to them with the game's own dialogue table, conditions and
  * phrases, and save back in the game's own format.
  */
-import { ensureStation, ROOM_NAMES, stationDo, stationFound, stationInView, stationRumour, stationSeen, stationVisit, TALKERS, type StationChoice, type StationVisit } from "../engine/station";
+import { ensureStation, ROOM_NAMES, stationDo, stationFound, stationInView, stationRumour, stationSeen, stationVisit, stationWalked, TALKERS, type StationChoice, type StationVisit } from "../engine/station";
 import { gatewayFrom, leadsOn, spotAt, stationSpots, type StationSpot } from "../engine/stationSpots";
 import { keepFind, type StationWorld } from "../engine/robot";
 import { NEW_LOOK, slotNow, slotOf, stationLook } from "../game/hdStation";
+import { keepPlanOpen, planOpen, StationPlan } from "./StationPlan";
 import { useStationHd } from "./useStationHd";
 import { bindWorld, reportText } from "../engine/hourly";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -497,6 +498,13 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
   useEffect(() => {
     if (mem && ensureStation(mem, events.rules.station)) setRev((r) => r + 1);
   }, [mem, events.rules.station]);
+  // (every room of it you set foot in goes onto its plan)
+  useEffect(() => {
+    if (mem && stationWalked(mem)) setRev((r) => r + 1);
+  });
+  const [plan, setPlan] = useState(planOpen);
+  /** a speech bubble is up: the plan makes room for it */
+  const [speaking, setSpeaking] = useState(false);
 
   // The room, or out in the desert the picture you see there (loc_0380C),
   // with a quest path's clue when you're on its trail (not in the original).
@@ -625,11 +633,8 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
   // At the old testing station its own pictures go over the caves and views the game has there (game/hdStation.ts).
   const stationFiles = useMemo(() => profiles.active?.files ?? [], [profiles.active?.files]);
   const stationLooks = mem ? stationLook(mem) : NEW_LOOK;
-  // (below, some caves are other rooms': their set is made ready as soon as you're in the station)
   const atStation = !!mem && stationInView(mem);
-  const stationUp = useStationHd(!!mem && hdOn && stationFound(mem), stationFiles, files, { ...stationLooks, deep: false });
-  const stationDown = useStationHd(!!mem && hdOn && atStation && place(mem).inside, stationFiles, files, { ...stationLooks, deep: true });
-  const stationSet = stationLooks.deep ? stationDown : stationUp;
+  const stationSet = useStationHd(!!mem && hdOn && stationFound(mem), stationFiles, files, stationLooks);
   const hd = atStation ? stationSet : profileHd;
   const showing = cut ? null : sun && sunScene && !sunScene.missing.includes(SUN_PICTURE) ? sunScene : scene;
   const [hdFrame, setHdFrame] = useState<{ frame: HdFrame; scene: Scene } | null>(null);
@@ -1920,7 +1925,10 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
                 style={{ position: "absolute", inset: 0, width: "100%", height: "100%", imageRendering: "pixelated", pointerEvents: "none", display: (closeUpImg || (bookOpen && bookPic) || endText) && !cut ? "block" : "none" }}
               />
               {questArt && !bookOpen && !closeUpImg && !endText && !cut && (
-                <BubbleLayer key={told.key} art={questArt} palette={screenPal} lines={told.lines} info={choiceWords} rows={ROOM_ROWS} active={active} />
+                <BubbleLayer key={told.key} art={questArt} palette={screenPal} lines={told.lines} info={choiceWords} rows={ROOM_ROWS} active={active} onShown={setSpeaking} />
+              )}
+              {mem && atStation && place(mem).inside && !speaking && !bookOpen && !closeUpImg && !cut && !endText && (
+                <StationPlan mem={mem} rev={rev} open={plan} onOpen={(v) => (setPlan(v), keepPlanOpen(v))} />
               )}
               {sun > 0 && sunScene?.missing.includes(SUN_PICTURE) && (
                 <div style={{ position: "absolute", inset: 0, background: "rgba(255, 244, 214, 0.75)", display: "grid", placeItems: "center", fontSize: 48 }} title="QSUN.HSQ isn't in your game files">

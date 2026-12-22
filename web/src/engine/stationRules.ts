@@ -52,6 +52,20 @@ export interface StationRules {
   press: { harvester: number; ornithopter: number; laser: number; weirding: number };
   work: number;
   robot: RobotRules;
+  west: WestRules;
+}
+/** The west wing (stationWest.ts). */
+export interface WestRules {
+  /** the infirmary's medicines: men of the closest troop back on their feet, from..to */
+  sick: [number, number];
+  /** the signal room: days between two uses, and the motivation Paul's voice gives every troop of yours, from..to */
+  signal: number;
+  voice: [number, number];
+  /** the little makers let down the third pipe: spice density the station gains, from..to */
+  makers: [number, number];
+  /** the lamp: men it brings in, from..to, and days between two times */
+  lamp: [number, number];
+  nights: number;
 }
 /** The robot once it's awake (robot.ts). */
 export interface RobotRules {
@@ -101,6 +115,7 @@ export const DEFAULT_STATION: StationRules = {
   press: { harvester: 400, ornithopter: 1000, laser: 400, weirding: 800 },
   work: 2,
   robot: { search: [3, 4], fortress: [4, 5], water: 2, trips: 5, breaks: { lasers: [2, 4], ornithopters: [1, 2], harvesters: [1, 2] }, seen: 20, grudge: 5, seeds: 10 },
+  west: { sick: [10, 20], signal: 4, voice: [3, 6], makers: [15, 25], lamp: [10, 25], nights: 4 },
 };
 export const copyStation = (r: StationRules): StationRules => ({
   ...r,
@@ -117,6 +132,7 @@ export const copyStation = (r: StationRules): StationRules => ({
   flood: [...r.flood],
   press: { ...r.press },
   robot: { ...r.robot, search: [...r.robot.search], fortress: [...r.robot.fortress], breaks: { lasers: [...r.robot.breaks.lasers], ornithopters: [...r.robot.breaks.ornithopters], harvesters: [...r.robot.breaks.harvesters] } },
+  west: { ...r.west, sick: [...r.west.sick], voice: [...r.west.voice], makers: [...r.west.makers], lamp: [...r.west.lamp] },
 });
 
 /** WORLD/EVENTS.JSON `station`: the settings that are right; the wrong ones are reported and keep their default. */
@@ -195,6 +211,22 @@ export function readStation(v: unknown, problems: string[]): StationRules {
           if (int(v, lo, hi)) t[k] = v as number;
           else problems.push(`station.robot.${k} should be a whole number from ${lo} to ${hi}`);
         } else problems.push(`station.robot: unknown setting "${k}"`);
+      }
+  }
+  if (o.west !== undefined) {
+    const x = o.west as Record<string, unknown> | null;
+    const t = r.west;
+    if (!x || typeof x !== "object" || Array.isArray(x)) problems.push("station.west should be an object");
+    else
+      for (const [k, v] of Object.entries(x)) {
+        if (k === "sick" || k === "voice" || k === "makers" || k === "lamp") {
+          const hi = { sick: 250, voice: 100, makers: 250, lamp: 250 }[k];
+          if (Array.isArray(v) && v.length === 2 && int(v[0], 0, hi) && int(v[1], v[0] as number, hi)) t[k] = [v[0] as number, v[1] as number];
+          else problems.push(`station.west.${k} should be [from, to], whole numbers up to ${hi}`);
+        } else if (k === "signal" || k === "nights") {
+          if (int(v, 1, 1000)) t[k] = v as number;
+          else problems.push(`station.west.${k} should be a whole number from 1 to 1000`);
+        } else problems.push(`station.west: unknown setting "${k}"`);
       }
   }
   if (o.press !== undefined) {

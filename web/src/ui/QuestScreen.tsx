@@ -78,8 +78,8 @@ function paintBubble(art: QuestArt, codes: readonly number[], more: boolean, put
 }
 
 /** The bubble over the Play tab's picture. Make a new one (`key`) for something new to say. */
-export function BubbleLayer(props: { art: QuestArt; palette: Map<number, RGB>; lines: readonly string[]; /** said instead for now: the choice under the pointer */ info?: string | null; rows: number; active: boolean }) {
-  const { art, palette, info, rows, active } = props;
+export function BubbleLayer(props: { art: QuestArt; palette: Map<number, RGB>; lines: readonly string[]; /** said instead for now: the choice under the pointer */ info?: string | null; rows: number; active: boolean; /** something is being said, or no more */ onShown?: (v: boolean) => void }) {
+  const { art, palette, info, rows, active, onShown } = props;
   const p = usePages(art.tall, props.lines);
   const ref = useRef<HTMLCanvasElement>(null);
   const infoCodes = useMemo(() => (info ? bubbleCodes(info) : null), [info]);
@@ -87,6 +87,11 @@ export function BubbleLayer(props: { art: QuestArt; palette: Map<number, RGB>; l
   useEffect(() => {
     if (ref.current) paint(ref.current, palette, (put) => shown && paintBubble(art, shown, !infoCodes, put));
   }, [art, palette, shown, infoCodes]);
+  const speaking = !!shown;
+  useEffect(() => {
+    onShown?.(speaking);
+    return () => onShown?.(false);
+  }, [speaking, onShown]);
   const next = useRef(p.next);
   next.current = p.next;
   const open = !!p.page && active;

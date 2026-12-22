@@ -28,9 +28,12 @@
  *   (`StationLook`), and the set is made again when that changes. One nobody
  *   painted is made from the room's own picture: its lamps are lit
  *   (`lightPixels`), a plate is drawn open (`pictureFor`).
- * - The four rooms beside the worm hall have the caves of rooms upstairs
- *   (stationLayout.ts). Which of the two is meant follows from how deep you
- *   are (`StationLook.deep`: in the shaft or below).
+ * - There are more rooms than caves, so a cave stands for several of them. A
+ *   set holds the pictures of the room you're in and of the rooms next to it
+ *   (`StationLook.room`), whose caves are all different (stationLayout.ts).
+ * - The west wing's slots are in hdStationWest.ts. Many of its rooms take
+ *   another slot's picture, mirrored and in another tone, until they have
+ *   their own (`like`).
  * - The outside views aren't painted over the sietch's pixel for pixel, so
  *   they're recoloured to the hour by height only (`band`).
  */
@@ -38,10 +41,10 @@ import { renderScene, renderView, type Scene, type SceneFiles } from "../engine/
 import { HOME_RECORD, SLOT, SLOT_DS } from "../engine/spareSlot";
 import type { GameMemory } from "../engine/memory";
 import { DEFAULT_STATION, ensureStation, ROOM, stationRoom, stationState } from "../engine/station";
-import { BLOOM_SECTION, DEEP_FROM, STATION_DS, STATION_KIND, STATION_ROOM_SECTIONS } from "../engine/stationLayout";
+import { BLOOM_SECTION, F_BLOOM, isDeepRoom, raise, roomsNextTo, STATION_KIND, STATION_ROOM_SECTIONS } from "../engine/stationLayout";
 import { keyOf } from "./files";
 import { memoryAt } from "./hdEvents";
-import { parseSpotsPath } from "./hdChars";
+import { westSlots, type WestSlot } from "./hdStationWest";
 import { hdMime, hdRoomPath, hdViewPath, parseHdPath, REF_SKY } from "./hdOverlay";
 
 /** A profile's picture; `band`: recoloured by height only (its shapes aren't the game's). */
@@ -83,7 +86,10 @@ export type StationSlot =
   | "WORMHALLON"
   | "GLASSON"
   | "GLOBEON"
-  | "MOULDSON";
+  | "MOULDSON"
+  | "SMOOTHWAY"
+  | "SMOOTHWAYON"
+  | WestSlot;
 /** Older names of a slot's file. */
 const OLD_NAMES: Record<string, StationSlot> = { NEAR: "STEP1", FAR: "STEP4" };
 
@@ -97,17 +103,36 @@ export interface StationLook {
   power?: boolean;
   /** the main line is coupled: light on the way down, and below */
   main?: boolean;
-  /** you're in the shaft or below it: the caves the original draws twice are the deep rooms' */
-  deep?: boolean;
+  /** the west line is on: light in the west wing */
+  west?: boolean;
+  /** the lamp room: Wen still sits there, was laid to rest, or the lamp burns */
+  lamp?: "wen" | "rest" | "lit";
+  /** the passage behind the wall is dug free; the crawler is out of the sand */
+  dug?: boolean;
+  crawler?: boolean;
+  /** the room you're in (1: at the door or outside): its pictures and those of the rooms next to it are what's needed */
+  room?: number;
 }
 export const NEW_LOOK: StationLook = { machine: 0 };
 export const stationLook = (mem: GameMemory): Required<StationLook> => {
   const s = stationState(mem);
-  return { machine: s?.machine ?? 0, robot: s?.robotAway ? "away" : !!s?.robotAwake, power: !!s?.power, main: !!s?.main, deep: (stationRoom(mem) ?? 0) >= DEEP_FROM };
+  return {
+    machine: s?.machine ?? 0,
+    robot: s?.robotAway ? "away" : !!s?.robotAwake,
+    power: !!s?.power,
+    main: !!s?.main,
+    west: !!s?.west,
+    lamp: s?.lamp ? "lit" : s && !s.wen ? "rest" : "wen",
+    dug: !!s?.dug,
+    crawler: !!s?.crawler,
+    room: stationRoom(mem) ?? 1,
+  };
 };
+/** Two looks are the same when this is. */
+export const lookKey = (l: StationLook): string => [l.machine, l.robot ?? false, !!l.power, !!l.main, !!l.west, l.lamp ?? "wen", !!l.dug, !!l.crawler, l.room ?? 1].join();
 
 /** When a room's later look is what you see. */
-export type StationWhen = { machine: 1 | 3 } | { robot: true | "away" } | { power: true } | { main: true };
+export type StationWhen = { machine: 1 | 3 } | { robot: true | "away" } | { power: true } | { main: true } | { west: true } | { lamp: "rest" | "lit" } | { dug: true } | { crawler: true };
 
 /** A lamp: where it is, how far its light reaches (room pixels), how much brighter it makes what's next to it, its colour, and how big it is itself (0: only its light). */
 export type Lamp = readonly [x: number, y: number, reach: number, power: number, colour: keyof typeof LIGHT, size: number];
@@ -135,6 +160,12 @@ export interface StationSlotInfo {
   ways: string;
   /** the profile's room that stands in until it's painted, and how it's aged */
   standIn?: { sal: "SIET" | "PALACE" | "HARK"; section: number; colour: number; light: number; tint: [number, number, number] };
+  /** another slot whose picture it takes until it has its own: mirrored, and in this tone */
+  like?: { slot: StationSlot; flip: boolean; colour: number; light: number; tint: [number, number, number] };
+  /** nothing in it that isn't in the picture it takes: painting it can wait */
+  spare?: boolean;
+  /** a later look that can't be made: the room stays as it was until it's painted */
+  onlyPainted?: boolean;
   /** the same room, seen instead of that slot when the machine is in that state, once the robot is awake or out, or with the power or the main line on */
   later?: { of: StationSlot } & StationWhen;
   /** until it's painted: the lamps that are lit in that slot's picture */
@@ -230,7 +261,7 @@ export const STATION_SLOTS: StationSlotInfo[] = [
     room: ROOM.quarters,
     views: null,
     section: section(ROOM.quarters),
-    where: "left of the gate hall",
+    where: "at the left end of the west corridor",
     about: "the botanists' old sleeping quarters: rows of stripped iron bunks, a logbook on the last one, and smugglers' wooden crates stacked to the ceiling",
     ways: "One open doorway, on the right.",
     standIn: { sal: "PALACE", section: 0x5e, colour: 0.45, light: 0.85, tint: RUST },
@@ -348,12 +379,23 @@ export const STATION_SLOTS: StationSlotInfo[] = [
     standIn: { sal: "PALACE", section: 0x64, colour: 0.1, light: 1.15, tint: COLD },
   },
   {
+    slot: "SMOOTHWAY",
+    name: "Smooth passage",
+    room: ROOM.smoothPassage,
+    views: null,
+    section: section(ROOM.smoothPassage),
+    where: "left of the worm hall, through the round opening behind the winch: the way to the glass hall",
+    about: "a low round passage of the same smooth dark metal seen from the side, so that it runs across the whole picture, curved like the inside of a throat, without a seam, a rib or a lamp, a thin bluish light coming from its left end; down the middle of its floor runs a shallow groove worn by feet, and in the grey dust that lies on it there's one line of old prints of bare feet, all of them going to the left",
+    ways: "A round opening at the right edge leads back; a second round opening at the left edge leads on, with a faint cold shine behind it.",
+    standIn: { sal: "PALACE", section: 0x5d, colour: 0.08, light: 0.6, tint: COLD },
+  },
+  {
     slot: "GLASS",
     name: "Glass hall",
     room: 13,
     views: null,
     section: section(13),
-    where: "left of the worm hall, through the round opening behind the winch",
+    where: "left of the smooth passage",
     about: "a long hall of the same smooth dark metal running away from the viewer until it's lost in the dark, with rows of tall glass columns standing from floor to ceiling on both sides, each filled with a clear still liquid and lit faintly from inside, and in every column an empty harness of worn straps hanging in the shape of a standing man; every harness is empty; small marks are cut one above the other into the metal edge of the nearest column",
     ways: "A round opening in the wall at the right edge leads back; a second, smaller round opening, black inside, in the wall at the left edge leads on.",
     standIn: { sal: "PALACE", section: 0x3a, colour: 0.12, light: 0.8, tint: COLD },
@@ -606,6 +648,26 @@ export const STATION_SLOTS: StationSlotInfo[] = [
     },
   },
   {
+    slot: "SMOOTHWAYON",
+    name: "Smooth passage, lit",
+    room: ROOM.smoothPassage,
+    views: null,
+    section: section(ROOM.smoothPassage),
+    where: "the smooth passage once the main line is coupled",
+    about: "the same passage with a thin unbroken line of cold blue light along each side of the groove in its floor, running to the left and into the opening there",
+    ways: STAYS,
+    later: { of: "SMOOTHWAY", main: true },
+    lamps: {
+      ambient: 1.12,
+      lamps: [
+        [30, 112, 40, 1.6, "cold", 0],
+        [90, 116, 40, 1.3, "cold", 0],
+        [160, 118, 40, 1.1, "cold", 0],
+        [230, 118, 40, 0.9, "cold", 0],
+      ],
+    },
+  },
+  {
     slot: "GLASSON",
     name: "Glass hall, lit",
     room: ROOM.glass,
@@ -661,24 +723,24 @@ export const STATION_SLOTS: StationSlotInfo[] = [
       ],
     },
   },
+  ...westSlots(section),
 ];
 /** The room is in the shaft or below it. */
-const isDeep = (s: StationSlotInfo) => s.room >= DEEP_FROM;
-/** The caves two rooms have, one upstairs and one below: which file goes over them depends on `StationLook.deep`. */
-export const SHARED_CAVES: ReadonlySet<number> = new Set(
-  STATION_SLOTS.filter((s) => s.section !== null && STATION_SLOTS.some((o) => o.section === s.section && isDeep(o) !== isDeep(s))).map((s) => s.section!),
-);
-/** Its picture is in the set for that look: of two rooms with one cave, the one on your level. */
-const onLevel = (s: StationSlotInfo, look: StationLook) => s.section === null || !SHARED_CAVES.has(s.section) || isDeep(s) === !!look.deep;
+const isDeep = (s: StationSlotInfo) => isDeepRoom(s.room);
 /** A later look's time has come. */
-const isNow = ({ later }: StationSlotInfo, look: StationLook) =>
-  !!later && ("machine" in later ? later.machine === look.machine : "robot" in later ? (look.robot ?? false) === later.robot : "power" in later ? !!look.power : !!look.main);
+const isNow = ({ later }: StationSlotInfo, look: StationLook): boolean => {
+  if (!later) return false;
+  if ("machine" in later) return later.machine === look.machine;
+  if ("robot" in later) return (look.robot ?? false) === later.robot;
+  if ("lamp" in later) return (look.lamp ?? "wen") === later.lamp;
+  return Object.keys(later).every((k) => k === "of" || !!look[k as "power" | "main" | "west" | "dug" | "crawler"]);
+};
 /** The look a card or a test needs to see that slot. */
 export const lookFor = (s: StationSlotInfo): StationLook => {
-  const deep = isDeep(s);
-  if (!s.later) return { machine: 0, deep };
-  if ("machine" in s.later) return { machine: s.later.machine, power: true, deep };
-  return "robot" in s.later ? { machine: 0, robot: s.later.robot, deep } : { machine: 0, power: true, main: "main" in s.later, deep };
+  const look: StationLook = { machine: 0, room: s.room };
+  if (!s.later) return look;
+  const { of: _of, ...when } = s.later;
+  return { ...look, ...("robot" in when || "west" in when || "dug" in when || "crawler" in when ? {} : { power: true }), ...("lamp" in when ? { west: true } : {}), ...when };
 };
 
 /** The rooms and views as you first see them, without the looks they take later. */
@@ -738,18 +800,26 @@ export const zoomRect = (w: number, h: number, zoom: number) => {
 export interface Making {
   /** another room, or another time: its colours drained, darkened and tinted */
   age?: NonNullable<StationSlotInfo["relit"]>;
+  /** made from a room of the station itself: as sharp as that one */
+  sharp?: boolean;
   /** its lamps lit */
   lamps?: StationLamps;
   /** a round plate drawn open */
   opens?: NonNullable<StationSlotInfo["opens"]>;
+  /** …and all of it mirrored */
+  flip?: boolean;
 }
+type Tone = NonNullable<StationSlotInfo["relit"]>;
+const both = (a: Tone | undefined, b: Tone): Tone => (a ? { colour: a.colour * b.colour, light: a.light * b.light, tint: [0, 1, 2].map((i) => a.tint[i] * b.tint[i]) as Tone["tint"] } : b);
+const PLAIN = (t: Tone) => t.colour === 1 && t.light === 1 && t.tint.every((v) => v === 1);
 
 /**
  * The picture a room's slot shows, and what's done to it (null: it's the
  * profile's own, as it is): a later look nobody painted is made from the
  * picture of the same room before (its lamps lit, a plate drawn open, a broken
- * machine out of the whole one), a room nobody painted from the profile's
- * room of its shape. Null: there's nothing to make it from.
+ * machine out of the whole one), a room nobody painted from the station's room
+ * it's like, or from the profile's room of its shape. Null: there's nothing to
+ * make it from.
  */
 export function pictureFor<F extends { path: string }>(files: readonly F[], slot: StationSlot, look: StationLook = NEW_LOOK): { file: F; how: Making | null } | null {
   const s = stationSlot(slot)!;
@@ -759,13 +829,27 @@ export function pictureFor<F extends { path: string }>(files: readonly F[], slot
     const file = files.find((f) => parseHdPath(f.path)?.id === id);
     return file ? { file, how: { age: o.standIn } } : null;
   };
+  /** the picture of the slot it's like, turned round: `lit` with its lamps on */
+  const likeOf = (o: StationSlotInfo, lit: boolean): { file: F; how: Making } | null => {
+    if (!o.like) return null;
+    const of = stationSlot(o.like.slot)!;
+    const on = lit ? STATION_SLOTS.find((x) => x.lamps && x.later!.of === of.slot && "west" in x.later!) : null;
+    const from = pictureFor(files, (on ?? of).slot);
+    if (!from) return null;
+    const age = PLAIN(o.like) ? from.how?.age : both(from.how?.age, o.like);
+    return { file: from.file, how: { ...from.how, age, sharp: from.how?.age ? from.how.sharp : true, flip: !!from.how?.flip !== o.like.flip } };
+  };
   const own = stationPicture(files, slot);
   const asIs = own && { file: own, how: null };
-  if (!s.later) return asIs ?? roomOf(s);
+  if (!s.later) return asIs ?? likeOf(s, false) ?? roomOf(s);
   const base = stationSlot(s.later.of)!;
   const before = stationPicture(files, base.slot);
+  if (s.onlyPainted) return asIs;
   if (s.lamps) {
     if (asIs) return asIs;
+    // (a room that takes another's picture takes it with the light on)
+    const like = before ? null : likeOf(base, true);
+    if (like) return like.how.lamps || stationPicture(files, `${base.like!.slot}ON` as StationSlot) ? like : { ...like, how: { ...like.how, lamps: s.lamps } };
     const from = before ? { file: before, how: {} } : roomOf(base);
     return from && { file: from.file, how: { ...from.how, lamps: s.lamps } };
   }
@@ -928,7 +1012,7 @@ const made = new WeakMap<Blob, Map<string, Promise<Blob | null>>>();
 
 /** A stand-in's picture, made once per source picture and what's done to it (browser only; `pictureFor`). From outside it's cut out of the picture from further away. */
 export function standInPicture(file: { path: string; blob: Blob }, slot: StationSlot, how: Making | null = pictureFor([file], slot)?.how ?? null): Promise<Blob | null> {
-  const key = `${slot}|${how?.age ? "a" : ""}${how?.lamps ? "l" : ""}${how?.opens ? "o" : ""}`;
+  const key = stationSlot(slot)!.step ? slot : JSON.stringify(how);
   let of = made.get(file.blob);
   if (!of) made.set(file.blob, (of = new Map()));
   let p = of.get(key);
@@ -947,7 +1031,7 @@ export function standInPicture(file: { path: string; blob: Blob }, slot: Station
         bmp.close();
         return new Promise<Blob | null>((r) => c.toBlob(r, "image/jpeg", 0.94));
       }
-      const own = !how?.age || !!info.relit;
+      const own = !how?.age || !!how.sharp || !!info.relit;
       const w = Math.min(own ? 1920 : STAND_IN_W, bmp.width);
       const h = Math.round((bmp.height * w) / bmp.width);
       const c = document.createElement("canvas");
@@ -964,6 +1048,17 @@ export function standInPicture(file: { path: string; blob: Blob }, slot: Station
         cx.putImageData(img, 0, 0);
       }
       if (how?.opens) openPlate(cx, w, h, how.opens);
+      if (how?.flip) {
+        // (drawn over itself through a second canvas: a canvas can't be mirrored in place)
+        const m = document.createElement("canvas");
+        m.width = w;
+        m.height = h;
+        const mx = m.getContext("2d")!;
+        mx.translate(w, 0);
+        mx.scale(-1, 1);
+        mx.drawImage(c, 0, 0);
+        return new Promise<Blob | null>((r) => m.toBlob(r, "image/jpeg", own ? 0.94 : 0.9));
+      }
       return new Promise<Blob | null>((r) => c.toBlob(r, "image/jpeg", own ? 0.94 : 0.9));
     })().catch(() => null);
     of.set(key, p);
@@ -997,18 +1092,12 @@ export function slotNow(files: readonly { path: string }[], mem: GameMemory): { 
 /** The sietch views the station's pictures go over. */
 const VIEWS = STATION_MAIN.flatMap((s) => (s.views ?? []).map((v) => ({ view: v, slot: s.slot })));
 
-/**
- * The profile's files as they are while the station is what you see: its
- * pictures under the names of the caves and views the game draws there, the
- * characters, vehicles and desert as they are, and nothing of the sietches'
- * own caves. `look`: what the rooms look like by now. `standIn` makes a
- * stand-in's picture (standInPicture; tests pass their own).
- */
-export async function stationHdFiles(
-  files: readonly StationFile[],
-  look: StationLook = NEW_LOOK,
-  standIn: (file: { path: string; blob: Blob }, slot: StationSlot, how?: Making | null) => Promise<Blob | null> = standInPicture,
-): Promise<StationFile[]> {
+type MakeStandIn = (file: { path: string; blob: Blob }, slot: StationSlot, how?: Making | null) => Promise<Blob | null>;
+const extIn = (p: string) => /\.([A-Za-z]+)$/.exec(p)?.[1] ?? "PNG";
+const filesOf = (files: readonly StationFile[], slot: StationSlot) => files.filter((f) => parseStationPath(f.path)?.slot === slot);
+
+/** What's the same wherever you are in the station: its views from outside under the names of the sietch's, the characters, vehicles and desert as they are, and nothing of the sietches' own caves. */
+export async function stationViewFiles(files: readonly StationFile[], standIn: MakeStandIn = standInPicture): Promise<StationFile[]> {
   const out: StationFile[] = [];
   const kept = new Set(VIEWS.map((v) => `view/${v.view}`));
   for (const f of files) {
@@ -1017,36 +1106,65 @@ export async function stationHdFiles(
     const id = k.startsWith("HD/VIEW/") ? parseHdPath(k)?.id : null;
     if (id && !kept.has(id)) out.push(f);
   }
-  const of = (slot: StationSlot) => files.filter((f) => parseStationPath(f.path)?.slot === slot);
-  const ext = (p: string) => /\.([A-Za-z]+)$/.exec(p)?.[1] ?? "PNG";
   for (const { view, slot } of VIEWS) {
-    const all = of(slot).filter((f) => !parseStationPath(f.path)!.spots);
+    const all = filesOf(files, slot).filter((f) => !parseStationPath(f.path)!.spots);
     // (under the slot's name rather than its older one, where there are both)
     const named = all.filter((f) => keyOf(f.path).includes(`/${slot}`));
     const own = named.length ? named : all;
     if (own.length) {
-      for (const f of own) out.push({ path: hdViewPath(view, parseStationPath(f.path)!.sky!, ext(f.path)), blob: f.blob, band: true });
+      for (const f of own) out.push({ path: hdViewPath(view, parseStationPath(f.path)!.sky!, extIn(f.path)), blob: f.blob, band: true });
       continue;
     }
     const from = stationSlot(slot)!.step ? stepSource(files, stationSlot(slot)!.step!) : null;
     const blob = from && (from.zoom === 1 ? from.file.blob : await standIn(from.file, slot));
-    if (blob) out.push({ path: hdViewPath(view, parseStationPath(from!.file.path)!.sky!, from!.zoom === 1 ? ext(from!.file.path) : "JPG"), blob, band: true });
+    if (blob) out.push({ path: hdViewPath(view, parseStationPath(from!.file.path)!.sky!, from!.zoom === 1 ? extIn(from!.file.path) : "JPG"), blob, band: true });
     // (no picture of the station from any step: the profile's sietch, as the game shows one)
     else out.push(...files.filter((f) => parseHdPath(f.path)?.id === `view/${view}`));
   }
-  await Promise.all(
-    STATION_MAIN.filter((s) => s.section !== null && onLevel(s, look)).map(async (main) => {
+  return out;
+}
+
+/** A room's picture as it looks by now, under the name of the cave the game draws there. */
+export interface StationRoomPicture {
+  room: number;
+  slot: StationSlot;
+  /** the cave (its section byte) */
+  section: number;
+  path: string;
+  blob: Blob;
+  /** the characters' spots in it, if it has any of its own */
+  spots: Blob | null;
+}
+/** The slots of a room (two for the garden, each with a cave of its own). */
+const mainSlots = (room: number) => STATION_MAIN.filter((s) => s.room === room && s.section !== null);
+/** The pictures of a room (none when there's nothing to show). */
+export async function stationRoomPictures(files: readonly StationFile[], room: number, look: StationLook = NEW_LOOK, standIn: MakeStandIn = standInPicture): Promise<StationRoomPicture[]> {
+  const out = await Promise.all(
+    mainSlots(room).map(async (main): Promise<StationRoomPicture | null> => {
       const s = slotShown(files, main, look);
       const pic = pictureFor(files, s.slot, look);
       const blob = pic && (pic.how ? await standIn(pic.file, s.slot, pic.how) : pic.file.blob);
-      if (!blob) return;
-      out.push({ path: hdRoomPath("SIET", s.section!, pic.how ? "JPG" : ext(pic.file.path)), blob });
+      if (!blob) return null;
       // (a later look keeps the character spots of the room as it was; a room that stands in has none of the station's)
-      const spots = [...of(s.slot), ...of(main.slot)].find((f) => parseStationPath(f.path)!.spots);
-      if (spots && parseStationPath(pic.file.path)) out.push({ path: hdRoomPath("SIET", s.section!, "JSON"), blob: spots.blob });
+      const spots = [...filesOf(files, s.slot), ...filesOf(files, main.slot)].find((f) => parseStationPath(f.path)!.spots);
+      return { room, slot: s.slot, section: s.section!, path: hdRoomPath("SIET", s.section!, pic.how ? "JPG" : extIn(pic.file.path)), blob, spots: spots && parseStationPath(pic.file.path) ? spots.blob : null };
     }),
   );
-  return out;
+  return out.filter((p): p is StationRoomPicture => !!p);
+}
+/** The room you're in and the rooms next to it: their caves are all different. */
+export const roomsAround = (room = 1): number[] => [room, ...roomsNextTo(room)];
+
+/**
+ * The profile's files as they are while the station is what you see: its views
+ * and the pictures of the room you're in and those next to it, under the names
+ * of the caves and views the game draws there. `look`: where you are, and what
+ * the rooms look like by now. `standIn` makes a stand-in's picture
+ * (standInPicture; tests pass their own).
+ */
+export async function stationHdFiles(files: readonly StationFile[], look: StationLook = NEW_LOOK, standIn: MakeStandIn = standInPicture): Promise<StationFile[]> {
+  const [views, ...rooms] = await Promise.all([stationViewFiles(files, standIn), ...roomsAround(look.room).map((n) => stationRoomPictures(files, n, look, standIn))]);
+  return [...views, ...rooms.flat().flatMap((p) => [{ path: p.path, blob: p.blob }, ...(p.spots ? [{ path: hdRoomPath("SIET", p.section, "JSON"), blob: p.spots }] : [])])];
 }
 
 /**
@@ -1060,30 +1178,29 @@ export async function stationScene(files: SceneFiles, slot: StationSlot, hour: n
   if (s.views) return renderView(mem, files, `${s.views[0]}.HSQ`);
   HOME_RECORD.forEach((b, i) => mem.set8(SLOT_DS + i, b));
   ensureStation(mem, { ...DEFAULT_STATION, on: true }, { rand: () => 0 });
-  mem.set8(STATION_DS + 3 + (s.room - 1) * 5, s.section!);
+  if (s.section === BLOOM_SECTION && s.room === ROOM.garden) raise(mem, F_BLOOM);
   mem.set16(4, (STATION_KIND << 8) | s.room);
   mem.set16(6, (SLOT << 8) | 0x80);
   return renderScene(mem, files);
 }
 
-/** The files of a set that go over the caves two rooms have (the Game tab holds both rooms' ready), and the characters. */
-export const sharedFiles = (set: readonly StationFile[]): StationFile[] =>
-  set.filter((f) => {
-    const id = parseHdPath(f.path)?.id ?? parseSpotsPath(f.path);
-    return /^HD\/CHAR\//.test(keyOf(f.path)) || [...SHARED_CAVES].some((c) => id === parseHdPath(hdRoomPath("SIET", c))!.id);
-  });
-
-/** The profile's files the station's set is made of and the looks its rooms have, as one key (it's made again when this changes). */
-export const stationFilesKey = (files: readonly StationFile[], look: StationLook = NEW_LOOK) =>
-  `${STATION_MAIN.filter((s) => onLevel(s, look)).map((s) => {
-    const o = slotShown(files, s, look);
-    return `${o.slot}${pictureFor(files, o.slot, look)?.how?.lamps ? "*" : ""}`;
-  }).join()}|` +
+const PICTURES = /^HD\/(STATION|CHAR|VEHICLE|VIEW|ROOM|QUEST)\//;
+/** The profile's files the station's pictures are made of, as one key. */
+export const stationSourceKey = (files: readonly StationFile[]) =>
   files
-    .filter((f) => /^HD\/(STATION|CHAR|VEHICLE|VIEW|ROOM|QUEST)\//.test(keyOf(f.path)))
+    .filter((f) => PICTURES.test(keyOf(f.path)))
     .map((f) => `${f.path}:${f.blob.size}`)
     .sort()
     .join("|");
+/** …and with them the pictures the rooms round you show (their set is made again when this changes). */
+export const stationFilesKey = (files: readonly StationFile[], look: StationLook = NEW_LOOK) =>
+  `${roomsAround(look.room)
+    .flatMap(mainSlots)
+    .map((s) => {
+      const o = slotShown(files, s, look);
+      return `${s.room}:${o.slot}${pictureFor(files, o.slot, look)?.how?.lamps ? "*" : ""}`;
+    })
+    .join()}|${stationSourceKey(files)}`;
 
 /** A prompt that puts what a room has got since into the picture there is of it (attach that picture), or null when nothing was added. */
 export function stationAddPrompt(slot: StationSlot, size = { width: 1920, height: 1094 }): string | null {
@@ -1118,7 +1235,7 @@ Leave the sand in the foreground clear: the game parks ornithopters there and dr
 
 Wide landscape format (${size.width}×${size.height}, about 1.75:1), with nothing cropped.`;
   const deep = isDeep(s);
-  const back = /no other door/.test(s.ways);
+  const back = /no other door/.test(s.ways) && !/^An? /.test(s.ways);
   if (s.later)
     return `Repaint the attached picture for a remastered version of the 1992 Dune video game by Cryo. It shows the ${stationSlot(s.later.of)!.name.toLowerCase()} of ${STATION}. Paint ${s.about}.
 
@@ -1139,7 +1256,7 @@ The attached picture is only a guide to the size and the camera (a wide view of 
 
 Style: the same as the remastered rooms of the game: detailed painted concept art in the spirit of the original, rich but quiet colours, soft light with deep shadows${slot === "BLOOM" ? ", green and full of life" : slot === "CISTERN" || slot === "VAULT" || deep ? ", cool and dim" : ", rust-brown and dusty"}.
 
-Leave the floor in the foreground clear: the game may draw people standing there. No people, text, frame, border, logo or interface.
+Leave the floor in the foreground clear: the game may draw people standing there. ${/figure/.test(s.about) ? "Nobody else in it" : "No people"}, no ${/\bword\b|words|label|list of names/.test(s.about) ? "other text" : "text"}, frame, border, logo or interface.
 
 Wide landscape format (${size.width}×${size.height}, about 1.75:1), with nothing cropped.`;
 }
