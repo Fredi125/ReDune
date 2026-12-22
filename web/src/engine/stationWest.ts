@@ -189,7 +189,7 @@ export const FINDS: readonly Find[] = [
   { n: 9, id: "fuse2", room: ROOM.records, action: "TAKE THE READING LAMP", info: "the one lamp here that isn't rusted through", text: () => "The lamp comes apart in your hands, but the fuse in its foot is whole, and as thick as your thumb." },
   { n: 10, id: "fuse3", room: ROOM.farCell, action: "TAKE THE LANTERN", info: "it hangs over the bed", text: () => "He'd rigged it up out of a dead lamp and a station fuse, and never found a wire with anything in it. The fuse is whole." },
   { n: 11, id: "plan", room: ROOM.records, action: "TAKE THE PLAN", info: "a drawing of the station, on the wall", text: () => "It's a proper plan, in ink, and somebody has been over it in pencil: doors that open from one side, a chute, question marks. You take it off the wall. From now on you can see where you've been, and which ways you haven't taken." },
-  { n: 12, id: "lens", room: ROOM.stores, action: "OPEN THE LONG CRATE", info: "“GLASS. Lamp, spare.”", text: () => "Straw, and in the straw a lens as wide as your two arms, without a scratch on it. “Lamp, spare,” it says on the lid. There's a lamp somewhere that has been waiting for it." },
+  { n: 12, id: "lens", room: ROOM.stores, action: "OPEN THE LONG CRATE", info: "a round mark is burnt into its lid, like an eye", text: () => "Straw, and in the straw a lens as wide as your two arms, without a scratch on it. The mark on the lid is the same size. There's a lamp somewhere that has been waiting for it." },
   // and the rest
   { n: 13, id: "knife", room: ROOM.mess, action: "PULL OUT THE KNIFE", info: "it stands in the table", blocked: toSietch, text: (m) => `It's no botanist's: a smuggler left it here in the middle of a board game he was losing, and it's a krys ${send(m, KRYS, 1, "krys knife", "krys knives")}.` },
   { n: 14, id: "bench", room: ROOM.mess, lit: true, action: "LOOK UNDER THE BENCHES", info: "now that there's light", text: (m) => `Twenty-one benches were pushed back. Under one of the other nine lies a smuggler's pouch ${spice(m, 40)}.` },
@@ -237,15 +237,15 @@ export const FINDS: readonly Find[] = [
     },
   },
 ];
-const TAGS = FINDS.slice(0, 8);
-const FUSES = FINDS.filter((f) => f.id.startsWith("fuse"));
+export const TAGS = FINDS.slice(0, 8);
+export const FUSES = FINDS.filter((f) => f.id.startsWith("fuse"));
 const PLAN = FINDS.find((f) => f.id === "plan")!;
 const LENS = FINDS.find((f) => f.id === "lens")!;
 const has1 = (mem: GameMemory, f: Find) => found(mem, f.n);
 /** The plan from the records office is in your hands: the rooms you've seen can be drawn (ui/StationPlan). */
 export const hasPlan = (mem: GameMemory) => has1(mem, PLAN);
-const tagsFound = (mem: GameMemory) => TAGS.filter((t) => has1(mem, t)).length;
-const fusesFound = (mem: GameMemory) => FUSES.filter((t) => has1(mem, t)).length;
+export const tagsFound = (mem: GameMemory) => TAGS.filter((t) => has1(mem, t)).length;
+export const fusesFound = (mem: GameMemory) => FUSES.filter((t) => has1(mem, t)).length;
 
 // ---- the mouse -------------------------------------------------------------
 
@@ -278,7 +278,7 @@ interface Look {
 }
 const LOOKS: readonly Look[] = [
   { id: "names", room: ROOM.mess, lit: true, action: "READ THE NAMES", info: "scratched into the edge of the table", text: () => "Casque, Maud, Iskan, Halloran, Ferez, Dorrin, Orsi, Anselm, Wen. One at each of the nine places. Next to Wen's somebody else has scratched: “sits down last, gets up first”." },
-  { id: "arrows", room: ROOM.crossing, action: "READ THE CHALK", info: "arrows, on every rib", text: () => "Four arrows, and each has been crossed out and drawn again the other way. Somebody stood here for a very long time." },
+  { id: "arrows", room: ROOM.crossing, action: "LOOK AT THE MARKS", info: "scratched into the ribs, one beside every way", text: () => "The same mark beside every one of the ways: a circle with a line through it. It's no letter you know. Somebody told the ways apart by it once, or tried to, and stood here for a very long time." },
   {
     id: "roster",
     room: ROOM.lockers,
@@ -335,7 +335,7 @@ const PAGES: Record<number, Page> = {
     again: () => "The wash house. The shirts stir as you go past, and settle again.",
   },
   [ROOM.crossing]: {
-    first: () => "Four ways meet under an iron lantern with nothing in it. Each of them looks like the one you came by. There's chalk on the ribs.",
+    first: () => "Four ways meet under an iron lantern with nothing in it. Each of them looks like the one you came by. Somebody has scratched marks into the ribs.",
     again: (m) => `The crossing under the lantern: up to the lockers, down to the records, left to a tower, right to where they ate.${lit(m) ? " The lantern swings a little, though there's no wind in here." : ""}`,
   },
   [ROOM.lockers]: {

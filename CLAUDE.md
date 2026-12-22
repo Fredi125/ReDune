@@ -48,6 +48,7 @@ dune1992-re/
 │   ├── src/ui/             ← Game, Sprites, Rooms, Map, Font, Text, Audio, Music, Video, Story, Play, SaveEditor, ConditStudio, Archive
 │   ├── src/game/           ← Game tab: DOSBox boot (emulators pkg), WebGL filters, audio, input, file loading, live memory link
 │   ├── src/engine/         ← the game's logic rebuilt (Play tab): memory, world (walk), events (leave/arrive), talk, lines, actions, story (chapters, book), smuggler (shop, bills), travel (map, flying), places (new places from packs), desert (on foot), troops, encounters (desert meetings), villages (village squares: market day, a sick child), station + robot (the old testing station), panel (menus, compass, dial), globe (map screen, globe, results), density (SEE SPICE DENSITY), mapTroops (troops on the map), troopTalk (FIND PROSPECTORS, troop contacts), troopOrders (occupation, equipment, moving troops), hourly + troopWork (the hourly update), emperor (shipments, messages), raids, news, ending, music (songs, sounds), random, scene, text
+│   ├── test/stationBoard.test.ts ← the old station's status board: what's on it at every stage
 │   ├── test/transitions.test.ts ← HD pictures through every screen effect, the ornithopter's flight
 │   └── test/codecs.test.ts ← Byte-for-byte cross-check against lib/ using gamedata (83 checks)
 ├── docs/               ← Technical documentation
@@ -704,7 +705,11 @@ python3 tools/condit_decompiler.py samples/CONDIT.HSQ --chains
   back into use; every troop at the station then gains motivation / men / army /
   ecology / spice skill once a day (`roomsWork`, both tabs), the rooms have a
   second look (`<ROOM>INUSE`) with the profile's Fremen drawn over it while a
-  troop is there, and Paul can sit down with them. The garden has three looks
+  troop is there, and Paul can sit down with them. **The status board**
+  (`engine/stationBoard.ts`, `game/boardRender.ts`, `ui/StationBoard.tsx`, both
+  tabs): a strip at the bottom right with the power lines, this room's
+  instruments and how many are ready elsewhere; a click opens the whole board
+  (lamps + a reason per line, only rooms you've been in, writes nothing). The garden has three looks
   (GARDEN, SPROUTING, BLOOM). **Work for a troop there** (30 men
   and what they brought): couple the main line (light below), clear the third
   pipe → flood the deep sand every 3 days (spice density +30–50, a worm
@@ -723,7 +728,9 @@ python3 tools/condit_decompiler.py samples/CONDIT.HSQ --chains
   picture per room like the Location map: `ui/StationMap.tsx`); the
   Game tab puts it into the running original (`game/stationLive.ts`,
   nothing written when DS:0x1402 isn't 0x134C or ours; checked with a
-  stand-in EXE, not the real game yet). **On the map screens** it has a
+  stand-in EXE, not the real game yet). The Remaster pack has every room and
+  later look painted (92 looks; no readable writing in them: the user wants it
+  old and strange). **On the map screens** it has a
   figure of its own instead of a sietch's cliff (`game/stationFigure.ts`,
   27×17 in ONMAP's colours, dimmed out of reach): a marker in the Play tab,
   swapped into the original's frame in the Game tab (`putStationFigure`,

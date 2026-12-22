@@ -153,7 +153,7 @@ const SPECS: WestSpec[] = [
     room: ROOM.crossing,
     main: true,
     where: "where four ways meet, left of the first passage",
-    about: "a small square hall of rusted iron ribs where four passages meet, each of them looking exactly like the others, with an empty iron lantern hanging on a chain in the middle and chalk arrows on the ribs, every one crossed out and drawn again the other way",
+    about: "a small square hall of rusted iron ribs where four passages meet, each of them looking exactly like the others, with an empty iron lantern hanging on a chain in the middle and beside each passage one strange mark scratched into the iron, a circle with a line through it, like no letter",
     ways: "Three identical dark passages lead on: one in the middle of the far wall, one at the left edge, one at the right edge. The fourth is behind the viewer.",
     like: like("GATE", true, { colour: 0.75, light: 0.75, tint: RUST }),
     standIn: { sal: "HARK", section: 0xa6, colour: 0.5, light: 0.7, tint: RUST },
@@ -217,7 +217,7 @@ const SPECS: WestSpec[] = [
     name: "Drying room",
     room: ROOM.drying,
     where: "left of the dark passage",
-    about: "a drying room: a thousand bunches of desert plants hanging head down from the iron ceiling in rows, every one with its colour kept, dusty reds and yellows and grey greens, a paper label on each, and a long bench below with a drawer of seed packets",
+    about: "a drying room: a thousand bunches of desert plants hanging head down from the iron ceiling in rows, every one with its colour kept, dusty reds and yellows and grey greens, and a long bench below with a drawer of seed packets",
     ways: "A doorway at the right edge leads back, another at the left edge leads on. A third way is behind the viewer.",
     standIn: { sal: "PALACE", section: 0xcf, colour: 0.35, light: 0.7, tint: DEAD },
     lit: { ...along(3, 34, 50, 1), shows: "a few caged yellow lamps burn between the bunches, and the colours come up as if the plants had been cut yesterday" },
@@ -352,7 +352,7 @@ const SPECS: WestSpec[] = [
     name: "Stores",
     room: ROOM.stores,
     where: "left of the buried passage",
-    about: "the station's store room: iron shelves to the ceiling, a paper label on every one and nearly all of them bare, a few boxes nobody wanted, and on the floor a long flat wooden crate with the word GLASS painted on its lid",
+    about: "the station's store room: iron shelves to the ceiling, nearly all of them bare, a few boxes nobody wanted, and on the floor a long flat wooden crate with straw coming out of it and a round mark like an eye burnt into its lid",
     ways: "A doorway in the middle of the far wall leads on, another at the right edge leads back.",
     like: like("RECORDS", true, { light: 0.85, tint: RUST }),
     standIn: { sal: "PALACE", section: 0x5e, colour: 0.4, light: 0.65, tint: RUST },
@@ -396,6 +396,7 @@ interface UseSpec {
   from?: StationSlotInfo["slot"];
 }
 const HOME: [number, number, number] = [1.12, 0.98, 0.78];
+// (feet above row 130 on the right: the status board's strip is there, ui/StationBoard.tsx)
 const person = (look: number, x: number, feet: number, h: number, flip = false): StationPerson => ({ look, x, feet, h, flip });
 const USED: UseSpec[] = [
   {
@@ -416,7 +417,7 @@ const USED: UseSpec[] = [
     where: "the kitchen once your people have lit the stove",
     about: "the same kitchen at work again: a fire glowing in the long black stove, the smallest pot steaming over it, flat bread stacked on a cloth, dates and sacks of meal on the shelves, and the loaf that turned to stone set up on the highest shelf like a trophy",
     lamps: { ambient: 1.16, lamps: [[160, 92, 78, 1.5, "warm", 0], [80, 24, 56, 1, "warm", 1.4], [240, 24, 56, 1, "warm", 1.4]] },
-    people: [person(0x0e, 236, 140, 86, true)],
+    people: [person(0x0e, 236, 129, 78, true)],
     standIn: { colour: 0.42, light: 1.05, tint: HOME },
   },
   {
@@ -436,7 +437,8 @@ const USED: UseSpec[] = [
     where: "the crawler bay once your people drill there",
     about: "the same hall without the crawler, made into a drill floor: in the hollow where it stood the sand is trodden flat, with three wide circles drawn in it, a rack of tin practice knives and staves stands against the far wall, cloaks and water cans lie beside it, and work lamps burn all round",
     lamps: { ...along(4, 24, 60, 1.3), ambient: 1.18 },
-    people: [person(0x0f, 118, 134, 78), person(0x0e, 204, 136, 80, true), person(0x0f, 286, 126, 62, true)],
+    // two in the middle circle, and one waiting his turn
+    people: [person(0x0f, 157, 108, 50), person(0x0e, 183, 107, 49, true), person(0x0f, 262, 126, 70, true)],
     standIn: { colour: 0.62, light: 0.98, tint: SAND },
     from: "CRAWLEROUT",
   },
@@ -447,7 +449,7 @@ const USED: UseSpec[] = [
     where: "the drying room once your people learn to plant there",
     about: "the same drying room used as a school for planters: under the rows of hanging plants stand long trays of wet black soil with lines of small green seedlings in them, cards with drawings of roots and leaves are pinned along the bench beside a dented watering can, and the lamps hang low over the trays",
     lamps: { ...along(3, 40, 56, 1.2), ambient: 1.18 },
-    people: [person(0x0e, 70, 140, 84), person(0x0f, 252, 134, 74, true)],
+    people: [person(0x0e, 70, 140, 84), person(0x0f, 250, 128, 72, true)],
     standIn: { colour: 0.8, light: 0.95, tint: [1.02, 1, 0.9] },
   },
   {

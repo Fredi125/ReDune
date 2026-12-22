@@ -417,7 +417,9 @@ people stand.
 
 Rooms tab → place cards → **🏚 Old station**: a card per picture with the
 same buttons as the meetings (⤓ template, 📋 prompt, 🖼 add…, ⤓, ✕), and the
-station's on/off switch. Its plan is drawn like the Location map (each room
+station's on/off switch. **The Remaster pack has all of them painted**; the
+tables are for repainting one. No picture has writing in it: signs and labels
+are strange marks, since the station is thousands of years old. Its plan is drawn like the Location map (each room
 with its picture, number and HD badge); a click leads to the room's card. The
 prompt says what the room shows and where its ways on are, so the compass
 matches the picture. Attach the ⤓ template (for
@@ -449,7 +451,7 @@ metal down there is the same.
 | Globe | `HD/STATION/GLOBE.PNG` | a walkway round a dark chamber, Arrakis with seas and green coasts hanging in it, lit from inside |
 | Hall of moulds | `HD/STATION/MOULDS.PNG` | open moulds in the shape of men along both walls, the last one on the right wider open |
 | Workshop | `HD/STATION/ROBOT.PNG` | the botanists' benches and lamps, a robot sitting against the far wall without an arm, its eye and its heart |
-| Gate hall, quarters, cistern, hangar, the power on | `HD/STATION/GATEON.PNG`, `QUARTERSON`, `CISTERNON`, `HANGARON` | optional: the same picture with its lamps lit (a green one over the gate hall's far doorway, a blackboard in the quarters, the press in the hangar) |
+| Gate hall, quarters, cistern, hangar, the power on | `HD/STATION/GATEON.PNG`, `QUARTERSON`, `CISTERNON`, `HANGARON` | optional: the same picture with its lamps lit (a green one over the gate hall's far doorway, a dark slate with worn marks on the back wall of the quarters, the press in the hangar) |
 | Gallery, shaft, worm hall, glass hall, globe, moulds, lit | `HD/STATION/GALLERYON.PNG`, `SHAFTON`, `WORMHALLON`, `GLASSON`, `GLOBEON`, `MOULDSON` | optional: the same picture once the main line is coupled |
 | Workshop, the robot awake | `HD/STATION/ROBOTAWAKE.PNG` | optional: the workshop's picture with the robot on its feet |
 | Workshop, the robot out | `HD/STATION/ROBOTGONE.PNG` | optional: the workshop's picture without the robot, a clean patch in the dust where it sat; until it's painted, a borrowed room (never the picture with the robot in it) |
@@ -464,7 +466,7 @@ something of its own in it or because others are made from it:
 | Picture | File | What it shows |
 |---|---|---|
 | Passage | `PASSAGE` | the plain passage, nothing to tell it from any other |
-| Crossing | `CROSSING` | three dark ways that look the same, an empty lantern; the dark passage, the crossing in the sand, the buried passage and the filter room are made from it, mirrored and in another tone |
+| Crossing | `CROSSING` | three dark ways that look the same, a strange mark scratched beside each, an empty lantern; the dark passage, the crossing in the sand, the buried passage and the filter room are made from it, mirrored and in another tone |
 | Mess hall | `MESS` | thirty places, nine of them still laid |
 | Locker room | `LOCKERS` | the board with thirty hooks, nine of them empty |
 | Foot of the tower | `TOWER` | a winding iron stair, a steel door on the left, the fuse cabinet; the far tower's foot is made from it |

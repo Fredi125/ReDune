@@ -213,7 +213,7 @@ export const ROOM_NAMES: Record<number, string> = {
   44: "the smooth passage",
   ...WEST_NAMES,
 };
-const watered = (mem: GameMemory) => mem.u8(at(COUNTS)) & 15;
+export const watered = (mem: GameMemory) => mem.u8(at(COUNTS)) & 15;
 const setWatered = (mem: GameMemory, n: number) => mem.set8(at(COUNTS), (mem.u8(at(COUNTS)) & 0xf0) | Math.min(15, n));
 const victories = (mem: GameMemory) => mem.u8(at(COUNTS)) >> 4;
 const setVictories = (mem: GameMemory, n: number) => mem.set8(at(COUNTS), watered(mem) | (Math.min(15, n) << 4));
@@ -584,7 +584,7 @@ const PIECES = [
 function workList(mem: GameMemory, rules: StationRules): string {
   const job = (done: boolean, name: string, what: string) => `${name}: ${done ? "crossed out" : what}.`;
   const men = crewMen(mem);
-  return `The work of the last week, on a board by the doorway, in chalk. ${job(has2(mem, F2_MAIN), "Main line to the lower levels", "two more cells, a harvester's and an ornithopter's, and men to couple them, in the hangar")} ${job(
+  return `The work of the last week, on a slate on the back wall, rubbed almost away. ${job(has2(mem, F2_MAIN), "Main line to the lower levels", "two more cells, a harvester's and an ornithopter's, and men to couple them, in the hangar")} ${job(
     has2(mem, F2_PIPE),
     "Third pipe, down to the deep sand",
     "blocked, men wanted, in the cistern",
@@ -595,7 +595,7 @@ function workList(mem: GameMemory, rules: StationRules): string {
 /** …and under it, once there's light in the west wing, what could be lived in again. */
 const rooms = (mem: GameMemory) => {
   const left = hasWest(mem, W_LINE) ? useList(mem) : null;
-  return left ? ` Under it, in a new hand and with new chalk: “We could live here.” And a list: ${left}.` : "";
+  return left ? ` Under it, in a new hand: “We could live here.” And a list: ${left}.` : "";
 };
 
 /** What the robot is missing, and what each part comes out of. */
@@ -632,7 +632,11 @@ const GARDEN = [
  */
 export function stationVisit(mem: GameMemory, rules: StationRules, deeds: DeedRules = DEFAULT_DEEDS, world?: StationWorld): StationVisit | null {
   const room = stationRoom(mem);
-  if (room === null || room < 2 || room > STATION_ROOMS) return null;
+  return room === null ? null : roomPage(mem, rules, room, deeds, world);
+}
+/** Any room's page as it is now, wherever Paul is (for the status board: stationBoard.ts). */
+export function roomPage(mem: GameMemory, rules: StationRules, room: number, deeds: DeedRules = DEFAULT_DEEDS, world?: StationWorld): StationVisit | null {
+  if (room < 2 || room > STATION_ROOMS) return null;
   const first = !seen(mem, room);
   if (isWestRoom(room)) {
     const v = westVisit(mem, rules, room, first, world);
@@ -870,7 +874,7 @@ export function stationVisit(mem: GameMemory, rules: StationRules, deeds: DeedRu
         `${
           first
             ? `The cables end here. A worm hangs from them head down, dead so long that its hide has gone to stone, and there's more of it up in the dark than you can see. They hoisted up Shai-Hulud, in one of the Emperor's testing stations, and pulled its teeth.${kneel} Under its mouth there's a basin, and the stain in it is blue. Water did this: the cistern's, more of it than a worm can bear.`
-            : `The worm hangs over its basin and doesn't stir. It never will.${has2(mem, F2_MAIN) ? " In the floodlights you can count its rings, and somebody has: there are numbers on them." : ""}`
+            : `The worm hangs over its basin and doesn't stir. It never will.${has2(mem, F2_MAIN) ? " In the floodlights you can count its rings, and somebody has: every tenth one has a notch cut beside it." : ""}`
         } ${
           teeth
             ? picked(mem, MACHINE) === M_SEALED

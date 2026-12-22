@@ -9,6 +9,7 @@ import { ensureStation, ROOM_NAMES, roomsWork, stationDo, stationFound, stationI
 import { gatewayFrom, leadsOn, spotAt, stationSpots, type StationSpot } from "../engine/stationSpots";
 import { keepFind, type StationWorld } from "../engine/robot";
 import { NEW_LOOK, slotNow, slotOf, stationLook } from "../game/hdStation";
+import { StationBoard, useBox } from "./StationBoard";
 import { keepPlanOpen, planOpen, StationPlan } from "./StationPlan";
 import { useStationHd } from "./useStationHd";
 import { bindWorld, reportText } from "../engine/hourly";
@@ -506,6 +507,10 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
     if (roomsWork(mem, events.rules.station) || walked) setRev((r) => r + 1);
   });
   const [plan, setPlan] = useState(planOpen);
+  const [stationBoardOpen, setStationBoardOpen] = useState(false);
+  // the room's picture on the page (the status board goes over it, in whole pixels)
+  const [pictureEl, setPictureEl] = useState<HTMLDivElement | null>(null);
+  const pictureBox = useBox(pictureEl);
   /** a speech bubble is up: the plan makes room for it */
   const [speaking, setSpeaking] = useState(false);
 
@@ -1874,7 +1879,7 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
                 )}
               </div>
             ) : (
-            <div style={{ position: "relative", width: 960, maxWidth: "100%" }}>
+            <div ref={setPictureEl} style={{ position: "relative", width: 960, maxWidth: "100%" }}>
               <canvas
                 ref={canvas}
                 width={320}
@@ -1931,7 +1936,10 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
                 <BubbleLayer key={told.key} art={questArt} palette={screenPal} lines={told.lines} info={choiceWords} rows={ROOM_ROWS} active={active} onShown={setSpeaking} />
               )}
               {mem && atStation && place(mem).inside && !speaking && !bookOpen && !closeUpImg && !cut && !endText && (
-                <StationPlan mem={mem} rev={rev} open={plan} onOpen={(v) => (setPlan(v), keepPlanOpen(v))} />
+                <>
+                  {!stationBoardOpen && <StationPlan mem={mem} rev={rev} open={plan} onOpen={(v) => (setPlan(v), keepPlanOpen(v))} />}
+                  <StationBoard mem={mem} rev={rev} rules={events.rules.station} font={questArt?.small ?? null} palette={screenPal} view={pictureBox} open={stationBoardOpen} onOpen={setStationBoardOpen} />
+                </>
               )}
               {sun > 0 && sunScene?.missing.includes(SUN_PICTURE) && (
                 <div style={{ position: "absolute", inset: 0, background: "rgba(255, 244, 214, 0.75)", display: "grid", placeItems: "center", fontSize: 48 }} title="QSUN.HSQ isn't in your game files">

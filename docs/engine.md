@@ -1130,6 +1130,23 @@ DOSBox) are made up for, three at most. EVENTS.JSON `station.rooms`: `spice`,
 `meals`, `sort`, `seeds`. The board in the quarters lists the rooms that are
 left, the map's card those in use.
 
+**The status board** (`engine/stationBoard.ts`, `game/boardRender.ts`,
+`ui/StationBoard.tsx`; both tabs, over the room and never in the way of the
+compass). A strip at the bottom right shows the power lines, how many things
+are ready anywhere, and the instruments of the room you're in; ▾ folds it to
+its first line (remembered in the browser). A click on it opens the whole
+board: the upper level, the levels below and the west wing, a line per
+instrument with its lamp (dark = off or in need of something, amber = waiting
+for a day to come, green = ready now, gold = working, crossed out = gone for
+good) and a word or two; pointing at a line says why at the foot. Click or Esc
+closes it. It draws with the game's small font and the menu's colours. Only
+rooms you've walked through are on it, so it gives nothing away, and what it
+calls ready is what the room's own page would let you do (`roomPage`,
+`stationVisit` without going there). It reads the game and writes nothing.
+On the plan, rooms whose lamps burn are brighter (`roomLit`). Checked with
+`test/stationBoard.test.ts`.
+
+
 **Work for a troop.** The station is a sietch of the game's, so MOVE TROOP
 reaches it, and a troop there can mine the field it lies on by the game's own
 rules. The station's own work takes `crew` (30) men of yours who are there,
@@ -1221,7 +1238,9 @@ made from the room's own picture (`pictureFor`): its lamps are lit
 brighter in that colour, the corners stay dark), and `openPlate` draws the
 hatch open. From 1 to 4 steps away there's a picture each (STEP1–STEP4; NEAR
 and FAR are the older names of the first and the last); one that isn't there
-is cut out of the picture from further away. `HD/STATION/<SLOT>.JSON` says
+is cut out of the picture from further away. In the Remaster pack every room
+and every later look is painted (STEP1 is the older `NEAR@09`), so there the
+stand-ins above are only for profiles of your own. `HD/STATION/<SLOT>.JSON` says
 where people left there stand. The outside views aren't painted over the sietch's, so they're
 recoloured for the hour by height (`bandTransfer`).
 

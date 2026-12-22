@@ -558,7 +558,7 @@ export const STATION_SLOTS: StationSlotInfo[] = [
     views: null,
     section: section(ROOM.quarters),
     where: "the quarters once the generator runs",
-    about: "the same sleeping quarters with the station's power on again: caged yellow lamps burn over the bunks, one of them flickering, and in their light a blackboard has come out of the dark beside the doorway, a list of work in chalk on it, too worn to read from here",
+    about: "the same sleeping quarters with the station's power on again: caged yellow lamps burn over the bunks, one of them flickering, and in their light a dark slate has come out of the shadow on the back wall, rubbed and smeared with pale worn marks nobody could read",
     ways: STAYS,
     later: { of: "QUARTERS", power: true },
     lamps: {
@@ -668,7 +668,7 @@ export const STATION_SLOTS: StationSlotInfo[] = [
     views: null,
     section: section(ROOM.wormHall),
     where: "the worm hall once the main line is coupled",
-    about: "the same hall under two white floodlights on the iron rails, one on each side, both turned on the worm: every ring of its hide stands out, with a number painted beside each of them, its teeth shine like glass, and its shadow lies long across the far wall",
+    about: "the same hall under two white floodlights on the iron rails, one on each side, both turned on the worm: every ring of its hide stands out, its teeth shine like glass, and its shadow lies long across the far wall",
     ways: STAYS,
     later: { of: "WORMHALL", main: true },
     lamps: {

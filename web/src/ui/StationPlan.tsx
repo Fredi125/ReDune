@@ -1,12 +1,14 @@
 /**
  * The old station's floor plan as you know it (engine/stationLayout.ts
  * `stationPlan`), once the plan from the records office is in your hands: the
- * rooms you've been in, the ways you've seen and not taken, the shut doors.
+ * rooms you've been in (brighter with their lamps on), the ways you've seen
+ * and not taken, the shut doors.
  * Over the game's picture in both tabs, folded away with a click.
  */
 import { useMemo } from "react";
 import type { GameMemory } from "../engine/memory";
 import { hasPlan, ROOM_NAMES, stationRoom } from "../engine/station";
+import { roomLit } from "../engine/stationBoard";
 import { isDeepRoom, STATION_PLAN, stationPlan } from "../engine/stationLayout";
 
 /** A room's size, and from one to the next. */
@@ -74,16 +76,17 @@ export function StationPlan(props: { mem: GameMemory; rev: unknown; open: boolea
         {plan.rooms.map((r) => {
           const c = at(r.x, r.y);
           const you = r.room === here;
+          const lit = r.been && roomLit(mem, r.room) === true;
           return (
-            <g key={r.room} data-testid={`plan-room-${r.room}`} data-been={r.been ? "yes" : "no"}>
-              <title>{you ? `you: ${name(r.room)}` : r.been ? name(r.room) : "you haven't been here"}</title>
+            <g key={r.room} data-testid={`plan-room-${r.room}`} data-been={r.been ? "yes" : "no"} data-lit={lit ? "yes" : "no"}>
+              <title>{you ? `you: ${name(r.room)}` : r.been ? `${name(r.room)}${lit ? ", its lamps on" : ""}` : "you haven't been here"}</title>
               <rect
                 x={c.x - W / 2}
                 y={c.y - H / 2}
                 width={W}
                 height={H}
                 rx={1.5}
-                fill={!r.been ? "#1b140c" : r.room === 1 ? "#d9b46a" : isDeepRoom(r.room) ? "#4f6b7d" : "#7c4a2c"}
+                fill={!r.been ? "#1b140c" : r.room === 1 ? "#d9b46a" : isDeepRoom(r.room) ? (lit ? "#8fc3dc" : "#4f6b7d") : lit ? "#c9853a" : "#7c4a2c"}
                 stroke={you ? "#fff" : r.been ? "#c99a5a" : "#8a6a3a"}
                 strokeWidth={you ? 2 : 1}
                 strokeDasharray={r.been ? undefined : "2 2"}

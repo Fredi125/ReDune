@@ -69,6 +69,7 @@ import { keyOf } from "../game/files";
 import { emulatorsBase } from "../game/emulator";
 import { type MemLink, whyNoLink } from "../game/memLink";
 import { FootMapView, QuestsNow } from "./FootMapView";
+import { StationBoard } from "./StationBoard";
 import { keepPlanOpen, planOpen, StationPlan } from "./StationPlan";
 import { StatusPanel } from "./StatusPanel";
 import { infoOptions, MapInfoLayer, useInfoSettings } from "./MapInfoLayer";
@@ -384,6 +385,7 @@ export function GameLive(props: {
   const stationSince = useRef<{ room: number; at: number } | null>(null);
   const [stationPage, setStationPage] = useState<StationPage | null>(null);
   const [plan, setPlan] = useState(planOpen);
+  const [boardOpen, setBoardOpen] = useState(false);
   const stationPageRef = useRef<StationPage | null>(null);
   stationPageRef.current = stationPage;
   const onStation = props.onStation;
@@ -1302,9 +1304,19 @@ export function GameLive(props: {
       : null;
 
   // In the old station, once its plan was found: the rooms you know of, over the game.
+  const inStation = !!mem && !!props.overlayHost && !!stationHere && !stationPage && !meeting && !onMapScreen;
   const planBox =
-    mem && props.overlayHost && stationHere && !stationPage && !meeting && !onMapScreen
-      ? createPortal(<StationPlan mem={mem} rev={snap!.rev} open={plan} onOpen={(v) => (setPlan(v), keepPlanOpen(v))} at={lookAt ? underNote(questArt?.art ?? null, lookAt) : undefined} />, props.overlayHost)
+    inStation && !boardOpen
+      ? createPortal(<StationPlan mem={mem!} rev={snap!.rev} open={plan} onOpen={(v) => (setPlan(v), keepPlanOpen(v))} at={lookAt ? underNote(questArt?.art ?? null, lookAt) : undefined} />, props.overlayHost!)
+      : null;
+  // …and its status board: a strip on the room's floor, the whole board on a click
+  const boardAt = inStation ? props.view?.() ?? null : null;
+  const boardBox =
+    inStation && boardAt
+      ? createPortal(
+          <StationBoard mem={mem!} rev={snap!.rev} rules={events.rules.station} font={questArt?.art.small ?? null} palette={questPal} view={{ x: boardAt.x, y: boardAt.y, w: boardAt.w, h: (boardAt.h * 152) / 200 }} open={boardOpen} onOpen={setBoardOpen} />,
+          props.overlayHost!,
+        )
       : null;
 
   // On the game screen when the link isn't there after a while: without it there's no map.
@@ -1389,6 +1401,7 @@ export function GameLive(props: {
       {overlay}
       {stationBox}
       {planBox}
+      {boardBox}
       {infoBox}
       {spareBox}
       {trailBox}
