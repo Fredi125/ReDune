@@ -84,6 +84,11 @@
       "updated": "2026-12-21T22:20:13.335Z"
     },
     {
+      "path": "HD/CHAR/0X10.PNG",
+      "from": "rooms",
+      "updated": "2026-12-22T06:24:25.000Z"
+    },
+    {
       "path": "HD/CHAR/0X11.PNG",
       "from": "rooms",
       "updated": "2026-12-21T22:20:13.335Z"
@@ -167,6 +172,31 @@
       "path": "HD/EVENT/WRECK.PNG",
       "from": "rooms",
       "updated": "2026-12-21T22:20:13.335Z"
+    },
+    {
+      "path": "HD/QUEST/BUYER.PNG",
+      "from": "rooms",
+      "updated": "2026-12-22T06:24:25.000Z"
+    },
+    {
+      "path": "HD/QUEST/MERCHANT.PNG",
+      "from": "rooms",
+      "updated": "2026-12-22T06:24:25.000Z"
+    },
+    {
+      "path": "HD/QUEST/MOTHER.PNG",
+      "from": "rooms",
+      "updated": "2026-12-22T06:24:25.000Z"
+    },
+    {
+      "path": "HD/QUEST/NEIGHBOUR.PNG",
+      "from": "rooms",
+      "updated": "2026-12-22T06:24:25.000Z"
+    },
+    {
+      "path": "HD/QUEST/WATERSELLER.PNG",
+      "from": "rooms",
+      "updated": "2026-12-22T06:24:25.000Z"
     },
     {
       "path": "HD/ROOM/HARK/0XA6.PNG",
@@ -1175,6 +1205,66 @@
       "path": "HD/VIEW/VIL6@09.PNG",
       "from": "rooms",
       "updated": "2026-12-21T22:20:13.335Z"
+    },
+    {
+      "path": "HD/VILLAGE/HOMES1.JPG",
+      "from": "rooms",
+      "updated": "2026-12-22T06:24:25.000Z"
+    },
+    {
+      "path": "HD/VILLAGE/HOMES2.JPG",
+      "from": "rooms",
+      "updated": "2026-12-22T06:24:25.000Z"
+    },
+    {
+      "path": "HD/VILLAGE/HOMES3.JPG",
+      "from": "rooms",
+      "updated": "2026-12-22T06:24:25.000Z"
+    },
+    {
+      "path": "HD/VILLAGE/HOMES4.JPG",
+      "from": "rooms",
+      "updated": "2026-12-22T06:24:25.000Z"
+    },
+    {
+      "path": "HD/VILLAGE/HOMES5.JPG",
+      "from": "rooms",
+      "updated": "2026-12-22T06:24:25.000Z"
+    },
+    {
+      "path": "HD/VILLAGE/HOMES6.JPG",
+      "from": "rooms",
+      "updated": "2026-12-22T06:24:25.000Z"
+    },
+    {
+      "path": "HD/VILLAGE/MARKET1.JPG",
+      "from": "rooms",
+      "updated": "2026-12-22T06:24:25.000Z"
+    },
+    {
+      "path": "HD/VILLAGE/MARKET2.JPG",
+      "from": "rooms",
+      "updated": "2026-12-22T06:24:25.000Z"
+    },
+    {
+      "path": "HD/VILLAGE/MARKET3.JPG",
+      "from": "rooms",
+      "updated": "2026-12-22T06:24:25.000Z"
+    },
+    {
+      "path": "HD/VILLAGE/MARKET4.JPG",
+      "from": "rooms",
+      "updated": "2026-12-22T06:24:25.000Z"
+    },
+    {
+      "path": "HD/VILLAGE/MARKET5.JPG",
+      "from": "rooms",
+      "updated": "2026-12-22T06:24:25.000Z"
+    },
+    {
+      "path": "HD/VILLAGE/MARKET6.JPG",
+      "from": "rooms",
+      "updated": "2026-12-22T06:24:25.000Z"
     },
     {
       "path": "WORLD/EVENTS.JSON",
