@@ -3148,14 +3148,14 @@ console.log("\nWalk & talk engine:");
     ok("action 6: the troop leader's report ends the conversation", l1.action === 0 && l2.action === 6 && tl.done && tl.step() === null, `${l1.action} ${l2.action}`);
 
     const pages = bookPages(ma);
-    ok("book: 18 pages in Stilgar.SAV (CS:0xAA list up to DS:0x11BD)", pages.length === 18 && ma.u16(0x11bd) === 0xce && pages[0].id === 0x10 && pages[0].chapter === 1, `${pages.length}`);
+    ok("book: 18 pages in Stilgar.SAV (CS:0xAA list up to DS:0x11BD)", pages.length === 18 && ma.u16(0x11bd) === 0xce && pages[0].id === 0x10 && pages[0].topic === 1, `${pages.length}`);
     const pg = pages.find((x) => x.id === 0 && x.part === 1)!;
     ma.set8(pg.ds, ma.u8(pg.ds) & 0x7f);
     const said = sayLine(makeCtx(cf, ma), 0, 0, entryPtr(ma, 0), pg.ds, false);
     const after = bookPages(ma);
     ok(
       "book: saying a line with a chapter for the first time adds its page",
-      after.length === 19 && ma.u16(0x11bd) === 0xd0 && after[18].ds === pg.ds && after[18].chapter === pg.chapter && said.effects.some((e) => e.text.includes("book")),
+      after.length === 19 && ma.u16(0x11bd) === 0xd0 && after[18].ds === pg.ds && after[18].topic === pg.topic && said.effects.some((e) => e.text.includes("book")),
       `${after.length} ${ma.u16(0x11bd).toString(16)}`,
     );
     const again = sayLine(makeCtx(cf, ma), 0, 0, entryPtr(ma, 0), pg.ds, false);

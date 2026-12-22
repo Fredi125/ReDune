@@ -22,7 +22,7 @@ import { sendShipment, type Shipment } from "./emperor";
 import { stopFollowing } from "./emperor";
 import { setScene } from "./sceneQueue";
 import { FINALE, VICTORY_STAGE } from "./scenes";
-import { beginWalk, CHARACTER_COUNT, CHARACTER_SIZE, CHARACTERS, finishWalk } from "./world";
+import { type Autosave, beginWalk, CHARACTER_COUNT, CHARACTER_SIZE, CHARACTERS, finishWalk } from "./world";
 
 export interface RoomEvent {
   /** who spoke */
@@ -114,8 +114,8 @@ export function departure(cf: ConditFile, mem: GameMemory, format?: Format): Roo
 }
 
 /** A step through an exit, with the characters' say on leaving and arriving. */
-export function tryWalk(cf: ConditFile, mem: GameMemory, dir: Dir, format?: Format): WalkResult | null {
-  const room = beginWalk(mem, dir);
+export function tryWalk(cf: ConditFile, mem: GameMemory, dir: Dir, format?: Format, autosave?: Autosave): WalkResult | null {
+  const room = beginWalk(mem, dir, autosave);
   if (room === null) return null;
   mem.set8(0x23, 1);
   const state = newTalkState();

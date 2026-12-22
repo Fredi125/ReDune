@@ -60,6 +60,12 @@ export function newsDue(mem: GameMemory): boolean {
   return !mem.u8(0x11c9) && mem.u8(0x2a) > 0x14 && mem.u8(0x1190) > 0;
 }
 
+/** loc_02AD8: whoever has the first news is here (the troop leader: at his place) and tells it himself. */
+export function newsInPerson(mem: GameMemory): boolean {
+  const speaker = mem.u8(0x1192);
+  return speaker < 16 && ((mem.u16(0x12) >> speaker) & 1) === 1 && (speaker !== TROOP_LEADER || mem.u16(0x1193) === mem.u16(0x114e));
+}
+
 export interface Told {
   item: NewsItem;
   /** told in person (the talk goes on with them) or seen from afar */
@@ -75,8 +81,7 @@ export function tellNews(ctx: Ctx): Told | null {
   if (!mem.u8(0x1190)) return null;
   const ax = mem.u16(0x1191);
   const item: NewsItem = { kind: ax & 0xff, speaker: ax >> 8, place: mem.u16(0x1193) };
-  const here = item.speaker < 16 && (mem.u16(0x12) >> item.speaker) & 1;
-  if (here && (item.speaker !== TROOP_LEADER || item.place === mem.u16(0x114e))) {
+  if (newsInPerson(mem)) {
     // loc_02AD8: in person
     const back = mem.u16(0x11ce);
     if (item.place) placeVars(mem, item.place);

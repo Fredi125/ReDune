@@ -19,6 +19,8 @@ export interface Film {
   height: number;
   /** smooth when it's scaled (HD pictures), sharp otherwise */
   smooth?: boolean;
+  /** its own sound (the introduction's scenes in the book) */
+  sound?: { samples: Uint8Array; rate: number };
   /** draw the moment `ms`; false once it's over */
   draw(ctx: FilmCtx, ms: number): boolean;
 }
@@ -90,6 +92,46 @@ export async function videoFilm(videos: Videos, name: string, over: ReadonlyMap<
       while (run.at < n && run.next()) moved = true;
       if (moved) putPic(ctx, run.rgba(over));
       return ms < file.frameCount * per + hold;
+    },
+  };
+}
+
+/** HNM's sound (~11111 Hz) */
+const HNM_RATE = 11111;
+/**
+ * One of the introduction's scenes, whole (loc_0B1EE): 160×95, blown up
+ * to twice that over the whole screen (the game lights every other pixel of
+ * every other row, DN386 entry 17 @0x1A91; here they're filled in smoothly).
+ */
+export async function sceneFilm(videos: Videos, name: string): Promise<Film | null> {
+  const file = await videos.get(name);
+  if (!file) return null;
+  const run = new VideoRun(file, name);
+  const per = videoFrameMs(name);
+  const small = document.createElement("canvas");
+  small.width = 160;
+  small.height = 100;
+  const at = small.getContext("2d")!;
+  const samples = file.extractSound();
+  return {
+    width: 640,
+    height: 400,
+    smooth: true,
+    sound: samples.length ? { samples, rate: HNM_RATE } : undefined,
+    draw(ctx, ms) {
+      const n = Math.min(file.frameCount - 1, Math.floor(ms / per));
+      let moved = false;
+      while (run.at < n && run.next()) moved = true;
+      if (moved) {
+        const all = run.rgba(null, 100);
+        const px = new Uint8ClampedArray(160 * 100 * 4);
+        for (let y = 0; y < 100; y++) px.set(all.subarray(y * 1280, y * 1280 + 640), y * 640);
+        at.putImageData(new ImageData(px, 160, 100), 0, 0);
+        ctx.imageSmoothingEnabled = true;
+        ctx.imageSmoothingQuality = "high";
+        ctx.drawImage(small, 0, 0, 640, 400);
+      }
+      return ms < file.frameCount * per;
     },
   };
 }

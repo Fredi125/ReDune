@@ -52,6 +52,7 @@ dune1992-re/
 │   ├── test/spots.test.ts  ← things to click in the station's, the meetings' and the villages' pictures
 │   ├── test/transitions.test.ts ← HD pictures through every screen effect, the ornithopter's flight
 │   ├── test/lateGame.test.ts, playShow.test.ts ← scenes, worms, battles, the end; the films, videos and pictures
+│   ├── test/screenPlay.test.ts ← screen effects (checksums of maps equal to the driver's), the book, logs, narrator, vision, the end
 │   └── test/codecs.test.ts ← Byte-for-byte cross-check against lib/ using gamedata (83 checks)
 ├── docs/               ← Technical documentation
 │   ├── save_format.md      ← Complete save file map
@@ -613,9 +614,20 @@ python3 tools/condit_decompiler.py samples/CONDIT.HSQ --chains
   the credits, the epidemic (`engine/epidemic.ts`), the vision after the
   Water of Life, screens held up and the map window (line actions 10 / 13),
   the mirror, the palace plan (`game/palacePlan.ts`), everybody's own face.
-  The flat map (`ui/PlayMap.tsx`) only chooses where to. Still not rebuilt:
-  autosaves, the narrator, the book's pages on screen, the screen effects
-  between rooms. **The map's info layer** (Dec 2026,
+  The flat map (`ui/PlayMap.tsx`) only chooses where to. **The last gaps**
+  (Dec 2026, docs/engine.md "The book", "Logs", "Screen effects"): the
+  original's screen effects between pictures, in HD too, ported from the
+  driver as pixel maps and checked against it step by step
+  (`game/screenFx.ts`, `fxRules.ts`, `ui/ScreenFx.tsx`; ✨ switches them off);
+  the book on the game screen (`engine/book.ts`, `game/bookDraw.ts`,
+  `ui/BookLayer.tsx`: cover, topics, pages turning, films, credits); the four
+  logs incl. the two the game saves by itself, plus "where you stopped", kept
+  in the browser as real saves (`engine/logs.ts`, `game/playLogs.ts`); the
+  narrator (`PZ/PZ<nnn>I.VOC`); news from afar over the vision; the collapse
+  and the bad endings' films (DEAD.HNM, who tells it); a place's box opening.
+  Still not rebuilt: the introduction, the Emperor's shipment shown in the
+  comm room (loc_02566), the talking heads' exact timing.
+  **The map's info layer** (Dec 2026,
   `engine/mapInfo.ts`, `ui/MapInfoLayer.tsx`; docs/engine.md): labels
   over SEE DUNE MAP (Play tab) and over the original's map screen (Game
   tab, live link: DS:0x46EB map flag, DS:0x197C view, DS:0x46EF the

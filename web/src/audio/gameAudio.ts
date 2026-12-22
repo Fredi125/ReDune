@@ -353,6 +353,38 @@ export class GameAudio {
     return { pages: out, startedAt, ms, lipStep: step };
   }
 
+  /**
+   * A film's own sound (8-bit samples): the music goes quiet for it (the game
+   * stops it, midi_func_2_0), voices and sounds stop. Call what comes back
+   * when the film is over; null when there's nothing to hear.
+   */
+  film(samples: Uint8Array, rate: number): (() => void) | null {
+    if (!this.ctx || !this.sfxBus || !this.musicBus || !samples.length) return null;
+    this.stopVoice();
+    if (this.soundNode) {
+      const old = this.soundNode;
+      this.soundNode = null;
+      old.onended = null;
+      stopNode(old);
+      this.soundOn = 0;
+    }
+    const buf = this.ctx.createBuffer(1, samples.length, rate);
+    const ch = buf.getChannelData(0);
+    for (let i = 0; i < samples.length; i++) ch[i] = (samples[i] - 128) / 128;
+    const src = this.ctx.createBufferSource();
+    src.buffer = buf;
+    src.connect(this.sfxBus);
+    this.musicBus.gain.setTargetAtTime(0, this.ctx.currentTime, 0.1);
+    src.start();
+    let over = false;
+    return () => {
+      if (over) return;
+      over = true;
+      stopNode(src);
+      if (this.ctx) this.musicBus?.gain.setTargetAtTime(this.musicVolume, this.ctx.currentTime, 0.4);
+    };
+  }
+
   /** Stop the voice speaking (a new line, leaving the talk). */
   stopVoice(): void {
     this.voiceGen++;

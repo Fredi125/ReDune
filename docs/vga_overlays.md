@@ -261,10 +261,10 @@ table @0x2468** (code offsets there are file offset + 0x100, like every
 | 0x3A | 0x25ED | palette swap, then the whole picture copied (after `loc_015A8`) |
 | 0x22 | 0x2C35 | page-flip scroll wipe (DNCDPRG @0x1527) |
 | 0x18 | 0x2BAA | vertical scroll with a band of colour 7 |
-| 0x02 | 0x294A | block reveal (`ui_transition_to_map_interface`, DNCDPRG @0x5A50) |
+| 0x02 | 0x294A | block reveal (`ui_transition_to_map_interface`, DNCDPRG @0x5A50): 8×4 blocks in a square spiral from the middle, one side of it a tick, 74 ticks |
 | 0x04 | 0x3025 | **the flip** (`loc_00EA6` / `loc_00EB9`: Paul's mirror, so every save and load): the old picture squeezed to its middle row in 8 steps, black, the new one opened the same way (below) |
-| 0x0E | 0x29B3 | page turn (the book) |
-| 0x00 | 0x2BAC | used when the globe opens (not read closely: next to 0x18's scroll) |
+| 0x0E | 0x29B3 | page turn (the book): on for DX ≥ 0, back for DX < 0; 58 steps of 3 ticks (below) |
+| 0x00 | 0x2BAC → 0x2BE6 | the globe opens (DX = 0xFFFF): the picture moves up 8 rows every 6 ticks, 152 rows, a band of colour 7 behind it and the next picture under that |
 
 When `transition` returns, the game copies the back buffer to the screen
 whole (`gfx_copy_whole_framebuf_to_screen` @0xC12A), so every effect ends on
@@ -304,13 +304,30 @@ outwards it copies `run` rows, leaves out `skip`, and so on; the rest of the
 **In place, no black.** 0x02 (the map) writes the new palette first, then
 blocks from the middle outwards; 0x08 / 0x3C change pixels one by one.
 
+**Pixel by pixel (@0x28F2 / @0x28F7).** A 15-bit shift register (CX from 1;
+`shr`, and `xor ch, 0x44` when a bit falls out) names the pixels: each turn
+copies pixel CX and, when it's still in the room's rows, CX + 0x7FFF (the
+`add si, 0x7FFE` @0x2917 comes after a `movsb`). 0x50 turns a tick for 0x3C (410
+ticks), 0x96 for 0x08 (219); pixel 0 comes last.
+
+**The page (@0x29B3).** The page is first laid out as its own back (@0x2B34):
+columns from the right as rows of 200, bottom to top, colours 0x60 / 0x61 two
+higher (the paper a little lighter), the paper copied over where Paul's head
+stands up (@0x2B91). Then the fold, a 45° line, goes 8 pixels a step from the
+lower right corner to the left edge: @0x2A8E shows the next page where it has
+passed, @0x2A38 draws the curl, a triangle of the back. Turning back runs the
+line the other way (@0x2AE4).
+
 **The rings (@0x2646).** A second table (@0x30E2, file offset) holds effects
 drawn over the picture as it stands, for `room_frame_task` (DNCDPRG @0xC0B6,
 room 4 of any place of kind < 0x20): 0x0C is ring k = 1…65 on a sietch's
 pool, an ellipse with half axes 8k and k round (176, 91), its upper half
 half as high, drawn (@0x27CE, a midpoint walk) in 4×4 blocks that take the
 colour of their corner pixel; rows 71–148 only, no block over a colour below
-0x80 or taking one from 0xF0 up. 0x0A (@0x3405) scrolls, 0x18 (@0x327E)
+0x80 or taking one from 0xF0 up. 0x0A (@0x3405) moves the vision (VIS.HSQ)
+every 6 ticks: colours 0x80–0xBF go round and a wave of 116 rows (the table
+@0x338C, up to 5 pixels aside) runs down rows 0–0x93. 6 (@0x37E4) opens a
+box in 15 XORed outlines of 3 ticks from a point, 8 closes it. 0x18 (@0x327E)
 opens the menu panel.
 
 **What the overlay does with them** (`web/src/game/hdFrames.ts`,

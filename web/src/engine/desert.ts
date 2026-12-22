@@ -263,7 +263,7 @@ function move(ctx: Ctx, map: WorldMap, dx0: number, bx0: number, dir: number, wa
  */
 function collapse(ctx: Ctx, map: WorldMap, walk: DesertWalk, notes: TravelNote[]): NonNullable<DesertStep["rescued"]> | null {
   const { mem } = ctx;
-  notes.push({ text: "you collapse: DEAD3.HNM to the WORMSUIT music (the music isn't played)", rebuilt: true });
+  notes.push({ text: "you collapse: DEAD3.HNM to the WORMSUIT music", rebuilt: true });
   passHours(ctx, 5, notes, map);
   let at = recordAt(mem, mem.u16(0x1150));
   if (!at) {

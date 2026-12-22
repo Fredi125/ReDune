@@ -15,7 +15,8 @@ import { BATTLE_STEP_MS, BattleView } from "../game/battleDraw";
 import { putPic } from "../game/films";
 import { drawStill, type Still, stillScale } from "../game/storyShots";
 import type { GameTablat } from "../game/globeRender";
-import { drawText, type MapArt, TALL_STEP } from "../game/globeScreen";
+import { drawText, GAME_TICK_HZ, type MapArt, TALL_STEP } from "../game/globeScreen";
+import { VISION_TICKS, VisionPicture } from "../game/visionDraw";
 import { drawSmallMap, heightAhead, RIDE_STEP_MS } from "../game/rideDraw";
 import { blankPic, cabinPic, cockpitPic, type Pic, PIC_H, PIC_W } from "../game/storyArt";
 import { nextRideVideo, RIDE_VIDEOS, type Videos, videoFrameMs, VideoRun } from "../game/videos";
@@ -25,8 +26,8 @@ import type { Sprite } from "../codecs/sprite";
 const LAYER = { position: "absolute", inset: 0, width: "100%", height: "100%", imageRendering: "pixelated", background: "#000" } as const;
 
 /** The desert videos' colours: SKYDN.HSQ's for the hour. */
-export function hourColours(mem: GameMemory, skydn: SpriteFile | null): Map<number, RGB> | null {
-  const t = mem.u16(2);
+export const hourColours = (mem: GameMemory, skydn: SpriteFile | null): Map<number, RGB> | null => skyColours(mem.u16(2), skydn);
+export function skyColours(t: number, skydn: SpriteFile | null): Map<number, RGB> | null {
   return skydn ? skyPalette(skydn, skyPaletteId(t & 15, (t >> 4) & 7), "SKYDN.HSQ") : null;
 }
 
@@ -55,6 +56,8 @@ export interface RideProps {
   paused: boolean;
   view: "out" | "warning" | "cabin";
   warning: number[];
+  /** the first picture is up */
+  onDrawn?: () => void;
   onStep: () => void;
   onArrive: () => void;
   onZone: (z: "warn" | "shot") => void;
@@ -79,6 +82,7 @@ export function RideLayer(props: RideProps) {
     let frameLeft = 0;
     let stepLeft = RIDE_STEP_MS;
     let shown = "";
+    let drawn = false;
     const next = () => {
       const { mem, map, flight, files } = p.current;
       id = nextRideVideo(flight.how === "worm", id || 2, flight.how === "worm" ? 0 : heightAhead(mem, map));
@@ -117,6 +121,10 @@ export function RideLayer(props: RideProps) {
       } else if (view === "cabin" && files.cab && flight.how !== "worm") pic = cabinPic(files.cab, pic);
       if (small && view === "out") drawSmallMap(pic, { mem, map, flight, ...small });
       putPic(ctx, pic);
+      if (run && !drawn) {
+        drawn = true;
+        p.current.onDrawn?.();
+      }
     };
     const tick = (now: number) => {
       if (!live) return;
@@ -229,6 +237,27 @@ export function BattleLayer({ sheet, kind, hard }: { sheet: SpriteFile; kind: nu
     return () => cancelAnimationFrame(raf);
   }, [sheet, kind]);
   return <canvas ref={ref} width={PIC_W} height={PIC_H} data-testid="play-battle" data-hard={hard ? "1" : ""} style={LAYER} />;
+}
+
+/** What Paul sees behind somebody who speaks to him from afar (game/visionDraw.ts). */
+export function VisionLayer({ file }: { file: SpriteFile }) {
+  const ref = useRef<HTMLCanvasElement>(null);
+  useEffect(() => {
+    const ctx = ref.current?.getContext("2d");
+    if (!ctx) return;
+    const pic = new VisionPicture(file);
+    const t0 = performance.now();
+    let at = -1;
+    let raf = 0;
+    const tick = () => {
+      const n = Math.floor(((performance.now() - t0) * GAME_TICK_HZ) / 1000 / VISION_TICKS);
+      if (n !== at) putPic(ctx, pic.rgba((at = n)));
+      raf = requestAnimationFrame(tick);
+    };
+    tick();
+    return () => cancelAnimationFrame(raf);
+  }, [file]);
+  return <canvas ref={ref} width={PIC_W} height={PIC_H} data-testid="play-vision" style={LAYER} />;
 }
 
 /** A still picture (the night, the kiss, the mirror), its room in HD when the profile has it. */

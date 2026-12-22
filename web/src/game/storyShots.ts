@@ -40,6 +40,8 @@ import {
   theEndPic,
 } from "./storyArt";
 import { type Videos, videoFrameMs, VideoRun } from "./videos";
+import { drawBubbleText, layoutText, LINE_STEP } from "./bubble";
+import { END_TELLER, END_VIDEO } from "../engine/ending";
 
 export interface ShotArt {
   mem: GameMemory;
@@ -131,6 +133,41 @@ export async function mirrorStill(a: ShotArt): Promise<Still | null> {
   const m = await sheet(a, "MIRROR.HSQ");
   if (!m) return null;
   return { name: "mirror", back: null, front: mirrorPic(m, await a.head("PAUL.HSQ"), paulFace(a.mem), a.mem.u16(0x10) & 0x80 ? await a.head("CHAN.HSQ") : null) };
+}
+
+/** DS:0x224C: the end's words, and DS:0x2254: the box with the one who tells it */
+const END_WORDS = { x: 0x10, y: 0, w: 0x120, h: 0x42, left: 0x48, right: 0x10, edge: 8 } as const;
+const END_BOX = { x0: 0x14, y0: 3, x1: 0x51, y1: 0x40, fill: 0xf2, line: 0xfd } as const;
+/**
+ * The game over (loc_00D8E): the last of DEAD.HNM (the sand, Paul's ring in
+ * it), the words over it without a bubble, and in a small box the one who
+ * tells it, from the two small pictures at the end of their file (DS:0x225D).
+ */
+export async function endStill(a: ShotArt, videos: Videos, reason: number, tall: GameFont, words: readonly number[], screen: ReadonlyMap<number, RGB> | null): Promise<Still | null> {
+  const film = await videos.get(END_VIDEO);
+  if (!film) return null;
+  const run = new VideoRun(film, END_VIDEO);
+  while (run.next());
+  const pic = run.rgba(null, PIC_H);
+  // the colours the video doesn't set are the screen's from before
+  const colour = (c: number): RGB => {
+    const own: RGB = [run.pal[c * 3], run.pal[c * 3 + 1], run.pal[c * 3 + 2]];
+    return own.some((v) => v) ? own : screen?.get(c) ?? own;
+  };
+  const around = new Map(Array.from({ length: 256 }, (_, c) => [c, colour(c)] as const));
+  const put = (x: number, y: number, c: RGB) => x >= 0 && y >= 0 && x < PIC_W && y < PIC_H && pic.set([...c, 255], (y * PIC_W + x) * 4);
+  const w = END_WORDS;
+  const lines = layoutText(tall, words, w.w - w.left - w.right);
+  const y0 = w.y + w.edge + Math.max(0, (w.h - 2 * w.edge - lines.length * LINE_STEP) >> 1);
+  drawBubbleText(tall, { rect: { x: w.x, y: w.y, w: w.w, h: w.h }, lines, x: w.x + w.left, y: y0 }, (x, y, c) => put(x, y, colour(c)));
+  const who = END_TELLER[reason];
+  const head = who === undefined ? null : await sheet(a, portraitOf(who) ?? "");
+  if (head) {
+    const b = END_BOX;
+    for (let y = b.y0; y < b.y1; y++) for (let x = b.x0; x < b.x1; x++) put(x, y, colour(y === b.y0 || y === b.y1 - 1 || x === b.x0 || x === b.x1 - 1 ? b.line : b.fill));
+    for (const n of [head.count - 3, head.count - 2]) putSprite(pic, head, n, b.x0 + 1, b.y0 + 1, around);
+  }
+  return { name: "dead", back: null, front: pic };
 }
 
 interface Slide {

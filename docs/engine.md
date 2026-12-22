@@ -27,7 +27,9 @@ would have saved, and loads in it.
 | The random numbers | `engine/random.ts` | `rand_masked` @0xE3B7, `rand` @0xE3CC |
 | "Come with me" / "Stay here" | `Talk.follow` / `Talk.stay` | loc_095C1 @0x95C1, loc_09533 @0x9533, loc_0956D, loc_01E01 |
 | The story's chapters (GameStage, what each new stage changes) | `engine/story.ts` `setGamePhase` | `set_game_phase` @0x121F, its table @0x11E7 |
-| The book | `bookPages`, `addBookPage` | page list at CS:0xAA, end DS:0x11BD; shown by loc_0B039 @0xB039 |
+| The book: its pages, topics, turning, films | `bookPages`, `addBookPage`; `engine/book.ts`; `game/bookDraw.ts`, `ui/BookLayer.tsx` | page list at CS:0xAA, end DS:0x11BD; loc_0B039 @0xB039, menu DS:0x2032, clicks DS:0x1E28…0x1E60, films DS:0x2426 |
+| The four logs, the saves the game makes by itself, SAVE / LOAD / RESTART / EXIT GAME | `engine/logs.ts`, `world.ts` `Autosave`, `game/playLogs.ts` | `create_save_cl` @0xB389, @0x3F72, @0x3F88, menus DS:0x207A, 0x208A, 0x20A2, 0x20B6, 0x20C2 |
+| The screen effects between pictures, in HD too | `game/screenFx.ts`, `fxRules.ts`, `ui/ScreenFx.tsx` | `transition` @0xC108 → DN386 @0x24A6 (docs/vga_overlays.md) |
 | Messages and news | `addMessage` / `addNews` | loc_026DA @0x26DA, loc_029F0 @0x29F0, loc_02A51 @0x2A51 |
 | Charisma (and the troops' motivation with it) | `increaseCharisma` | `increase_charisma` @0x6F78 |
 | Conditions | `conditionHolds` (CONDIT VM) | `evaluate_condition_ax` @0xA396 |
@@ -232,11 +234,47 @@ record from DS:0x10D8 (ends at a byte 0xFF):
 
 Each page is a word in the saved CS block (CS:0xAA, 0xA2 bytes, before the
 dialogue table in the save): `(line − 0xAA78) / 4 | speaker << 11`, ending
-at DS:0x11BD (a 0 word after the last). The book shows the chapter's title
-(COMMAND string 0x103 + chapter), then per page "And the Duke said to Paul:"
-(string 0xF3 + speaker; nothing for the narrator, 0x10) and the line's
-phrase. The narrator's pages come from entry 135 (`bookMessage`), said
-silently whenever the stage changes.
+at DS:0x11BD (a 0 word after the last). The narrator's pages come from entry
+135 (`bookMessage`), said silently whenever the stage changes.
+
+A click on the book in the panel opens it over the picture (`BookLayer`):
+
+* **The cover** (BOOK.HSQ picture 0) and the menu DS:0x2032: ALL TOPICS,
+  PAUL ON DUNE, SPICE, THE FREMEN (dim while they have no page), Close book.
+  A page's topic is its line's byte 2 & 0x1C (4, 8, 0x0C; 0 = none): a topic
+  opens at its first page and turns only its own.
+* **Turning**: the open book in the panel, left half back (DS:0x1E28), right
+  half on (DS:0x1E36), its edges close it (DS:0x1E44 / 0x1E60); ← → and a
+  click on the page's halves are ours.
+* **A page** (loc_0B039): the paper is picture 3 tiled over 320×152 with an
+  edge of colour 0x53; "And the Duke said to Paul:" (string 0xF3 + speaker;
+  nothing for the narrator, 0x10) and the line, in the tall font, colour
+  0x64, straight on both sides and centred up and down between the margins
+  0x3C / 0x32 / 10 / 10 (DS:0x2265). A, D, E, L, O, P, S, T and U are painted
+  as first letters (pictures 5–0x0D, widths @0xD0DA), an ornament (4) under
+  the words, the topic at (0xFA, 0x8B) from page 2, the number at (0x132, 3).
+* **Films**: twelve pages have one (DS:0x2426 → videos 0x19–0x24: IRULAN,
+  SEQA, L, M, P, G, J, K, I, D, N, R), shown as a strip in the corner
+  (pictures 0x0E + n); a click on it plays the film. After the last page:
+  CREDITS.HNM.
+
+### Logs: saving and loading
+
+The game has four logs, DUNE37S1…S4.SAV. **Two are yours**: SAVE GAME /
+LOAD GAME at the mirror, on the globe and at the end, with their day and time
+written into the line ("Log 1: DAY  5 /  4.30 p.m.", loc_0B2CD; the sixteen
+times of a day are string 0x117), then " SAVE SUCCESSFUL" for 300 ticks. **Two
+it saves by itself** as you walk in from outside, before anybody speaks:
+LAST ENTERING INTO A PLACE on every such step (DS:0x0B = 1, @0x3F72), and
+LAST ENTERING NEW SIETCH the first time you walk into a place (its record's
++0x0A bit 0x10, @0x3F88). `beginWalk` calls `autosave` at the same two spots.
+
+The Play tab keeps them in the browser (`redune.play.log.<slot>`), and one of
+ours: **where you stopped**, kept up to date while you play, so a closed or
+reloaded page loses nothing. The 📜 buttons list what's kept; ⤓ downloads any
+of them as a real save, which loads in the original. RESTART GAME goes back to
+the save you opened (the game's own beginning isn't in a save). EXIT GAME asks
+first, like the game (DS:0x20B6), and closes the save.
 
 ### The story's chapters
 
@@ -414,7 +452,7 @@ picked by `((lat << 8 | fraction) ^ lon) + 1` modulo 19 or 10. All under
 the SKYDN sky for the hour.
 
 The menu out there (loc_02FAA): SEE DUNE MAP, CALL A WORM (from stage
-0x4F; riding a worm isn't rebuilt), WAIT FOR EVENING before hour 11 (to
+0x4F), WAIT FOR EVENING before hour 11 (to
 hour 12) or WAIT FOR MORNING after (to the next day's hour 0).
 
 **Longer walks** (rebuilt game only): a profile's `WORLD/DESERT.JSON`
@@ -1515,8 +1553,41 @@ next page, ↑ ↓ and Enter or a click for a choice, Esc to leave; by touch the
 first tap says, the second does. The small notes over the running game are
 strips of the bubble.
 
-**Ours, not the game's yet**: the talking heads' timing and the book
-(BOOK.HSQ's cover only: the page layout isn't decoded).
+**Ours, not the game's yet**: the talking heads' timing.
+
+### Screen effects
+
+The original draws the next screen out of sight and lets an effect bring it on
+(`transition` @0xC108 with a number → the driver's table @0x2468).
+`game/screenFx.ts` ports the ones the game uses here as **maps**: for each step,
+which pixel of the picture before or after each of the 320×200 shows. So an
+HD picture dissolves, flips or turns like the original, in its own detail
+(`paintFx`). `ui/ScreenFx.tsx` lies over the screen: when what's shown changes
+(`look`) it holds a copy of the screen as it was until the next one is drawn,
+then runs the effect between them; clicks go through it.
+
+| Change | Effect | From |
+|---|---|---|
+| a room in lamp light ↔ one lit by the sky; off the ground → on the way | 0x10, the room's rows | `loc_02DFB` (DS:0x46DF), @0x47BA |
+| room ↔ map; the book opens, closes, plays a film; waking up after a collapse | 0x34, the whole screen | @0x5A2D, @0x18A8, @0xAEFA, @0x3765 |
+| map → globe / globe → map | 0x00 slides up / 0x02 blocks from the middle | @0xB8DB / @0x5A50 |
+| Paul's mirror | 0x04, the flip | loc_00EA6 / loc_00EB9 |
+| a page of the book | 0x0E, turned on or back | @0xB02C |
+| collapsing; a message in the comm room | 0x3C; 0x08, pixel by pixel | loc_00E77; @0x28B2 |
+| Paul's visions | 0x28 and 0x26 (pulses), 0x06 | loc_02B2A |
+
+Between two rooms in the same light there's none, as in the game. ✨ in the
+header switches them off (off from the start when the system asks for less
+motion). **Checked** against the real driver run in an x86 emulator: every
+step of the dissolves, blocks, slide, flip, both page turns (58 steps each) and
+both pixel-by-pixel ones (410 and 219 steps) has no pixel different; the
+mosaics match in every band the driver had finished drawing.
+
+**News from afar** (loc_02B2A): when whoever tells it is in the room, it's
+said on the spot; else the room pulses after 0x32 and 0xFA ticks and at 0x1C2
+the vision opens: VIS.HSQ with its colours
+0x80–0xBF going round and a wave running down it (`visionDraw.ts`: the
+driver's table @0x338C), the teller's face and words over it.
 
 ### The map screen and the globe
 
@@ -1905,8 +1976,9 @@ the map in `ui/PlayGlobe.tsx`.
 * **GO THERE FLYING AN ORNI** (0x50DB) / **GO THERE RIDING A WORM**
   (0x50EA, out in the desert once DS:0x0A bit 6 is set): leaves the map and
   sets off for the place. **Cancel / Esc**: the box closed.
-* **Ours / not done**: the box appears at once (the game grows it out,
-  loc_0C0E8 → DN386 0x392D).
+* **Opening** (loc_0C0E8 → the driver's second table, 6 @0x37E4): 15
+  outlines XORed over the map, 3 ticks each, from the marker to the box
+  (`growingBox`). Closing runs them backwards in the game; ours just goes.
 * **Checked**: tests on Stilgar.SAV (the levels of all its places, the
   layout, water, palaces, battles, the menus, drawing with ONMAP and
   DNCHAR); in the browser at 2× and at the game's size: opening, a click
@@ -2153,7 +2225,7 @@ The jobs:
   no one left is taken prisoner (30–157 men back, lost) and, with no
   attacker left, the place is theirs again (loc_074B6). At the Harkonnens'
   palace (DS:0x11C) the war is won: DS:0xC2 + 1, every cell of theirs
-  yours, message 0x0A (the end itself isn't rebuilt).
+  yours, message 0x0A (the finale: "Journeys, battles and scenes on the screen").
 * **Ecology** (loc_07693): the first hour the place starts green (+0x0A
   bit 0, its spice gone, centre +0x0C / +0x0E, radius +0x0B = 4); then +
   ecology skill / 4 an hour in +0x0F, and when it runs over: ecology
@@ -2271,7 +2343,8 @@ and arrive; the sietch gets +0x0A |= 2, every troop there attacks, the
 characters there move to its first room (loc_040AE), and the news
 0x0F0C ("The Harkonnens are attacking -!", 0x0F0D with the prospectors
 there). If you're at that sietch, DS:4 = its first room, DS:0x0B = 1,
-DS:0x2B = 1: the battle round you (loc_06144) isn't rebuilt.
+DS:0x2B = 1: the battle round you (loc_06144; "Journeys, battles and scenes on
+the screen").
 
 #### News (`engine/news.ts`)
 
@@ -2389,8 +2462,18 @@ Enter or Esc skips one).
   the zone alone and with company, a worm from the menu and from a place's
   box, a battle lost and one won, the comm room and Chani's scenes, the
   whole ending, the vision, the mirror, the plan, Duncan's tablet, the map
-  window. The pace, the fades and how long a massive attack shows are ours;
-  not compared with the original running.
+  window. The pace and how long a massive attack shows are ours; not
+  compared with the original running.
+* **Collapsing in the desert** (loc_00E77): DEAD3.HNM to the WORMSUIT song,
+  each frame brought on pixel by pixel (0x3C, 410 ticks), then through black
+  into the room where you wake.
+* **When the story ends badly** (loc_00D8E): the clock goes to a morning
+  (DS:2 = 0x16C5), DEAD.HNM (Paul turns to sand, only the ring is left) to
+  WORMSUIT, and on its last picture who tells it: his small portrait (two
+  59×59 pictures near the end of each head's file) in a box at (20, 3), his
+  words beside it with no bubble (DS:0x224C). The teller by reason
+  (DS:0x225D): the captain when you're shot down, Stilgar, Feyd, the Baron,
+  the Emperor. Then RESTART (DEAD2.HNM, the same film backwards), LOAD, EXIT.
 
 ### Music and sounds
 
@@ -2427,10 +2510,11 @@ time): a page of the book (2, @0xB031), water dripping in sietch room 4
 (4: room_frame_task @0xC0B6 runs the colour cycle every 12 ticks and drips
 when it comes round; here every 3.8 s, the period isn't checked), a
 harvester at work in a view (5, @0x4D45), taking off (6, @0x47F6), landing
-(7, @0x4904; our "there at once" cuts the take-off short). Not played yet,
-the scenes they belong to aren't rebuilt: 1 (a scripted scene, @0x2638),
-3 (the night attack, @0x0B1E), 8 (the worm ride, @0x4924), 9 / 10 (the
-comm room's screen off / on, @0x277B / @0x28BD).
+(7, @0x4904; our "there at once" cuts the take-off short), a scripted scene
+(1, @0x2638), a battle (3, the night attack's @0x0B1E), a worm coming up (8,
+@0x4924), the comm room's screen off / on (9 / 10, @0x277B / @0x28BD).
+A film's own sound plays with it, the music quiet meanwhile
+(`GameAudio.film`).
 
 ### Voices
 
@@ -2479,9 +2563,15 @@ box shows while you pick MOVE TROOP's destination (loc_080DF, COMMAND 0x54 /
 0x10A + DS:0xD810), PO15EI / PO15FI.VOC (`promptVoice`). His face in the
 box moves with the voice (speaker < 0x10, loc_09F1C), cut to the same
 square as at rest; CUT CONTACT or leaving the map stops him. All 26 lines
-the leaders say on Stilgar.SAV's map have their file. Not yet: the
-narrator's lines told by a companion (DS:0x47DC, 0x3E8 up) and the
-narrator's COMMAND strings (loc_0AB4F, the PZ folder).
+the leaders say on Stilgar.SAV's map have their file.
+
+**The narrator** (loc_0AB4F, speaker 0x19) says the COMMAND strings,
+`PZ/PZ<nnn>I.VOC` with nnn = the string's number, 105 files: 0x2A new
+messages, 0x2B old ones, 0x1A + the sender for one of them, 0x29 leaving them,
+0x27 a call coming in; 0x2BC as the flying map opens, 0x2BC + ((region − 1)
+<< 4 | subregion) the place you set off for, 0x2AC + the eighth of the circle
+for a heading. The game has no recording for one place, Habbanya-Harg. Not
+yet: his lines told by a companion (DS:0x47DC, 0x3E8 up).
 
 ### HD pictures
 
@@ -2681,10 +2771,9 @@ it there (Habbanya-Pyort, look 5). Not yet checked with the real game.
 
 ## Not rebuilt yet
 
-* The end's own picture beyond its text (when the story ends badly).
-* On the map screen: the place's box growing out.
-* Autosaves; the music on collapsing (WORMSUIT).
-* The screen effects between rooms (the Game tab has the original's).
-* The narrator's voice (see Voices);
-  the talking heads' timing; the book's
-  pages (its cover only).
+* The Emperor's shipment shown in the comm room (loc_02566: its pictures and
+  effects 0x08 / 0x06; what's sent and what he says is there).
+* The game's own beginning (the introduction; RESTART GAME goes back to the
+  save you opened).
+* The talking heads' exact timing; how a troop leader's box opens on the map
+  (the driver's second table, 2 @0x350E) and boxes closing in outlines.

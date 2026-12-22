@@ -100,7 +100,10 @@ import {
   viewRgba,
   xorLegendBox,
   xorOutline,
+  BOX_STEP_TICKS,
+  BOX_STEPS,
   drawPlaceBox,
+  growingBox,
   drawTroopBox,
 } from "../game/globeScreen";
 import { PANEL_HEAD_TOP, type PanelArt, type PanelHit } from "../game/panelRender";
@@ -237,6 +240,8 @@ export interface PlayGlobeProps {
   scenePal: Map<number, RGB> | null;
   porPal: Map<number, RGB> | null;
   strItem: (e: MenuEntry, run: () => void) => MenuItem;
+  /** a menu of the Play tab's in place of these screens' own (LOAD GAME, SAVE GAME, EXIT GAME) */
+  menu?: MenuItem[] | null;
   /** a COMMAND string's bytes (null when COMMAND isn't loaded) */
   raw: (str: number) => ArrayLike<number> | null;
   lang: number;
@@ -509,6 +514,12 @@ export function PlayGlobe(props: PlayGlobeProps) {
           }
         } else {
           if (s.info > 0 && --s.info === 0) s.dirty = true;
+          const o = opening.current;
+          if (o.step < BOX_STEPS && ++o.clock >= BOX_STEP_TICKS) {
+            o.clock = 0;
+            o.step++;
+            s.dirty = true;
+          }
           // loc_06B34 every 15 ticks; the figures on every fourth run
           if (++s.taskClock >= MAP_TASK_TICKS) {
             s.taskClock = 0;
@@ -531,6 +542,10 @@ export function PlayGlobe(props: PlayGlobeProps) {
   const placeSpot = screen === "map" && placeShown !== null ? (placeSpots.find((p) => p.place.ds === placeShown) ?? null) : null;
   const placeView = placeSpot ? placeBoxView(mem, placeSpot, (sp) => assets.onmap.size(sp)) : null;
   const placeEntries = placeSpot ? placeMenu(mem, placeSpot.place.ds) : null;
+  // loc_05F6C: it opens out of the place's marker (on the game's own screen)
+  const opening = useRef({ ds: null as number | null, step: BOX_STEPS, clock: 0 });
+  const boxDs = placeSpot?.place.ds ?? null;
+  if (opening.current.ds !== boxDs) opening.current = { ds: boxDs, step: boxDs === null || wideMap ? BOX_STEPS : 0, clock: 0 };
   const placeText = () =>
     placeView && {
       type: raw(placeView.type.str),
@@ -638,7 +653,10 @@ export function PlayGlobe(props: PlayGlobeProps) {
         if (equipView) drawEquipmentPanels(fb, assets.onmap, assets.tall, equipView);
         if (!talkView && !windowUp && st.current.info > 0 && infoCodes) drawMapInfo(fb, assets.tall, infoCodes);
         const pt = placeText();
-        if (placeView && pt) drawPlaceBox(fb, assets.onmap, assets.tall, assets.small, placeView, pt);
+        if (placeView && placeSpot && opening.current.step < BOX_STEPS) {
+          const o = growingBox(placeSpot.x - 2, placeSpot.y - 2, placeView.rect, opening.current.step + 1);
+          xorOutline(fb, o.x, o.y, o.w, o.h);
+        } else if (placeView && pt) drawPlaceBox(fb, assets.onmap, assets.tall, assets.small, placeView, pt);
         if (troopBox) drawTroopBox(fb, assets.onmap, assets.small ?? assets.tall, troopBox.view, troopBox.texts, troopBox.none);
       };
       pal = mapPal;
@@ -1085,12 +1103,13 @@ export function PlayGlobe(props: PlayGlobeProps) {
   const gs = globeRef.current;
   const orderMenu: MenuEntry[] | null =
     order?.kind === "occupation" ? order.menu : order?.kind === "move" ? moveMenu(order.pick) : order?.kind === "equipment" ? [{ str: 0xa1, cmd: "equipmentDone" }] : null;
-  const items: MenuItem[] =
+  const own = (): MenuItem[] =>
     screen === "map"
       ? (placeEntries ?? orderMenu ?? (contact && !released ? troopMenu(mem, map, contact.troop, orderedFromRoom(mem)) : mapMenu(mem))).map((e) => props.strItem(e, () => runEntry(e)))
       : overGlobe
         ? GLOBE_HOVER_MENU.map((e) => ({ ...props.strItem(e, () => {}), lit: true }))
         : globeMenu(!!gs?.results).map((e) => props.strItem(e, () => runEntry(e)));
+  const items = props.menu ?? own();
 
   // the keys: arrows scroll the map / tilt and turn the globe, Esc leaves
   useEffect(() => {

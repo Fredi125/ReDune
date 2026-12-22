@@ -293,30 +293,39 @@ export function roomInfo(mem: GameMemory): RoomInfo | null {
  * @0x40C3: records with flag 0x40 take the new DS:4 / DS:6), then the room
  * changes (DS:4, DS:0x0B/0x0D = this and the previous room, DS:0x0C).
  * In between, the characters in the room may stop you (DS:0x23 = 1): that's
- * events.ts `tryWalk`; this walks without asking. The game also autosaves
- * here (not rebuilt).
+ * events.ts `tryWalk`; this walks without asking.
  */
-export function walk(mem: GameMemory, dir: Dir): boolean {
-  const room = beginWalk(mem, dir);
+export function walk(mem: GameMemory, dir: Dir, autosave?: Autosave): boolean {
+  const room = beginWalk(mem, dir, autosave);
   if (room === null) return false;
   finishWalk(mem, room);
   return true;
 }
 
+/**
+ * The game saves by itself as you walk in (create_save_cl @0xB389): log 3,
+ * LAST ENTERING INTO A PLACE, on every step from a place's outside (DS:0x0B =
+ * 1: @0x3F72), and log 4, LAST ENTERING NEW SIETCH, the first time you walk
+ * on at a place (@0x3F88). engine/logs.ts keeps them.
+ */
+export type Autosave = (log: 2 | 3) => void;
+
 /** The first half of a step: the visited flags and DS:0x0C = the room you're heading for. */
-export function beginWalk(mem: GameMemory, dir: Dir): number | null {
+export function beginWalk(mem: GameMemory, dir: Dir, autosave?: Autosave): number | null {
   // loc_02FFB: nobody walks in the middle of a battle
   if (mem.u8(0x2b)) return null;
   const info = roomInfo(mem);
   const way = info?.ways[dir];
   if (!way || way.kind !== "room") return null;
   const p = place(mem);
+  if (mem.u8(0x0b) === 1) autosave?.(2);
   mem.set8(0x26, 0);
   const loc = LOCATION_BASE + LOCATION_SIZE * p.location;
   if (mem.has(loc, LOCATION_SIZE) && !(mem.u8(loc + 0x0a) & 0x10)) {
     mem.set8(loc + 0x0a, mem.u8(loc + 0x0a) | 0x10);
     if (p.kind < 0x20) mem.set8(0x25, mem.u8(0x25) + 1);
     mem.set8(0x26, 0xff);
+    autosave?.(3);
   }
   mem.set8(0x0c, way.room);
   return way.room;

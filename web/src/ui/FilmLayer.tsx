@@ -4,9 +4,10 @@
  * 320×200, over the panel too); a click or a key skips it.
  */
 import { useEffect, useRef } from "react";
+import type { GameAudio } from "../audio/gameAudio";
 import type { Film } from "../game/films";
 
-export function FilmLayer({ film, onDone, name = "" }: { film: Film; onDone: () => void; name?: string }) {
+export function FilmLayer({ film, onDone, name = "", audio }: { film: Film; onDone: () => void; name?: string; audio?: GameAudio }) {
   const ref = useRef<HTMLCanvasElement>(null);
   const done = useRef(onDone);
   done.current = onDone;
@@ -16,6 +17,7 @@ export function FilmLayer({ film, onDone, name = "" }: { film: Film; onDone: () 
     c.width = film.width;
     c.height = film.height;
     const ctx = c.getContext("2d")!;
+    const quiet = film.sound && audio ? audio.film(film.sound.samples, film.sound.rate) : null;
     const t0 = performance.now();
     let raf = 0;
     let over = false;
@@ -39,6 +41,7 @@ export function FilmLayer({ film, onDone, name = "" }: { film: Film; onDone: () 
     window.addEventListener("keydown", key, true);
     return () => {
       over = true;
+      quiet?.();
       cancelAnimationFrame(raf);
       window.removeEventListener("keydown", key, true);
     };

@@ -578,7 +578,9 @@ FRM1–3, PAUL) animation n − 1 is face n's (DS:0x47D0; loc_0994F), and HARK's
 5–9 are the captain in chains (DS:0xF0). Box widths: LETO 148, JESS
 175, HAWA 179, IDAH 205, GURN 173, STIL 186, KYNE 256, CHAN 175, HARA 202,
 BARO 154, FEYD 187, EMPR 175, HARK 133, SMUG 143, FRM1 198, FRM2 188, FRM3
-149, PAUL 318. CHANKISS and PERS have no block. The Rooms tab exports the
+149, PAUL 318. CHANKISS and PERS have no block. Entries count − 3 and count − 2
+of a head's sheet are its small portrait (59×59, the second drawn over the
+first), shown beside the words when the story ends badly (loc_00D8E). The Rooms tab exports the
 close-up at rest (⤓ close-up) as a reference for HD character pictures.
 
 ### File Categories
@@ -586,6 +588,9 @@ close-up at rest (⤓ close-up) as a reference for HD character pictures.
 - **Portraits**: CHAN (42×26 thumbs + 120×94 main), EMPR, FEYD, GURN, STIL, etc.
 - **UI/Icons**: GENERIC (91 sprites), ICONES (77), ONMAP (155×15x15)
 - **Scenes**: BACK (320×152), BOOK, FRESK, FRM1-3, MIRROR, STARS
+- **BOOK.HSQ**: 0 the cover (320×150), 3 the paper (a tile), 4 the ornament,
+  5–0x0D the painted letters A D E L O P S T U, 0x0E on the strips of film, one
+  per page with a video (`web/src/game/bookDraw.ts`; docs/engine.md "The book")
 
 Reference: `tools/sprite_decoder.py`, OpenRakis `dunespr.c`
 
@@ -814,7 +819,7 @@ uint8:     salt
 
 | Category | Files | Resolution | Audio | Description |
 |----------|-------|------------|-------|-------------|
-| Intro sequences | SEQ[ABDDGIJKMNPQR] | 160×95 | Yes | Cutscene videos with dialogue |
+| Intro sequences | SEQ[ABDDGIJKMNPQR] | 160×95 | Yes | Cutscene videos with dialogue; the book's films (videos ≥ 0x19: DN386 entry 17 @0x1A91 draws them twice as big, on every other pixel of every other row) |
 | Cryo logo | CRYO, CRYO2 | 320×139-200 | No | Publisher splash screens |
 | Virgin logo | VIRGIN | 320×200 | No | Publisher animation |
 | Title | TITLE, PRESENT | 320×200 | No | Title sequence, zoom effects |

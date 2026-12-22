@@ -217,16 +217,19 @@ export interface BookPage {
   id: number;
   /** DS address of the line */
   ds: number;
-  /** 1 Paul Atreides, 2 Spice, 3 The Fremen (COMMAND strings 0x104–0x106) */
-  chapter: number;
+  /** what it's about: 1 Paul Atreides, 2 Spice, 3 The Fremen (COMMAND strings 0x104–0x106), 0 neither */
+  topic: number;
+  /** the word in the list (bits 0–10 the line, 11–15 who says it) */
+  word: number;
   phrase: number;
   part: 1 | 2;
 }
 
 /**
- * The book's pages (CS:0xAA up to DS:0x11BD): each is a line, shown under
- * the chapter title COMMAND 0x103 + chapter, after COMMAND 0xF3 + id ("Duncan
- * Idaho told Paul:"), with the line's phrase (loc_0B039 @0xB039).
+ * The book's pages (CS:0xAA up to DS:0x11BD): each is a line, with its topic
+ * COMMAND 0x103 + topic at the foot, after COMMAND 0xF3 + id ("Duncan Idaho
+ * told Paul:") the line's phrase (loc_0B039 @0xB039). engine/book.ts turns
+ * them, game/bookDraw.ts draws them.
  */
 export function bookPages(mem: GameMemory): BookPage[] {
   const end = mem.u16(BOOK_END);
@@ -238,7 +241,7 @@ export function bookPages(mem: GameMemory): BookPage[] {
     const ds = LINE_BASE + 4 * (w & 0x7ff);
     if (!mem.has(ds, 4)) continue;
     const b2 = mem.u8(ds + 2);
-    out.push({ n: out.length + 1, id: w >> 11, ds, chapter: (b2 >> 2) & 3, phrase: ((b2 & 3) << 8) | mem.u8(ds + 3), part: ds < split ? 1 : 2 });
+    out.push({ n: out.length + 1, id: w >> 11, ds, word: w, topic: (b2 >> 2) & 3, phrase: ((b2 & 3) << 8) | mem.u8(ds + 3), part: ds < split ? 1 : 2 });
   }
   return out;
 }

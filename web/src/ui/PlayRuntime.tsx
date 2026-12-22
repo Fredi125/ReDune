@@ -26,7 +26,7 @@ import { createAssetSource } from "../game/assetSource";
 import { loadGameFiles } from "../game/store";
 import { EXTRA_DS, EXTRA_FIRST, GameMemory } from "../engine/memory";
 import { decodeMap } from "../codecs/map";
-import { type Bound, canCallWorm, canTakeOrnithopter, type Flight, fly, headingOnly, land, mapPosition, nearestKnown, rideWorm, setCourse, takeOff, WorldMap, ZONE_STEPS } from "../engine/travel";
+import { type Bound, canCallWorm, canTakeOrnithopter, type Flight, fly, headingOnly, headingTo, land, mapPosition, nearestKnown, rideWorm, setCourse, takeOff, WorldMap, ZONE_STEPS } from "../engine/travel";
 import { installPlaces, parsePlaces, PLACES_PATH } from "../engine/places";
 import { roomEvent } from "../engine/events";
 import { makeCtx } from "../engine/talk";
@@ -37,8 +37,15 @@ import { characters, gameTime, inRoom, location, locations, place, roomInfo } fr
 import { ACTION_NAMES, bookPages, conditionHolds, DIALOGUE_ENTRIES, entryPtr, ITEMS, kg, phraseIndex, SMUGGLER, smugglers, Talk, type Effect, type Line } from "../engine/talk";
 import { departure, tryWalk, type RoomEvent } from "../engine/events";
 import { closeMessage, messageList, readMessage, shipmentsCanStart, startShipments, type Message, type ReadMessage } from "../engine/emperor";
-import { clearEnd, endCommand, END_MENU, END_REASONS, gameEnd } from "../engine/ending";
-import { newsDue, tellNews, tripLine } from "../engine/news";
+import { clearEnd, endCommand, END_MENU, END_REASONS, END_TIME, END_VIDEO, EXIT_MENU, gameEnd, RESTART_VIDEO } from "../engine/ending";
+import { BOOK_FILMS, BOOK_TOPICS, type BookPlace, openTopic, pageFilm, STR_CLOSE_BOOK, topicsOpen, turnPage } from "../engine/book";
+import { LOG_FILES, LOG_STRINGS, logDay, logLine, type LogSlot, logTime, SAVED_TICKS, STR_SAVED, STR_SAVE_ERROR, STR_TIMES } from "../engine/logs";
+import { messageNarrator, NARRATOR, narratorPages, placeNarrator, wayNarrator } from "../engine/voice";
+import { BookArt, PAPER, PAPER_BACK, type PageText } from "../game/bookDraw";
+import { browserLogs, PLAY_SLOTS, type PlayLog, type PlaySlot } from "../game/playLogs";
+import type { Look } from "../game/fxRules";
+import type { FxName } from "../game/screenFx";
+import { newsDue, newsInPerson, tellNews, tripLine } from "../engine/news";
 import { characterLook, emptyRoomAt, figureRecord, OWNER_FIGURE, portraitFace, renderScene, renderView, sceneRgba, SceneFiles, type Scene } from "../engine/scene";
 import { harvesterShown } from "../engine/vehicles";
 import { hdTargetOf, indexPlayHd, placePicturePath, PlayHd, type HdFrame } from "../game/playHd";
@@ -107,11 +114,10 @@ import { GameAudio, type MusicMode } from "../audio/gameAudio";
 import { useLineVoice, voiceMouth } from "./useLineVoice";
 import { chooseTroopPerson, clearOrdersFromRoom, ordersFromRoom } from "../engine/roomTroops";
 import { dripsHere, musicFor, SFX, SITUATION_NAMES, SOUND_NAMES } from "../engine/music";
-import { compass as compassOf, dayLabel, followerFaces, HEAD_UP, MENU_LINES, MIXER_MENU, menuPage, STR_OTHERS, sunMoon, talkMenu, walkMenu, type MenuEntry } from "../engine/panel";
+import { compass as compassOf, dayLabel, followerFaces, HEAD_UP, MENU_LINES, MIXER_MENU, menuPage, STR_OTHERS, sunMoon, talkMenu, walkMenu, BOOK_CONTROLS, type MenuEntry } from "../engine/panel";
 import { PANEL_HEAD_TOP, PANEL_TOP, PanelArt, panelPalette, type Frieze, type PanelHit } from "../game/panelRender";
 import { dncharFonts, gameCodes, type GameFont } from "../codecs/font";
 import type { RGB } from "../codecs/sprite";
-import { decodeSprite } from "../codecs/sprite";
 import { portraitOf } from "../game/hdPrompts";
 import { BUBBLE_TILE, bubbleCodes, drawBubble, drawBubbleText, linesOver, noteBubble, speechBubble } from "../game/bubble";
 import { BubbleLabel, BubbleLayer, itemWords } from "./QuestScreen";
@@ -120,10 +126,12 @@ import { type GameScreen, PlayGlobe, useGlobeAssets } from "./PlayGlobe";
 import { downloadBytes, fetchGame, hex, Panel, Tag } from "./shared";
 import { StatusPanel } from "./StatusPanel";
 import { FilmLayer } from "./FilmLayer";
-import { BattleLayer, hourColours, RideLayer, StillLayer } from "./PlayShow";
+import { BookLayer } from "./BookLayer";
+import { ScreenFx } from "./ScreenFx";
+import { BattleLayer, hourColours, skyColours, RideLayer, StillLayer, VisionLayer } from "./PlayShow";
 import { useShowFiles } from "./showFiles";
-import { type Film, flightFilm, videoFilm } from "../game/films";
-import { castFilm, endFilm, mirrorStill, type ShotArt, shotStill, type Still, visionFilm } from "../game/storyShots";
+import { type Film, flightFilm, sceneFilm, videoFilm } from "../game/films";
+import { castFilm, endFilm, endStill, mirrorStill, type ShotArt, shotStill, type Still, visionFilm } from "../game/storyShots";
 import { arrivalVideo, RIDE_VIDEOS } from "../game/videos";
 import { drawPlaceWindow, PLACE_WINDOW } from "../game/rideDraw";
 import { canSeePlan, drawPalacePlan } from "../game/palacePlan";
@@ -192,8 +200,8 @@ type MenuMode =
   | { kind: "messages"; seen: boolean }
   /** a message read: " Viewed" / " WHAT ? " */
   | { kind: "message"; id: number; read: ReadMessage }
-  /** news seen from afar (loc_02BD2): the speaker's close-up, a moment */
-  | { kind: "news"; id: number }
+  /** news seen from afar (loc_02BD2): the speaker's close-up over the vision (`afar`), a moment; or somebody's goodbye */
+  | { kind: "news"; id: number; afar?: boolean }
   /** a scripted scene (engine/scenes.ts): Continue... / WHAT ? */
   | { kind: "scene" }
   /** on the way: whoever is with you has spotted a place (loc_04101) */
@@ -204,11 +212,27 @@ type MenuMode =
   | { kind: "mirror" }
   /** the palace plan (ui_draw_palace_plan @0x18EE): the panel's middle */
   | { kind: "plan" }
-  /** the end (DS:0x46D9): RESTART GAME / EXIT GAME */
+  /** LOAD GAME (DS:0x208A), SAVE GAME (DS:0x207A; `kept`: the log just saved, or that it didn't work), EXIT GAME asks first (DS:0x20B6) */
+  | { kind: "loadLog"; back: MenuMode }
+  | { kind: "saveLog"; back: MenuMode; kept?: { slot: LogSlot; ok: boolean } }
+  | { kind: "exit"; back: MenuMode }
+  /** the end (DS:0x46D9): RESTART GAME / LOAD GAME / EXIT GAME */
   | { kind: "ended"; reason: number };
 
-/** The idle task's wait before news is told (0x32 ticks) and before the shipments start alone in the desert (1000 ticks): rounded. */
-const NEWS_IDLE_MS = 1500;
+/** loc_02B2A: standing idle with news to come, in ticks: they tell it themselves (0x32), or two pulses of a vision (0x32, 0xFA) and it's told from afar (0x1C2). */
+const ticksIn = (n: number) => (n / 200.299) * 1000;
+const NEWS_IDLE_MS = ticksIn(0x32);
+const NEWS_PULSES: readonly (readonly [FxName, number])[] = [
+  ["pulse", ticksIn(0x32)],
+  ["pulseMore", ticksIn(0xfa)],
+];
+const NEWS_AFAR_MS = ticksIn(0x1c2);
+/** @0x2C60: a vision stays this long, or as long as the voice */
+const VISION_MS = 5000;
+/** a frame of the collapse and the 410 ticks it takes to become the next */
+const COLLAPSE_MS = ticksIn(420);
+/** a page turned (58 steps of 3 ticks), and a breath */
+const BOOK_TURN_MS = ticksIn(190);
 const START_IDLE_MS = 12000;
 
 /** How many times the game's own pace the way goes (a step every 3.8 s there), unless you choose otherwise. */
@@ -242,12 +266,24 @@ const STR_FALLBACK: Record<number, string> = {
   0x58: "CHANGE DESTINATION",
   0x9d: "Back to the room",
   0xa2: "Continue...",
+  0xa3: "  Cancel",
   0xad: "GO TOWARDS THIS PLACE",
   0xae: "IGNORE WARNING",
   0xb3: "SAVE GAME",
   0xb4: "LOAD GAME",
+  0xb8: "YES I WANT TO EXIT GAME",
+  0xb9: "NO I WISH TO CONTINUE",
   0xba: "RESTART GAME",
   0xbb: "EXIT GAME",
+  0xe3: "ALL TOPICS",
+  0xe4: " Close book",
+  0xe5: "TOPIC: PAUL ON DUNE",
+  0xe6: "TOPIC: SPICE",
+  0xe7: "TOPIC: THE FREMEN",
+  0x111: "LAST ENTERING INTO A PLACE",
+  0x112: "LAST ENTERING NEW SIETCH",
+  0x113: " SAVE SUCCESSFUL",
+  0x114: " *** SAVE ERROR ",
   0x90: "TALK TO ME",
   0x91: "COME WITH ME",
   0x92: "STAY HERE",
@@ -282,6 +318,15 @@ const STR_FALLBACK: Record<number, string> = {
 /** The water dripping in sietch room 4 comes round with its colour cycle (12 ticks a step, 64 steps of the 200 Hz timer). */
 const DRIP_MS = Math.round(((12 * 64) / (1193182 / 0x1745)) * 1000);
 
+
+/** The saves kept in this browser. */
+const SLOT_NAMES: Readonly<Record<PlaySlot, { name: string; what: string }>> = {
+  now: { name: "Go on where you stopped", what: "kept by itself while you play" },
+  0: { name: "Log 1", what: "SAVE GAME at the mirror or on the globe" },
+  1: { name: "Log 2", what: "SAVE GAME at the mirror or on the globe" },
+  2: { name: "Last entering a place", what: "the game saves by itself as you walk in from outside" },
+  3: { name: "Last entering a new sietch", what: "the game saves by itself the first time you walk into a place" },
+};
 
 /** A flight's hours as one line ("3 hours pass: 120 kg of spice mined; …"), null when none passed. */
 function flightReport(f: Flight): string | null {
@@ -348,7 +393,32 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
   /** the menu under the picture, its page ("Others..."), the book open over the picture */
   const [menu, setMenu] = useState<MenuMode>({ kind: "walk" });
   const [menuPageNo, setMenuPageNo] = useState(0);
-  const [bookOpen, setBookOpen] = useState(false);
+  const [book, setBook] = useState<BookPlace | null>(null);
+  const bookOpen = book !== null;
+  const setBookOpen = (on: boolean) => setBook((b) => (on ? b ?? { at: "cover", topic: 0 } : null));
+  /** the game's four logs and where you stopped, kept in this browser (game/playLogs.ts) */
+  const logs = useMemo(browserLogs, []);
+  const [logRev, setLogRev] = useState(0);
+  /** the game's screen effects (ui/ScreenFx.tsx), unless they're off */
+  const [fxOn, setFxOnState] = useState(() => {
+    try {
+      return localStorage.getItem("redune.play.fx") !== "0" && !(localStorage.getItem("redune.play.fx") === null && matchMedia("(prefers-reduced-motion: reduce)").matches);
+    } catch {
+      return true;
+    }
+  });
+  const setFxOn = (on: boolean) => {
+    setFxOnState(on);
+    try {
+      localStorage.setItem("redune.play.fx", on ? "1" : "0");
+    } catch {
+      /* private window */
+    }
+  };
+  const stageBox = useRef<HTMLDivElement>(null);
+  const [pulse, setPulse] = useState<{ n: number; fx: FxName }>({ n: 0, fx: "pulse" });
+  /** the end being shown, once per game */
+  const endShown = useRef<GameMemory | null>(null);
 
   // Music and sound effects (audio/gameAudio.ts): the game's songs on our OPL2, its VOC sounds.
   const audio = useMemo(() => new GameAudio((n) => source.find(n).then((f) => f?.bytes ?? null)), [source]);
@@ -505,6 +575,7 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
     setStory(null);
     setStill(null);
     setGoBy("orni");
+    endShown.current = null;
   };
   const open = (name: string, bytes: Uint8Array) => {
     try {
@@ -650,7 +721,7 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
     if (clue && !sunny) drawTrailClue(ctx, 320, ROOM_ROWS, clue.clue, { data: rgba, width: 320, height: ROOM_ROWS });
     // the botanists' camp, under the botanists
     if (camp && !sunny) drawCampScene(ctx, camp, sceneRgba(s, ROOM_ROWS, true), rgba, (i) => s.owner[i] <= OWNER_FIGURE);
-  }, [scene, sunScene, sun, cut, cutAt, showMap, clue, closeUp, camp]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [scene, sunScene, sun, cut, cutAt, showMap, screen, clue, closeUp, camp]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // HD pictures from the profile (game/playHd.ts): the room as the scene
   // says, figures at their spots. The last picture stays up until the next
@@ -806,7 +877,7 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
       const under = ctx.getImageData(0, 0, c.width, c.height);
       drawTrailClue(ctx, c.width, c.height, clue.clue, { data: under.data, width: c.width, height: c.height });
     }
-  }, [hdFrame, eventFrame, trailFrame, hdShown, clue]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [hdFrame, eventFrame, trailFrame, hdShown, showMap, screen, clue]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const clearTimers = () => {
     timers.current.forEach((t) => clearTimeout(t));
@@ -814,7 +885,7 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
   };
   const later = (ms: number, f: () => void) => timers.current.push(window.setTimeout(f, ms));
   useEffect(() => clearTimers, []);
-  /** loc_00E77: DEAD3.HNM, a frame at a time (the original fades between them). */
+  /** loc_00E77: DEAD3.HNM, a frame at a time, each fizzling into the next (effect 0x3C), to the stillsuits' song. */
   const playCollapse = async () => {
     const b = (await source.find(COLLAPSE_VIDEO))?.bytes;
     if (!b) return;
@@ -829,7 +900,7 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
       }
       setCutAt(0);
       setCut(frames);
-      frames.forEach((_, i) => later(700 * (i + 1), () => (i + 1 < frames.length ? setCutAt(i + 1) : setCut(null))));
+      frames.forEach((_, i) => later((fxOn ? COLLAPSE_MS : 900) * (i + 1), () => (i + 1 < frames.length ? setCutAt(i + 1) : setCut(null))));
     } catch {
       /* the video doesn't decode: straight to the room */
     }
@@ -844,6 +915,7 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
     return e ? formatString(e.raw, mem, { command: texts?.command, phrase: t, numbers }) : `(phrase ${line.phrase} of PHRASE${lang}${line.part}.HSQ)`;
   };
   const nameOf = (id: number) => characters(mem!).find((c) => c.id === id)?.name ?? `character ${id}`;
+  const commandRaw = (str: number) => texts?.command?.entries[str - 1]?.raw ?? null;
   /** A COMMAND string (menu words, the book's headings) in the chosen language. */
   const cmd = (i: number, fallback: string) =>
     (texts?.command?.entries[i]?.text ?? fallback).replace(/\{0D\}/g, " ").replace(/\|$/, "").replace(/^"\s*|\s*"$/g, "").trim() || fallback;
@@ -1024,9 +1096,56 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
     }
     bump();
   };
+  /** Keep the save as it is now as one of the logs. */
+  const keepLog = (slot: PlaySlot): boolean => {
+    if (!save) return false;
+    const m = save.mem;
+    const p = place(m);
+    const where = p.inside ? location(m, p.location)?.name ?? "" : onFoot(m) ? "in the desert" : "on the way";
+    const ok = logs.keep(slot, { name: slot === "now" ? save.name : LOG_FILES[slot], kept: new Date().toISOString(), time: m.u16(2), where, bytes: save.sav.serialize() });
+    setLogRev((n) => n + 1);
+    return ok;
+  };
+  /** Turn the book's page (its own halves on the panel, the arrow keys, a click on the page). */
+  const turnBook = (by: 1 | -1) => {
+    if (!mem || !book) return;
+    const to = turnPage(mem, book, by);
+    if (!to) return;
+    audio.sound(SFX.page, true);
+    setBook(to);
+  };
+  /** A topic picked (loc_0AF76): from a page the book goes back to its cover first. */
+  const pickTopic = (topic: number) => {
+    if (!mem || !book) return;
+    const to = openTopic(mem, topic);
+    if (!to) return;
+    audio.sound(SFX.page, true);
+    if (book.at === "cover" || !fxOn) return setBook(to);
+    setBook({ at: "cover", topic });
+    later(BOOK_TURN_MS, () => {
+      audio.sound(SFX.page, true);
+      setBook((b) => (b?.at === "cover" ? to : b));
+    });
+  };
+  // Where you stopped (ours): kept a moment after each change, and as the page goes away.
+  const keepNow = useRef(() => {});
+  keepNow.current = () => {
+    if (mem && !gameEnd(mem)) keepLog("now");
+  };
+  useEffect(() => {
+    if (!mem || !rev) return;
+    const id = window.setTimeout(() => keepNow.current(), 1500);
+    return () => window.clearTimeout(id);
+  }, [mem, rev]);
+  useEffect(() => {
+    const hide = () => document.visibilityState === "hidden" && keepNow.current();
+    document.addEventListener("visibilitychange", hide);
+    return () => document.removeEventListener("visibilitychange", hide);
+  }, []);
   const go = (d: Dir) => {
     if (!mem || !texts?.cf || busy) return;
     if (bookOpen) {
+      if (d === "right" || d === "left") return turnBook(d === "right" ? 1 : -1);
       setBookOpen(false);
       audio.sound(SFX.page);
       return;
@@ -1041,7 +1160,7 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
       if (travel) desertStep(stepOut(ctx(), travel.map, way.exit, walkRef.current, rules), true);
       return;
     }
-    const r = tryWalk(texts.cf, mem, d, phraseText);
+    const r = tryWalk(texts.cf, mem, d, phraseText, (slot) => keepLog(slot));
     if (!r) return;
     setHover(null);
     tell();
@@ -1106,9 +1225,36 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
     const over = !hdOn ? null : stationInView(at) && stationFound(at) ? stationSet : profileHd;
     return flightFilm({ scene: sc, sietch: at.u16(4) >> 8 < 0x20, landing, flying, parked, hd: over, folder: n >= EXTRA_FIRST ? (at.extraArt[n - EXTRA_FIRST] ?? null) : null });
   };
+  /** The narrator (loc_0AB4F); how long he talks, in ms (0: he's silent, no file or no sound yet). */
+  const narrate = (n: number): Promise<number> => audio.voice(narratorPages(n)).then((t) => t?.ms ?? 0, () => 0);
+  /** loc_0456C: what he says of where you're going */
+  const goingTo = (m: GameMemory, to: Bound): number => {
+    if ("ds" in to) return placeNarrator(m.u8(to.ds), m.u8(to.ds + 1));
+    // (an eighth of the circle, when it's nearly straight that way: @0x45B7)
+    const at = mapPosition(m);
+    const a = headingTo(at.lon, at.lat, to.lon, to.lat);
+    return wayNarrator(a !== null && ((a + 3) & 0x1f) < 6 ? ((a + 3) >> 5) & 7 : null);
+  };
   /** TAKE AN ORNITHOPTER / CALL A WORM (loc_04703): whoever is there says goodbye, you leave (loc_047CE, or VER.HNM), and you're on your way. */
-  const leaveFor = (to: Bound, by: "orni" | "worm") => {
+  const leaveFor = (to: Bound, by: "orni" | "worm", say = false) => {
     if (!mem || !travel || !texts?.cf || taken) return;
+    const m = mem;
+    if (say) {
+      // loc_04534: the narrator says where to, then you're off
+      setWaiting("leaving");
+      narrate(goingTo(m, to)).then((ms) =>
+        later(ms, () => {
+          if (memNow.current !== m) return;
+          setWaiting("");
+          leaveNow(to, by);
+        }),
+      );
+      return;
+    }
+    leaveNow(to, by);
+  };
+  const leaveNow = (to: Bound, by: "orni" | "worm") => {
+    if (!mem || !travel || !texts?.cf || memNow.current !== mem) return;
     const m = mem;
     const cf = texts.cf;
     const from = place(m).inside ? place(m).location : null;
@@ -1365,6 +1511,7 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
       } else if (e.key === "Escape" && menu.kind === "mirror") leaveMirror();
       else if (e.key === "Escape" && !story && menu.kind !== "ended" && menu.kind !== "warning" && !waiting && (bookOpen || menu.kind !== "walk")) {
         e.preventDefault();
+        if (menu.kind === "loadLog" || menu.kind === "saveLog" || menu.kind === "exit") return setMenu(menu.back);
         if (bookOpen) {
           setBookOpen(false);
           audio.sound(SFX.page);
@@ -1726,34 +1873,27 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
     const t = window.setTimeout(() => setHead((h) => h + Math.sign(headTarget - h)), 40);
     return () => window.clearTimeout(t);
   }, [head, headTarget]);
-  // the book's cover (BOOK.HSQ) while it's open; its pages are listed beside the screen
-  const [bookPic, setBookPic] = useState<Uint8ClampedArray | null>(null);
+  // the book's pictures (BOOK.HSQ), read when it's first opened
+  const [bookArt, setBookArt] = useState<BookArt | null>(null);
   useEffect(() => {
-    if (!bookOpen || bookPic) return;
+    if (!bookOpen || bookArt) return;
     let live = true;
-    files.sheet("BOOK.HSQ").then((b) => {
-      if (!live || !b) return;
-      try {
-        const sp = decodeSprite(b.file.data, 0);
-        const out = new Uint8ClampedArray(320 * ROOM_ROWS * 4);
-        for (let y = 0; y < ROOM_ROWS; y++)
-          for (let x = 0; x < 320; x++) {
-            const o = (y * 320 + x) * 4;
-            const c = y < sp.height && x < sp.width ? b.file.palette.get(sp.pixels[y * sp.width + x]) ?? [0, 0, 0] : [0, 0, 0];
-            out[o] = c[0];
-            out[o + 1] = c[1];
-            out[o + 2] = c[2];
-            out[o + 3] = 255;
-          }
-        setBookPic(out);
-      } catch {
-        /* no cover: the pages are still listed */
-      }
-    });
+    files.sheet("BOOK.HSQ").then((b) => live && b && setBookArt(new BookArt(b.file)));
     return () => {
       live = false;
     };
-  }, [bookOpen, bookPic, files]);
+  }, [bookOpen, bookArt, files]);
+  /** the page it's open at, as it's drawn (loc_0B039) */
+  const bookPage: PageText | "end" | null = (() => {
+    if (!mem || !book || book.at === "cover") return null;
+    if (book.at === "end") return "end";
+    const pg = bookPages(mem)[book.at];
+    if (!pg) return null;
+    const codes = (str: number) => gameCodes(commandRaw(str) ?? new Uint8Array());
+    return { heading: codes(0xf3 + pg.id), text: phraseText({ phrase: pg.phrase, part: pg.part } as Line), topic: pg.n > 1 ? codes(0x103 + pg.topic) : null, number: pg.n, film: pageFilm(pg) };
+  })();
+  /** a page's strip of film (loc_0B1EE) */
+  const playScene = (n: number) => play(BOOK_FILMS[n], () => sceneFilm(showFiles.videos, BOOK_FILMS[n]), () => {});
   /** ours: the quests and the camp for the map's info layer */
   const mapInfoOpts = useMemo(() => (mem ? infoOptions(mem, events.rules, footMaps.current.done, travel?.map ?? null) : undefined), [mem, rev, events.rules, travel?.map]); // eslint-disable-line react-hooks/exhaustive-deps
   // (on the way there's no room: the last one's colours, the sky's of the hour over them)
@@ -1761,12 +1901,25 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
   const seen = showing?.palette ?? scene?.palette ?? null;
   if (seen) lastPal.current = seen;
   const hourNow = mem ? mem.u16(2) : 0;
+  const gameOver = !!mem && gameEnd(mem) > 0;
+  const keptPal = useRef<{ now: Map<number, RGB>; end?: Map<number, RGB> } | null>(null);
   const screenPal = useMemo(() => {
     // (the desert's views bring no colours for the faces: PERS.HSQ's under them)
     const base = new Map<number, RGB>([...(globeReady?.pers ?? []), ...(seen ?? lastPal.current ?? [])]);
     const over = seen || !trip || !mem ? null : hourColours(mem, showFiles.skydn);
-    return panelPalette(over ? new Map([...base, ...over]) : base, panelArt?.por ?? null);
-  }, [seen, panelArt, globeReady, trip, hourNow, showFiles.skydn, mem]);
+    // (the open book brings its own; at the end there's no room any more: the last colours stay)
+    // (its clock is set to a morning, DS:2 = 0x16C5 @0x0DBC: the panel in that light)
+    if (gameOver) {
+      if (keptPal.current?.end) return keptPal.current.end;
+      const end = panelPalette(new Map([...base, ...(skyColours(END_TIME, showFiles.skydn) ?? [])]), panelArt?.por ?? null);
+      keptPal.current = { now: end, end };
+      return end;
+    }
+    const book = bookOpen ? bookArt?.palette : null;
+    const now = panelPalette(over || book ? new Map([...base, ...(over ?? []), ...(book ?? [])]) : base, panelArt?.por ?? null);
+    keptPal.current = { now };
+    return now;
+  }, [seen, panelArt, globeReady, trip, hourNow, showFiles.skydn, mem, gameOver, bookOpen, bookArt]);
   const overlay = useRef<HTMLCanvasElement>(null);
   /** the end's text (string reason + 0xBA) over the picture */
   const windowAt = spoken?.line.window ?? 0;
@@ -1781,7 +1934,7 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
   }, [windowAt, planArt, sheetFile, menu.kind]);
   /** the palace plan is up */
   const planUp = menu.kind === "plan" && !!planArt && !!mem && !bookOpen && !mapOpen;
-  const endText = menu.kind === "ended" ? cmd(endCommand(menu.reason), END_REASONS[menu.reason] ?? "The game is over.") : null;
+  const endText = menu.kind === "ended" && !still ? cmd(endCommand(menu.reason), END_REASONS[menu.reason] ?? "The game is over.") : null;
   useEffect(() => {
     const c = overlay.current;
     if (!c) return;
@@ -1790,8 +1943,8 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
       if (x < 0 || y < 0 || x >= 320 || y >= ROOM_ROWS) return;
       rgba.set([...(screenPal.get(n) ?? [0, 0, 0]), 255], (y * 320 + x) * 4);
     };
-    if (bookOpen && bookPic) rgba.set(bookPic);
-    else if (endText && questArt) {
+    if (bookOpen) return c.getContext("2d")!.clearRect(0, 0, 320, ROOM_ROWS);
+    if (endText && questArt) {
       const b = noteBubble(questArt.tall, bubbleCodes(endText));
       drawBubble(questArt.tile, b.rect, put);
       drawBubbleText(questArt.tall, b, put);
@@ -1819,7 +1972,7 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
       drawBubbleText(questArt.tall, b, put);
     }
     c.getContext("2d")!.putImageData(new ImageData(rgba, 320, ROOM_ROWS), 0, 0);
-  }, [bookOpen, bookPic, closeUpImg, spoken?.text, questArt, screenPal, mapOpen, endText, voiceOver, holding, windowAt, planArt, planUp, globeReady]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [bookOpen, closeUpImg, spoken?.text, questArt, screenPal, mapOpen, endText, voiceOver, holding, windowAt, planArt, planUp, globeReady, showMap, screen]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Music (loc_0AA96: the situation picks the song) and the room's own sounds.
   const ended = mem ? gameEnd(mem) : 0;
@@ -1835,6 +1988,11 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
   /** the battle round you, in place of the view from outside (loc_06144) */
   const battle = !!mem && !!p?.inside && p.room === 1 && inBattle(mem) && !trip && !story && !!showFiles.attack;
   const riding = !!trip && !!travel && !!texts?.cf;
+  /** the way's first picture is up */
+  const [rideDrawn, setRideDrawn] = useState(false);
+  useEffect(() => {
+    if (!riding) setRideDrawn(false);
+  }, [riding]);
   /** the small map on the way (loc_049A0) */
   const smallMap = useMemo(
     () => (globeReady && world && world !== "missing" ? { tab: new GameTablat(world.tablat), art: globeReady, palette: globePalette({ por: panelArt?.por, pers: globeReady.pers, onmap: globeReady.onmap.file.palette }) } : null),
@@ -1856,6 +2014,9 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
       return () => window.clearTimeout(id);
     }
     if (!newsDue(mem)) return;
+    const afar = !newsInPerson(mem);
+    // (from afar the picture blurs twice first: the vision coming)
+    const pulses = afar && fxOn ? NEWS_PULSES.map(([fx, ms]) => window.setTimeout(() => setPulse((p) => ({ n: p.n + 1, fx })), ms)) : [];
     const id = window.setTimeout(() => {
       if (!newsDue(mem)) return;
       const told = tellNews(makeCtx(cf, mem, phraseText));
@@ -1867,21 +2028,23 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
           setTalk(null);
           setMenu({ kind: "talk", id: told.voice });
         } else {
-          // loc_02BD2: their face over the room for a moment (3000 ticks)
-          setMenu({ kind: "news", id: told.voice });
-          later(4000, () => setMenu((m) => (m.kind === "news" ? { kind: "walk" } : m)));
+          // loc_02BD2: their face in a vision, for as long as they need
+          setMenu({ kind: "news", id: told.voice, afar: true });
+          later(Math.max(VISION_MS, speakingMs(told.line.text ?? phraseText(told.line)) + 1000), () => setMenu((m) => (m.kind === "news" ? { kind: "walk" } : m)));
         }
       }
       bump();
-    }, NEWS_IDLE_MS);
-    return () => window.clearTimeout(id);
+    }, afar ? NEWS_AFAR_MS : NEWS_IDLE_MS);
+    return () => [id, ...pulses].forEach((t) => window.clearTimeout(t));
     // phraseText and said read the current texts; rev re-checks after each change
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [idle, mem, texts, rev]);
+  }, [idle, mem, texts, rev, fxOn]);
   // The end (DS:0x46D9): its text (string reason + 0xBA), then RESTART GAME / EXIT GAME.
   useEffect(() => {
-    if (!ended || menu.kind === "ended") return;
+    if (!ended || menu.kind === "ended" || endShown.current === mem) return;
     if (film || waiting) return;
+    const m = mem!;
+    endShown.current = m;
     setTalk(null);
     setMeeting(null);
     setShowMap(false);
@@ -1889,15 +2052,25 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
     setBookOpen(false);
     setStory(null);
     setStill(null);
-    setMenu({ kind: "ended", reason: ended });
-    setLog((g) => [...g, { who: "The end", text: cmd(endCommand(ended), END_REASONS[ended] ?? "The game is over."), note: "game over (DS:0x46D9)" }]);
+    const text = cmd(endCommand(ended), END_REASONS[ended] ?? "The game is over.");
+    play("dead", () => videoFilm(showFiles.videos, END_VIDEO, null), () => {
+      const up = (x: Still | null) => {
+        if (memNow.current !== m) return;
+        setStill(x);
+        setMenu({ kind: "ended", reason: ended });
+        setLog((g) => [...g, { who: "The end", text, note: "game over (DS:0x46D9)" }]);
+      };
+      if (!panelArt) return up(null);
+      endStill(shotArt(m), showFiles.videos, ended, panelArt.tall, bubbleCodes(text), keptPal.current?.now ?? null).then(up, () => up(null));
+    });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [ended, menu.kind, film, waiting]);
   useEffect(() => {
     // the cast has the stillsuits' song (loc_0167C)
-    if (film?.name === "cast") audio.situation(3, true);
+    // …and so has the collapse (loc_00E77)
+    if (film?.name === "cast" || cut) audio.situation(3, true);
     else if (music) audio.situation(music.song, music.soft);
-  }, [audio, music?.situation, music?.song, music?.soft, film?.name]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [audio, music?.situation, music?.song, music?.soft, film?.name, !!cut]); // eslint-disable-line react-hooks/exhaustive-deps
   const drips = !!mem && !!p?.inside && dripsHere(mem) && !mapOpen;
   useEffect(() => {
     if (!drips || !active) return;
@@ -1941,8 +2114,23 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
   /** a message picked in the list: its sender says it (entry sender · 8 + 4) */
   const openMessage = (m: Message) => {
     if (!mem || !texts?.cf) return;
-    const ctx = makeCtx(texts.cf, mem, phraseText);
-    const r = readMessage(ctx, m);
+    const at = mem;
+    const cf = texts.cf;
+    setWaiting("leaving");
+    setTalk(null);
+    setLog([]);
+    // @0x2967: the narrator says whose it is, then it comes on (@0x28AA waits for him)
+    narrate(messageNarrator(m.sender)).then((ms) =>
+      later(ms, () => {
+        if (memNow.current !== at) return;
+        setWaiting("");
+        showMessage(cf, m);
+      }),
+    );
+  };
+  const showMessage = (cf: ConditFile, m: Message) => {
+    if (!mem) return;
+    const r = readMessage(makeCtx(cf, mem, phraseText), m);
     audio.sound(SFX.commOn);
     setLog(r.line ? [said(r.line)] : [{ who: nameOf(m.sender), text: "", note: "(the message's line isn't in the DIALOGUE table)" }]);
     setMenu({ kind: "message", id: m.sender, read: r });
@@ -1959,9 +2147,25 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
   };
   /** " WHAT ? " (0x9ED5): the line again */
   const sayAgain = (r: ReadMessage) => (r.line ? setLog((g) => [...g, { ...said(r.line!), note: "again" }]) : note("nothing said"));
+  /** Another game starts: after the end, the sand gives Paul back first (@0x0E51). */
+  const startAnew = (name: string, bytes: Uint8Array) => {
+    if (!ended) return open(name, bytes);
+    play("again", () => videoFilm(showFiles.videos, RESTART_VIDEO, null), () => open(name, bytes));
+  };
   /** RESTART GAME: the save as it was opened */
   const restart = () => {
-    if (save) open(save.name, save.bytes);
+    if (save) startAnew(save.name, save.bytes);
+  };
+  /** SAVE GAME into log 1 or 2 (loc_0B35A): it says how it went for a moment */
+  const saveLog = (slot: LogSlot, back: MenuMode) => {
+    const ok = keepLog(slot);
+    setMenu({ kind: "saveLog", back, kept: { slot, ok } });
+    later(ticksIn(SAVED_TICKS), () => setMenu((m) => (m.kind === "saveLog" && m.kept?.slot === slot ? back : m)));
+  };
+  /** LOAD GAME (loc_0B3B0) */
+  const loadLog = (slot: PlaySlot) => {
+    const l = logs.get(slot);
+    if (l) startAnew(l.name, l.bytes);
   };
   /** EXIT GAME: the save is closed */
   const exitGame = () => {
@@ -1992,12 +2196,14 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
       case "orni":
         setGoBy("orni");
         setShowMap(true);
+        narrate(NARRATOR.destination);
         return;
       case "worm": {
         const w = mem ? canCallWorm(mem) : null;
         if (!w?.ok) return note(w?.why ?? "not now");
         setGoBy("worm");
         setShowMap(true);
+        narrate(NARRATOR.destination);
         return;
       }
       case "attack":
@@ -2010,7 +2216,7 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
         lookAtMirror();
         return;
       case "quit":
-        exitGame();
+        setMenu({ kind: "exit", back: menu });
         return;
       case "waitEvening":
       case "waitMorning":
@@ -2069,6 +2275,7 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
         setTalk(null);
         setLog([]);
         setMenu({ kind: "messages", seen: e.cmd === "oldMessages" });
+        narrate(e.cmd === "oldMessages" ? NARRATOR.oldMessages : NARRATOR.newMessages);
         return;
       case "skip":
         skipAhead();
@@ -2101,6 +2308,7 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
       setScreen("room");
       setGoBy("orni");
       setShowMap(true);
+      narrate(NARRATOR.destination);
     } else if ((e.cmd === "flyThere" || e.cmd === "wormThere") && e.place && mem) {
       // loc_0186B out of the map, then off from the first room (loc_04703)
       const to = locations(mem).find((l) => l.ds === e.place);
@@ -2109,10 +2317,9 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
       setScreen("room");
       if (!ok.ok) note(ok.why ?? "not now");
       else if (to) leaveFor(to, by);
-    } else if (e.cmd === "save" && save) {
-      downloadBytes(save.name, save.sav.serialize());
-      note(`save game: ${save.name} downloaded (the original game loads it)`);
-    } else if (e.cmd === "load") picker.current?.click();
+    } else if (e.cmd === "save") setMenu({ kind: "saveLog", back: menu });
+    else if (e.cmd === "load") setMenu({ kind: "loadLog", back: menu });
+    else if (e.cmd === "quit") setMenu({ kind: "exit", back: menu });
     else runEntry(e);
   };
   /** a game string with its numbers filled in (what's on a screen someone holds up) */
@@ -2120,7 +2327,6 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
     const raw = commandRaw(str);
     return raw ? formatString(raw, mem, { command: texts?.command, phrase: texts?.phrase[1] ?? null }) : "";
   };
-  const commandRaw = (str: number) => texts?.command?.entries[str - 1]?.raw ?? null;
   const meetingItems = (m: Encounter): MenuItem[] => {
     const walk = textItem("WALK ON", () => meetingChoice("walk"));
     if (isFind(m) && mem) return [...findChoices(mem, m, events.rules).map((c) => textItem(c.action, () => meetingChoice(c.id), !!c.blocked, itemWords({ ...c, text: c.action }))), walk];
@@ -2140,14 +2346,41 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
   };
   /** the old station's room you're in (null: elsewhere, or at its door) */
   const station = mem ? stationVisit(mem, events.rules.station, events.rules.charisma, stationWorld()) : null;
+  /** a log's line, with its day and time (loc_0B2CD); dim when there's none to load */
+  const logItem = (slot: LogSlot, run: () => void, load: boolean): MenuItem => {
+    const l = logRev >= 0 ? logs.get(slot) : null;
+    const it = strItem({ str: LOG_STRINGS[slot], cmd: load ? "load" : "save", disabled: load && !l }, run);
+    const raw = commandRaw(LOG_STRINGS[slot]);
+    const times = commandRaw(STR_TIMES);
+    if (slot > 1 || !l || !raw || !times) return it;
+    const codes = logLine(gameCodes(raw), times, l.time);
+    return { ...it, codes, text: String.fromCharCode(...codes) };
+  };
+  const closeBook = () => {
+    setBookOpen(false);
+    audio.sound(SFX.page, true);
+  };
   const menuItems: MenuItem[] = !mem
     ? []
+    : menu.kind === "loadLog"
+      ? [...LOG_STRINGS.map((_, i) => logItem(i as LogSlot, () => loadLog(i as LogSlot), true)), strItem({ str: 0xa3, cmd: "done" }, () => setMenu(menu.back))]
+    : menu.kind === "saveLog"
+      ? menu.kept
+        ? [0, 1].map((i) => (i === menu.kept!.slot ? strItem({ str: menu.kept!.ok ? STR_SAVED : STR_SAVE_ERROR, cmd: "done" }, () => {}) : logItem(i as LogSlot, () => {}, false)))
+        : [...[0, 1].map((i) => logItem(i as LogSlot, () => saveLog(i as LogSlot, menu.back), false)), strItem({ str: 0xa3, cmd: "done" }, () => setMenu(menu.back))]
+    : menu.kind === "exit"
+      ? [strItem({ str: EXIT_MENU[0], cmd: "quit" }, exitGame), strItem({ str: EXIT_MENU[1], cmd: "done" }, () => setMenu(menu.back))]
+    : bookOpen
+      ? [
+          ...BOOK_TOPICS.map((t, i) => ({ ...strItem({ str: t.str, cmd: "talk", disabled: !topicsOpen(mem)[i] }, () => pickTopic(t.topic)), lit: book.at !== "cover" && book.topic === t.topic })),
+          strItem({ str: STR_CLOSE_BOOK, cmd: "done" }, closeBook),
+        ]
     : menu.kind === "ended"
-      ? END_MENU.map((n, i) => strItem({ str: n + 1, cmd: "talk" }, () => (i === 0 ? restart() : exitGame())))
+      ? END_MENU.map((str) => strItem({ str, cmd: "talk" }, () => (str === 0xba ? restart() : setMenu({ kind: str === 0xb4 ? "loadLog" : "exit", back: menu }))))
     : menu.kind === "messages"
       ? [
           ...messageList(mem, menu.seen).map((m) => strItem({ str: m.str, cmd: "talk" }, () => openMessage(m))),
-          strItem({ str: 0xa3, cmd: "done" }, () => setMenu({ kind: "walk" })),
+          strItem({ str: 0xa3, cmd: "done" }, () => (setMenu({ kind: "walk" }), narrate(NARRATOR.messagesDone))),
         ]
     : menu.kind === "message"
       ? [strItem({ str: 0xd9, cmd: "talk" }, () => viewed(menu.read)), strItem({ str: 0x95, cmd: "what" }, () => sayAgain(menu.read))]
@@ -2167,9 +2400,9 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
     : menu.kind === "mirror"
       ? [
           strItem({ str: 0xba, cmd: "talk" }, restart),
-          strItem({ str: 0xb4, cmd: "load" }, () => picker.current?.click()),
-          strItem({ str: 0xb3, cmd: "save" }, () => onGlobeCommand({ str: 0xb3, cmd: "save" })),
-          strItem({ str: 0xbb, cmd: "quit" }, exitGame),
+          strItem({ str: 0xb4, cmd: "load" }, () => setMenu({ kind: "loadLog", back: menu })),
+          strItem({ str: 0xb3, cmd: "save" }, () => setMenu({ kind: "saveLog", back: menu })),
+          strItem({ str: 0xbb, cmd: "quit" }, () => setMenu({ kind: "exit", back: menu })),
           strItem({ str: 0x9d, cmd: "done" }, leaveMirror),
         ]
     : meeting && meeting.stage !== "done"
@@ -2194,18 +2427,20 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
           faces: followerFaces(mem),
           head,
           frieze: (bookOpen ? "open" : showMap ? "map" : "closed") as Frieze,
+          controls: bookOpen ? BOOK_CONTROLS : undefined,
         }
       : null;
   const onPanelHit = (h: PanelHit) => {
     if (!mem) return;
     if (taken && h.kind !== "face") return;
+    if (h.kind === "control") return h.id === "bookBack" ? turnBook(-1) : h.id === "bookOn" ? turnBook(1) : closeBook();
     if (h.kind === "arrow") {
       if (!mapOpen) go(DIRS[h.dir]);
     } else if (h.kind === "face") {
       const id = followerFaces(mem)[h.n];
       if (id !== null) openPerson(id);
     } else if (h.kind === "book") {
-      setBookOpen((b) => !b);
+      setBookOpen(!bookOpen);
       audio.sound(SFX.page);
     } else if (h.kind === "globe") {
       if (globeReady && travel) {
@@ -2220,6 +2455,42 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
       setMenu({ kind: "plan" });
     }
   };
+  // What's on the screen, and whether it's drawn yet: the screen effects go from one to the next (ui/ScreenFx.tsx).
+  const seeing = menu.kind === "news" && !!menu.afar;
+  const look: Look = globeShown
+    ? screen
+    : mapOpen
+      ? "flat"
+      : film
+        ? (BOOK_FILMS as readonly string[]).includes(film.name)
+          ? "bookfilm"
+          : "film"
+        : cut
+          ? `cut:${cutAt}`
+          : book
+            ? `book:${typeof book.at === "number" ? book.at + 1 : book.at}`
+            : still?.name === "mirror"
+              ? "mirror"
+              : ended
+                ? "end"
+                : trip
+                  ? "ride"
+                  : story
+                    ? "story"
+                    : seeing
+                      ? "vision"
+                      : menu.kind === "message"
+                        ? `message:${menu.id}`
+                        : sun
+                          ? "sun"
+                          : battle
+                            ? "battle"
+                            : showing
+                              ? `room:${showing.skyLit ? 1 : 0}`
+                              : "loading";
+  const hdDrawn = !hdOn || !hd || !showing || !hd.has(showing, hdFolder) || hdFrame?.scene === showing;
+  const lookReady = /^(map|globe|cut|mirror|bookfilm)/.test(look) ? true : look === "ride" ? rideDrawn : book ? !!bookArt : seeing || menu.kind === "message" ? !!closeUp : !!showing && hdDrawn;
+  const bookFold = useMemo(() => bookArt && PAPER.map((c) => [bookArt.palette.get(c) ?? [0, 0, 0], bookArt.palette.get(c + PAPER_BACK) ?? [0, 0, 0]] as const), [bookArt]);
   /** what's under the pointer, in a strip of the bubble at the top left of the picture */
   const pointed = (text: string, testid?: string) => {
     const at = { position: "absolute", left: 8, top: 8, pointerEvents: "none" } as const;
@@ -2230,6 +2501,12 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
         {text}
       </div>
     );
+  };
+  /** the saves kept in this browser, for the page */
+  const kept = useMemo(() => PLAY_SLOTS.flatMap((slot) => (slot === "now" && save ? [] : [{ slot, log: logs.get(slot) }])).filter((k): k is { slot: PlaySlot; log: PlayLog } => !!k.log), [logs, logRev, !!save]); // eslint-disable-line react-hooks/exhaustive-deps
+  const timeOf = (t: number) => {
+    const times = commandRaw(STR_TIMES);
+    return times ? String.fromCharCode(...logTime(times, t)).trim() : `hour ${t & 15}`;
   };
   const roomUnder = {
     move: overXY,
@@ -2288,10 +2565,30 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
             </>
           )}
         </div>
+        {kept.length > 0 && (
+          <div className="row small" style={{ gap: 6, flexWrap: "wrap", marginTop: 6 }} data-testid="play-logs">
+            {kept.map(({ slot, log: l }) => (
+              <span key={slot} className="row" style={{ gap: 2 }}>
+                <button
+                  className={"btn small" + (slot === "now" && !save ? " primary" : "")}
+                  data-testid={`play-log-${slot}`}
+                  title={`${SLOT_NAMES[slot].what} · kept in this browser ${new Date(l.kept).toLocaleString()}`}
+                  onClick={() => (!save || slot === "now" || confirm(`Load “${SLOT_NAMES[slot].name}”? What you did since is only in “Where you stopped”.`)) && loadLog(slot)}
+                >
+                  {slot === "now" ? "▶" : "📜"} {SLOT_NAMES[slot].name}: day {logDay(l.time)}, {timeOf(l.time)}
+                  {l.where ? `, ${l.where}` : ""}
+                </button>
+                <button className="btn small" title={`Download it as ${slot === "now" ? l.name : LOG_FILES[slot]} (the original game loads it)`} onClick={() => downloadBytes(slot === "now" ? l.name : LOG_FILES[slot], l.bytes)}>
+                  ⤓
+                </button>
+              </span>
+            ))}
+          </div>
+        )}
         <div className="small muted" style={{ marginTop: 6 }}>
           {!save
             ? "Open a save made inside the palace, a sietch or a fortress. Your game files come from the Game tab (or the repo's gamedata/ under npm run dev)."
-            : "The arrow keys or the compass walk; the menu under the picture does what the game's does (a name, then TALK TO ME); Space or Enter: the next line, Esc: stop talking. Everything happens to the save: download it or play it in the original game."}
+            : "The arrow keys or the compass walk; the menu under the picture does what the game's does (a name, then TALK TO ME); Space or Enter: the next line, Esc: stop talking. Everything happens to the save: download it or play it in the original game. LOOK AT MIRROR in Paul's room saves and loads, and the game saves by itself as you walk into places."}
         </div>
         {texts && texts.missing.length > 0 && (
           <div className="small" style={{ color: "var(--red)", marginTop: 4 }}>Not found in your game files: {texts.missing.join(", ")}.</div>
@@ -2348,6 +2645,14 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
                   🖼 {hdOn ? "HD on" : "HD off"}
                 </button>
               )}
+              <button
+                className={"btn small" + (fxOn ? " primary" : "")}
+                data-testid="play-fx-switch"
+                onClick={(e) => (e.currentTarget.blur(), setFxOn(!fxOn))}
+                title={fxOn ? "The game's screen effects are on (dissolves, pages turning, visions). Click to switch them off." : "The game's screen effects are off: pictures change at once"}
+              >
+                ✨ effects {fxOn ? "on" : "off"}
+              </button>
               <label className="row small" style={{ gap: 4 }} title="Music volume (the Mixer Panel in the menu switches it off, game-relative or CD-style)">
                 ♪
                 <input
@@ -2375,8 +2680,10 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
                 />
               </label>
             </div>
+            <div ref={stageBox} style={{ position: "relative", width: 960, maxWidth: "100%" }}>
             {globeShown ? (
               <PlayGlobe
+                menu={menu.kind === "loadLog" || menu.kind === "saveLog" || menu.kind === "exit" ? menuItems : null}
                 screen={screen as "map" | "globe"}
                 setScreen={setScreen}
                 mem={mem}
@@ -2413,7 +2720,7 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
                     problems={travel.problems}
                     by={goBy}
                     trip={trip}
-                    onGo={(to) => (trip ? changeCourse(to) : leaveFor(to, goBy))}
+                    onGo={(to) => (trip ? changeCourse(to) : leaveFor(to, goBy, true))}
                     onClose={p.inside || foot || trip ? () => setShowMap(false) : undefined}
                     places={packPlaces}
                     savePlaces={savePlaces}
@@ -2482,6 +2789,7 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
                   paused={menu.kind !== "walk" || !!film || !!waiting || ended > 0 || !active}
                   view={menu.kind === "warning" && menu.id === null ? "warning" : talker !== null ? "cabin" : "out"}
                   warning={gameCodes(commandRaw(0xbf) ?? new Uint8Array())}
+                  onDrawn={() => setRideDrawn(true)}
                   onStep={bump}
                   onArrive={() => arrive(trip!)}
                   onZone={zoned}
@@ -2489,6 +2797,7 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
                 />
               )}
               {still && <StillLayer still={still} />}
+              {seeing && showFiles.vision && <VisionLayer file={showFiles.vision} />}
               {story && !film && (
                 <div style={{ position: "absolute", inset: 0, cursor: "pointer" }} data-testid="play-scene" data-scene={story.run.name} data-at={story.run.progress.at} title="Click to go on" onClick={() => !waiting && nextShot(story.run)} />
               )}
@@ -2499,7 +2808,7 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
                 data-testid="walk-overlay"
                 data-closeup={closeUp ? closeUp.name : ""}
                 data-book={bookOpen ? "open" : ""}
-                style={{ position: "absolute", inset: 0, width: "100%", height: "100%", imageRendering: "pixelated", pointerEvents: "none", display: (closeUpImg || (bookOpen && bookPic) || endText || voiceOver || planUp) && !cut ? "block" : "none" }}
+                style={{ position: "absolute", inset: 0, width: "100%", height: "100%", imageRendering: "pixelated", pointerEvents: "none", display: (closeUpImg || endText || voiceOver || planUp) && !bookOpen && !cut ? "block" : "none" }}
               />
               {questArt && !bookOpen && !closeUpImg && !endText && !voiceOver && !planUp && !cut && (
                 <BubbleLayer key={told.key} art={questArt} palette={screenPal} lines={told.lines} most={linesOver(meeting?.figures)} info={choiceWords} rows={ROOM_ROWS} active={active} onShown={setSpeaking} />
@@ -2510,7 +2819,8 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
                   <StationBoard mem={mem} rev={rev} rules={events.rules.station} font={questArt?.small ?? null} palette={screenPal} view={pictureBox} open={stationBoardOpen} onOpen={setStationBoardOpen} />
                 </>
               )}
-              {film && <FilmLayer key={film.name} film={film.film} name={film.name} onDone={filmOver} />}
+              {bookOpen && bookArt && panelArt && <BookLayer art={bookArt} tall={panelArt.tall} small={panelArt.art.small} page={bookPage} videos={showFiles.videos} onTurn={turnBook} onFilm={playScene} />}
+              {film && <FilmLayer key={film.name} film={film.film} name={film.name} onDone={filmOver} audio={audio} />}
               {sun > 0 && sunScene?.missing.includes(SUN_PICTURE) && (
                 <div style={{ position: "absolute", inset: 0, background: "rgba(255, 244, 214, 0.75)", display: "grid", placeItems: "center", fontSize: 48 }} title="QSUN.HSQ isn't in your game files">
                   ☀
@@ -2552,6 +2862,17 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
                 ))}
               </div>
             )}
+            <ScreenFx
+              stage={stageBox}
+              look={look}
+              ready={lookReady}
+              on={fxOn && active}
+              epoch={mem}
+              pulse={pulse}
+              fold={bookFold ?? undefined}
+              band={globeReady?.onmap.file.palette.get(7)}
+            />
+            </div>
             <div className="small muted" style={{ width: 960, maxWidth: "100%" }} data-testid="play-audio-status">
               {audioPrefs.mode === "off"
                 ? "♪ music off (Mixer Panel in the menu)"
@@ -2634,7 +2955,6 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
               </div>
             </Panel>
             <SmugglerPanel mem={mem} rev={rev} cmd={cmd} here={!!here?.list.some((c) => c.id === SMUGGLER)} />
-            <BookPanel mem={mem} rev={rev} cmd={cmd} text={(l) => phraseText(l)} />
             {script !== null && texts?.cf && <ScriptPanel id={script} mem={mem} cf={texts.cf} text={(l) => phraseText(l)} name={nameOf(script)} rev={rev} />}
             <Panel title="Game state" accent="var(--purple)">
               <div className="field">
@@ -2749,36 +3069,6 @@ function hdLine(scene: Scene, on: boolean, frame: HdFrame | null, busy: boolean,
 const ENTRY_ROLE: Record<number, string> = { 4: " (walk in / leave)", 5: " (come with me)", 6: " (stay here)", 7: " (a scene)" };
 /** The frames a close-up talks with: its face, the captain in chains. */
 const headFrames = (c: { portrait: import("../codecs/portrait").Portrait; face: number; shift: number }) => talkingFrames(c.portrait, c.face, c.shift);
-
-/** The book (CS:0xAA in the save): a page for each line that adds one, under its chapter. */
-function BookPanel(props: { mem: GameMemory; rev: number; cmd: (i: number, fallback: string) => string; text: (l: Line) => string }) {
-  const pages = bookPages(props.mem);
-  const [openBook, setOpenBook] = useState(false);
-  return (
-    <Panel
-      title={`📖 Book · ${pages.length} page${pages.length === 1 ? "" : "s"}`}
-      accent="var(--purple)"
-      right={<button className="btn small" onClick={() => setOpenBook((o) => !o)}>{openBook ? "hide" : "read"}</button>}
-    >
-      {!openBook && (
-        <div className="small muted">
-          {[1, 2, 3].map((c) => `${props.cmd(0x102 + c, `Chapter ${c}`)}: ${pages.filter((p) => p.chapter === c).length}`).join(" · ")}
-        </div>
-      )}
-      {openBook && (
-        <div className="scroll small" style={{ maxHeight: 320 }} data-testid="walk-book">
-          {pages.map((pg, i) => (
-            <div key={pg.n} style={{ padding: "3px 0", borderBottom: "1px solid #1e1a14" }}>
-              {(i === 0 || pages[i - 1].chapter !== pg.chapter) && <div style={{ color: "var(--purple)", marginTop: 4 }}>{props.cmd(0x102 + pg.chapter, `Chapter ${pg.chapter}`)}</div>}
-              <span className="muted">{pg.n}.</span> <i>{props.cmd(0xf2 + pg.id, "")}</i> {props.text({ phrase: pg.phrase, part: pg.part } as Line)}
-            </div>
-          ))}
-          {!pages.length && <span className="muted">No pages yet.</span>}
-        </div>
-      )}
-    </Panel>
-  );
-}
 
 /**
  * The smugglers (engine/smuggler.ts): what the one you're dealing with

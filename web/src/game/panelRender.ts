@@ -103,7 +103,7 @@ export class PanelArt {
     let s = this.cache.get(i);
     if (s === undefined) {
       try {
-        s = i < this.icones.count ? decodeSprite(this.icones.data, i) : null;
+        s = i >= 0 && i < this.icones.count ? decodeSprite(this.icones.data, i) : null;
       } catch {
         s = null;
       }

@@ -514,6 +514,15 @@ export interface PlaceBoxText {
  * water in the small one (0x90), "Battle:" / "Equipment:" (0x9A) and their
  * pictures from ONMAP; the strings on the box's colour (ch = DS:0x1671).
  */
+/** DN386's second table, 6 (@0x37E4): a box opens in this many outlines, 3 ticks each. */
+export const BOX_STEPS = 15;
+export const BOX_STEP_TICKS = 3;
+/** Outline `step` (1–15) of a box opening from (x, y) to `r`: a sixteenth more of the way and of its size each time. */
+export function growingBox(x: number, y: number, r: { x0: number; y0: number; x1: number; y1: number }, step: number): { x: number; y: number; w: number; h: number } {
+  const part = (d: number) => (d < 0 ? -(-d >> 4) : d >> 4) * step;
+  return { x: x + part(r.x0 - x), y: y + part(r.y0 - y), w: part(r.x1 - r.x0), h: part(r.y1 - r.y0) };
+}
+
 export function drawPlaceBox(fb: Uint8Array, onmap: SheetArt, tall: GameFont, smallFont: GameFont | null, v: PlaceBoxView, t: PlaceBoxText): void {
   const small = smallFont ?? tall;
   const r = v.rect;

@@ -14,15 +14,17 @@ export interface ShowFiles extends RideFiles {
   flying: SpriteFile | null;
   /** ATTACK.HSQ: the battle */
   attack: SpriteFile | null;
+  /** VIS.HSQ: what Paul sees from afar */
+  vision: SpriteFile | null;
 }
 
 export function useShowFiles(files: SceneFiles, bytes: (name: string) => Promise<Uint8Array | null>): ShowFiles {
   const videos = useMemo(() => new Videos(bytes), [bytes]);
-  const [sheets, setSheets] = useState<Omit<ShowFiles, "videos">>({ skydn: null, sky: null, pan: null, cab: null, worm: null, parked: null, flying: null, attack: null });
+  const [sheets, setSheets] = useState<Omit<ShowFiles, "videos">>({ skydn: null, sky: null, pan: null, cab: null, worm: null, parked: null, flying: null, attack: null, vision: null });
   useEffect(() => {
     let live = true;
     const get = (n: string) => files.sheet(n).then((s) => s?.file ?? null, () => null);
-    Promise.all([...["SKYDN.HSQ", "SKY.HSQ", "ORNYPAN.HSQ", "ORNYCAB.HSQ", "VER.HSQ", "ORNY.HSQ", "ORNYTK.HSQ", "ATTACK.HSQ"].map(get)]).then(async ([skydn, sky, pan, cab, ver, parked, flying, attack]) => {
+    Promise.all([...["SKYDN.HSQ", "SKY.HSQ", "ORNYPAN.HSQ", "ORNYCAB.HSQ", "VER.HSQ", "ORNY.HSQ", "ORNYTK.HSQ", "ATTACK.HSQ", "VIS.HSQ"].map(get)]).then(async ([skydn, sky, pan, cab, ver, parked, flying, attack, vision]) => {
       let worm: WormBack | null = null;
       try {
         const bin = await bytes("VER.BIN");
@@ -31,7 +33,7 @@ export function useShowFiles(files: SceneFiles, bytes: (name: string) => Promise
       } catch {
         /* the dunes go by without its back */
       }
-      if (live) setSheets({ skydn, sky: sky ? skyTiles(sky) : null, pan, cab, worm, parked, flying, attack });
+      if (live) setSheets({ skydn, sky: sky ? skyTiles(sky) : null, pan, cab, worm, parked, flying, attack, vision });
     });
     return () => {
       live = false;

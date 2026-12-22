@@ -250,6 +250,28 @@ export function promptVoice(mem: GameMemory, str: number, bases = voiceBases(mem
   return names.length ? { speaker: TROOP_LEADER_SPEAKER, phrase, variant: 0, pages: [names] } : null;
 }
 
+/**
+ * The narrator (loc_0AB4F: speaker 0x19, always "indoors"): what he says has
+ * a number of its own. Our gamedata lists 105 files, PZ/PZ001I … PZ/PZ372I.
+ */
+export const NARRATOR = {
+  /** VIEW NEW MESSAGES / Messages already seen (loc_02841), leaving them (@0x29D4) */
+  newMessages: 0x2a,
+  oldMessages: 0x2b,
+  messagesDone: 0x29,
+  /** the communication room takes a call (@0x2619: the Emperor's) */
+  call: 0x27,
+  /** the flying map opens (@0x433D) */
+  destination: 0x2bc,
+} as const;
+/** loc_0290B @0x2964: a message opened: whose it is */
+export const messageNarrator = (sender: number): number => 0x1a + sender;
+/** loc_0456C: where you're going: a place by its two name codes, a way by its eighth of the circle (null: some other way, 0x2BB) */
+export const placeNarrator = (region: number, subregion: number): number => NARRATOR.destination + ((((region - 1) << 4) | subregion) & 0xff);
+export const wayNarrator = (eighth: number | null): number => (eighth === null ? 0x2bb : 0x2ac + (eighth & 7));
+/** The file of what the narrator says, as `GameAudio.voice` wants it. */
+export const narratorPages = (n: number): string[][] => [[`PZ/PZ${n.toString(16).toUpperCase().padStart(3, "0")}I.VOC`]];
+
 /** A line's voice, page by page: the files to try for each. */
 export interface LineVoice {
   speaker: number;

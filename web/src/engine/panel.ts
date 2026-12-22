@@ -18,6 +18,7 @@
  *
  * String numbers are the game's (COMMAND entry n − 1).
  */
+import type { PanelControl } from "./globe";
 import type { GameMemory } from "./memory";
 import { inRoom, roomRecord } from "./world";
 import { CHIEF, chiefLines } from "./roomTroops";
@@ -179,6 +180,18 @@ export const MIXER_MENU: readonly MenuEntry[] = [
   { str: 0x10b, cmd: "musicGame" },
   { str: 0x10a, cmd: "musicCd" },
   { str: 0xa1, cmd: "done" },
+];
+
+/**
+ * The open book's halves on the panel turn its pages, the rest of it and the
+ * bare compass close it (DS:0x1E28…0x1E60; nothing more is drawn: sprite −1
+ * is none).
+ */
+export const BOOK_CONTROLS: readonly PanelControl[] = [
+  { x0: 0x15, y0: 0xa1, x1: 0x2a, y1: 0xba, sprite: -1, id: "bookBack" },
+  { x0: 0x2b, y0: 0xa1, x1: 0x3f, y1: 0xba, sprite: -1, id: "bookOn" },
+  { x0: 0x00, y0: 0x9a, x1: 0x5c, y1: 0xc8, sprite: -1, id: "bookClose" },
+  { x0: 0xff, y0: 0xa2, x1: 0x127, y1: 0xc0, sprite: 0x21, id: "bookClose" },
 ];
 
 /** Five lines of a long menu: four entries and "Others..." for the next four (wrapping round). */
