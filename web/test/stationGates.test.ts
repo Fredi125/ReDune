@@ -24,6 +24,7 @@ import { SLOT, SLOT_DS } from "../src/engine/spareSlot";
 import { CHANI, GURNEY, STILGAR } from "../src/engine/deeds";
 import { choiceLine, DEFAULT_STATION, ensureStation, hasStation, ROOM, STATION_DS, STATION_KIND, STATION_VERSION, startStationOver, stationDo, stationState, stationVisit, type StationChoiceId } from "../src/engine/station";
 import { stationBoard } from "../src/engine/stationBoard";
+import { CREWS } from "../src/engine/stationCrews";
 import { bumped, gateTry, isGateChoice, shutText, shutWays, trails, troopFor, TRIES, type TryId } from "../src/engine/stationGates";
 import { crew } from "../src/engine/stationHelp";
 import * as L from "../src/engine/stationLayout";
@@ -49,6 +50,8 @@ console.log("The old station's gates:");
 const R = DEFAULT_STATION;
 const G = R.gates;
 const deeds = DEFAULT_EVENTS.charisma;
+/** how many stay for good once it's done */
+const stays = (job: string) => R.crews[CREWS.find((c) => c.job === job)?.id ?? "sooner"] * (CREWS.some((c) => c.job === job) ? 1 : 0);
 const save = join(ROOT, "Stilgar.SAV");
 if (!existsSync(save) || !["MAP.HSQ", "TABLAT.BIN", "CONDIT.HSQ"].every((f) => existsSync(join(GD, f)))) console.warn("  ⊘ skip: Stilgar.SAV, MAP.HSQ, TABLAT.BIN or CONDIT.HSQ missing");
 else {
@@ -230,12 +233,12 @@ else {
       const was = shut(mem, TRIES[id].room);
       act(mem, id, 0);
       if (choice(mem, id)) bad.push(`${id}: still there`);
-      if (mem.u8(t + 0x16 + skill) !== 12 || mem.u8(t + 0x1a) !== men) bad.push(`${id}: it learnt ${mem.u8(t + 0x16 + skill) - 10}, ${mem.u8(t + 0x1a)} men`);
+      if (mem.u8(t + 0x16 + skill) !== 12 || mem.u8(t + 0x1a) !== men - stays(id)) bad.push(`${id}: it learnt ${mem.u8(t + 0x16 + skill) - 10}, ${mem.u8(t + 0x1a)} men`);
       if (id === "takeTower" && !(was === "left:fight" && shut(mem, ROOM.crossing) === "" && mem.u8(SLOT_DS + 0x17) >= 1)) bad.push(`tower: ${was} → ${shut(mem, ROOM.crossing)}, ${mem.u8(SLOT_DS + 0x17)} lasers`);
       if (id === "guns" && !(was === "up:fight" && shut(mem, ROOM.shaft) === "up:lock" && mem.u8(SLOT_DS + 0x17) === 2)) bad.push(`guns: ${was} → ${shut(mem, ROOM.shaft)}`);
       if (id === "masts" && !(was === "right:plants" && shut(mem, ROOM.weather) === "right:lock")) bad.push(`masts: ${was} → ${shut(mem, ROOM.weather)}`);
     }
-    ok("a failure costs that troop 10–20 % of its men, every troop there 8 motivation, and the day; the next try works, opens the way and teaches them", !bad.length, bad.join(" | "));
+    ok("a failure costs that troop 10–20 % of its men, every troop there 8 motivation, and the day; the next try works, opens the way and teaches them, and some of them stay", !bad.length, bad.join(" | "));
     const one = ready("takeTower");
     const t = troop(one, 1, R.crew, 1);
     for (let i = 0; i < 12; i++) (act(one, "takeTower", 99), one.set16(2, one.u16(2) + 16), one.set8(t + 0x1a, Math.max(one.u8(t + 0x1a), 30)));

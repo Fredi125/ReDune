@@ -2,6 +2,8 @@
  * WORLD/EVENTS.JSON `station`: the old testing station's settings (station.ts),
  * apart from it so that the event rules (encounters.ts) can hold them.
  */
+import type { CrewId } from "./stationCrews";
+
 export interface StationRules {
   on: boolean;
   /** the GameStage from which it can be spotted from the air or heard of (1–0xFE) */
@@ -55,7 +57,10 @@ export interface StationRules {
   west: WestRules;
   rooms: RoomRules;
   gates: GateRules;
+  crews: CrewRules;
 }
+/** Who stays at the station for good once a job is done (stationCrews.ts): how many men of the troop that did it (0: nobody), and how many days sooner is ready what they look after. */
+export type CrewRules = Record<CrewId, number> & { sooner: number };
 /** What a troop's training decides (stationGates.ts): fighters for the near tower and the shaft's guns, people who know plants for the storm masts, the garden's beds and the vault's mist. */
 export interface GateRules {
   /** the army skill from which it can't go wrong (0: it never does) */
@@ -157,6 +162,7 @@ export const DEFAULT_STATION: StationRules = {
   west: { sick: [10, 20], signal: 4, voice: [3, 6], makers: [15, 25], lamp: [10, 25], nights: 4 },
   rooms: { spice: 200, mess: 4, sick: 5, full: 200, drill: 3, school: 3, charts: 3, top: 63, word: 2, meal: [5, 10], meals: 2, sort: 3, seeds: 2 },
   gates: { tower: 32, guns: 48, masts: 32, beds: 48, air: 63, least: 25, lost: [10, 20], morale: 8, rest: 1 },
+  crews: { sweepers: 4, mechanics: 6, smiths: 4, pumpmen: 5, watchers: 3, gardeners: 6, guards: 6, sentries: 2, cooks: 2, healers: 2, masters: 2, teachers: 2, readers: 2, sooner: 1 },
 };
 export const copyStation = (r: StationRules): StationRules => ({
   ...r,
@@ -176,6 +182,7 @@ export const copyStation = (r: StationRules): StationRules => ({
   west: { ...r.west, sick: [...r.west.sick], voice: [...r.west.voice], makers: [...r.west.makers], lamp: [...r.west.lamp] },
   rooms: { ...r.rooms, meal: [...r.rooms.meal] },
   gates: { ...r.gates, lost: [...r.gates.lost] },
+  crews: { ...r.crews },
 });
 
 /** WORLD/EVENTS.JSON `station`: the settings that are right; the wrong ones are reported and keep their default. */
@@ -303,6 +310,16 @@ export function readStation(v: unknown, problems: string[]): StationRules {
           if (int(v, 0, hi)) t[k as Exclude<keyof GateRules, "lost">] = v as number;
           else problems.push(`station.gates.${k} should be a whole number from 0 to ${hi}`);
         } else problems.push(`station.gates: unknown setting "${k}"`);
+      }
+  }
+  if (o.crews !== undefined) {
+    const x = o.crews as Record<string, unknown> | null;
+    if (!x || typeof x !== "object" || Array.isArray(x)) problems.push("station.crews should be an object");
+    else
+      for (const [k, v] of Object.entries(x)) {
+        if (!(k in r.crews)) problems.push(`station.crews: unknown setting "${k}"`);
+        else if (int(v, 0, 100)) r.crews[k as keyof CrewRules] = v as number;
+        else problems.push(`station.crews.${k} should be a whole number from 0 to 100`);
       }
   }
   if (o.press !== undefined) {

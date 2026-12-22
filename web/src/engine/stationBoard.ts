@@ -11,6 +11,7 @@
 import type { GameMemory } from "./memory";
 import { robotState } from "./robot";
 import { roomPage, ROOM_NAMES, stationRoom, stationState, watered } from "./station";
+import { crewsIn, living } from "./stationCrews";
 import { type Trail, trailHere, trails } from "./stationGates";
 import { crew, crewMen, wait } from "./stationHelp";
 import {
@@ -61,6 +62,8 @@ export interface BoardRoom {
   /** there's light in it; null: nothing there that could be lit */
   lit: boolean | null;
   items: BoardItem[];
+  /** who lives in it for good, in words ("6 mechanics and 4 smiths"; "": nobody) */
+  crew: string;
 }
 export type BoardPart = "upper" | "deep" | "west";
 export interface StationBoard {
@@ -77,6 +80,8 @@ export interface StationBoard {
   next: Trail | null;
   /** your people here, the best of them at fighting and with plants (their troop's skill, 0–95; 0: nobody), and the rooms you've been in */
   men: number;
+  /** those who live here for good (stationCrews.ts) */
+  living: number;
   army: number;
   ecology: number;
   known: number;
@@ -217,7 +222,7 @@ export function stationBoard(mem: GameMemory, rules: StationRules): StationBoard
       case ROOM.mess:
         return [
           inUse(mem, U_MESS)
-            ? { ...by("mess", "Tables", room, "meal", "empty", crewMen(mem) ? wait(mem, MEAL_AT) : 0, "come and eat"), ...(crewMen(mem) && wait(mem, MEAL_AT) ? { lamp: "on" as const, state: "in use" } : {}) }
+            ? { ...by("mess", "Tables", room, "meal", "empty", crewMen(mem) ? wait(mem, MEAL_AT) : 0, "come and eat"), ...((crewMen(mem) ? wait(mem, MEAL_AT) : living(mem, rules)) ? { lamp: "on" as const, state: "in use" } : {}) }
             : by("mess", "Tables", room, "places", "laid for nine", 0, "can be cleared"),
         ];
       case ROOM.tower:
@@ -259,8 +264,8 @@ export function stationBoard(mem: GameMemory, rules: StationRules): StationBoard
     // (the sanded passage's sand is the buried one's too: whichever side you've seen)
     rooms: rooms
       .filter((r) => walked(mem, r) || (r === ROOM.sanded && walked(mem, ROOM.buried)))
-      .map((room): BoardRoom => ({ room, name: NAMES[room] ?? cap(noArticle(ROOM_NAMES[room])), lit: roomLit(mem, room), items: items(room) }))
-      .filter((r) => r.items.length > 0),
+      .map((room): BoardRoom => ({ room, name: NAMES[room] ?? cap(noArticle(ROOM_NAMES[room])), lit: roomLit(mem, room), items: items(room), crew: crewsIn(mem, rules, room) }))
+      .filter((r) => r.items.length > 0 || r.crew),
   })).filter((p) => p.rooms.length);
   const item = (room: number, id: string) => parts.flatMap((p) => p.rooms).find((r) => r.room === room)?.items.find((i) => i.id === id);
   const all = trails(mem, rules, (room, ...ids) => ids.some((id) => choice(room, id)?.blocked === null));
@@ -278,6 +283,7 @@ export function stationBoard(mem: GameMemory, rules: StationRules): StationBoard
     trails: all,
     next: trailHere(all, here),
     men: crewMen(mem),
+    living: living(mem, rules),
     army: best(1),
     ecology: best(2),
     known: known.length,

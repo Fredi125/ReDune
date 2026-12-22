@@ -758,8 +758,8 @@ if (!existsSync(stilgar) || !["MAP.HSQ", "TABLAT.BIN", "CONDIT.HSQ"].every((f) =
       if (pages[0] === pages[1] || pages.some((t) => /undefined|NaN|\[object/.test(t))) wrong.push(`page ${room}`);
       for (const c of visit(mem).choices) {
         words.push(c.action);
-        // (rooms to live in take a troop: tested below)
-        if (USE_IDS.has(c.id)) continue;
+        // (rooms to live in take a troop: tested below; so does whoever stays: stationCrews.test.ts)
+        if (USE_IDS.has(c.id) || c.id === "stay") continue;
         if (c.blocked) wrong.push(`${c.id}: ${c.blocked}`);
         const said = act(mem, c.id);
         if (!said || /undefined|NaN|\[object|\bnull\b/.test(said)) wrong.push(`${c.id}: ${said}`);
@@ -853,12 +853,15 @@ if (!existsSync(stilgar) || !["MAP.HSQ", "TABLAT.BIN", "CONDIT.HSQ"].every((f) =
     mem.set8(t + 0x1a, R.rooms.full - 7);
     walkTo(mem, ROOM.infirmary);
     act(mem, "sickbay");
+    // (two of them stayed as healers)
+    const left = mem.u8(t + 0x1a);
+    mem.set8(t + 0x1a, R.rooms.full - 7);
     day(mem);
     const men = mem.u8(t + 0x1a);
     day(mem);
     const men2 = mem.u8(t + 0x1a);
     day(mem);
-    ok("the infirmary: medicines out of the drying room; men back on their feet until the troop has two hundred", /drying room/.test(herbs) && men === R.rooms.full - 7 + R.rooms.sick && men2 === R.rooms.full && mem.u8(t + 0x1a) === R.rooms.full && /two of them are taken/.test(visit(mem).text));
+    ok("the infirmary: medicines out of the drying room; men back on their feet until the troop has two hundred", /drying room/.test(herbs) && left === R.rooms.full - 7 - R.crews.healers && men === R.rooms.full - 7 + R.rooms.sick && men2 === R.rooms.full && mem.u8(t + 0x1a) === R.rooms.full && /two of them are taken/.test(visit(mem).text));
     // the three schools
     walkTo(mem, ROOM.crawler);
     const inTheWay = !choice(mem, "drill");
@@ -895,7 +898,8 @@ if (!existsSync(stilgar) || !["MAP.HSQ", "TABLAT.BIN", "CONDIT.HSQ"].every((f) =
     const listed = wing((m) => (POWER(m), m.set16(STATION_DS + 17, GATES | 1)));
     walkTo(listed, ROOM.quarters);
     ok("the board in the quarters lists what could be lived in, until all of it is", /We could live here/.test(act(listed, "worklist")) && /mess hall, the infirmary/.test(act(listed, "worklist")) && !/We could live here/.test(act(mem, "worklist")));
-    // nobody there: the rooms are empty, and say so
+    // nobody there, and nobody living there: the rooms are empty, and say so
+    mem.set16(STATION_DS + 39, 0);
     mem.set8(t + 3, mem.u8(t + 3) | 0x40);
     walkTo(mem, ROOM.mess);
     ok("with the troop gone the mess hall is in use and empty", /no troop of yours here to sit down/.test(visit(mem).text) && /no troop/.test(why(mem, "meal")) && stationState(mem)!.used === 0xff && !stationState(mem)!.people);
@@ -1089,7 +1093,7 @@ if (!existsSync(stilgar) || !["MAP.HSQ", "TABLAT.BIN", "CONDIT.HSQ"].every((f) =
       `${d0} → ${d1}, field ${size} → ${size1}`,
     );
     stationSeen(mem, ROOM.cistern);
-    ok("…every few days, with the pump", /again in 3 days/.test(choice(mem, "flood")!.blocked ?? "") && /again in 3 days/.test(choice(mem, "pump")!.blocked ?? "") && /spice density/.test(stationStatus(mem, R) ?? ""), `${choice(mem, "flood")!.blocked} | ${choice(mem, "pump")!.blocked} | ${stationStatus(mem, R)}`);
+    ok("…every few days, with the pump, a day sooner with somebody to look after it", /again in 2 days/.test(choice(mem, "flood")!.blocked ?? "") && /again in 2 days/.test(choice(mem, "pump")!.blocked ?? "") && R.pump === 3 && /spice density/.test(stationStatus(mem, R) ?? ""), `${choice(mem, "flood")!.blocked} | ${choice(mem, "pump")!.blocked} | ${stationStatus(mem, R)}`);
     const again = (...items: number[]) => {
       mem.set16(2, mem.u16(2) + R.pump * 16);
       send(R.crew, ...items);
@@ -1112,7 +1116,7 @@ if (!existsSync(stilgar) || !["MAP.HSQ", "TABLAT.BIN", "CONDIT.HSQ"].every((f) =
     const poor = choice(mem, "makeHarvester")!.blocked ?? "";
     mem.set16(0xa0, 300);
     const made = act(mem, "makeHarvester");
-    ok("it makes a harvester out of spice, for the station's store, then cools for 2 days", /400 kg/.test(poor) && /a harvester/.test(made) && store(0) === 1 && mem.u16(0xa0) === 260 && /cooling, again in 2 days/.test(choice(mem, "makeOrni")!.blocked ?? ""), poor);
+    ok("it makes a harvester out of spice, for the station's store, then cools for 2 days, or one with the smiths there", /400 kg/.test(poor) && /a harvester/.test(made) && store(0) === 1 && mem.u16(0xa0) === 260 && /cooling, again (in 1 day|tomorrow)/.test(choice(mem, "makeOrni")!.blocked ?? ""), `${choice(mem, "makeOrni")!.blocked}; ` + poor);
     const next = (): void => mem.set16(2, mem.u16(2) + R.work * 16);
     next();
     const noKnife = choice(mem, "makeLaser")!.blocked ?? "";
@@ -1125,7 +1129,7 @@ if (!existsSync(stilgar) || !["MAP.HSQ", "TABLAT.BIN", "CONDIT.HSQ"].every((f) =
     act(mem, "makeWeirding");
     next();
     mem.set8(t + 3, mem.u8(t + 3) | 0x40);
-    ok("a laser gun out of a krys knife, a weirding module out of two laser guns; none of it without the troop", /there are none here/.test(noKnife) && gun && /there is one here/.test(oneGun) && !store(3) && store(4) === 1 && /no troop of yours is here/.test(choice(mem, "makeOrni")!.blocked ?? ""), `${noKnife} | ${oneGun}`);
+    ok("a laser gun out of a krys knife, a weirding module out of two laser guns; none of it without the troop, those who live there are too few", /there are none here/.test(noKnife) && gun && /there is one here/.test(oneGun) && !store(3) && store(4) === 1 && /it takes 30 men: 15 live here, and no troop of yours is with them/.test(choice(mem, "makeOrni")!.blocked ?? ""), `${noKnife} | ${oneGun} | ${choice(mem, "makeOrni")!.blocked}`);
   }
 
   {

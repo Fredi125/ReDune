@@ -41,7 +41,8 @@ import type { Deed } from "./deeds";
 import { WATER, WATER_MAX } from "./encounters";
 import { harkonnenHeld, learnIntel, PLACE_EQUIPMENT } from "./mapInfo";
 import type { GameMemory } from "./memory";
-import { robotHome, type StationWorld } from "./robot";
+import type { StationWorld } from "./robot";
+import { daysWith } from "./stationCrews";
 import { SLOT_DS } from "./spareSlot";
 import {
   addMenNear,
@@ -50,7 +51,7 @@ import {
   byDistance,
   closest,
   count,
-  crewMen,
+  byRobotNow,
   fremenWith,
   give,
   hands,
@@ -519,7 +520,7 @@ export function westVisit(mem: GameMemory, rules: StationRules, room: number, fi
 /** Do one of the wing's choices (already checked: it isn't blocked): what happened, or null when it isn't one of them. */
 export function westDo(mem: GameMemory, rules: StationRules, id: string, deed: (d: Deed) => string, rng: Rng, world?: StationWorld): string | null {
   const r = rules.west;
-  const byRobot = crewMen(mem) < rules.crew && robotHome(mem);
+  const byRobot = byRobotNow(mem, rules);
   if (id.startsWith("look-")) return LOOKS.find((l) => `look-${l.id}` === id)?.text(mem) ?? null;
   const f = FINDS.find((x) => `find-${x.id}` === id);
   if (f) {
@@ -546,14 +547,14 @@ export function westDo(mem: GameMemory, rules: StationRules, id: string, deed: (
       const l = listenTarget(mem, world)!;
       const got = lookInto(mem, l);
       if (world) learnIntel(world.done, l.n, mem.u16(2));
-      later(mem, SIGNAL_AT, r.signal);
+      later(mem, SIGNAL_AT, daysWith(mem, rules, "guards", r.signal));
       const stock = got.stock.map((s) => count(s.n, ...(STOCK[PLACE_EQUIPMENT.indexOf(s.name)] ?? ([s.name, s.name] as const))));
       return `They talk all night, and they talk like men who think nobody can hear them. At ${l.name} there ${got.men === 1 ? "is one man" : `are ${got.men} men`} in ${count(got.troops, "troop")}${got.hidden ? ` (${got.hidden === got.troops ? "well hidden" : `${got.hidden} of them hidden`})` : ""}${stock.length ? `, and in the stores ${list(stock)}` : ", and the stores are empty"}. It's all on your map now.`;
     }
     case "speak": {
       const n = pick(r.voice, rng);
       allMotivationUp(mem, n);
-      later(mem, SIGNAL_AT, r.signal);
+      later(mem, SIGNAL_AT, daysWith(mem, rules, "guards", r.signal));
       return `You don't say much. In every sietch they stop what they're doing and stand round the set, and nobody touches it, and when it's over they go back to work and don't talk about it (motivation up by ${n} for every troop of yours).`;
     }
     case "makers": {

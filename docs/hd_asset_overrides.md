@@ -198,6 +198,10 @@ screen), sharp, on transparency, e.g. `CHAR_02_Thufir_Hawat_162x540.png`.
   (keyed by person id), each from `HD/QUEST/<ID>.PNG` (MERCHANT, BUYER,
   WATERSELLER, MOTHER, NEIGHBOUR), else their look's HD/CHAR picture.
   Rooms tab → 🏜 Desert meetings → 🏘 Village squares.
+- **Who lives at the old station** (`HD/CREW/<ID>.PNG`, `game/hdCrew.ts`): 17
+  people and their bedrolls, cut out or on one plain colour, drawn over the
+  rooms they look after once they've moved in; Rooms tab → 🏚 Old station →
+  Who lives there.
 - **The old testing station** (`HD/STATION/<SLOT>.PNG`,
   `game/hdStation.ts`; Rooms tab → 🏚 Old station): GATE, QUARTERS, CISTERN,
   HANGAR, GALLERY, CONTROL, VAULT, GARDEN and BLOOM, SHAFT, WORMHALL,

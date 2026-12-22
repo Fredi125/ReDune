@@ -21,6 +21,8 @@ const isArea = (a: SpotArea | readonly SpotArea[]): a is SpotArea => typeof a[0]
 const thing = (id: string, name: string, areas: SpotArea | readonly SpotArea[], look: string, more: Partial<StationSpot> = {}): StationSpot => ({ id, name, areas: isArea(areas) ? [areas] : areas, look, ...more });
 const way = (dir: Dir, name: string, areas: SpotArea | readonly SpotArea[], look = "", more: Partial<StationSpot> = {}) => thing(dir, name, areas, look, { way: dir, ...more });
 /** One of your people, where the profile's Fremen stand in the rooms in use (game/hdStationWest.ts `people`): x, feet, height. */
+/** Somebody is about: a troop of yours, or those who live there for good. */
+const lived = (s: StationState) => s.people || s.crews > 0;
 const folk = (id: string, x: number, feet: number, h: number, look: string) => thing(id, "one of your people", [Math.round(x - h * 0.17), Math.round(x + h * 0.17), feet - h, feet], look);
 
 const ASH = "The lamps burn along the whole wing now. You can see how clean the dust is, and that yours are the only prints in it.";
@@ -39,7 +41,7 @@ export const THINGS: Partial<Record<number, Make>> = {
         [0, 85, 117, 148],
         [86, 135, 60, 116],
       ],
-      s.people ? "Your people have hung their stillsuits over the rails to dry. The last bunk, the one with the book, they've left alone." : "Thirty of them, two and two. The mattresses went for fuel. On the last rail somebody has filed a notch for every night, and then stopped counting.",
+      lived(s) ? "Your people have hung their stillsuits over the rails to dry. The last bunk, the one with the book, they've left alone." : "Thirty of them, two and two. The mattresses went for fuel. On the last rail somebody has filed a notch for every night, and then stopped counting.",
     ),
     thing("crates", "the crates", [158, 260, 14, 105], "Open and empty. The smugglers' mark is burnt into every lid, and in one of them there's still a nest of straw in the shape of a gun.", { act: "crates" }),
     thing("drawings", "the two drawings", [129, 172, 36, 58], "Plants, drawn leaf by leaf by somebody who had them in front of him. Neither of them grows anywhere on Arrakis."),
@@ -326,7 +328,7 @@ export const THINGS: Partial<Record<number, Make>> = {
           thing("names", "the edge of the table", [[126, 320, 124, 131]], "", { act: "look-names" }),
           way("left", "the doorway on the left", [0, 32, 38, 90]),
           thing("cups", "the nine cups over the door", [[152, 206, 24, 40]], "One for each of them. They're washed every evening with the others, and put back up there dry."),
-          thing("pot", "the pot", [[218, 270, 86, 118]], s.people ? "You're handed a spoon before you've said anything. It's very hot, and there's too much spice in it, and you finish it." : "Clean, and cold. It wants thirty people round it.", { menu: ["meal"] }),
+          thing("pot", "the pot", [[218, 270, 86, 118]], lived(s) ? "You're handed a spoon before you've said anything. It's very hot, and there's too much spice in it, and you finish it." : "Clean, and cold. It wants thirty people round it.", { menu: ["meal"] }),
           thing(
             "bread",
             "the flat bread",
@@ -349,7 +351,7 @@ export const THINGS: Partial<Record<number, Make>> = {
             "That's how you know who sits where. Nobody ever said so out loud.",
           ),
           thing("fan", "the fan", [[234, 256, 44, 65]], "It turns. It has a squeak, and somebody has started to sing to it."),
-          ...(s.people
+          ...(lived(s)
             ? [
                 folk("folk1", 82, 143, 90, "“They say there were nine of them,” he tells you, “and that they went out for help. We've left them the cups. If they come, they'll want something to drink.”"),
                 folk("folk2", 127, 108, 60, "He's telling a story. When you come nearer you notice that it's about you, and that you're a head taller in it."),
@@ -392,7 +394,7 @@ export const THINGS: Partial<Record<number, Make>> = {
             ],
             "You hold out your hands to it before you know that you're doing it. So has everybody who has come in here.",
           ),
-          thing("bread", "the flat bread", [[136, 180, 66, 86]], s.people ? "You look round, and take one. Somebody behind you coughs." : "It has gone hard. There's no one here to eat it."),
+          thing("bread", "the flat bread", [[136, 180, 66, 86]], lived(s) ? "You look round, and take one. Somebody behind you coughs." : "It has gone hard. There's no one here to eat it."),
           thing("loaf", "the old loaf", [[88, 112, 36, 56]], "They found it in the oven, and nobody had the heart. It lies on the top shelf now, and you still can't cut it."),
           thing("shelves", "the shelves", [[70, 126, 58, 100]], "Flour, roots, dates. It's a kitchen again. You wouldn't think that would be so hard to look at."),
           ...(s.people ? [folk("folk", 236, 129, 78, "“It's Casque's kitchen,” she says. “I only cook in it.” She hits your hand with the spoon, not hard.")] : []),
@@ -634,7 +636,7 @@ export const THINGS: Partial<Record<number, Make>> = {
       "beds",
       "the beds",
       [[18, 202, 74, 114]],
-      s.used & U_SICK ? (s.people ? "Two of them are taken. One is asleep, and the other pretends to be." : "Four beds with clean blankets, and nobody in them. That's the best thing you can say of an infirmary.") : "Made, with the corners folded in. In the last one the pillow has a hollow in it. Nobody lay here on the last night. Nobody, it says in the book.",
+      s.used & U_SICK ? (lived(s) ? "Two of them are taken. One is asleep, and the other pretends to be." : "Four beds with clean blankets, and nobody in them. That's the best thing you can say of an infirmary.") : "Made, with the corners folded in. In the last one the pillow has a hollow in it. Nobody lay here on the last night. Nobody, it says in the book.",
       { menu: ["sickbay"] },
     ),
     thing("window", "the round window", [[102, 152, 24, 72]], "Dunes, from close by. The bed under it was the one they gave to whoever wasn't going to get better."),

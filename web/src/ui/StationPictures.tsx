@@ -36,6 +36,7 @@ import {
   type StationSlotInfo,
 } from "../game/hdStation";
 import type { PlayHd } from "../game/playHd";
+import { CrewPictures } from "./CrewPictures";
 import { HOURS, PictureButtons } from "./EventPictures";
 import { HD_TEMPLATE } from "./HdPicture";
 import { useProfiles } from "./ProfileContext";
@@ -385,6 +386,7 @@ export function StationPictures(props: { source: AssetSource }) {
           </div>
         </section>
       ))}
+      <CrewPictures />
     </div>
   );
 }

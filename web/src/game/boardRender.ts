@@ -62,7 +62,17 @@ export function drawSign(k: SignKind, x: number, y: number, put: BoardPut): void
   for (const [i, j] of signPixels(k)) put(x + i, y + j, rgb(signColour(k)));
 }
 
+/** Somebody lives in that room: a head and shoulders. */
+const MAN = ["..#..", ".###.", "..#..", "#####", "#####"];
+export const MAN_W = MAN[0].length;
+const MAN_COLOUR = rgb(0xe0b080);
+export function drawMan(x: number, y: number, put: BoardPut): void {
+  MAN.forEach((r, j) => [...r].forEach((c, i) => c === "#" && put(x + i, y + j, MAN_COLOUR)));
+}
+
 export interface BoardLine {
+  /** somebody lives there for good */
+  crew?: boolean;
   kind: "part" | "room" | "item" | "next";
   /** what comes next on a way through the station, after its sign */
   trail?: Trail;
@@ -112,8 +122,8 @@ export function layoutBoard(b: StationBoard, f: GameFont): BoardPicture {
     y += step + 2;
     for (const r of rooms) {
       const here = r.room === b.here;
-      const at = { x, w: colW, lit: r.lit, here };
-      const light = r.lit === null ? "" : r.lit ? " The lamps are on." : " No lamp burns in it.";
+      const at = { x, w: colW, lit: r.lit, here, crew: !!r.crew };
+      const light = `${r.lit === null ? "" : r.lit ? " The lamps are on." : " No lamp burns in it."}${r.crew ? ` ${r.crew} live here.` : ""}`;
       if (r.items.length === 1) {
         // (one thing in it: the room and the thing on one line, the thing's name at the foot)
         const i = r.items[0];
@@ -124,7 +134,7 @@ export function layoutBoard(b: StationBoard, f: GameFont): BoardPicture {
       lines.push({ ...at, kind: "room", y, text: r.name, state: "", about: `${r.name}.${light}`, id: `${r.room}` });
       y += step;
       for (const i of r.items) {
-        lines.push({ ...at, x: x + 8, w: colW - 8, kind: "item", y, text: i.name, state: i.state, lamp: i.lamp, here: false, about: about(i), id: `${r.room}-${i.id}` });
+        lines.push({ ...at, x: x + 8, w: colW - 8, kind: "item", y, text: i.name, state: i.state, lamp: i.lamp, here: false, crew: false, about: about(i), id: `${r.room}-${i.id}` });
         y += step;
       }
     }
@@ -195,7 +205,9 @@ function line(f: GameFont, l: BoardLine, lit: boolean, put: BoardPut): void {
   }
   const sw = l.state ? width(f, l.state) + 6 : 0;
   const ink = l.kind === "part" ? BRIGHT : l.kind === "room" ? BRIGHT : l.lamp === "gone" ? DIM : INK;
-  text(f, fit(f, l.text, l.x + l.w - x - sw), x, l.y, l.here ? BRIGHT : ink, put);
+  const end = text(f, fit(f, l.text, l.x + l.w - x - sw - (l.crew ? MAN_W + 10 : 0)), x, l.y, l.here ? BRIGHT : ink, put);
+  // who lives there
+  if (l.crew) drawMan(end + 3, mid - 3, put);
   if (l.state) text(f, l.state, l.x + l.w - width(f, l.state), l.y, l.lamp === "ready" ? BRIGHT : l.lamp === "gone" ? DIM : INK, put);
   // a room's lamps, after its name
   if (l.kind === "room" && l.lit !== null && l.lit !== undefined) drawLamp(l.lit ? "on" : "off", l.x + l.w - 3, mid, put);
@@ -224,15 +236,19 @@ export function drawBoard(b: StationBoard, p: BoardPicture, f: GameFont, hover: 
       drawLamp(l, lx + 2, fy + (f.height >> 1), put);
       lx = text(f, LAMP_WORDS[l], lx + 8, fy, DIM, put) + 12;
     }
+    if (b.living) {
+      drawMan(lx, fy + (f.height >> 1) - 3, put);
+      text(f, "a crew", lx + 8, fy, DIM, put);
+    }
     text(f, "Point at a line to read about it.", fx, fy + boardStep(f), DIM, put);
     // your people there, and what the best trained of them know
     const who = menHere(b);
-    text(f, who, p.w - PAD - width(f, who), fy + boardStep(f), b.men ? INK : DIM, put);
+    text(f, who, p.w - PAD - width(f, who), fy + boardStep(f), b.men || b.living ? INK : DIM, put);
   }
 }
 
-/** "120 men here: army 20, ecology 12" */
-export const menHere = (b: StationBoard) => (b.men ? `${b.men} men here: army ${b.army}, ecology ${b.ecology}` : "None of your men here");
+/** "22 live here, 120 men here: army 20, ecology 12" */
+export const menHere = (b: StationBoard) => [b.living ? `${b.living} live here` : "", b.men ? `${b.men} men here: army ${b.army}, ecology ${b.ecology}` : b.living ? "" : "None of your men here"].filter(Boolean).join(", ");
 
 export const STRIP_W = 172;
 /** The strip: the station's lines, the instruments of the room you're in, and how many others are ready. `short`: the first line only. */

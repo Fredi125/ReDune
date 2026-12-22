@@ -85,6 +85,7 @@ import {
   WEATHER_AT,
   WEST,
 } from "./stationLayout";
+import { living } from "./stationCrews";
 import type { StationRules } from "./stationRules";
 import type { Ctx } from "./lines";
 import { MAX_POPULATION, TROOP_BASE, TROOP_COUNT, TROOP_SIZE } from "./troops";
@@ -114,7 +115,7 @@ export const TRIES = {
   air: { bit: W_AIR, room: ROOM.vault, skill: 2, rule: "air" },
 } as const;
 export type TryId = keyof typeof TRIES;
-const isTry = (id: string): id is TryId => id in TRIES;
+export const isTry = (id: string): id is TryId => id in TRIES;
 
 /** What helps besides the skill, in %: what the troop has in its hands (+0x19), and who's with Paul. */
 const ARMS: readonly (readonly [bit: number, name: string, by: number])[] = [
@@ -174,8 +175,10 @@ export function gateTry(mem: GameMemory, rules: StationRules, id: TryId): GateTr
   const troops = crew(mem);
   const off = (blocked: string): GateTry => ({ ...NOBODY, blocked });
   if (!troops.length) return off(`it takes ${WHO[skill]}, and no troop of yours is here`);
-  const big = troops.filter((t) => mem.u8(t + MEN) >= rules.crew);
-  if (!big.length) return off(`it takes ${rules.crew} men in one troop: the biggest here has ${Math.max(...troops.map((t) => mem.u8(t + MEN)))}`);
+  // (those who live here lend a hand)
+  const live = living(mem, rules);
+  const big = troops.filter((t) => mem.u8(t + MEN) + live >= rules.crew);
+  if (!big.length) return off(`it takes ${rules.crew} men${live ? "" : " in one troop"}: the biggest ${live ? "troop " : ""}here has ${Math.max(...troops.map((t) => mem.u8(t + MEN)))}${live ? `, and ${live} live here` : ""}`);
   const best = big
     .map((t) => ({ t, ...odds(mem, rules, id, t) }))
     .sort((a, b) => b.chance - a.chance || mem.u8(b.t + MEN) - mem.u8(a.t + MEN))[0];
@@ -234,7 +237,7 @@ export function troopFor(mem: GameMemory, rules: StationRules, id: TryId | "digH
     if (mem.u8(t + 0x10) & 0x80 || job & 0xa0 || mem.u8(t) === PROSPECTORS) continue;
     const men = mem.u8(t + MEN);
     const chance = isTry(id) ? odds(mem, rules, id, t).chance : 100;
-    if (men < rules.crew || !chance) continue;
+    if (men + living(mem, rules) < rules.crew || !chance) continue;
     const coming = !!(job & 0x40);
     const to = mem.u16(t + 4);
     if (coming ? to !== SLOT_DS || (job & 3) === 3 : to === SLOT_DS || [5, 6, 7].includes(job & 15) || (job & 3) === 3) continue;

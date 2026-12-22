@@ -22,11 +22,12 @@
  * as time passes in either tab): the day it was counted up to is saved too.
  */
 import type { Deed } from "./deeds";
+import { CREWS, crewsThere } from "./stationCrews";
 import { refreshPopulations } from "./encounters";
 import type { GameMemory } from "./memory";
 import { robotHome } from "./robot";
 import type { StationChoice } from "./station";
-import { again, BULBS, closest, count, crew, crewMen, hands, kg, LASERS, later, list, pick, range, SELF, wait } from "./stationHelp";
+import { again, BULBS, closest, count, crew, crewMen, hands, kg, LASERS, later, list, pick, range, SELF, wait, workers } from "./stationHelp";
 import { at, hasWest, isStationRooms, MEAL_AT, ROOM, SORT_AT, USED, USED_DAY, W_CRAWLER, W_LINE, W_REST } from "./stationLayout";
 import type { StationRules } from "./stationRules";
 import { freeEquipment } from "./travel";
@@ -120,16 +121,21 @@ function good(mem: GameMemory, rules: StationRules, bit: number): string {
 
 /** A room's page once it's in use (`text`), or null: it's as it was. */
 export function usePage(mem: GameMemory, rules: StationRules, room: number): string | null {
-  const people = crewMen(mem) > 0;
+  // (a troop's, or the ones who live there)
+  const troop = crewMen(mem) > 0;
+  const live = crewsThere(mem) !== 0;
+  const people = troop || CREWS.some((c) => c.room === room && crewsThere(mem) & c.bit);
   switch (room) {
     case ROOM.kitchen:
       if (!inUse(mem, U_STOVE)) return null;
-      return `The stove is lit, and the kitchen is warm for the first time in longer than anyone can count. One pot hangs over the fire, the smallest: any of the others would feed an army.${people ? " Somebody is always stirring it." : " It's been banked. There's no troop of yours here to cook for."} Down is the mess hall, and the low door on the left goes to the wash house.`;
+      return `The stove is lit, and the kitchen is warm for the first time in longer than anyone can count. One pot hangs over the fire, the smallest: any of the others would feed an army.${people ? " Somebody is always stirring it." : " It's been banked. There's nobody of yours here to cook for."} Down is the mess hall, and the low door on the left goes to the wash house.`;
     case ROOM.mess:
       if (!inUse(mem, U_MESS)) return null;
-      return people
+      return troop
         ? `You hear the mess hall before you see it. Every bench is full: spoons, elbows, somebody telling a story that gets longer every evening. On a shelf over the door stand nine cups, and nobody has ever taken one down by mistake.${good(mem, rules, U_MESS)}`
-        : `The mess hall is swept, and the tables are scrubbed. Thirty cups hang in a row, upside down, and nine stand on the shelf over the door. There's no troop of yours here to sit down.${good(mem, rules, U_MESS)}`;
+        : live
+          ? `The ones who live here sit together at the end of one table, and the rest of the mess hall listens. Thirty cups hang in a row. On the shelf over the door stand nine, and nobody has ever taken one down by mistake.${good(mem, rules, U_MESS)}`
+          : `The mess hall is swept, and the tables are scrubbed. Thirty cups hang in a row, upside down, and nine stand on the shelf over the door. There's no troop of yours here to sit down.${good(mem, rules, U_MESS)}`;
     case ROOM.infirmary:
       if (!inUse(mem, U_SICK)) return null;
       return `${people ? "Four beds, and two of them are taken. The lamp over the desk is lit and turned to the beds, the way Halloran had it, and there's a new hand in the day book: “Slept well. All of them.”" : "The infirmary is ready: clean blankets, full bottles, the lamp turned to the beds. There's nobody of yours here to be sick."}${good(mem, rules, U_SICK)}`;
@@ -156,7 +162,7 @@ const NO_LIGHT = "there's no current: that's the west line, in the cabinet by th
 /** People for it, and what it costs: why not, or null. */
 function able(mem: GameMemory, rules: StationRules, cost = rules.rooms.spice): string | null {
   if (!hasWest(mem, W_LINE)) return NO_LIGHT;
-  if (crewMen(mem) < rules.crew) return robotHome(mem) ? `it takes ${rules.crew} men of yours: the robot can clear a room, but nobody would sit down in it` : hands(mem, rules);
+  if (workers(mem, rules) < rules.crew) return robotHome(mem) ? `it takes ${rules.crew} men of yours: the robot can clear a room, but nobody would sit down in it` : hands(mem, rules);
   const have = mem.u16(0xa0) * 10;
   return have < cost ? `it takes ${kg(cost)}, and you have ${kg(have)}` : null;
 }

@@ -99,6 +99,96 @@
       "updated": "2026-12-21T22:20:13.335Z"
     },
     {
+      "path": "HD/CREW/CAMP.WEBP",
+      "from": "rooms",
+      "updated": "2026-12-22T23:12:00.000Z"
+    },
+    {
+      "path": "HD/CREW/CARRIER.WEBP",
+      "from": "rooms",
+      "updated": "2026-12-22T23:12:00.000Z"
+    },
+    {
+      "path": "HD/CREW/COOK.WEBP",
+      "from": "rooms",
+      "updated": "2026-12-22T23:12:00.000Z"
+    },
+    {
+      "path": "HD/CREW/FILLER.WEBP",
+      "from": "rooms",
+      "updated": "2026-12-22T23:12:00.000Z"
+    },
+    {
+      "path": "HD/CREW/GARDENER.WEBP",
+      "from": "rooms",
+      "updated": "2026-12-22T23:12:00.000Z"
+    },
+    {
+      "path": "HD/CREW/GUARD.WEBP",
+      "from": "rooms",
+      "updated": "2026-12-22T23:12:00.000Z"
+    },
+    {
+      "path": "HD/CREW/HEALER.WEBP",
+      "from": "rooms",
+      "updated": "2026-12-22T23:12:00.000Z"
+    },
+    {
+      "path": "HD/CREW/LOOKOUT.WEBP",
+      "from": "rooms",
+      "updated": "2026-12-22T23:12:00.000Z"
+    },
+    {
+      "path": "HD/CREW/MASTER.WEBP",
+      "from": "rooms",
+      "updated": "2026-12-22T23:12:00.000Z"
+    },
+    {
+      "path": "HD/CREW/MECHANIC.WEBP",
+      "from": "rooms",
+      "updated": "2026-12-22T23:12:00.000Z"
+    },
+    {
+      "path": "HD/CREW/PUMPMAN.WEBP",
+      "from": "rooms",
+      "updated": "2026-12-22T23:12:00.000Z"
+    },
+    {
+      "path": "HD/CREW/READER.WEBP",
+      "from": "rooms",
+      "updated": "2026-12-22T23:12:00.000Z"
+    },
+    {
+      "path": "HD/CREW/SENTRY.WEBP",
+      "from": "rooms",
+      "updated": "2026-12-22T23:12:00.000Z"
+    },
+    {
+      "path": "HD/CREW/SMITH.WEBP",
+      "from": "rooms",
+      "updated": "2026-12-22T23:12:00.000Z"
+    },
+    {
+      "path": "HD/CREW/SWEEPER.WEBP",
+      "from": "rooms",
+      "updated": "2026-12-22T23:12:00.000Z"
+    },
+    {
+      "path": "HD/CREW/TEACHER.WEBP",
+      "from": "rooms",
+      "updated": "2026-12-22T23:12:00.000Z"
+    },
+    {
+      "path": "HD/CREW/WATCHER.WEBP",
+      "from": "rooms",
+      "updated": "2026-12-22T23:12:00.000Z"
+    },
+    {
+      "path": "HD/CREW/WATERER.WEBP",
+      "from": "rooms",
+      "updated": "2026-12-22T23:12:00.000Z"
+    },
+    {
       "path": "HD/EVENT/BOTANISTS1.PNG",
       "from": "rooms",
       "updated": "2026-12-21T22:20:13.335Z"

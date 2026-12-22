@@ -252,7 +252,8 @@ export const USED_DAY = 31; // word
 export const MEAL_AT = 33; // word
 export const SORT_AT = 35; // word
 export const TRY_AT = 37; // word: after a failed try your people will have another go (stationGates.ts)
-// (39–82: free. From here on it's where versions 4 and 5 had it.)
+export const CREWS_AT = 39; // word: who has moved in for good, a bit for each crew (stationCrews.ts)
+// (41–82: free. From here on it's where versions 4 and 5 had it.)
 export const STATE = 83;
 export const FLAGS = STATE; // F_*
 /** Versions 4 and 5: the rooms seen, one word. */

@@ -41,6 +41,8 @@ import { renderScene, renderView, type Scene, type SceneFiles } from "../engine/
 import { HOME_RECORD, SLOT, SLOT_DS } from "../engine/spareSlot";
 import type { GameMemory } from "../engine/memory";
 import { DEFAULT_STATION, ensureStation, ROOM, stationRoom, stationState } from "../engine/station";
+import { CREWS, workersIn } from "../engine/stationCrews";
+import { parseCrewPath } from "./hdCrew";
 import { BLOOM_SECTION, F_BLOOM, isDeepRoom, raise, roomsNextTo, STATION_KIND, STATION_ROOM_SECTIONS } from "../engine/stationLayout";
 import { keyOf } from "./files";
 import { keyBackground, opaqueBox, parseCharPath } from "./hdChars";
@@ -131,6 +133,8 @@ export interface StationLook {
   /** the rooms of the wing that are in use again (engine/stationUse.ts U_*), and whether a troop of yours is there: its people stand in them */
   used?: number;
   people?: boolean;
+  /** who has moved in for good (a bit for each crew: engine/stationCrews.ts): they're drawn into the rooms they look after */
+  crews?: number;
   /** the room you're in (1: at the door or outside): its pictures and those of the rooms next to it are what's needed */
   room?: number;
 }
@@ -155,11 +159,12 @@ export const stationLook = (mem: GameMemory): Required<StationLook> => {
     air: !!s?.air,
     used: s?.used ?? 0,
     people: !!s?.people,
+    crews: s?.crews ?? 0,
     room: stationRoom(mem) ?? 1,
   };
 };
 /** Two looks are the same when this is. */
-export const lookKey = (l: StationLook): string => [l.machine, l.robot ?? false, !!l.power, !!l.main, !!l.west, l.lamp ?? "wen", !!l.dug, !!l.crawler, !!l.growing, [l.clear, l.tower, l.guns, l.masts, l.beds, l.air].map((v) => (v ? 1 : 0)).join(""), l.used ?? 0, !!l.used && !!l.people, l.room ?? 1].join();
+export const lookKey = (l: StationLook): string => [l.machine, l.robot ?? false, !!l.power, !!l.main, !!l.west, l.lamp ?? "wen", !!l.dug, !!l.crawler, !!l.growing, [l.clear, l.tower, l.guns, l.masts, l.beds, l.air].map((v) => (v ? 1 : 0)).join(""), l.used ?? 0, !!l.used && !!l.people, l.crews ?? 0, l.room ?? 1].join();
 
 /**
  * When a room's later look is what you see. A few of them are how you find it,
@@ -175,8 +180,9 @@ export interface StationLamps {
   ambient: number;
   lamps: readonly Lamp[];
 }
-/** One of the profile's Fremen (HD/CHAR) drawn into a room: where their feet are and how tall they are, in room pixels. */
+/** One of the profile's Fremen (HD/CHAR), or somebody who lives there (`pic`: HD/CREW), drawn into a room: where their feet are and how tall they are, in room pixels. */
 export interface StationPerson {
+  pic?: string;
   look: number;
   x: number;
   feet: number;
@@ -908,6 +914,24 @@ export const lookFor = (s: StationSlotInfo): StationLook => {
   return { ...look, ...("robot" in when || "west" in when || "dug" in when || "crawler" in when ? {} : { power: true }), ...("lamp" in when ? { west: true } : {}), ...when };
 };
 
+/** A room with everybody who can live there at work in it (the Rooms tab's cards of them): lit, and in use. */
+export const crewLook = (room: number): StationLook => ({
+  machine: 0,
+  room,
+  power: true,
+  main: true,
+  west: true,
+  crawler: true,
+  clear: true,
+  tower: true,
+  guns: true,
+  masts: true,
+  beds: true,
+  air: true,
+  used: 0xff,
+  crews: CREWS.filter((c) => c.room === room).reduce((n, c) => n | c.bit, 0),
+});
+
 /** The rooms and views as you first see them, without the looks they take later. */
 export const STATION_MAIN: StationSlotInfo[] = STATION_SLOTS.filter((s) => !s.later);
 export const stationSlot = (slot: string): StationSlotInfo | null => STATION_SLOTS.find((s) => s.slot === slot) ?? null;
@@ -989,6 +1013,16 @@ const PLAIN = (t: Tone) => t.colour === 1 && t.light === 1 && t.tint.every((v) =
  * make it from.
  */
 export function pictureFor<F extends { path: string }>(files: readonly F[], slot: StationSlot, look: StationLook = NEW_LOOK): { file: F; how: Making | null } | null {
+  const pic = roomPicture(files, slot, look);
+  const s = stationSlot(slot)!;
+  if (!pic || !look.crews || s.views) return pic;
+  // whoever lives there, in front of the picture whatever it looks like by now (a troop's people make room for them)
+  const live = peopleIn(files, workersIn(s.room, look.crews).map((w) => ({ pic: w.pic, look: w.look, x: w.x, feet: w.feet, h: w.h, flip: !!w.flip })));
+  if (!live.length) return pic;
+  const others = (pic.how?.people ?? []).filter((o) => !live.some((w) => Math.abs(w.x - o.x) < PERSONAL_SPACE));
+  return { file: pic.file, how: { ...pic.how, people: [...others, ...live] } };
+}
+function roomPicture<F extends { path: string }>(files: readonly F[], slot: StationSlot, look: StationLook): { file: F; how: Making | null } | null {
   const s = stationSlot(slot)!;
   const roomOf = (o: StationSlotInfo): { file: F; how: Making } | null => {
     if (!o.standIn) return null;
@@ -1016,7 +1050,8 @@ export function pictureFor<F extends { path: string }>(files: readonly F[], slot
     const was = lit ?? stationPicture(files, base);
     const room = !own && !was ? roomOf(s) : null;
     const pic = asIs ?? (was ? { file: was, how: { age: s.relit, sharp: true, ...(lit ? {} : { lamps }) } } : room && { file: room.file, how: { ...room.how, lamps } });
-    const there = pic && look.people ? peopleIn(files, people) : [];
+    // (the ones who live there eat in the mess hall too)
+    const there = pic && (look.people || (look.crews && s.room === ROOM.mess)) ? peopleIn(files, people) : [];
     return pic && (there.length ? { file: pic.file, how: { ...pic.how, people: there } } : pic);
   }
   if (!s.later) return asIs ?? likeOf(s, false) ?? roomOf(s);
@@ -1047,13 +1082,17 @@ export function pictureFor<F extends { path: string }>(files: readonly F[], slot
   const flower = "growing" in s.later ? stationPicture(files, "BLOOM") : null;
   return flower ? { file: flower, how: { age: FADED, sharp: true } } : roomOf(s);
 }
+/** How close (room pixels) somebody else can stand to one who lives there. */
+const PERSONAL_SPACE = 30;
 const FADED: Tone = { colour: 0.5, light: 0.86, tint: [1, 0.98, 0.84] };
 
 /** The profile's pictures of the people who are in a room (none of the look asked for: the other Fremen's; none at all: nobody). */
 function peopleIn(files: readonly { path: string }[], people: readonly StationPerson[]): NonNullable<Making["people"]> {
-  const of = (look: number) => files.find((f) => parseCharPath(keyOf(f.path)) === look) as { path: string; blob?: Blob } | undefined;
+  type Found = { path: string; blob?: Blob } | undefined;
+  const of = (look: number) => files.find((f) => parseCharPath(keyOf(f.path)) === look) as Found;
   return people.flatMap((p) => {
-    const f = of(p.look) ?? of(0x0e) ?? of(0x0f);
+    const own = p.pic ? (files.find((f) => parseCrewPath(f.path) === p.pic) as Found) : undefined;
+    const f = own ?? (p.look < 0 ? undefined : of(p.look) ?? of(0x0e) ?? of(0x0f));
     return f?.blob ? [{ ...p, path: f.path, bytes: f.blob.size, blob: f.blob }] : [];
   });
 }
@@ -1227,8 +1266,28 @@ function figure(p: { path: string; blob: Blob }): Promise<HTMLCanvasElement | nu
     );
   return c;
 }
+/** The light somebody stands in: the average colour of the picture round them, as what's to be multiplied with it (its brightness left alone). */
+function colourRound(cx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number): string {
+  const N = 24;
+  const c = document.createElement("canvas");
+  c.width = c.height = N;
+  const s = c.getContext("2d", { willReadFrequently: true })!;
+  s.imageSmoothingQuality = "high";
+  const [x0, y0] = [Math.max(0, x), Math.max(0, y)];
+  s.drawImage(cx.canvas, x0, y0, Math.max(1, Math.min(cx.canvas.width - x0, w)), Math.max(1, Math.min(cx.canvas.height - y0, h)), 0, 0, N, N);
+  const px = s.getImageData(0, 0, N, N).data;
+  const sum = [0, 0, 0];
+  for (let i = 0; i < px.length; i += 4) for (let k = 0; k < 3; k++) sum[k] += px[i + k];
+  return roomTint(sum);
+}
+/** How much of a room's colour people take on: red to blue, 0–255 each. */
+export function roomTint(sum: readonly number[]): string {
+  const most = Math.max(1, ...sum);
+  return `rgb(${sum.map((v) => Math.round(255 * (1 - 0.5 * (1 - v / most)))).join(",")})`;
+}
 /** Draw people into a room's picture, those further back first: in the room's light, with a shadow at their feet (browser only). */
 async function drawPeople(cx: CanvasRenderingContext2D, w: number, h: number, people: NonNullable<Making["people"]>): Promise<void> {
+  cx.setTransform(1, 0, 0, 1, 0, 0);
   const [sx, sy] = [w / 320, h / 152];
   for (const p of [...people].sort((a, b) => a.feet - b.feet)) {
     const f = await figure(p);
@@ -1236,6 +1295,7 @@ async function drawPeople(cx: CanvasRenderingContext2D, w: number, h: number, pe
     const fh = p.h * sy;
     const fw = (f.width / f.height) * fh;
     const [x, y] = [p.x * sx, p.feet * sy];
+    const light = colourRound(cx, x - fw, y - fh, fw * 2, fh + 10 * sy);
     cx.save();
     cx.filter = `blur(${Math.max(1, 1.6 * sx)}px)`;
     cx.fillStyle = "rgba(0,0,0,0.5)";
@@ -1256,7 +1316,15 @@ async function drawPeople(cx: CanvasRenderingContext2D, w: number, h: number, pe
     shade.addColorStop(1, "rgba(20,10,4,0.5)");
     lx.fillStyle = shade;
     lx.fillRect(0, 0, lit.width, lit.height);
+    // …and in the room's own colour (what's transparent stays so)
+    lx.globalCompositeOperation = "multiply";
+    lx.fillStyle = light;
+    lx.fillRect(0, 0, lit.width, lit.height);
+    lx.globalCompositeOperation = "destination-in";
+    lx.drawImage(f, 0, 0, lit.width, lit.height);
     cx.save();
+    // (what the colour takes away of the brightness, given back)
+    cx.filter = "brightness(1.12)";
     cx.translate(x, y - fh);
     if (p.flip) cx.scale(-1, 1);
     cx.drawImage(lit, -fw / 2, 0, fw, fh);
@@ -1315,6 +1383,7 @@ export function standInPicture(file: { path: string; blob: Blob }, slot: Station
         mx.translate(w, 0);
         mx.scale(-1, 1);
         mx.drawImage(c, 0, 0);
+        if (how.people?.length) await drawPeople(mx, w, h, how.people);
         return new Promise<Blob | null>((r) => m.toBlob(r, "image/jpeg", own ? 0.94 : 0.9));
       }
       if (how?.people?.length) await drawPeople(cx, w, h, how.people);
@@ -1443,7 +1512,7 @@ export async function stationScene(files: SceneFiles, slot: StationSlot, hour: n
   return renderScene(mem, files);
 }
 
-const PICTURES = /^HD\/(STATION|CHAR|VEHICLE|VIEW|ROOM|QUEST)\//;
+const PICTURES = /^HD\/(STATION|CREW|CHAR|VEHICLE|VIEW|ROOM|QUEST)\//;
 /** The profile's files the station's pictures are made of, as one key. */
 export const stationSourceKey = (files: readonly StationFile[]) =>
   files
@@ -1458,7 +1527,7 @@ export const stationFilesKey = (files: readonly StationFile[], look: StationLook
     .map((s) => {
       const o = slotShown(files, s, look);
       const how = pictureFor(files, o.slot, look)?.how;
-      return `${s.room}:${o.slot}${how?.lamps ? "*" : ""}${how?.people ? "+" : ""}`;
+      return `${s.room}:${o.slot}${how?.lamps ? "*" : ""}${how?.people ? `+${how.people.map((p) => p.pic ?? p.look).join(".")}` : ""}`;
     })
     .join()}|${stationSourceKey(files)}`;
 

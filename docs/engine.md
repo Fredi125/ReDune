@@ -1017,7 +1017,8 @@ version 5 the rooms sat in the saved bytes, and sixteen filled them.)
 | 0xBC24 | 1 | rooms in use again: 1 the stove, 2 the mess hall, 4 the infirmary, 8 the drill floor, 0x10 the seed school, 0x20 the chart room, 0x40 medicines picked, 0x80 the papers being sorted |
 | 0xBC25 | 6 | the day the rooms' good was counted up to (+ 1), and the hours when Paul can sit down with them again and the papers are sorted |
 | 0xBC2B | 2 | the hour your people will have another go after a try that went wrong |
-| 0xBC2D | 44 | free |
+| 0xBC2D | 2 | who lives there for good, a bit for each crew (`stationCrews.ts`) |
+| 0xBC2F | 42 | free |
 | 0xBC59 | 1 | flags: 1 power, 2 seeker gone, 4 crates, 8 logbook, 0x10 vault open, 0x20 shutter, 0x40 ornithopter mended, 0x80 garden in flower |
 | 0xBC5A | 2 | free (the rooms read, until version 5) |
 | 0xBC5C | 1 | two bits each: the vault's sign; what was taken from it; the worm's teeth (1 taken, 2 laid to rest); the machine (1 used, 2 sealed, 3 broken) |
@@ -1275,6 +1276,47 @@ skill that makes it sure; 0 = always), `least`, `lost` [from, to] %, `morale`,
 every gate and in the Game tab with a stand-in for the original (a troop sent
 for, the hall dug out and the game's room table with it, the tower lost once
 and taken the day after).
+
+**Who lives there** (`engine/stationCrews.ts`). Most of the work leaves
+something that has to be looked after, so when a troop has done it a few of
+its men stay for good: they come off its +0x1A (for a gate that's tried, off
+the troop that tried it; else off the biggest there) and never go back.
+
+| Crew | Men | Room | After the choice | What they do |
+|---|---|---|---|---|
+| sweepers | 4 | the gate hall | `digHall` | keep the sand out |
+| mechanics | 6 | the hangar | `main` | look after the generator |
+| smiths | 4 | the hangar | `press` | keep the press warm (the press a day sooner) |
+| pump men | 5 | the cistern | `pipe` | look after the pump (the pump a day sooner) |
+| weather watchers | 3 | the weather room | `masts` | watch the weather (the weather room a day sooner) |
+| gardeners | 6 | the garden under the dune | `beds` | look after the beds (the seedlings a day sooner) |
+| guards | 6 | the foot of the tower | `takeTower` | hold the tower (the signal room a day sooner) |
+| sentries | 2 | the shaft | `guns` | listen at the shaft |
+| cooks | 2 | the kitchen | `stove` | keep the fire in |
+| healers | 2 | the infirmary | `sickbay` | sit with the sick |
+| drill masters | 2 | the crawler bay | `drill` | teach whoever comes |
+| teachers | 2 | the drying room | `school` | look after the trays |
+| chart readers | 2 | the records office | `charts` | read the charts |
+
+The choice says how many stay, in the bubble, before you make it, and the
+answer says out of which troop. A job is never held up by it: when no troop
+there would be left with a man, when the robot did the work, or when it was
+done in an older save, the room offers it afterwards (LEAVE 6 MECHANICS,
+choice `stay`). They're hands: the `crew` (30) men the station's own work
+takes are those of the troops there and those who live there (`workers`), so
+with everybody moved in (46) it runs without a troop. What they look after is
+ready `sooner` (1) days earlier (`daysWith`), never in less than one.
+
+You see them: `WORKERS` says who stands where in a room, and
+`pictureFor` draws them over any look of it (`HD/CREW/<ID>`, `game/hdCrew.ts`;
+one of the profile's Fremen until there's a picture), in the light of the room
+round them; a troop's people make room. They can be clicked, and say something
+else from one day to the next. The board and the plan have a small man for
+rooms somebody lives in, the work list in the quarters names them all, and
+starting the station over sends them away. EVENTS.JSON `station.crews`: how many of each (0 = nobody
+stays) and `sooner`. Checked with `test/stationCrews.test.ts`, in the Play tab
+in all twelve rooms and in the Game tab with a stand-in for the original (the
+hall dug out, 148 → 144 men; the tower taken, 128 → 122).
 
 **The status board** (`engine/stationBoard.ts`, `game/boardRender.ts`,
 `ui/StationBoard.tsx`; both tabs, over the room and never in the way of the

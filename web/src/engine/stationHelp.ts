@@ -11,6 +11,7 @@ import type { GameMemory } from "./memory";
 import { robotHome } from "./robot";
 import { SLOT, SLOT_DS } from "./spareSlot";
 import { at } from "./stationLayout";
+import { living } from "./stationCrews";
 import type { StationRules } from "./stationRules";
 import { freeEquipment, isPackPlace } from "./travel";
 import { MAX_POPULATION, TROOP_BASE, TROOP_COUNT, TROOP_SIZE } from "./troops";
@@ -98,6 +99,10 @@ export const SELF = { ds: SLOT_DS } as LocationRec;
 /** The men of yours at the station who can work (not on the move). */
 export const crew = (mem: GameMemory) => trainable(mem, SELF);
 export const crewMen = (mem: GameMemory) => crew(mem).reduce((n, t) => n + mem.u8(t + 0x1a), 0);
+/** …and those who live there for good (stationCrews.ts): what the station's own work can count on. */
+export const workers = (mem: GameMemory, rules: StationRules) => crewMen(mem) + living(mem, rules);
+/** Too few of them, and the robot does it. */
+export const byRobotNow = (mem: GameMemory, rules: StationRules) => workers(mem, rules) < rules.crew && robotHome(mem);
 /** Item i (0 harvester … 6 bulb) is at the station: free in its store, or with a troop of yours there (+0x19). */
 export const there = (mem: GameMemory, i: number) => freeEquipment(mem, SLOT_DS)[i] + crew(mem).filter((t) => mem.u8(t + 0x19) & (0x80 >> i)).length;
 /** Use up one: out of the store, and out of a troop's hands when none was free (as a worm does with a harvester, loc_0714C). */
@@ -110,8 +115,10 @@ export function takeThere(mem: GameMemory, i: number): void {
 }
 /** Why the station's work can't be done: not enough of your people there (and the robot isn't home to do it for them). */
 export function hands(mem: GameMemory, rules: StationRules): string | null {
-  const men = crewMen(mem);
+  const men = workers(mem, rules);
   if (men >= rules.crew || robotHome(mem)) return null;
+  const live = living(mem, rules);
+  if (live) return `it takes ${rules.crew} men: ${live} live here, and ${crewMen(mem) ? `you have ${crewMen(mem)} more` : "no troop of yours is with them"}`;
   return men ? `it takes ${rules.crew} men, and you have ${men} here` : `it takes ${rules.crew} men, and no troop of yours is here: send one from the map`;
 }
 
@@ -123,7 +130,7 @@ export function give(mem: GameMemory, l: LocationRec, off: number, n: number): n
 }
 /** What's said when the robot did the work: your people there don't like it (their motivation goes down). */
 export function robotWorked(mem: GameMemory, rules: StationRules): string {
-  if (crewMen(mem) >= rules.crew || !robotHome(mem)) return "";
+  if (!byRobotNow(mem, rules)) return "";
   const troops = crew(mem);
   for (const t of troops) mem.set8(t + 0x15, Math.max(0, mem.u8(t + 0x15) - rules.robot.grudge));
   return ` The robot did the work of ${rules.crew} men, in the dark, without a word.${troops.length && rules.robot.grudge ? ` Your people here won't stand next to it (motivation down by ${rules.robot.grudge}).` : ""}`;

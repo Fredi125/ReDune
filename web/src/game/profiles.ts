@@ -122,7 +122,8 @@ export const isWorldFile = (path: string) => WORLD_FILES.includes(keyOf(path));
  * EVENT (a desert meeting, `BOTANISTS3` for a camp's look: hdEvents.ts),
  * TRAIL (trailClues.ts), VEHICLE (hdVehicles.ts), VILLAGE (a square's picture
  * and its people's spots) and QUEST (the people: hdVillage.ts), PLACE (a new
- * place's rooms: playHd.ts), STATION (the old testing station: hdStation.ts).
+ * place's rooms: playHd.ts), STATION and CREW (the old testing station
+ * and who lives there: hdStation.ts, hdCrew.ts).
  * A kind missing here is lost when a pack is loaded or shared: the test
  * "Packs keep every HD file" builds one of each.
  */
@@ -132,6 +133,7 @@ const HD_FOLDER_FILES: RegExp[] = [
   /^HD\/VEHICLE\/(ORNY|HARVESTER)\.(PNG|JPE?G|WEBP)$/,
   /^HD\/VILLAGE\/[A-Z]+\d+\.(PNG|JPE?G|WEBP|JSON)$/,
   /^HD\/QUEST\/[A-Z0-9_]+\.(PNG|JPE?G|WEBP)$/,
+  /^HD\/CREW\/[A-Z]+\.(PNG|JPE?G|WEBP)$/,
   /^HD\/PLACE\/[A-Z0-9_]+\/ROOM\d{1,2}(@[0-9A-F]{1,2})?\.(PNG|JPE?G|WEBP|JSON)$/,
   /^HD\/STATION\/[A-Z0-9]+(@[0-9A-F]{1,2})?\.(PNG|JPE?G|WEBP|JSON)$/,
 ];

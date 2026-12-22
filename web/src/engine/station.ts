@@ -60,7 +60,8 @@ import { drankWaterOfLife } from "./desert";
 import { refreshPopulations, WATER, WATER_MAX } from "./encounters";
 import type { GameMemory } from "./memory";
 import { random } from "./random";
-import { gateChoices, type GateChoiceId, gateDo, gatesFromPast, trails } from "./stationGates";
+import { gateChoices, type GateChoiceId, gateDo, gateTry, isTry, gatesFromPast, trails } from "./stationGates";
+import { afterJob, crewList, crewPage, crewsThere, daysWith, living, stayChoice, stayDo, stayInfo } from "./stationCrews";
 import {
   givePart,
   R_ARM,
@@ -90,6 +91,7 @@ import {
   BULBS,
   closest,
   count,
+  byRobotNow,
   crewMen,
   fremenWith,
   garrison,
@@ -106,6 +108,7 @@ import {
   pick,
   range,
   robotWorked,
+  workers,
   SELF,
   STORE,
   STORE_SIZE,
@@ -477,6 +480,7 @@ export type StationChoiceId =
   | "worm"
   | "thorn"
   | "shutter"
+  | "stay"
   | "storm"
   | "sands"
   | "atomics"
@@ -585,6 +589,8 @@ export interface StationState {
   /** the rooms of the wing that are in use again (stationUse.ts U_*), and whether a troop of yours is there to use them */
   used: number;
   people: boolean;
+  /** who has moved in for good (a bit for each crew: stationCrews.ts) */
+  crews: number;
 }
 export function stationState(mem: GameMemory): StationState | null {
   if (!isStation(mem)) return null;
@@ -620,6 +626,7 @@ export function stationState(mem: GameMemory): StationState | null {
     air: hasWest(mem, W_AIR),
     used: usedRooms(mem),
     people: crewMen(mem) > 0,
+    crews: crewsThere(mem),
   };
 }
 
@@ -643,14 +650,14 @@ const PIECES = [
 /** The board in the quarters: the work nobody finished, and what it takes. */
 function workList(mem: GameMemory, rules: StationRules): string {
   const job = (done: boolean, name: string, what: string) => `${name}: ${done ? "crossed out" : what}.`;
-  const men = crewMen(mem);
+  const men = workers(mem, rules);
   return `The work of the last week, on a slate on the back wall, rubbed almost away. ${job(has2(mem, F2_MAIN), "Main line to the lower levels", "two more cells, a harvester's and an ornithopter's, and men to couple them, in the hangar")} ${job(
     has2(mem, F2_PIPE),
     "Third pipe, down to the deep sand",
     "blocked, men wanted, in the cistern",
   )} ${job(has2(mem, F2_PRESS), "Press", "wants a cutting head out of a laser gun, in the hangar")} ${
     men >= rules.crew ? `You have ${men} men here to do it.` : robotHome(mem) ? "The robot can do it by itself, if it has the parts." : `It takes ${rules.crew} men: ${men ? `you have ${men} here` : "a troop has to come here, with what it needs"}.`
-  }${rooms(mem)}`;
+  }${rooms(mem)}${crewList(mem, rules)}`;
 }
 /** …and under it, once there's light in the west wing, what could be lived in again. */
 const rooms = (mem: GameMemory) => {
@@ -694,8 +701,21 @@ export function stationVisit(mem: GameMemory, rules: StationRules, deeds: DeedRu
   const room = stationRoom(mem);
   return room === null ? null : roomPage(mem, rules, room, deeds, world);
 }
-/** Any room's page as it is now, wherever Paul is (for the status board: stationBoard.ts). */
+/**
+ * Any room's page as it is now, wherever Paul is (for the status board:
+ * stationBoard.ts), with whoever has moved in: a job says who would stay, and
+ * one that was done before leaves that to be done.
+ */
 export function roomPage(mem: GameMemory, rules: StationRules, room: number, deeds: DeedRules = DEFAULT_DEEDS, world?: StationWorld): StationVisit | null {
+  const v = thePage(mem, rules, room, deeds, world);
+  if (!v) return null;
+  const choices = v.choices.map((c) => {
+    const stay = c.blocked || byRobotNow(mem, rules) ? "" : stayInfo(mem, rules, c.id);
+    return stay ? { ...c, info: `${c.info.replace(/[.;]? *$/, "")}${/\. /.test(c.info) ? ". " : "; "}${stay}` } : c;
+  });
+  return { ...v, text: `${v.text}${crewPage(mem, room)}`, choices: [...choices, ...stayChoice(mem, rules, room)] };
+}
+function thePage(mem: GameMemory, rules: StationRules, room: number, deeds: DeedRules, world?: StationWorld): StationVisit | null {
   if (room < 2 || room > STATION_ROOMS) return null;
   const first = !seen(mem, room);
   if (isWestRoom(room)) {
@@ -1087,6 +1107,13 @@ export function stationSeen(mem: GameMemory, room: number): void {
  * whose find the caller keeps once the memory is written (`keepFind`).
  */
 export function stationDo(mem: GameMemory, rules: StationRules, id: StationChoiceId, deeds: DeedRules, rng: { rand(): number } = random, world?: StationWorld): string {
+  // (whoever does the job is who stays: the troop that tries it, else the biggest there)
+  const t = isTry(id) ? gateTry(mem, rules, id).troop : null;
+  const robot = byRobotNow(mem, rules);
+  const text = doIt(mem, rules, id, deeds, rng, world);
+  return `${text}${robot ? "" : afterJob(mem, rules, id, t)}`;
+}
+function doIt(mem: GameMemory, rules: StationRules, id: StationChoiceId, deeds: DeedRules, rng: { rand(): number }, world?: StationWorld): string {
   const v = stationVisit(mem, rules, deeds, world);
   const choice = v?.choices.find((c) => c.id === id);
   if (!v || !choice) return "";
@@ -1096,7 +1123,8 @@ export function stationDo(mem: GameMemory, rules: StationRules, id: StationChoic
     return t ? ` ${t}` : "";
   };
   /** the robot does the station's work, not enough men being there for it */
-  const byRobot = crewMen(mem) < rules.crew && robotHome(mem);
+  const byRobot = byRobotNow(mem, rules);
+  if (id === "stay") return stayDo(mem, rules, v.room);
   const gate = gateDo(mem, rules, id, v.room, deed, rng, world);
   if (gate !== null) return gate;
   const west = isWestRoom(v.room) ? westDo(mem, rules, id, deed, rng, world) : null;
@@ -1132,13 +1160,13 @@ export function stationDo(mem: GameMemory, rules: StationRules, id: StationChoic
         mem.set8(l.ds + WATER, Math.min(WATER_MAX, was + pick(rules.water, rng)));
         return `${l.name} ${was} → ${mem.u8(l.ds + WATER)}`;
       });
-      later(mem, PUMP_AT, rules.pump);
+      later(mem, PUMP_AT, daysWith(mem, rules, "pumpmen", rules.pump));
       return `The pipe along the wall knocks, then sings. Out in the desert the Fremen are waiting at its end with every skin they own. Water: ${got.join(", ")}.`;
     }
     case "garden": {
       const n = watered(mem) + 1;
       setWatered(mem, n);
-      later(mem, PUMP_AT, rules.pump);
+      later(mem, PUMP_AT, daysWith(mem, rules, "pumpmen", rules.pump));
       if (n < rules.waterings) return `The second pipe fills, and somewhere above you water falls on dry soil (${n} of ${rules.waterings}).`;
       const first = !has(mem, F_BLOOM);
       raise(mem, F_BLOOM);
@@ -1163,7 +1191,7 @@ export function stationDo(mem: GameMemory, rules: StationRules, id: StationChoic
       mem.set8(SLOT_DS + FIELD, Math.max(mem.u8(SLOT_DS + FIELD), Math.min(DENSITY_MAX, mem.u8(SLOT_DS + FIELD) + rules.field)));
       // (what comes up is there to be seen: nobody has to prospect it)
       mem.set8(SLOT_DS + 0x0a, mem.u8(SLOT_DS + 0x0a) | 0x40);
-      later(mem, PUMP_AT, rules.pump);
+      later(mem, PUMP_AT, daysWith(mem, rules, "pumpmen", rules.pump));
       let worm = "";
       if (rng.rand() % 100 < rules.worm)
         if (!there(mem, 0)) worm = " Then the worm comes, as it always does. It finds nobody out there, turns once round the place, and goes.";
@@ -1186,7 +1214,7 @@ export function stationDo(mem: GameMemory, rules: StationRules, id: StationChoic
       if (p.needs) for (let i = 0; i < p.needs.n; i++) takeThere(mem, p.needs.i);
       mem.set16(0xa0, mem.u16(0xa0) - Math.round(rules.press[p.price] / 10));
       give(mem, SELF, p.off, 1);
-      later(mem, PRESS_AT, rules.work);
+      later(mem, PRESS_AT, daysWith(mem, rules, "smiths", rules.work));
       return `The press works through the night, and ${byRobot ? "the robot" : "your people"} with it. In the morning there's ${p.one} on the hangar floor, still too hot to touch (${kg(mem.u16(0xa0) * 10)} left). It's the station's: any troop here can take it.${robotWorked(mem, rules)}`;
     }
     case "still":
@@ -1218,13 +1246,13 @@ export function stationDo(mem: GameMemory, rules: StationRules, id: StationChoic
     case "storm": {
       const f = stormTarget(mem)!;
       const { men, of } = bury(mem, f, pick(rules.storm, rng));
-      later(mem, WEATHER_AT, rules.weather);
+      later(mem, WEATHER_AT, daysWith(mem, rules, "watchers", rules.weather));
       return `You lean on the dials, and far off the sky goes brown. The storm walks over ${f.name} for a day and a night. When it has passed, ${men} of its ${of} Harkonnens are under the sand.`;
     }
     case "sands": {
       const got = unprospected(mem);
       for (const l of got) mem.set8(l.ds + 0x0a, mem.u8(l.ds + 0x0a) | 0x40);
-      later(mem, WEATHER_AT, rules.weather);
+      later(mem, WEATHER_AT, daysWith(mem, rules, "watchers", rules.weather));
       return `The wind carries more than sand, and these needles were made to weigh it. You read off the spice at ${list(got.map((l) => l.name))}: no need to send the prospectors there.`;
     }
     case "bulbs":
@@ -1239,7 +1267,7 @@ export function stationDo(mem: GameMemory, rules: StationRules, id: StationChoic
     case "seeds": {
       const to = closest(mem)!;
       const n = give(mem, to, BULBS, pick(rules.bulbs, rng));
-      later(mem, SEEDS_AT, rules.seeds);
+      later(mem, SEEDS_AT, daysWith(mem, rules, "gardeners", rules.seeds));
       return `You take the strongest, roots and soil and all, wrapped in wet cloth: ${count(n, "bulb")} for ${to.name}.`;
     }
     case "plate":
@@ -1386,6 +1414,8 @@ export function stationStatus(mem: GameMemory, rules: StationRules): string | nu
   const wanted = wants.length ? `wants ${list(wants)}` : "";
   if (!power) return [wanted, "no power yet"].filter(Boolean).join(", ");
   const out: string[] = wanted ? [wanted] : [];
+  const live = living(mem, rules);
+  if (live) out.push(`${live} live here`);
   const say = (name: string, days: number) => out.push(`${name} ${days ? (days <= 1 ? "tomorrow" : `in ${days} days`) : "ready"}`);
   say("pump", wait(mem, PUMP_AT));
   if (picked(mem, MACHINE) !== M_BROKEN) say("weather room", wait(mem, WEATHER_AT));

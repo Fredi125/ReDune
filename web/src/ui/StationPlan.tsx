@@ -12,6 +12,7 @@ import { useMemo } from "react";
 import type { GameMemory } from "../engine/memory";
 import { hasPlan, ROOM_NAMES, stationRoom } from "../engine/station";
 import { roomLit } from "../engine/stationBoard";
+import { crewsIn } from "../engine/stationCrews";
 import { type GateKind, shutWays } from "../engine/stationGates";
 import { isDeepRoom, STATION_PLAN, stationPlan } from "../engine/stationLayout";
 import { cssColour, SIGN_SIZE, signColour, signPixels } from "../game/gateIcons";
@@ -87,9 +88,10 @@ export function StationPlan(props: { mem: GameMemory; rev: unknown; open: boolea
           const c = at(r.x, r.y);
           const you = r.room === here;
           const lit = r.been && roomLit(mem, r.room) === true;
+          const crew = r.been ? crewsIn(mem, null, r.room) : "";
           return (
-            <g key={r.room} data-testid={`plan-room-${r.room}`} data-been={r.been ? "yes" : "no"} data-lit={lit ? "yes" : "no"}>
-              <title>{you ? `you: ${name(r.room)}` : r.been ? `${name(r.room)}${lit ? ", its lamps on" : ""}` : "you haven't been here"}</title>
+            <g key={r.room} data-testid={`plan-room-${r.room}`} data-been={r.been ? "yes" : "no"} data-lit={lit ? "yes" : "no"} data-crew={crew ? "yes" : "no"}>
+              <title>{you ? `you: ${name(r.room)}` : r.been ? `${name(r.room)}${lit ? ", its lamps on" : ""}${crew ? ` (${crew} live here)` : ""}` : "you haven't been here"}</title>
               <rect
                 x={c.x - W / 2}
                 y={c.y - H / 2}
@@ -101,6 +103,12 @@ export function StationPlan(props: { mem: GameMemory; rev: unknown; open: boolea
                 strokeWidth={you ? 2 : 1}
                 strokeDasharray={r.been ? undefined : "2 2"}
               />
+              {crew && (
+                <g fill="#ffe6b8" stroke="#2a180c" strokeWidth={0.6}>
+                  <circle cx={c.x} cy={c.y - 2.6} r={2} />
+                  <path d={`M ${c.x - 3.6} ${c.y + 4.4} v -1.6 q 0 -2.6 3.6 -2.6 q 3.6 0 3.6 2.6 v 1.6 z`} />
+                </g>
+              )}
               {!r.been && (
                 <text x={c.x} y={c.y + 3.5} textAnchor="middle" fontSize={10} fill="#c9a058">
                   ?

@@ -14,6 +14,7 @@
 import type { Dir } from "../codecs/roomGraph";
 import type { GameMemory } from "./memory";
 import { DEFAULT_STATION, hasPlan, ROOM, ROOM_NAMES, stationRoom, stationState, stationVisit, type StationChoiceId, type StationState } from "./station";
+import { staying, type Worker, workerSays, workersIn } from "./stationCrews";
 import { walked } from "./stationLayout";
 import { THINGS, type Make } from "./stationThings";
 import { place, roomInfo } from "./world";
@@ -232,14 +233,25 @@ export function stationSpots(mem: GameMemory, choices: readonly { id: string }[]
   if (!s || !make) return [];
   const can = (id: StationChoiceId) => choices.some((c) => c.id === id);
   const plan = hasPlan(mem);
-  return make(s, can)
+  // (whoever lives here stands in front of everything, and a troop's people make room for them: hdStation.ts)
+  const live = workersIn(room!, s.crews).sort((a, b) => b.feet - a.feet);
+  const stay = can("stay") ? staying(mem, DEFAULT_STATION, room!)?.at : undefined;
+  const things = make(s, can)
     .filter((x): x is StationSpot => !!x)
+    .filter((x) => !/^folk/.test(x.id) || !live.some((w) => Math.abs(w.x - (x.areas[0][0] + x.areas[0][1]) / 2) < 30));
+  return [...live.map((w) => workerSpot(mem, w)), ...things]
     .map((x) => {
-      const menu = x.menu?.filter(can);
+      // (leaving somebody here: on what they'd look after)
+      const menu = [...(x.menu ?? []), ...(x.id === stay ? ["stay" as const] : [])].filter(can);
       const to = plan && x.way && leadsOn(mem, x) ? leadsTo(mem, x) : null;
-      return { ...x, act: x.act && can(x.act) ? x.act : undefined, menu: menu?.length ? menu : undefined, name: to && walked(mem, to) ? `${x.name}: ${ROOM_NAMES[to]}` : x.name };
+      return { ...x, act: x.act && can(x.act) ? x.act : undefined, menu: menu.length ? menu : undefined, name: to && walked(mem, to) ? `${x.name}: ${ROOM_NAMES[to]}` : x.name };
     });
 }
+
+const workerSpot = (mem: GameMemory, w: Worker): StationSpot => {
+  const half = (w.h * w.wide) / 2;
+  return { id: `crew-${w.pic.toLowerCase()}`, name: w.name, areas: [[Math.max(0, Math.round(w.x - half)), Math.min(320, Math.round(w.x + half)), w.feet - w.h, w.feet]], look: workerSays(mem, w) };
+};
 
 /** The room of the station a way leads to, or null (out into the desert). */
 function leadsTo(mem: GameMemory, s: StationSpot): number | null {
