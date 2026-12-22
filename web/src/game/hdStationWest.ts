@@ -98,7 +98,7 @@ const SPECS: WestSpec[] = [
     room: ROOM.corridor,
     main: true,
     where: "left of the gate hall, on the way to the quarters",
-    about: "a long low corridor of rusted iron ribs and riveted plates seen from the side, so that it runs across the whole picture, just wide enough for two men; a drift of sand swept against the foot of the far wall a very long time ago; the word HOME and an arrow to the left in faded chalk on one of the plates; a little daylight comes from behind the viewer",
+    about: "a long low corridor of rusted iron ribs and riveted plates seen from the side, so that it runs across the whole picture, just wide enough for two men; a drift of sand swept against the foot of the far wall a very long time ago; torn, dusty cloths hanging from the pipes, and round iron plates riveted into the wall that nobody can say the use of; one lamp in an iron cage beside the stair, dead for centuries; a little daylight comes from behind the viewer",
     ways: "The corridor goes on at the left edge and at the right edge; in the middle of the far wall a narrow iron stair leads up into the dark.",
     like: like("GALLERY", true, { colour: 0.9, light: 0.95 }),
     standIn: { sal: "PALACE", section: 0x5d, colour: 0.42, light: 0.8, tint: RUST },

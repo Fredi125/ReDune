@@ -431,7 +431,7 @@ metal down there is the same.
 | At the door | `HD/STATION/DOOR@09.PNG` | the foot of the rusted walls, a great dark doorway in the middle |
 | 1 to 4 steps back | `HD/STATION/STEP1@09.PNG` … `STEP4@09.PNG` | the same station from further and further away across the dunes, the doorway at the same place and smaller each time (a step without a picture is cut out of one from further away; `NEAR@09` and `FAR@09` are the older names of the first and the last) |
 | Gate hall | `HD/STATION/GATE.PNG` | leaning iron ribs and drifts of sand, a fallen wall plate, one clean round plate low on the right; a dark doorway ahead, gaps between the ribs left and right |
-| West corridor | `HD/STATION/CORRIDOR.PNG` | an iron corridor seen from the side, HOME in chalk with an arrow to the left; it goes on at both edges, a stair up in the far wall |
+| West corridor | `HD/STATION/CORRIDOR.PNG` | an iron corridor seen from the side, a dead lamp beside the stair, round plates in the wall; it goes on at both edges, a stair up in the far wall |
 | Quarters | `HD/STATION/QUARTERS.PNG` | stripped bunks, a logbook, smugglers' crates; a doorway on the right (your troops sit here) |
 | Cistern | `HD/STATION/CISTERN.PNG` | a black lake under an iron ceiling, a wide platform in front with an old pump, three pipes, the third going down into the floor; a stair up in the far wall (the game runs rings over the water) |
 | Hangar | `HD/STATION/HANGAR.PNG` | a fallen roof, an ancient ornithopter under a tarpaulin, a generator; a doorway on the left, a stairway up to a hatch on the right |

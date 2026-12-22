@@ -277,7 +277,6 @@ interface Look {
   text: (mem: GameMemory) => string;
 }
 const LOOKS: readonly Look[] = [
-  { id: "chalk", room: ROOM.corridor, action: "READ THE CHALK", info: "on the wall, at the height of your eyes", text: () => "“HOME”, and an arrow to the left, to the quarters. Under it, smaller and in another hand: “Count the turns.” Under that a row of strokes. Whoever it was got to eleven." },
   { id: "names", room: ROOM.mess, lit: true, action: "READ THE NAMES", info: "scratched into the edge of the table", text: () => "Casque, Maud, Iskan, Halloran, Ferez, Dorrin, Orsi, Anselm, Wen. One at each of the nine places. Next to Wen's somebody else has scratched: “sits down last, gets up first”." },
   { id: "arrows", room: ROOM.crossing, action: "READ THE CHALK", info: "arrows, on every rib", text: () => "Four arrows, and each has been crossed out and drawn again the other way. Somebody stood here for a very long time." },
   {
