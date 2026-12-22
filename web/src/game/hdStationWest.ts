@@ -110,7 +110,7 @@ const SPECS: WestSpec[] = [
     room: ROOM.mess,
     main: true,
     where: "up the stair from the west corridor",
-    about: "a low mess hall with long iron tables and benches for thirty: most places have been cleared and wiped, but at the nearest table nine are still laid, each with a plate, a cup and a spoon, the plates rusted fast to the table; a krys knife stands upright in the tabletop among a few scattered playing cards",
+    about: "a low mess hall with long iron tables and benches for thirty: most places have been cleared and wiped, but at the nearest table nine are still laid, each with a plate, a cup and a spoon, the plates rusted fast to the table; a krys knife stands upright in the tabletop beside a board game left half played, its marbles and pieces still where they stood",
     ways: "A doorway in the middle of the far wall leads on; a dark passage opens at the left edge.",
     standIn: { sal: "PALACE", section: 0x26, colour: 0.12, light: 1.05, tint: RUST },
     lit: { ...along(3), shows: "caged yellow lamps burn low over the tables, and in their light names can be seen scratched into the edge of the table at the nine places" },
@@ -403,9 +403,10 @@ const USED: UseSpec[] = [
     bit: U_MESS,
     name: "Mess hall, in use",
     where: "the mess hall once your people have cleared the nine places",
-    about: "the same mess hall in use again: the tables scrubbed and laid for thirty with bowls, cups and stacks of flat bread, steam rising from a big iron pot at the end of the nearest table, desert cloaks thrown over the benches, the lamps burning low and warm over the tables, the knife and the playing cards gone, and over the doorway in the far wall a shelf with nine old cups standing on it in a row",
+    about: "the same mess hall in use again: the tables scrubbed and laid for thirty with bowls, cups and stacks of flat bread, steam rising from a big iron pot at the end of the nearest table, desert cloaks thrown over the benches, the lamps burning low and warm over the tables, the knife and the board game gone, and over the doorway in the far wall a shelf with nine old cups standing on it in a row",
     lamps: { ...along(3, 26, 56, 1.3), ambient: 1.2 },
-    people: [person(0x0f, 62, 141, 88), person(0x0e, 262, 138, 82, true), person(0x0f, 216, 122, 62, true)],
+    // on the clear floor left of the laid table, between the benches, and coming in at the far doorway
+    people: [person(0x0f, 82, 143, 90), person(0x0e, 127, 108, 60, true), person(0x0f, 180, 88, 37, true)],
     standIn: { colour: 0.42, light: 1.2, tint: HOME },
   },
   {
