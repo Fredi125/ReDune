@@ -33,7 +33,8 @@ import {
   villageTilePrompt,
   villageTileScene,
 } from "../game/hdVillage";
-import { indexPlayHd, PlayHd } from "../game/playHd";
+import { applyColourMap } from "../game/hdVehicles";
+import { indexPlayHd, peopleMap, PlayHd } from "../game/playHd";
 import { SpotsLayer, useCharPictures, useQuestPictures, useSpotsDraft, type LayerFigure, type SpotsLayerEd } from "./CharSpots";
 import { PictureButtons } from "./EventPictures";
 import { HD_TEMPLATE } from "./HdPicture";
@@ -179,10 +180,12 @@ export function VillagePictures(props: {
   const d = useSpotsDraft(id, spotsPath, keys);
   const figures = useMemo<(LayerFigure | null)[]>(() => {
     if (!scene || !people) return keys.map(() => null);
+    const light = peopleMap(scene.full);
     return keys.map((k) => {
       const f = scene.full.figures.find((x) => x.spot === k);
       if (!f) return null;
-      const pic = questPics.get(k) ?? charPics.get(f.look) ?? null;
+      const own = questPics.get(k) ?? charPics.get(f.look) ?? null;
+      const pic = own && light ? { ...own, image: inLight(own.image, light) } : own;
       const cover = document.createElement("canvas");
       cover.width = cover.height = 1;
       return { stamp: { rect: f.box, mirror: f.mirror, flipY: f.flipY }, image: figureCanvas(scene.full, f.owner, f.box), cover, pic };
@@ -544,6 +547,19 @@ export function VillagePictures(props: {
 function hasViewPicture(files: readonly { path: string }[], view: number): boolean {
   const re = new RegExp(`^HD/VIEW/VIL${view}@`);
   return files.some((f) => re.test(keyOf(f.path).replace(/^\/+/, "")));
+}
+
+/** A person's picture in the hour's light, as the game draws them on a square (playHd.ts peopleMap). */
+function inLight(src: HTMLCanvasElement, light: Float32Array): HTMLCanvasElement {
+  const c = document.createElement("canvas");
+  c.width = src.width;
+  c.height = src.height;
+  const ctx = c.getContext("2d")!;
+  ctx.drawImage(src, 0, 0);
+  const img = ctx.getImageData(0, 0, c.width, c.height);
+  applyColourMap(img.data, light);
+  ctx.putImageData(img, 0, 0);
+  return c;
 }
 
 /** A person's picture, or the game's figure for them, small. */

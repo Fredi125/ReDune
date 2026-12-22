@@ -658,7 +658,10 @@ python3 tools/condit_decompiler.py samples/CONDIT.HSQ --chains
   tab → 🏜 Desert meetings → 🏘 Village squares (`ui/VillagePictures.tsx`:
   per village and square a template, prompt and picture, the people
   placed by dragging with save / cancel / undo, each person's own
-  template and prompt).
+  template and prompt). The Remaster pack has the 12 squares and 5 people
+  painted (Dec 2026); people's pictures may be twice as wide as the figure
+  (`fitWidePicture`), take 60 % of the hour's light (`peopleMap`), and the
+  bubble stays above their heads (`linesOver`).
   **The old testing station** (Dec 2026, `engine/station.ts` +
   `stationWest.ts` / `stationUse.ts` / `stationLayout.ts` / `stationRules.ts` /
   `stationHelp.ts` / `stationSpots.ts`, docs/engine.md): Celimyn-Tuek (record 69, never found in the original) is

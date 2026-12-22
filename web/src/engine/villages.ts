@@ -81,11 +81,11 @@ export interface QuestChar {
   about: string;
 }
 export const QUEST_CHARS: QuestChar[] = [
-  { id: "MERCHANT", name: "the merchant", look: 0x0d, about: "a trader of the pans behind his stall on market day, in a merchant's robes and headcloth" },
-  { id: "BUYER", name: "a buyer", look: 0x0e, about: "a villager of the pans haggling at the market, in a worn stillsuit under a desert cloak" },
-  { id: "WATERSELLER", name: "the water-seller", look: 0x0f, about: "a water-seller of the pans with his waterskins and his bell" },
-  { id: "MOTHER", name: "the mother", look: 0x08, about: "a young mother of the pans holding her sick child in her arms, the child wrapped in a shawl" },
-  { id: "NEIGHBOUR", name: "a neighbour", look: 0x0e, about: "an older villager of the pans who came out of the houses with her, worried" },
+  { id: "MERCHANT", name: "the merchant", look: 0x0d, about: "a prosperous trader of the pans on market day: a broad, cheerful man of fifty with a curled black moustache and a big cream turban, a saffron robe with a dark blue sash, an embroidered brown coat, purses and a small brass pair of scales at his belt, his arms folded, sizing up a customer" },
+  { id: "BUYER", name: "a buyer", look: 0x0e, about: "a young villager of the pans haggling at the market: lean and clever, a sand-coloured headcloth, a patched grey-brown stillsuit under a frayed brick-red cloak, a straw bag over his shoulder, not convinced by the price" },
+  { id: "WATERSELLER", name: "the water-seller", look: 0x0f, about: "an old wandering water-seller of the pans: wiry and weathered, a dark indigo headcloth, a long cream tunic, two fat leather waterskins on a harness, a row of small brass cups on his belt, a hand bell" },
+  { id: "MOTHER", name: "the mother", look: 0x08, about: "a young mother of the pans, desperate for her sick child: a faded pale blue headcloth, a plain cream dress with a rust-red sash, a small sleeping girl wrapped in a rust-red shawl held close in her arms" },
+  { id: "NEIGHBOUR", name: "a neighbour", look: 0x0e, about: "an old neighbour who came out of the houses with her, worried: stooped, a long thin white beard, a small round brown cap, a grey shawl over a worn purple-brown robe, a knotted walking stick" },
 ];
 export const questChar = (id: string): QuestChar | null => QUEST_CHARS.find((c) => c.id === id) ?? null;
 /** A quest character's key in the HD figures' atlas (above the looks 0..0x1F and the vehicles' keys). */

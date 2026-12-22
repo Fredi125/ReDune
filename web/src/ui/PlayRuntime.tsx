@@ -110,7 +110,7 @@ import { dncharFonts, gameCodes, type GameFont } from "../codecs/font";
 import type { RGB } from "../codecs/sprite";
 import { decodeSprite } from "../codecs/sprite";
 import { portraitOf } from "../game/hdPrompts";
-import { BUBBLE_TILE, bubbleCodes, drawBubble, drawBubbleText, noteBubble, speechBubble } from "../game/bubble";
+import { BUBBLE_TILE, bubbleCodes, drawBubble, drawBubbleText, linesOver, noteBubble, speechBubble } from "../game/bubble";
 import { BubbleLabel, BubbleLayer, itemWords } from "./QuestScreen";
 import { CloseUps, closeUpImage, drawCloseUp, PlayPanel, speakingMs, talkingFrames, textItem, type CloseUpImage, type MenuItem } from "./PlayScreen";
 import { type GameScreen, PlayGlobe, useGlobeAssets } from "./PlayGlobe";
@@ -1933,7 +1933,7 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
                 style={{ position: "absolute", inset: 0, width: "100%", height: "100%", imageRendering: "pixelated", pointerEvents: "none", display: (closeUpImg || (bookOpen && bookPic) || endText) && !cut ? "block" : "none" }}
               />
               {questArt && !bookOpen && !closeUpImg && !endText && !cut && (
-                <BubbleLayer key={told.key} art={questArt} palette={screenPal} lines={told.lines} info={choiceWords} rows={ROOM_ROWS} active={active} onShown={setSpeaking} />
+                <BubbleLayer key={told.key} art={questArt} palette={screenPal} lines={told.lines} most={linesOver(meeting?.figures)} info={choiceWords} rows={ROOM_ROWS} active={active} onShown={setSpeaking} />
               )}
               {mem && atStation && place(mem).inside && !speaking && !bookOpen && !closeUpImg && !cut && !endText && (
                 <>

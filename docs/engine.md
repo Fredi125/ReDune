@@ -884,6 +884,15 @@ profile has one) and prompt, the picture, the people placed by dragging
 (size, cut line, save / cancel / undo / reset, "show them" on or off), and
 each person's own template and prompt.
 
+The Remaster pack has all twelve squares and the five people. A person's
+picture may be up to twice as wide as the game's figure it stands in for
+(`fitWidePicture`, `wideBox` in `game/hdChars.ts`: a held-out hand or a child
+in someone's arms isn't cut off). The smaller ones stand further back, so that
+everybody's eyes are at the height of the horizon. They take 60 % of the hour's
+light, from the ground's change since daylight (`peopleMap` in
+`game/playHd.ts`), and while they're in the picture the bubble has four lines
+at most, so it ends above their heads (`linesOver` in `game/bubble.ts`).
+
 ```json
 { "market": { "on": true, "every": 3, "lasts": 1, "krys": 70, "water": [20, 30], "waterPrice": 150 },
   "sickChild": { "on": true, "every": 5, "lasts": 2, "water": [5, 15], "power": 2 } }

@@ -11,7 +11,9 @@ import { fileURLToPath } from "node:url";
 import { dncharFonts, gameCodes, textWidth } from "../src/codecs/font";
 import { loadSpriteFile, type RGB } from "../src/codecs/sprite";
 import { STATION_NEW_ROOMS } from "../src/engine/stationLayout";
-import { BUBBLE_INK, BUBBLE_TILE, bubbleCodes, drawBubble, drawBubbleText, HEAD_BUBBLE_X, layoutText, LINE_STEP, NOTE_LINES, noteBubble, notePages, SPEECH_RECTS, speechBubble } from "../src/game/bubble";
+import { marketFigures } from "../src/engine/encounters";
+import { MARKET_TEXT, SICK_CHILD_TEXT } from "../src/engine/villages";
+import { BUBBLE_INK, BUBBLE_TILE, bubbleCodes, drawBubble, drawBubbleText, HEAD_BUBBLE_X, layoutText, LINE_STEP, linesOver, NOTE_LINES, noteBubble, notePages, PEOPLE_LINES, SPEECH_RECTS, speechBubble } from "../src/game/bubble";
 import { drawMenuLines, drawPanel, MENU_X0, MENU_X1, MENU_Y0, PanelArt, panelPaletteOf, SCREEN_H, SCREEN_W } from "../src/game/panelRender";
 import { itemWords, menuPageOf } from "../src/ui/QuestScreen";
 
@@ -65,6 +67,10 @@ else {
     const run = "word ".repeat(200).trim() + ".";
     const cut = notePages(tall, run);
     ok("a sentence longer than a page is cut between words", cut.length > 1 && cut.flatMap(words).length === 200 && cut.every((p) => noteBubble(tall, p).lines.length <= NOTE_LINES));
+    // people of ours standing in the picture: the bubble ends above their heads (a figure at full size is 76 rows tall, its feet on row 147)
+    const over = linesOver(marketFigures());
+    const village = [MARKET_TEXT.meet, MARKET_TEXT.quiet, SICK_CHILD_TEXT.meet, SICK_CHILD_TEXT.rumour, SICK_CHILD_TEXT.refused].flatMap((t) => notePages(tall, t.replace(/\{\w+\}/g, "Arrakeen-Pyons"), over)).map((p) => noteBubble(tall, p));
+    ok("with villagers in the picture a page is four lines at most and ends above their heads", over === PEOPLE_LINES && linesOver([]) === NOTE_LINES && linesOver(undefined) === NOTE_LINES && village.every((b) => b.lines.length <= PEOPLE_LINES && b.rect.y + b.rect.h <= 147 - 76), String(Math.max(...village.map((b) => b.rect.y + b.rect.h))));
     ok("nothing to say, no pages", notePages(tall, "").length === 0 && notePages(tall, "  ").length === 0);
     const quoted = notePages(tall, "“Who won?” it says. “I'll know.”");
     ok("quotes, dashes and arrows as the font can say them", String.fromCharCode(...quoted[0]) === `"Who won?" it says. "I'll know."` && String.fromCharCode(...bubbleCodes("50 → 40, 3–5 … ×2")) === "50 to 40, 3-5 ... x2");

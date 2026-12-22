@@ -5,6 +5,7 @@
  * player's own files or DUNE.DAT, then the repo's gamedata on the dev
  * server), so nobody has to browse for SIET.SAL.
  */
+import { STATION_ROOMS } from "../engine/stationLayout";
 import { layoutsFor, outsideBackdrops, roomLooks, usesSkyPalette } from "../codecs/roomGraph";
 import { hdRoomId, hdViewId, parseHdPath } from "../game/hdOverlay";
 
@@ -183,7 +184,7 @@ export function PlacePicker(props: {
             </span>
             <span className="place-text">
               <b>Old station</b>
-              <span className="muted">Celimyn-Tuek, 11 rooms</span>
+              <span className="muted">Celimyn-Tuek, {STATION_ROOMS - 1} rooms</span>
               <span className={"place-hd" + (props.station.done ? " some" : "") + (props.station.done === props.station.of ? " all" : "")}>
                 HD {props.station.done} of {props.station.of}
               </span>

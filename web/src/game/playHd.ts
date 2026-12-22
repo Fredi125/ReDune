@@ -28,6 +28,7 @@ import { keyOf } from "./files";
 import { hdMime, hdRoomId, hdViewId, parseHdPath, pictureLight, REF_SKY, ROOM_H, ROOM_W, type HdRef } from "./hdOverlay";
 import {
   coveredAt,
+  fitWidePicture,
   lookOutline,
   lookSprites,
   NO_PLACE,
@@ -37,6 +38,8 @@ import {
   placeBox,
   slotCovers,
   spotKey,
+  WIDE,
+  wideBox,
   type Outline,
   type Rgba,
   type SpotPlace,
@@ -386,6 +389,7 @@ export class PlayHd {
         // a village's person: fitted by the outline of the look drawn for them
         const o = this.pers ? lookOutline(lookSprites(this.pers, questCharOfKey(look)?.look ?? look)) : null;
         if (o) outlines.set(look, o);
+        if (questCharOfKey(look)) fits.set(look, fitWidePicture);
       }
       this.atlas = buildCharAtlas(this.index.chars, outlines, this.problems, fits, more).catch(() => null);
       PlayHd.lastAtlas = { pers: this.pers, chars: new Map([...this.index.chars].map(([k, f]) => [k, f.blob])), atlas: this.atlas };
@@ -484,8 +488,10 @@ export class PlayHd {
     const cover = placed.some((f) => f.pic) ? this.coverOf(scene) : null;
     const s = width / ROOM_W;
     let hdFigures = 0;
-    for (const f of placed) {
-      const layer = f.pic && atlas ? this.figurePicture(f, atlas, cover, s, f.fig.vehicle ? vehicleMap(scene, f.fig) : null) : this.figurePixels(scene, f, s);
+    for (const p of placed) {
+      // a village's person: the picture may be wider than the game's figure
+      const f = p.pic && questCharOfKey(p.picKey) ? { ...p, dst: wideBox(p.dst), cut: p.cut - p.tilt * WIDE, tilt: p.tilt * (1 + 2 * WIDE) } : p;
+      const layer = f.pic && atlas ? this.figurePicture(f, atlas, cover, s, f.fig.vehicle ? vehicleMap(scene, f.fig) : f.fig.hdLook !== undefined ? peopleMap(scene) : null) : this.figurePixels(scene, f, s);
       if (!layer) continue;
       if (f.pic) hdFigures++;
       ctx.drawImage(layer.canvas as CanvasImageSource, layer.x, layer.y);
@@ -646,6 +652,35 @@ function vehicleMap(scene: Scene, fig: SceneFigure): Float32Array | null {
   for (const i of fig.pix) hist[scene.index[i]]++;
   return vehicleColourMap(hist, scene.paletteAt(REF_SKY), scene.palette);
 }
+
+/** How much of the hour's light a village's people take (all of it would drown their colours at night). */
+export const PEOPLE_LIGHT = 0.6;
+/**
+ * The colour map from daylight (a person's picture) to the hour, for the
+ * people of the villages' squares: the change of the ground they stand on,
+ * per channel, at PEOPLE_LIGHT. null: daylight, nothing to do.
+ */
+export function peopleMap(scene: Pick<Scene, "paletteAt" | "palette" | "room" | "roomDrawn">): Float32Array | null {
+  if (!scene.paletteAt) return null;
+  const day = scene.paletteAt(REF_SKY);
+  const a = [0, 0, 0];
+  const b = [0, 0, 0];
+  for (let i = GROUND_ROW * ROOM_W; i < N; i++) {
+    if (!scene.roomDrawn[i]) continue;
+    const was = day.get(scene.room[i]);
+    const now = scene.palette.get(scene.room[i]);
+    if (!was || !now) continue;
+    for (let c = 0; c < 3; c++) {
+      a[c] += was[c];
+      b[c] += now[c];
+    }
+  }
+  if (!a[0] || a.every((v, c) => v === b[c])) return null;
+  const gain = a.map((v, c) => 1 + PEOPLE_LIGHT * (Math.min(1.5, b[c] / Math.max(1, v)) - 1));
+  return Float32Array.of(gain[0], 0, 0, 0, 0, gain[1], 0, 0, 0, 0, gain[2], 0);
+}
+/** The ground in front of the villages' close views starts about here. */
+const GROUND_ROW = 118;
 
 function hashPal(p: Int32Array): number {
   let h = 2166136261;

@@ -1808,13 +1808,14 @@ export function crashFigures(): ViewFigure[] {
  * Market day on the village square: a trader (the smuggler's look 0x0D)
  * between two villagers (the Fremen chief's and troop leader's looks, the
  * nearest the game has to the people of the pans), on the open ground in
- * front of every close view VIL1..6.
+ * front of every close view VIL1..6. The smaller ones stand further back:
+ * everybody's eyes are at the height of the horizon.
  */
 export function marketFigures(): ViewFigure[] {
   return [
     { look: 0x0d, x: 176, feet: 147, flags: 0x00, quest: "MERCHANT" },
-    { look: 0x0e, x: 118, feet: 141, flags: 0x12, quest: "BUYER" },
-    { look: 0x0f, x: 238, feet: 139, flags: 0x03, quest: "WATERSELLER" },
+    { look: 0x0e, x: 118, feet: 133, flags: 0x12, quest: "BUYER" },
+    { look: 0x0f, x: 238, feet: 127, flags: 0x03, quest: "WATERSELLER" },
   ];
 }
 
@@ -1822,7 +1823,7 @@ export function marketFigures(): ViewFigure[] {
 export function childFigures(): ViewFigure[] {
   return [
     { look: 0x08, x: 150, feet: 147, flags: 0x00, quest: "MOTHER" },
-    { look: 0x0e, x: 214, feet: 140, flags: 0x13, quest: "NEIGHBOUR" },
+    { look: 0x0e, x: 214, feet: 128, flags: 0x13, quest: "NEIGHBOUR" },
   ];
 }
 

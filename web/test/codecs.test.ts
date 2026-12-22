@@ -20,6 +20,9 @@ import {
   CHAR_LOOKS,
   belowCut,
   fitCharPicture,
+  fitWidePicture,
+  WIDE,
+  wideBox,
   lookOutline,
   charTemplate,
   encodeSpots,
@@ -150,7 +153,7 @@ import {
   KRYS_KG,
 } from "../src/engine/encounters";
 import { isVillage, QUEST_CHARS, questChar, questCharKey, questCharOfKey, VILLAGE_TILES, VILLAGE_VIEWS, villageKey, villageNow, villageStart, villageTileId, villageTileView, villageView } from "../src/engine/villages";
-import { parseQuestCharPath, parseVillagePath, questCharPath, tileFigures, villageSpotsPath, villageTilePath } from "../src/game/hdVillage";
+import { parseQuestCharPath, parseVillagePath, questCharPath, tileFigures, villageSpotsPath, villageTilePath, villageTilePrompt } from "../src/game/hdVillage";
 import { fightOdds, squadAt } from "../src/engine/patrol";
 import {
   DEFAULT_QUESTS,
@@ -203,7 +206,7 @@ import { tryWalk } from "../src/engine/events";
 import { GameRandom, random, setSeed } from "../src/engine/random";
 import { emperorOptions, smugglers } from "../src/engine/smuggler";
 import { characterLook, characterSlots, emptyRoomAt, figureRecord, renderScene, renderView, SceneFiles, OWNER_FIGURE } from "../src/engine/scene";
-import { chooseLight, figurePicKey, hdOwnerMap, hdPicturesFor, hdTargetOf, indexPlayHd, parsePlacePath, placeFigures, placePicturePath, roomImage } from "../src/game/playHd";
+import { chooseLight, figurePicKey, hdOwnerMap, hdPicturesFor, hdTargetOf, indexPlayHd, parsePlacePath, peopleMap, placeFigures, placePicturePath, roomImage } from "../src/game/playHd";
 import { formatString } from "../src/engine/text";
 import { decodeDnchar, encodeDnchar } from "../src/codecs/font";
 import { parseDat, extractFile, buildDat, rebuildDat } from "../src/codecs/dat";
@@ -5969,6 +5972,53 @@ console.log("\nMeetings in the desert:");
           Object.keys(spots).sort().join() === "1,2,3,MOTHER" && spots.MOTHER.scale === 1.2 && mother.quest === "MOTHER" && tileFigures("market").every((f) => !!questChar(f.quest!)),
         Object.keys(spots).join(),
       );
+      // a person's picture may be wider than the figure drawn in their place: nothing cut off, head and feet where the figure's are
+      {
+        const outline = { x: 3, y: 2, w: 30, h: 72, boxW: 36, boxH: 76 };
+        const pic = (w: number, h: number, x0: number, x1: number) => {
+          const data = new Uint8ClampedArray(w * h * 4);
+          for (let y = 10; y < h - 10; y++) for (let x = x0; x < x1; x++) data[(y * w + x) * 4 + 3] = 255;
+          return { width: w, height: h, data };
+        };
+        const broad = pic(700, 1000, 20, 680); // arms held out
+        const narrow = fitCharPicture(broad, outline)!;
+        const wide = fitWidePicture(broad, outline);
+        const shaped = fitWidePicture(pic(360, 912, 40, 320), outline); // painted over the template
+        const box = wideBox({ x: 100, y: 50, w: 36, h: 76 });
+        ok(
+          "village people: a picture up to twice as wide as the figure is drawn whole, its head and feet where the figure's are; one with the box's own shape lands in the middle",
+          narrow.clipped > 0.1 && wide.clipped === 0 && wide.dy === narrow.dy && wide.dh === narrow.dh && wide.height === narrow.height && Math.abs(wide.width - narrow.width * (1 + 2 * WIDE)) <= 1 &&
+            Math.abs(wide.dx + wide.dw / 2 - (narrow.dx + narrow.dw / 2 + narrow.width * WIDE)) < 0.5 && shaped.clipped === 0 && shaped.dw === 360 && Math.abs(shaped.dx + 180 - shaped.width / 2) <= 1 &&
+            box.x === 82 && box.w === 72 && box.y === 50 && box.h === 76,
+          `cut off before ${(narrow.clipped * 100).toFixed(0)} %, now ${wide.clipped}`,
+        );
+        // the hour's light on them: none by day, the ground's change softened by night (never black, never as dark as the ground)
+        {
+          const ground = new Uint8Array(ROOM_W * ROOM_H).fill(0x40);
+          const scene = (now: [number, number, number]) =>
+            ({ room: ground, roomDrawn: new Uint8Array(ROOM_W * ROOM_H).fill(1), palette: new Map([[0x40, now]]), paletteAt: () => new Map([[0x40, [200, 100, 60]]]) }) as unknown as Parameters<typeof peopleMap>[0];
+          const night = peopleMap(scene([50, 25, 60]))!;
+          const gain = [night[0], night[5], night[10]];
+          ok(
+            "village people: unchanged by day; at night they take part of the ground's light (softened)",
+            peopleMap(scene([200, 100, 60])) === null && peopleMap({ ...scene([1, 1, 1]), paletteAt: null }) === null && Math.abs(gain[0] - 0.55) < 0.01 && Math.abs(gain[1] - 0.55) < 0.01 && Math.abs(gain[2] - 1) < 0.01,
+            gain.map((x) => x.toFixed(2)).join(),
+          );
+        }
+        // the smaller people stand further back: everybody's eyes at the horizon's height (a figure is about 76 rows tall, its eyes 7 % down)
+        const DIV = [0x100, 0x120, 0x140, 0x160, 0x180, 0x1c0, 0x200, 0x280];
+        const eyes = VILLAGE_TILES.map((t) => tileFigures(t.tile).map((f) => f.feet - 0.93 * 76 * (0x100 / DIV[f.flags & 7])));
+        ok("village people: the smaller ones stand further back (all their eyes at one height)", eyes.every((e) => Math.max(...e) - Math.min(...e) < 1.5), eyes.map((e) => e.map((x) => x.toFixed(1)).join()).join(" | "));
+        const prompts = VILLAGE_VIEWS.flatMap((v) => VILLAGE_TILES.map((t) => villageTilePrompt(v.view, t.tile, undefined, true)));
+        ok(
+          "village squares' prompts: a scene of its own for each of the twelve, the middle left open for the people, no writing, no open water",
+          new Set(prompts).size === 12 && prompts.every((x) => /flat bare sand/.test(x) && /No writing/.test(x) && /No open or running water/.test(x) && !/undefined/.test(x)) && /the mother, a neighbour/.test(prompts[1]),
+          prompts[0].length + " characters",
+        );
+        // the Remaster pack has all of them
+        const pack = [...readdirSync(join(ROOT, "packs/remaster/HD/VILLAGE")).map((f) => `HD/VILLAGE/${f}`), ...readdirSync(join(ROOT, "packs/remaster/HD/QUEST")).map((f) => `HD/QUEST/${f}`)];
+        ok("the Remaster pack has the twelve squares, the five people and the green Fremen", pack.filter((f) => parseVillagePath(f) && !parseVillagePath(f)!.spots).length === 12 && pack.filter((f) => parseQuestCharPath(f)).length === 5 && existsSync(join(ROOT, "packs/remaster/HD/CHAR/0X10.PNG")), String(pack.length));
+      }
       // the picture a person is drawn from: their own (by quest key), else the nearest look's HD/CHAR picture, else none
       const fig = { look: 0x08, hdLook: questCharKey("MOTHER") } as Parameters<typeof figurePicKey>[0];
       ok(

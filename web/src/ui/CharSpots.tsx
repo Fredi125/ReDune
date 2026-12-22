@@ -26,6 +26,8 @@ import {
   encodeSpots,
   hdCharPath,
   fitCharPicture,
+  fitWidePicture,
+  wideBox,
   keyBackground,
   lookOutline,
   lookImage,
@@ -403,7 +405,7 @@ export interface LayerFigure {
   image: HTMLCanvasElement;
   /** Where something in front hides it (alpha 255), as big as its box. */
   cover: HTMLCanvasElement;
-  pic: { image: HTMLCanvasElement } | null;
+  pic: { image: HTMLCanvasElement; wide?: boolean } | null;
 }
 /** What SpotsLayer needs of an editor (a room's, or a village square's). */
 export type SpotsLayerEd = Pick<SpotsEditor, "placeOf" | "sel" | "select" | "update" | "undo" | "redo" | "save"> & { figures: (LayerFigure | null)[] };
@@ -448,17 +450,19 @@ export function SpotsLayer(props: { ed: SpotsLayerEd; width: number; height: num
       if (!f) return;
       const p = ed.placeOf(i);
       const b = placeBox(f.stamp.rect, p);
+      const wb = f.pic?.wide ? wideBox(b) : b;
+      const cutY = (x: number) => p.cut! + ((p.tilt ?? 0) * (x - b.x)) / b.w;
       ctx.save();
       if (p.cut !== undefined) {
         ctx.beginPath();
-        ctx.moveTo((b.x - 1) * sx, -1);
-        ctx.lineTo((b.x - 1) * sx, p.cut * sy);
-        ctx.lineTo((b.x + b.w + 1) * sx, (p.cut + (p.tilt ?? 0) * ((b.w + 1) / b.w)) * sy);
-        ctx.lineTo((b.x + b.w + 1) * sx, -1);
+        ctx.moveTo((wb.x - 1) * sx, -1);
+        ctx.lineTo((wb.x - 1) * sx, cutY(wb.x - 1) * sy);
+        ctx.lineTo((wb.x + wb.w + 1) * sx, cutY(wb.x + wb.w + 1) * sy);
+        ctx.lineTo((wb.x + wb.w + 1) * sx, -1);
         ctx.closePath();
         ctx.clip();
       }
-      if (f.pic) drawPicture(ctx, f, b, sx, sy, dpr);
+      if (f.pic) drawPicture(ctx, f, wb, sx, sy, dpr);
       else ctx.drawImage(f.image, b.x * sx, b.y * sy, b.w * sx, b.h * sy);
       ctx.restore();
       const on = ed.sel === i;
@@ -773,6 +777,8 @@ export interface CharPicture {
   image: HTMLCanvasElement;
   /** The file as added (to download it unchanged). */
   blob: Blob;
+  /** Drawn over the widened box (hdChars.ts wideBox: a village's person). */
+  wide?: boolean;
 }
 
 /** Where the furniture hides the figure in its box (hdChars.ts slotCovers, as the Game tab does): alpha 255 there. */
@@ -837,6 +843,7 @@ function drawPicture(
 async function readPicture(
   blob: Blob,
   outline: Outline | null,
+  fitTo: (img: ImageData, outline: Outline) => CharFit | null = fitCharPicture,
 ): Promise<{ canvas: HTMLCanvasElement; picture: HTMLCanvasElement; keyed: number; fit: CharFit | null; size: { w: number; h: number } }> {
   const bmp = await createImageBitmap(blob);
   const c = document.createElement("canvas");
@@ -848,7 +855,7 @@ async function readPicture(
   const img = ctx.getImageData(0, 0, c.width, c.height);
   const keyed = keyBackground(img);
   if (keyed > 0) ctx.putImageData(img, 0, 0);
-  const fit = outline ? fitCharPicture(img, outline) : null;
+  const fit = outline ? fitTo(img, outline) : null;
   const size = { w: c.width, h: c.height };
   if (!fit) return { canvas: c, picture: c, keyed, fit, size };
   const out = document.createElement("canvas");
@@ -912,13 +919,13 @@ export function useQuestPictures(pers: SpriteFile | null | undefined): Map<strin
         const look = questChar(id)!.look;
         let p = questPicCache.get(f.blob);
         if (!p) {
-          p = readPicture(f.blob, lookOutline(lookSprites(pers, look)))
+          p = readPicture(f.blob, lookOutline(lookSprites(pers, look)), fitWidePicture)
             .then((r) => r.canvas)
             .catch(() => null);
           questPicCache.set(f.blob, p);
         }
         const image = await p;
-        return image ? ([id, { look, path: f.path, image, blob: f.blob }] as [string, CharPicture]) : null;
+        return image ? ([id, { look, path: f.path, image, blob: f.blob, wide: true }] as [string, CharPicture]) : null;
       }),
     ).then((list) => {
       if (live) setPics(new Map(list.filter((x): x is [string, CharPicture] => !!x)));

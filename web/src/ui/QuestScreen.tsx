@@ -42,8 +42,8 @@ export const itemWords = (i: { text: string; info?: string; blocked?: string | n
   !i ? null : i.blocked ? `Not now: ${i.blocked}.` : i.info ? `${i.info.replace(/^./, (c) => c.toUpperCase())}.` : null;
 
 /** The pages of what's said so far; `next` turns the page, `skip` puts all of them away. */
-export function usePages(font: GameFont | null, lines: readonly string[]) {
-  const pages = useMemo(() => (font ? lines.flatMap((l) => notePages(font, l)) : []), [font, lines.join("\u0000")]); // eslint-disable-line react-hooks/exhaustive-deps
+export function usePages(font: GameFont | null, lines: readonly string[], most?: number) {
+  const pages = useMemo(() => (font ? lines.flatMap((l) => notePages(font, l, most)) : []), [font, most, lines.join("\u0000")]); // eslint-disable-line react-hooks/exhaustive-deps
   const [at, setAt] = useState(0);
   return {
     page: at < pages.length ? pages[at] : null,
@@ -78,9 +78,9 @@ function paintBubble(art: QuestArt, codes: readonly number[], more: boolean, put
 }
 
 /** The bubble over the Play tab's picture. Make a new one (`key`) for something new to say. */
-export function BubbleLayer(props: { art: QuestArt; palette: Map<number, RGB>; lines: readonly string[]; /** said instead for now: the choice under the pointer */ info?: string | null; rows: number; active: boolean; /** something is being said, or no more */ onShown?: (v: boolean) => void }) {
+export function BubbleLayer(props: { art: QuestArt; palette: Map<number, RGB>; lines: readonly string[]; /** lines a page at most (bubble.ts linesOver) */ most?: number; /** said instead for now: the choice under the pointer */ info?: string | null; rows: number; active: boolean; /** something is being said, or no more */ onShown?: (v: boolean) => void }) {
   const { art, palette, info, rows, active, onShown } = props;
-  const p = usePages(art.tall, props.lines);
+  const p = usePages(art.tall, props.lines, props.most);
   const ref = useRef<HTMLCanvasElement>(null);
   const infoCodes = useMemo(() => (info ? bubbleCodes(info) : null), [info]);
   const shown = infoCodes ?? p.page;
@@ -144,6 +144,8 @@ export function QuestScreen(props: {
   /** where the game's picture is in the host */
   view: () => { x: number; y: number; w: number; h: number; frameH: number } | null;
   lines: readonly string[];
+  /** lines a page at most (bubble.ts linesOver: people of ours standing in the picture) */
+  most?: number;
   items: QuestItem[];
   /** the word for “others…” in the game's language */
   others?: string;
@@ -155,7 +157,7 @@ export function QuestScreen(props: {
   testid: string;
 }) {
   const { art, palette, items, spots = [] } = props;
-  const p = usePages(art.tall, props.lines);
+  const p = usePages(art.tall, props.lines, props.most);
   const [lit, setLit] = useState<number | null>(null);
   const [over, setOver] = useState<{ spot: QuestSpot; x: number; y: number } | null>(null);
   const [pageNo, setPageNo] = useState(0);

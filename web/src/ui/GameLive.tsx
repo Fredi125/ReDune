@@ -76,7 +76,7 @@ import { infoOptions, MapInfoLayer, useInfoSettings } from "./MapInfoLayer";
 import { mapInfo, noteIntel } from "../engine/mapInfo";
 import type { RGB } from "../codecs/sprite";
 import type { CardArt } from "../game/mapCard";
-import { BUBBLE_TILE } from "../game/bubble";
+import { BUBBLE_TILE, linesOver } from "../game/bubble";
 import { PanelArt, panelPaletteOf } from "../game/panelRender";
 import { BubbleLabel, itemWords, type QuestArt, type QuestItem, QuestScreen } from "./QuestScreen";
 import { dncharFonts } from "../codecs/font";
@@ -1119,6 +1119,7 @@ export function GameLive(props: {
             palette={questPal}
             view={() => props.view?.() ?? null}
             lines={meeting.lines}
+            most={linesOver(meeting.e.figures)}
             items={meetingItems(meeting)}
             onRead={meeting.e.stage === "done" ? () => void choose("close") : undefined}
             onLeave={meeting.e.stage === "done" ? () => void choose("close") : isFind(meeting.e) ? () => void choose("walk") : undefined}

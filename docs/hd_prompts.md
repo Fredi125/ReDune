@@ -396,11 +396,11 @@ The people, one picture each, used in every village:
 
 | Person | File | Drawn from | Who |
 |---|---|---|---|
-| The merchant | `HD/QUEST/MERCHANT.PNG` | the smuggler 0x0D | a stall-keeper of the market, weighing out krys knives |
-| A buyer | `HD/QUEST/BUYER.PNG` | Fremen 0x0E | a villager bargaining at the stalls |
-| The water seller | `HD/QUEST/WATERSELLER.PNG` | Fremen 0x0F | a water seller with his literjons |
-| The mother | `HD/QUEST/MOTHER.PNG` | Harah 0x08 | a village woman carrying her feverish child |
-| A neighbour | `HD/QUEST/NEIGHBOUR.PNG` | Fremen 0x0E | a neighbour in a doorway, worried |
+| The merchant | `HD/QUEST/MERCHANT.PNG` | the smuggler 0x0D | a broad, cheerful trader in a saffron robe and a big cream turban, arms folded |
+| A buyer | `HD/QUEST/BUYER.PNG` | Fremen 0x0E | a lean young man in a patched stillsuit and a brick-red cloak, not convinced by the price |
+| The water seller | `HD/QUEST/WATERSELLER.PNG` | Fremen 0x0F | an old man with two fat waterskins, small brass cups on his belt and a bell |
+| The mother | `HD/QUEST/MOTHER.PNG` | Harah 0x08 | a young woman in a pale blue headcloth, her sick little girl asleep in her arms |
+| A neighbour | `HD/QUEST/NEIGHBOUR.PNG` | Fremen 0x0E | a stooped old man with a white beard, a grey shawl and a walking stick |
 
 Rooms tab → place cards → **🏜 Desert meetings** → **🏘 Village squares**:
 pick a village and a square; ⤓ template (the village view, or its HD
@@ -409,9 +409,14 @@ picture once the profile has one, so a new square matches it), 📋 prompt,
 💾 Save / ✕ Cancel / undo, "show them" to see the square empty); each
 person's own ⤓ template (the game's figure blown up) and 📋 prompt.
 
-The square's prompt asks to keep the village's buildings and camera, make
-it a lived-in place, and leave the sand in front clear: that's where the
-people stand.
+**The Remaster pack has all of them painted**; the tables are for repainting
+one. The square's prompt has a scene of its own for each village and square
+(`TILE_LIFE` in `game/hdVillage.ts`: lamps under Oxtyn's mushroom roof, cloths
+hanging from Tsympo's great wing, the street of small houses in Sihaya…). It
+asks for the same village seen from another spot, its buildings as they are in
+the attached picture, and for a wide open stretch of bare sand in the middle of
+the foreground: that's where the people stand. No writing, no open water (it's
+Arrakis), no animals.
 
 ## The old testing station (Celimyn-Tuek)
 

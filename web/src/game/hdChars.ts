@@ -789,6 +789,38 @@ export function fitCharPicture(img: Rgba, outline: Outline, maxH = 1024): CharFi
   return { width, height, sx: pic.x, sy: pic.y, sw: pic.w, sh: pic.h, dx, dy, dw, dh, clipped: Math.min(1, clipped) };
 }
 
+/**
+ * A village person's picture may reach this share of the figure's box past
+ * each of its sides: they're people of our own (villages.ts QUEST_CHARS),
+ * and the box is as narrow as the game's figure drawn in their place, so an
+ * outstretched hand or a child in someone's arms would be cut off.
+ */
+export const WIDE = 0.5;
+/** A box widened by WIDE on both sides. */
+export const wideBox = <B extends { x: number; w: number }>(b: B): B => ({ ...b, x: b.x - b.w * WIDE, w: b.w * (1 + 2 * WIDE) });
+
+/** fitCharPicture for a picture drawn over the widened box (always redrawn: one with the box's own shape lands in the middle). */
+export function fitWidePicture(img: Rgba, outline: Outline, maxH = 1024): CharFit {
+  const f = Math.min(1, maxH / Math.max(1, img.height));
+  const inner = fitCharPicture(img, outline, maxH) ?? {
+    width: Math.max(1, Math.round(img.width * f)),
+    height: Math.max(1, Math.round(img.height * f)),
+    sx: 0,
+    sy: 0,
+    sw: img.width,
+    sh: img.height,
+    dx: 0,
+    dy: 0,
+    dw: img.width * f,
+    dh: img.height * f,
+    clipped: 0,
+  };
+  const pad = inner.width * WIDE;
+  const width = Math.round(inner.width + 2 * pad);
+  const dx = inner.dx + pad;
+  return { ...inner, width, dx, clipped: Math.min(1, (Math.max(0, -dx) + Math.max(0, dx + inner.dw - width)) / inner.dw) };
+}
+
 /** A picture's place in an atlas: pixels while packing, 0–1 once handed to the renderer. */
 export interface AtlasRect {
   x: number;

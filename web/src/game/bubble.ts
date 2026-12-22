@@ -69,6 +69,10 @@ const NOTE_MARGINS: Margins = { left: 0x10, right: 0x10, top: 8, bottom: 8 };
 /** The most lines a page of ours has. */
 export const NOTE_LINES = 6;
 
+/** With people of ours standing in the picture (a village's square): the bubble ends above their heads. */
+export const PEOPLE_LINES = 4;
+export const linesOver = (figures: readonly { quest?: string }[] | null | undefined): number => (figures?.some((f) => f.quest) ? PEOPLE_LINES : NOTE_LINES);
+
 /** The characters the font hasn't got, as it can say them. */
 const SAID: Record<string, string> = { "“": '"', "”": '"', "‘": "'", "’": "'", "–": "-", "—": "-", "…": "...", "×": "x", "→": "to", "\u00a0": " " };
 /** A text of ours in the game's character codes. */
@@ -165,10 +169,10 @@ export function noteBubble(font: GameFont, codes: readonly number[]): Bubble {
   return inRect({ ...NOTE, h: lines.length * LINE_STEP + m.top + m.bottom }, m, lines);
 }
 
-/** A long text in pages a bubble can hold: whole sentences while they fit, a sentence that doesn't fit alone by lines. */
-export function notePages(font: GameFont, text: string): number[][] {
+/** A long text in pages a bubble can hold (`most` lines each): whole sentences while they fit, a sentence that doesn't fit alone by lines. */
+export function notePages(font: GameFont, text: string, most = NOTE_LINES): number[][] {
   const width = NOTE.w - NOTE_MARGINS.left - NOTE_MARGINS.right;
-  const fits = (codes: number[]) => layoutText(font, codes, width).length <= NOTE_LINES;
+  const fits = (codes: number[]) => layoutText(font, codes, width).length <= most;
   const pages: number[][] = [];
   let page: number[] = [];
   const close = () => {
@@ -188,7 +192,7 @@ export function notePages(font: GameFont, text: string): number[][] {
     page = codes;
     while (!fits(page)) {
       const lines = layoutText(font, page, width);
-      const cut = lines.slice(0, NOTE_LINES).reduce((n, l) => n + l.words.length, 0);
+      const cut = lines.slice(0, most).reduce((n, l) => n + l.words.length, 0);
       const words = lines.flatMap((l) => l.words);
       const join = (ws: number[][]) => ws.flatMap((w, i) => (i ? [0x20, ...w] : w));
       pages.push(join(words.slice(0, cut)));
