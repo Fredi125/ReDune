@@ -13,12 +13,18 @@
  * With the west line on, the lamps are lit in whatever picture a room has
  * (`<SLOT>ON` when it's painted).
  *
+ * Six of them have a second look for when your people have put them back into
+ * use (engine/stationUse.ts): `<SLOT>INUSE`. Nobody is painted into it: while
+ * a troop of yours is at the station the profile's Fremen are drawn over it
+ * (`lived.people`), and when they've gone it's the same room, empty.
+ *
  * What the ways say is what the compass does (stationLayout.ts): up is in the
  * far wall, left and right are at the edges, down is behind the viewer. The
  * tests hold them together.
  */
 import { ROOM } from "../engine/stationLayout";
-import type { StationLamps, StationSlotInfo } from "./hdStation";
+import { U_CHARTS, U_DRILL, U_MESS, U_SCHOOL, U_SICK, U_STOVE } from "../engine/stationUse";
+import type { StationLamps, StationPerson, StationSlotInfo } from "./hdStation";
 
 export type WestRoomSlot =
   | "CORRIDOR"
@@ -48,7 +54,9 @@ export type WestRoomSlot =
   | "STORES"
   | "BUTTRESS"
   | "DEN";
-export type WestSlot = WestRoomSlot | `${WestRoomSlot}ON` | "LAMPREST" | "CRAWLEROUT" | "SANDWAYOPEN";
+/** The rooms with a look for when they're in use. */
+export type UsedSlot = "MESS" | "KITCHEN" | "INFIRMARY" | "CRAWLER" | "DRYING" | "RECORDS";
+export type WestSlot = WestRoomSlot | `${WestRoomSlot}ON` | `${UsedSlot}INUSE` | "LAMPREST" | "CRAWLEROUT" | "SANDWAYOPEN";
 
 type Tone = { colour: number; light: number; tint: [number, number, number] };
 const RUST: [number, number, number] = [1.08, 0.86, 0.66];
@@ -373,12 +381,113 @@ const SPECS: WestSpec[] = [
 
 const STAYS = "Everything else stays exactly where it is.";
 
+interface UseSpec {
+  of: UsedSlot;
+  bit: number;
+  name: string;
+  where: string;
+  about: string;
+  lamps: StationLamps;
+  /** the Fremen in it: look, where their feet are, how tall (room pixels), turned round */
+  people: StationPerson[];
+  /** until it's painted: the profile's room that stands in, brighter and with more of its colour than when the room was dead */
+  standIn: Tone;
+  /** the picture it's made from, when not the room's own */
+  from?: StationSlotInfo["slot"];
+}
+const HOME: [number, number, number] = [1.12, 0.98, 0.78];
+const person = (look: number, x: number, feet: number, h: number, flip = false): StationPerson => ({ look, x, feet, h, flip });
+const USED: UseSpec[] = [
+  {
+    of: "MESS",
+    bit: U_MESS,
+    name: "Mess hall, in use",
+    where: "the mess hall once your people have cleared the nine places",
+    about: "the same mess hall in use again: the tables scrubbed and laid for thirty with bowls, cups and stacks of flat bread, steam rising from a big iron pot at the end of the nearest table, desert cloaks thrown over the benches, the lamps burning low and warm over the tables, the knife and the playing cards gone, and over the doorway in the far wall a shelf with nine old cups standing on it in a row",
+    lamps: { ...along(3, 26, 56, 1.3), ambient: 1.2 },
+    people: [person(0x0f, 62, 141, 88), person(0x0e, 262, 138, 82, true), person(0x0f, 216, 122, 62, true)],
+    standIn: { colour: 0.42, light: 1.2, tint: HOME },
+  },
+  {
+    of: "KITCHEN",
+    bit: U_STOVE,
+    name: "Kitchen, the stove lit",
+    where: "the kitchen once your people have lit the stove",
+    about: "the same kitchen at work again: a fire glowing in the long black stove, the smallest pot steaming over it, flat bread stacked on a cloth, dates and sacks of meal on the shelves, and the loaf that turned to stone set up on the highest shelf like a trophy",
+    lamps: { ambient: 1.16, lamps: [[160, 92, 78, 1.5, "warm", 0], [80, 24, 56, 1, "warm", 1.4], [240, 24, 56, 1, "warm", 1.4]] },
+    people: [person(0x0e, 236, 140, 86, true)],
+    standIn: { colour: 0.42, light: 1.05, tint: HOME },
+  },
+  {
+    of: "INFIRMARY",
+    bit: U_SICK,
+    name: "Infirmary, in use",
+    where: "the infirmary once your people have opened it again",
+    about: "the same infirmary in use again: clean blankets on the four beds, two of them turned back and slept in, the lamp over the desk burning and turned to the beds, the cabinet full of small brown bottles with new labels, bunches of dried herbs hanging from its open door",
+    lamps: { ...middle(30, 96, 1.4), ambient: 1.2 },
+    people: [person(0x0e, 76, 140, 86)],
+    standIn: { colour: 0.3, light: 1.15, tint: [1.06, 1, 0.9] },
+  },
+  {
+    of: "CRAWLER",
+    bit: U_DRILL,
+    name: "Crawler bay, a drill floor",
+    where: "the crawler bay once your people drill there",
+    about: "the same hall without the crawler, made into a drill floor: in the hollow where it stood the sand is trodden flat, with three wide circles drawn in it, a rack of tin practice knives and staves stands against the far wall, cloaks and water cans lie beside it, and work lamps burn all round",
+    lamps: { ...along(4, 24, 60, 1.3), ambient: 1.18 },
+    people: [person(0x0f, 118, 134, 78), person(0x0e, 204, 136, 80, true), person(0x0f, 286, 126, 62, true)],
+    standIn: { colour: 0.62, light: 0.98, tint: SAND },
+    from: "CRAWLEROUT",
+  },
+  {
+    of: "DRYING",
+    bit: U_SCHOOL,
+    name: "Drying room, a seed school",
+    where: "the drying room once your people learn to plant there",
+    about: "the same drying room used as a school for planters: under the rows of hanging plants stand long trays of wet black soil with lines of small green seedlings in them, cards with drawings of roots and leaves are pinned along the bench beside a dented watering can, and the lamps hang low over the trays",
+    lamps: { ...along(3, 40, 56, 1.2), ambient: 1.18 },
+    people: [person(0x0e, 70, 140, 84), person(0x0f, 252, 134, 74, true)],
+    standIn: { colour: 0.8, light: 0.95, tint: [1.02, 1, 0.9] },
+  },
+  {
+    of: "RECORDS",
+    bit: U_CHARTS,
+    name: "Records office, a chart room",
+    where: "the records office once your people have hung up the charts",
+    about: "the same records office put in order: the floor swept clear, every drawer shut, great yellowed charts of the dunes with red marks on them hanging from the ceiling to the floor over the cabinets, and a long table in the middle with one more unrolled on it under the lamp",
+    lamps: { ...middle(28, 100, 1.5), ambient: 1.2 },
+    people: [person(0x0f, 74, 139, 82), person(0x0e, 118, 132, 70)],
+    standIn: { colour: 0.5, light: 1.1, tint: HOME },
+  },
+];
+/** From the room's own picture: a little warmer and brighter. */
+const LIVED: Tone = { colour: 1.08, light: 1.1, tint: [1.05, 1, 0.92] };
+
 /** `section`: the cave a room has (its section byte). */
 export function westSlots(section: (room: number) => number): StationSlotInfo[] {
   const rooms = SPECS.map(
     ({ lit: _lit, main, ...s }): StationSlotInfo => ({ ...s, views: null, section: section(s.room), spare: !main }),
   );
+  const spec = (slot: string) => SPECS.find((s) => s.slot === slot)!;
   const later: StationSlotInfo[] = [
+    // (first: in use goes before everything else a room can look like)
+    ...USED.map((u): StationSlotInfo => {
+      const s = spec(u.of);
+      return {
+        slot: `${u.of}INUSE`,
+        name: u.name,
+        room: s.room,
+        views: null,
+        section: section(s.room),
+        where: u.where,
+        about: u.about,
+        ways: STAYS,
+        later: { of: u.of, inUse: u.bit },
+        relit: LIVED,
+        standIn: { sal: s.standIn!.sal, section: s.standIn!.section, ...u.standIn },
+        lived: { lamps: u.lamps, people: u.people, from: u.from },
+      };
+    }),
     {
       slot: "LAMPREST",
       name: "Lamp room, the chair empty",

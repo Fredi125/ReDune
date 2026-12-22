@@ -5,7 +5,7 @@
  * put them, talk to them with the game's own dialogue table, conditions and
  * phrases, and save back in the game's own format.
  */
-import { ensureStation, ROOM_NAMES, stationDo, stationFound, stationInView, stationRumour, stationSeen, stationVisit, stationWalked, TALKERS, type StationChoice, type StationVisit } from "../engine/station";
+import { ensureStation, ROOM_NAMES, roomsWork, stationDo, stationFound, stationInView, stationRumour, stationSeen, stationVisit, stationWalked, TALKERS, type StationChoice, type StationVisit } from "../engine/station";
 import { gatewayFrom, leadsOn, spotAt, stationSpots, type StationSpot } from "../engine/stationSpots";
 import { keepFind, type StationWorld } from "../engine/robot";
 import { NEW_LOOK, slotNow, slotOf, stationLook } from "../game/hdStation";
@@ -499,8 +499,11 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
     if (mem && ensureStation(mem, events.rules.station)) setRev((r) => r + 1);
   }, [mem, events.rules.station]);
   // (every room of it you set foot in goes onto its plan)
+  // (…and as days pass its rooms in use do the troops there good)
   useEffect(() => {
-    if (mem && stationWalked(mem)) setRev((r) => r + 1);
+    if (!mem) return;
+    const walked = stationWalked(mem);
+    if (roomsWork(mem, events.rules.station) || walked) setRev((r) => r + 1);
   });
   const [plan, setPlan] = useState(planOpen);
   /** a speech bubble is up: the plan makes room for it */

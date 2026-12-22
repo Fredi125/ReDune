@@ -210,8 +210,10 @@ screen), sharp, on transparency, e.g. `CHAR_02_Thufir_Hawat_162x540.png`.
   room without one borrows a room of the profile, aged; a step without one
   is cut out of the picture from further away. The same rooms later:
   `<ROOM>ON` with the power or the main line on, GATEOPEN, GALLERYOPEN,
-  MACHINEBROKEN, ROBOTAWAKE, ROBOTGONE (made from the room's picture until they're
-  painted: its lamps are lit, a plate is drawn open); `<SLOT>.JSON` places
+  MACHINEBROKEN, ROBOTAWAKE, ROBOTGONE, SPROUTING, and `<ROOM>INUSE` for the six
+  rooms your people can use again (made from the room's picture until they're
+  painted: its lamps are lit, a plate is drawn open; over a room in use the
+  profile's Fremen are drawn while a troop is there); `<SLOT>.JSON` places
   the people left there.
 - **Quest trails** (`HD/TRAIL/<PHASE>_<KIND>.PNG`, `game/trailClues.ts`):
   a path square's clue (DUNES_CAIRN, GREEN_DEWTRAP …); without a picture

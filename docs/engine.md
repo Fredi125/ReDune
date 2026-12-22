@@ -928,7 +928,9 @@ version 5 the rooms sat in the saved bytes, and sixteen filled them.)
 | 0xBC19 | 1 | how far the mouse is on its way |
 | 0xBC1A | 4 | hours when the signal room and the lamp are ready again |
 | 0xBC1E | 6 | rooms you've set foot in (a bit each): the plan |
-| 0xBC24 | 53 | free |
+| 0xBC24 | 1 | rooms in use again: 1 the stove, 2 the mess hall, 4 the infirmary, 8 the drill floor, 0x10 the seed school, 0x20 the chart room, 0x40 medicines picked, 0x80 the papers being sorted |
+| 0xBC25 | 6 | the day the rooms' good was counted up to (+ 1), and the hours when Paul can sit down with them again and the papers are sorted |
+| 0xBC2B | 46 | free |
 | 0xBC59 | 1 | flags: 1 power, 2 seeker gone, 4 crates, 8 logbook, 0x10 vault open, 0x20 shutter, 0x40 ornithopter mended, 0x80 garden in flower |
 | 0xBC5A | 2 | free (the rooms read, until version 5) |
 | 0xBC5C | 1 | two bits each: the vault's sign; what was taken from it; the worm's teeth (1 taken, 2 laid to rest); the machine (1 used, 2 sealed, 3 broken) |
@@ -1028,7 +1030,8 @@ steps never leave the place you came from. Its store is empty at first.
 * **Weather room.** The shutter to the garden. Every 4 days one of: a storm
   over the closest place the Harkonnens hold (15–30 % of its men), or the
   spice at the three closest sietches prospected.
-* **Garden.** Three waterings bring it into flower (charisma, another
+* **Garden.** From the first watering on something is coming up (a picture of
+  its own, `SPROUTING`); three bring it into flower (charisma, another
   picture: section 0x7C); then 4–6 bulbs every 4 days.
 * **Shaft.** Its stairs are taller than a man: from GameStage 0x4F (`climb`,
   Paul's maker hooks), or with Stilgar or Chani along.
@@ -1096,6 +1099,36 @@ wind-trap; and what the wing's own business needs:
 * **The plan** hangs in the records office. Once taken, both tabs draw the
   rooms you've been in, the ways you've seen and not taken and the shut doors
   over a corner of the picture (`stationPlan`, `ui/StationPlan.tsx`).
+
+**Rooms in use again** (`engine/stationUse.ts`). With the west line on, a troop
+of `crew` (30) men there can put five rooms of the wing back into use, for
+200 kg of spice each and something of their own. It has to be people: the robot
+does the heavy work elsewhere, but nobody would sit down in a room it has made
+ready. Each room has two looks, before and after (`HD/STATION/<ROOM>INUSE`), and
+while a troop is there its Fremen stand in it. From then on it does **every
+troop at the station** good, once a day; so a tired or beaten troop can be sent
+here to recover:
+
+| Room | What it takes | A day, for each troop there |
+|---|---|---|
+| Mess hall | the stove in the kitchen lit (200 kg), and second shift off (its tags on the board, Wen at rest): nobody sits down where nine dead people are still expected | motivation +4 |
+| Infirmary | medicines picked in the drying room | 5 men, up to 200 |
+| Drill floor (the crawler bay) | the crawler dug out; a laser gun to practise with | army skill +3, up to 63 |
+| Seed school (the drying room) | 2 bulbs | ecology skill +3, up to 63 |
+| Chart room (the records office) | the papers sorted, which takes 3 days | spice skill +3, up to 63 |
+
+63 is the top of "Efficient": beyond it only fighting and the Reverend Mothers
+take a troop. Opening the mess hall also gives every troop of yours +2
+motivation as word gets round, each room is a deed (`room`, +2 raw charisma),
+and in the mess hall Paul can SIT DOWN WITH THEM every 2 days: motivation
++5–10 for the troops there, and somebody mentions a room that still has
+something small in it. `roomsWork` counts by the game's days: the Play tab calls
+it as time passes, the Game tab at every reading (`workRooms`: only the bytes
+that changed are written); days nobody counted (a save played on in plain
+DOSBox) are made up for, three at most. EVENTS.JSON `station.rooms`: `spice`,
+`mess`, `sick`, `full`, `drill`, `school`, `charts`, `top`, `word`, `meal`,
+`meals`, `sort`, `seeds`. The board in the quarters lists the rooms that are
+left, the map's card those in use.
 
 **Work for a troop.** The station is a sietch of the game's, so MOVE TROOP
 reaches it, and a troop there can mine the field it lies on by the game's own

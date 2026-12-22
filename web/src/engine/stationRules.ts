@@ -53,6 +53,28 @@ export interface StationRules {
   work: number;
   robot: RobotRules;
   west: WestRules;
+  rooms: RoomRules;
+}
+/** The wing's rooms put back into use (stationUse.ts): what they do for each of your troops at the station. */
+export interface RoomRules {
+  /** kg of spice each takes (the mess hall: its stove) */
+  spice: number;
+  /** a day: motivation (the mess hall), men until there are `full` (the infirmary), army / ecology / spice skill until it's `top` (the drill floor, the seed school, the chart room) */
+  mess: number;
+  sick: number;
+  full: number;
+  drill: number;
+  school: number;
+  charts: number;
+  top: number;
+  /** motivation every troop of yours gains when word of the mess hall gets round */
+  word: number;
+  /** sitting down with them: motivation, from..to, and days between two times */
+  meal: [number, number];
+  meals: number;
+  /** days the papers take to sort, and bulbs the seed school takes */
+  sort: number;
+  seeds: number;
 }
 /** The west wing (stationWest.ts). */
 export interface WestRules {
@@ -116,6 +138,7 @@ export const DEFAULT_STATION: StationRules = {
   work: 2,
   robot: { search: [3, 4], fortress: [4, 5], water: 2, trips: 5, breaks: { lasers: [2, 4], ornithopters: [1, 2], harvesters: [1, 2] }, seen: 20, grudge: 5, seeds: 10 },
   west: { sick: [10, 20], signal: 4, voice: [3, 6], makers: [15, 25], lamp: [10, 25], nights: 4 },
+  rooms: { spice: 200, mess: 4, sick: 5, full: 200, drill: 3, school: 3, charts: 3, top: 63, word: 2, meal: [5, 10], meals: 2, sort: 3, seeds: 2 },
 };
 export const copyStation = (r: StationRules): StationRules => ({
   ...r,
@@ -133,6 +156,7 @@ export const copyStation = (r: StationRules): StationRules => ({
   press: { ...r.press },
   robot: { ...r.robot, search: [...r.robot.search], fortress: [...r.robot.fortress], breaks: { lasers: [...r.robot.breaks.lasers], ornithopters: [...r.robot.breaks.ornithopters], harvesters: [...r.robot.breaks.harvesters] } },
   west: { ...r.west, sick: [...r.west.sick], voice: [...r.west.voice], makers: [...r.west.makers], lamp: [...r.west.lamp] },
+  rooms: { ...r.rooms, meal: [...r.rooms.meal] },
 });
 
 /** WORLD/EVENTS.JSON `station`: the settings that are right; the wrong ones are reported and keep their default. */
@@ -227,6 +251,23 @@ export function readStation(v: unknown, problems: string[]): StationRules {
           if (int(v, 1, 1000)) t[k] = v as number;
           else problems.push(`station.west.${k} should be a whole number from 1 to 1000`);
         } else problems.push(`station.west: unknown setting "${k}"`);
+      }
+  }
+  if (o.rooms !== undefined) {
+    const x = o.rooms as Record<string, unknown> | null;
+    const t = r.rooms;
+    const most: Record<Exclude<keyof RoomRules, "meal">, [number, number]> = { spice: [0, 100000], mess: [0, 100], sick: [0, 250], full: [1, 255], drill: [0, 95], school: [0, 95], charts: [0, 95], top: [1, 95], word: [0, 100], meals: [1, 1000], sort: [1, 1000], seeds: [0, 50] };
+    if (!x || typeof x !== "object" || Array.isArray(x)) problems.push("station.rooms should be an object");
+    else
+      for (const [k, v] of Object.entries(x)) {
+        if (k === "meal") {
+          if (Array.isArray(v) && v.length === 2 && int(v[0], 0, 100) && int(v[1], v[0] as number, 100)) t.meal = [v[0] as number, v[1] as number];
+          else problems.push("station.rooms.meal should be [from, to], whole numbers up to 100");
+        } else if (k in most) {
+          const [lo, hi] = most[k as keyof typeof most];
+          if (int(v, lo, hi)) t[k as keyof typeof most] = v as number;
+          else problems.push(`station.rooms.${k} should be a whole number from ${lo} to ${hi}`);
+        } else problems.push(`station.rooms: unknown setting "${k}"`);
       }
   }
   if (o.press !== undefined) {

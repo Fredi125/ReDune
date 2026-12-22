@@ -19,8 +19,8 @@ import type { GameMemory } from "./memory";
 import { charismaDown, charismaUp } from "./troopWork";
 import { characters } from "./world";
 
-export type Deed = "water" | "passBy" | "rescue" | "patrol" | "test" | "cistern" | "botanists" | "deserters" | "child" | "childRefused" | "seeker" | "garden" | "wormTeeth" | "wormRest" | "machineUsed" | "machineSealed" | "machineBroken" | "robotWoken" | "robotWater" | "robotFreed" | "wen" | "lamp";
-export const DEED_NAMES: Deed[] = ["water", "passBy", "rescue", "patrol", "test", "cistern", "botanists", "deserters", "child", "childRefused", "seeker", "garden", "wormTeeth", "wormRest", "machineUsed", "machineSealed", "machineBroken", "robotWoken", "robotWater", "robotFreed", "wen", "lamp"];
+export type Deed = "water" | "passBy" | "rescue" | "patrol" | "test" | "cistern" | "botanists" | "deserters" | "child" | "childRefused" | "seeker" | "garden" | "wormTeeth" | "wormRest" | "machineUsed" | "machineSealed" | "machineBroken" | "robotWoken" | "robotWater" | "robotFreed" | "wen" | "lamp" | "room";
+export const DEED_NAMES: Deed[] = ["water", "passBy", "rescue", "patrol", "test", "cistern", "botanists", "deserters", "child", "childRefused", "seeker", "garden", "wormTeeth", "wormRest", "machineUsed", "machineSealed", "machineBroken", "robotWoken", "robotWater", "robotFreed", "wen", "lamp", "room"];
 
 /** What each deed is, and its raw charisma by default (the game shows half). */
 export const DEEDS: Record<Deed, { label: string; def: number }> = {
@@ -46,6 +46,7 @@ export const DEEDS: Record<Deed, { label: string; def: number }> = {
   robotFreed: { label: "letting the robot go", def: 10 },
   wen: { label: "laying the last of the old station's second shift to rest", def: 4 },
   lamp: { label: "lighting the lamp in the old station's far tower", def: 4 },
+  room: { label: "putting a room of the old station back into use", def: 2 },
 };
 export const MAX_DEED = 20;
 

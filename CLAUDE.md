@@ -659,7 +659,7 @@ python3 tools/condit_decompiler.py samples/CONDIT.HSQ --chains
   placed by dragging with save / cancel / undo, each person's own
   template and prompt).
   **The old testing station** (Dec 2026, `engine/station.ts` +
-  `stationWest.ts` / `stationLayout.ts` / `stationRules.ts` /
+  `stationWest.ts` / `stationUse.ts` / `stationLayout.ts` / `stationRules.ts` /
   `stationHelp.ts` / `stationSpots.ts`, docs/engine.md): Celimyn-Tuek (record 69, never found in the original) is
   an abandoned botanical station you walk through like the palace: place
   kind 0x1F, whose layout word DS:0x1402 (0x134C in the EXE, not saved)
@@ -698,7 +698,14 @@ python3 tools/condit_decompiler.py samples/CONDIT.HSQ --chains
   the lamp mended (men join every 4 days), the signal room (listen to the
   Harkonnens / speak to your people), the mouse, the tanks, sand and a crawler
   to dig out, and the plan (both tabs draw where you've been:
-  `ui/StationPlan.tsx`). **Work for a troop there** (30 men
+  `ui/StationPlan.tsx`). **Rooms in use again** (`stationUse.ts`): 30 men there
+  and 200 kg each put the mess hall (once its nine dead are at rest and the
+  stove is lit), the infirmary, a drill floor, a seed school and a chart room
+  back into use; every troop at the station then gains motivation / men / army /
+  ecology / spice skill once a day (`roomsWork`, both tabs), the rooms have a
+  second look (`<ROOM>INUSE`) with the profile's Fremen drawn over it while a
+  troop is there, and Paul can sit down with them. The garden has three looks
+  (GARDEN, SPROUTING, BLOOM). **Work for a troop there** (30 men
   and what they brought): couple the main line (light below), clear the third
   pipe → flood the deep sand every 3 days (spice density +30–50, a worm
   25 %), set up the press → a harvester / ornithopter / laser gun / weirding

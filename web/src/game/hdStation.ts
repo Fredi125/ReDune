@@ -43,6 +43,7 @@ import type { GameMemory } from "../engine/memory";
 import { DEFAULT_STATION, ensureStation, ROOM, stationRoom, stationState } from "../engine/station";
 import { BLOOM_SECTION, F_BLOOM, isDeepRoom, raise, roomsNextTo, STATION_KIND, STATION_ROOM_SECTIONS } from "../engine/stationLayout";
 import { keyOf } from "./files";
+import { keyBackground, opaqueBox, parseCharPath } from "./hdChars";
 import { memoryAt } from "./hdEvents";
 import { westSlots, type WestSlot } from "./hdStationWest";
 import { hdMime, hdRoomPath, hdViewPath, parseHdPath, REF_SKY } from "./hdOverlay";
@@ -64,6 +65,7 @@ export type StationSlot =
   | "CONTROL"
   | "VAULT"
   | "GARDEN"
+  | "SPROUTING"
   | "BLOOM"
   | "SHAFT"
   | "WORMHALL"
@@ -110,6 +112,11 @@ export interface StationLook {
   /** the passage behind the wall is dug free; the crawler is out of the sand */
   dug?: boolean;
   crawler?: boolean;
+  /** the garden has had its first water and isn't in flower yet */
+  growing?: boolean;
+  /** the rooms of the wing that are in use again (engine/stationUse.ts U_*), and whether a troop of yours is there: its people stand in them */
+  used?: number;
+  people?: boolean;
   /** the room you're in (1: at the door or outside): its pictures and those of the rooms next to it are what's needed */
   room?: number;
 }
@@ -125,14 +132,17 @@ export const stationLook = (mem: GameMemory): Required<StationLook> => {
     lamp: s?.lamp ? "lit" : s && !s.wen ? "rest" : "wen",
     dug: !!s?.dug,
     crawler: !!s?.crawler,
+    growing: !!s?.growing,
+    used: s?.used ?? 0,
+    people: !!s?.people,
     room: stationRoom(mem) ?? 1,
   };
 };
 /** Two looks are the same when this is. */
-export const lookKey = (l: StationLook): string => [l.machine, l.robot ?? false, !!l.power, !!l.main, !!l.west, l.lamp ?? "wen", !!l.dug, !!l.crawler, l.room ?? 1].join();
+export const lookKey = (l: StationLook): string => [l.machine, l.robot ?? false, !!l.power, !!l.main, !!l.west, l.lamp ?? "wen", !!l.dug, !!l.crawler, !!l.growing, l.used ?? 0, !!l.used && !!l.people, l.room ?? 1].join();
 
 /** When a room's later look is what you see. */
-export type StationWhen = { machine: 1 | 3 } | { robot: true | "away" } | { power: true } | { main: true } | { west: true } | { lamp: "rest" | "lit" } | { dug: true } | { crawler: true };
+export type StationWhen = { machine: 1 | 3 } | { robot: true | "away" } | { power: true } | { main: true } | { west: true } | { lamp: "rest" | "lit" } | { dug: true } | { crawler: true } | { growing: true } | { inUse: number };
 
 /** A lamp: where it is, how far its light reaches (room pixels), how much brighter it makes what's next to it, its colour, and how big it is itself (0: only its light). */
 export type Lamp = readonly [x: number, y: number, reach: number, power: number, colour: keyof typeof LIGHT, size: number];
@@ -140,6 +150,14 @@ export type Lamp = readonly [x: number, y: number, reach: number, power: number,
 export interface StationLamps {
   ambient: number;
   lamps: readonly Lamp[];
+}
+/** One of the profile's Fremen (HD/CHAR) drawn into a room: where their feet are and how tall they are, in room pixels. */
+export interface StationPerson {
+  look: number;
+  x: number;
+  feet: number;
+  h: number;
+  flip: boolean;
 }
 const LIGHT = { warm: [1.16, 0.96, 0.66], green: [0.5, 1.2, 0.62], cold: [0.74, 0.96, 1.26], pale: [1.02, 1, 0.94] } as const;
 
@@ -168,6 +186,8 @@ export interface StationSlotInfo {
   onlyPainted?: boolean;
   /** the same room, seen instead of that slot when the machine is in that state, once the robot is awake or out, or with the power or the main line on */
   later?: { of: StationSlot } & StationWhen;
+  /** a room in use again: its lamps until it's painted, the people drawn into it while a troop is there (painted or not), and the look it's made from when the room's own picture won't do */
+  lived?: { lamps: StationLamps; people: readonly StationPerson[]; from?: StationSlot };
   /** until it's painted: the lamps that are lit in that slot's picture */
   lamps?: StationLamps;
   /** by the time you see it the power is on: its picture is painted with it */
@@ -331,6 +351,20 @@ export const STATION_SLOTS: StationSlotInfo[] = [
     about: "a greenhouse buried under a dune, daylight falling through sand-scoured glass on long beds of grey dry soil, every plant in them dead for centuries, one small green shoot alive in a corner",
     ways: "The shutter back is on the left.",
     standIn: { sal: "PALACE", section: 0xcf, colour: 0.22, light: 0.9, tint: DEAD },
+  },
+  {
+    slot: "SPROUTING",
+    name: "Garden, beginning to grow",
+    room: 9,
+    views: null,
+    section: section(9),
+    where: "the same garden from the first watering on, until it's in flower",
+    about:
+      "the same buried greenhouse a few days after its first water in centuries: the soil in the beds is dark and wet now, with lines of pale green shoots in it no longer than a hand, thick in the nearest beds and thin further back, one creeper has found its way a little up an iron rib, and a few drops of water bead on the glass; the dead stalks still stand between them, half of the beds are still bare, and nothing is in flower yet",
+    ways: STAYS,
+    later: { of: "GARDEN", growing: true },
+    relit: { colour: 1.35, light: 1.05, tint: [0.9, 1.08, 0.84] },
+    standIn: { sal: "PALACE", section: 0xcf, colour: 0.52, light: 0.88, tint: [0.98, 1, 0.82] },
   },
   {
     slot: "BLOOM",
@@ -733,13 +767,15 @@ const isNow = ({ later }: StationSlotInfo, look: StationLook): boolean => {
   if ("machine" in later) return later.machine === look.machine;
   if ("robot" in later) return (look.robot ?? false) === later.robot;
   if ("lamp" in later) return (look.lamp ?? "wen") === later.lamp;
-  return Object.keys(later).every((k) => k === "of" || !!look[k as "power" | "main" | "west" | "dug" | "crawler"]);
+  if ("inUse" in later) return ((look.used ?? 0) & later.inUse) !== 0;
+  return Object.keys(later).every((k) => k === "of" || !!look[k as "power" | "main" | "west" | "dug" | "crawler" | "growing"]);
 };
 /** The look a card or a test needs to see that slot. */
 export const lookFor = (s: StationSlotInfo): StationLook => {
   const look: StationLook = { machine: 0, room: s.room };
   if (!s.later) return look;
   const { of: _of, ...when } = s.later;
+  if ("inUse" in when) return { ...look, power: true, west: true, crawler: s.room === ROOM.crawler, used: when.inUse, people: true };
   return { ...look, ...("robot" in when || "west" in when || "dug" in when || "crawler" in when ? {} : { power: true }), ...("lamp" in when ? { west: true } : {}), ...when };
 };
 
@@ -808,6 +844,8 @@ export interface Making {
   opens?: NonNullable<StationSlotInfo["opens"]>;
   /** …and all of it mirrored */
   flip?: boolean;
+  /** people drawn over it, last */
+  people?: readonly (StationPerson & { path: string; bytes: number; blob: Blob })[];
 }
 type Tone = NonNullable<StationSlotInfo["relit"]>;
 const both = (a: Tone | undefined, b: Tone): Tone => (a ? { colour: a.colour * b.colour, light: a.light * b.light, tint: [0, 1, 2].map((i) => a.tint[i] * b.tint[i]) as Tone["tint"] } : b);
@@ -841,6 +879,17 @@ export function pictureFor<F extends { path: string }>(files: readonly F[], slot
   };
   const own = stationPicture(files, slot);
   const asIs = own && { file: own, how: null };
+  if (s.lived) {
+    // in use again: painted, or the room as it was with its light on, warmer; and the people who are there
+    const { lamps, people, from } = s.lived;
+    const base = from ?? s.later!.of;
+    const lit = from ? null : stationPicture(files, `${base}ON` as StationSlot);
+    const was = lit ?? stationPicture(files, base);
+    const room = !own && !was ? roomOf(s) : null;
+    const pic = asIs ?? (was ? { file: was, how: { age: s.relit, sharp: true, ...(lit ? {} : { lamps }) } } : room && { file: room.file, how: { ...room.how, lamps } });
+    const there = pic && look.people ? peopleIn(files, people) : [];
+    return pic && (there.length ? { file: pic.file, how: { ...pic.how, people: there } } : pic);
+  }
   if (!s.later) return asIs ?? likeOf(s, false) ?? roomOf(s);
   const base = stationSlot(s.later.of)!;
   const before = stationPicture(files, base.slot);
@@ -864,7 +913,20 @@ export function pictureFor<F extends { path: string }>(files: readonly F[], slot
     if (own) return { file: own, how: { lamps: lit!.lamps } };
     return before && { file: before, how: { lamps: lit?.lamps, opens: s.opens } };
   }
-  return asIs ?? (before ? { file: before, how: { age: s.relit ?? s.standIn } } : roomOf(s));
+  if (asIs || before) return asIs ?? { file: before!, how: { age: s.relit ?? s.standIn } };
+  // (the garden in flower, with most of its colour gone again)
+  const flower = "growing" in s.later ? stationPicture(files, "BLOOM") : null;
+  return flower ? { file: flower, how: { age: FADED, sharp: true } } : roomOf(s);
+}
+const FADED: Tone = { colour: 0.5, light: 0.86, tint: [1, 0.98, 0.84] };
+
+/** The profile's pictures of the people who are in a room (none of the look asked for: the other Fremen's; none at all: nobody). */
+function peopleIn(files: readonly { path: string }[], people: readonly StationPerson[]): NonNullable<Making["people"]> {
+  const of = (look: number) => files.find((f) => parseCharPath(keyOf(f.path)) === look) as { path: string; blob?: Blob } | undefined;
+  return people.flatMap((p) => {
+    const f = of(p.look) ?? of(0x0e) ?? of(0x0f);
+    return f?.blob ? [{ ...p, path: f.path, bytes: f.blob.size, blob: f.blob }] : [];
+  });
 }
 
 /** The picture a slot nobody painted is made from (null: it's painted, or there's none). From outside: the picture from another step. */
@@ -1006,6 +1068,73 @@ function openPlate(cx: CanvasRenderingContext2D, w: number, h: number, o: NonNul
   cx.restore();
 }
 
+const cut = new WeakMap<Blob, Promise<HTMLCanvasElement | null>>();
+/** A character's picture without its background, cut to the figure (browser only). */
+function figure(p: { path: string; blob: Blob }): Promise<HTMLCanvasElement | null> {
+  let c = cut.get(p.blob);
+  if (!c)
+    cut.set(
+      p.blob,
+      (c = (async () => {
+        const bmp = await createImageBitmap(new Blob([p.blob], { type: hdMime(p.path) }));
+        const all = document.createElement("canvas");
+        const k = Math.min(1, 900 / bmp.height);
+        all.width = Math.round(bmp.width * k);
+        all.height = Math.round(bmp.height * k);
+        const ax = all.getContext("2d", { willReadFrequently: true })!;
+        ax.imageSmoothingQuality = "high";
+        ax.drawImage(bmp, 0, 0, all.width, all.height);
+        bmp.close();
+        const img = ax.getImageData(0, 0, all.width, all.height);
+        if (keyBackground(img)) ax.putImageData(img, 0, 0);
+        const box = opaqueBox(img);
+        if (!box) return null;
+        const out = document.createElement("canvas");
+        out.width = box.w;
+        out.height = box.h;
+        out.getContext("2d")!.drawImage(all, box.x, box.y, box.w, box.h, 0, 0, box.w, box.h);
+        return out;
+      })().catch(() => null)),
+    );
+  return c;
+}
+/** Draw people into a room's picture, those further back first: in the room's light, with a shadow at their feet (browser only). */
+async function drawPeople(cx: CanvasRenderingContext2D, w: number, h: number, people: NonNullable<Making["people"]>): Promise<void> {
+  const [sx, sy] = [w / 320, h / 152];
+  for (const p of [...people].sort((a, b) => a.feet - b.feet)) {
+    const f = await figure(p);
+    if (!f) continue;
+    const fh = p.h * sy;
+    const fw = (f.width / f.height) * fh;
+    const [x, y] = [p.x * sx, p.feet * sy];
+    cx.save();
+    cx.filter = `blur(${Math.max(1, 1.6 * sx)}px)`;
+    cx.fillStyle = "rgba(0,0,0,0.5)";
+    cx.beginPath();
+    cx.ellipse(x, y - 0.5 * sy, fw * 0.5, Math.max(2, 2.6 * sy), 0, 0, Math.PI * 2);
+    cx.fill();
+    cx.restore();
+    // lit from above by lamps: warm, and darker towards the floor
+    const lit = document.createElement("canvas");
+    lit.width = Math.max(1, Math.round(fw));
+    lit.height = Math.max(1, Math.round(fh));
+    const lx = lit.getContext("2d")!;
+    lx.imageSmoothingQuality = "high";
+    lx.drawImage(f, 0, 0, lit.width, lit.height);
+    lx.globalCompositeOperation = "source-atop";
+    const shade = lx.createLinearGradient(0, 0, 0, lit.height);
+    shade.addColorStop(0, "rgba(58,30,8,0.16)");
+    shade.addColorStop(1, "rgba(20,10,4,0.5)");
+    lx.fillStyle = shade;
+    lx.fillRect(0, 0, lit.width, lit.height);
+    cx.save();
+    cx.translate(x, y - fh);
+    if (p.flip) cx.scale(-1, 1);
+    cx.drawImage(lit, -fw / 2, 0, fw, fh);
+    cx.restore();
+  }
+}
+
 /** The widest a stand-in is drawn (it's drained and dark: more shows nothing). */
 const STAND_IN_W = 1280;
 const made = new WeakMap<Blob, Map<string, Promise<Blob | null>>>();
@@ -1031,7 +1160,7 @@ export function standInPicture(file: { path: string; blob: Blob }, slot: Station
         bmp.close();
         return new Promise<Blob | null>((r) => c.toBlob(r, "image/jpeg", 0.94));
       }
-      const own = !how?.age || !!how.sharp || !!info.relit;
+      const own = !how?.age || !!how.sharp || (!!info.relit && !info.lived);
       const w = Math.min(own ? 1920 : STAND_IN_W, bmp.width);
       const h = Math.round((bmp.height * w) / bmp.width);
       const c = document.createElement("canvas");
@@ -1059,6 +1188,7 @@ export function standInPicture(file: { path: string; blob: Blob }, slot: Station
         mx.drawImage(c, 0, 0);
         return new Promise<Blob | null>((r) => m.toBlob(r, "image/jpeg", own ? 0.94 : 0.9));
       }
+      if (how?.people?.length) await drawPeople(cx, w, h, how.people);
       return new Promise<Blob | null>((r) => c.toBlob(r, "image/jpeg", own ? 0.94 : 0.9));
     })().catch(() => null);
     of.set(key, p);
@@ -1198,7 +1328,8 @@ export const stationFilesKey = (files: readonly StationFile[], look: StationLook
     .flatMap(mainSlots)
     .map((s) => {
       const o = slotShown(files, s, look);
-      return `${s.room}:${o.slot}${pictureFor(files, o.slot, look)?.how?.lamps ? "*" : ""}`;
+      const how = pictureFor(files, o.slot, look)?.how;
+      return `${s.room}:${o.slot}${how?.lamps ? "*" : ""}${how?.people ? "+" : ""}`;
     })
     .join()}|${stationSourceKey(files)}`;
 
@@ -1237,10 +1368,12 @@ Wide landscape format (${size.width}×${size.height}, about 1.75:1), with nothin
   const deep = isDeep(s);
   const back = /no other door/.test(s.ways) && !/^An? /.test(s.ways);
   if (s.later)
-    return `Repaint the attached picture for a remastered version of the 1992 Dune video game by Cryo. It shows the ${stationSlot(s.later.of)!.name.toLowerCase()} of ${STATION}. Paint ${s.about}.
+    return `Repaint the attached picture for a remastered version of the 1992 Dune video game by Cryo. It shows the ${stationSlot(s.later.of)!.name.toLowerCase().replace(/,.*/, "")} of ${STATION}. Paint ${s.about}.
 
 ${s.ways} ${
-      s.lamps
+      s.lived
+        ? "The player walks into the same room again after a troop of Fremen has moved in, so the camera, the walls, the ceiling and the ways on must match the attached picture exactly, and big things stay where they are; what's described here is new, and the room looks warm and lived in, though the iron is as old as it was. Leave open floor in the foreground, on the left and on the right: the game draws the Fremen standing there, and when they're away the room is empty."
+        : s.lamps
         ? "The player walks into the same room again after the power has come back, so the camera, every wall and every object must match the attached picture exactly. Only the lamps, what they light up and what's described here are different; the corners stay dark, and it's still an old, abandoned place."
         : "The player walks into the same room and sees that something in it has changed, so the camera, every wall, every object and the light must match the attached picture exactly, apart from that change."
     }

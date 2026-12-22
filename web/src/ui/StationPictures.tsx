@@ -53,7 +53,7 @@ const OUTSIDE: StationLook = { machine: 0, room: 1 };
 
 /** The cards, in the order the player comes to see them. */
 const GROUPS: { name: string; about: string; has: (s: StationSlotInfo) => boolean }[] = [
-  { name: "As you find it", about: "Outside, the gate hall and what's right of it, and the way down.", has: (s) => !s.later && !isWestRoom(s.room) },
+  { name: "As you find it", about: "Outside, the gate hall and what's right of it (the garden in its three looks: dead, beginning to grow, in flower), and the way down.", has: (s) => (!s.later || "growing" in s.later) && !isWestRoom(s.room) },
   {
     name: "The west wing",
     about: "The corridor to the quarters, the passages others are made from, and the big rooms: the ones worth painting first.",
@@ -63,6 +63,11 @@ const GROUPS: { name: string; about: string; has: (s: StationSlotInfo) => boolea
     name: "The west wing, what can wait",
     about: "Smaller rooms, and passages that are meant to look like the last one: until you paint them they take another room's picture, often mirrored and in another light.",
     has: (s) => !s.later && isWestRoom(s.room) && !!s.spare,
+  },
+  {
+    name: "In use again",
+    about: "Rooms your people put back into use, once a troop has lit the stove, cleared the tables, sorted the papers… Paint them empty: while a troop is there, your Fremen are drawn over them. Optional: until you paint one, it's made from the picture you have of the room.",
+    has: (s) => !!s.later && "inUse" in s.later,
   },
   {
     name: "With the power on",
@@ -82,7 +87,7 @@ const GROUPS: { name: string; about: string; has: (s: StationSlotInfo) => boolea
   {
     name: "Later",
     about: "After something was done there: the machine used or broken, the robot awake or out, the lamp mended, the sand dug away. Optional: until you paint one, it's made from the picture you have of the room, or the room stays as it was.",
-    has: (s) => !!s.later && !("power" in s.later || "main" in s.later || "west" in s.later),
+    has: (s) => !!s.later && !("power" in s.later || "main" in s.later || "west" in s.later || "inUse" in s.later || "growing" in s.later),
   },
 ];
 
@@ -149,7 +154,8 @@ export function StationPictures(props: { source: AssetSource }) {
       return;
     }
     // (a later look: the room as it was, with its light on if it's on by then)
-    const lit = s.later && s.powered ? STATION_SLOTS.find((o) => o.lamps && o.later!.of === s.later!.of && picOf(o.slot)) : null;
+    // (in use again: the room without the crawler, or with its lamps on, if there's a picture of it)
+    const lit = s.lived ? [s.lived.from, `${s.later!.of}ON` as StationSlot].filter((x) => x && picOf(x)).map((x) => stationSlot(x!)!)[0] : s.later && s.powered ? STATION_SLOTS.find((o) => o.lamps && o.later!.of === s.later!.of && picOf(o.slot)) : null;
     const other = s.later
       ? (lit ?? (picOf(s.later.of) ? stationSlot(s.later.of) : null))
       : s.views
@@ -181,7 +187,7 @@ export function StationPictures(props: { source: AssetSource }) {
     setMsg(
       s.later
         ? other
-          ? `Template: your picture “${other.name}”: the prompt asks for the same picture with that one change.`
+          ? `Template: your picture “${other.name}”: the prompt ${s.lived ? "says what your people have made of it" : "asks for the same picture with that one change"}.`
           : `“${stationSlot(s.later.of)!.name}” isn't painted yet: paint that one first, this is the same room later.`
         : other
         ? `Template: your picture “${other.name}”, so the generator paints the same building.`
@@ -261,6 +267,8 @@ export function StationPictures(props: { source: AssetSource }) {
       return slot ? `not painted: “${stationSlot(slot)!.name}”${from.how.flip ? ", mirrored" : ""}` : null;
     }
     if (!s.later || ("robot" in s.later && s.later.robot === "away")) return null;
+    if (s.lived) return "not painted: the room as it was, lived in";
+    if ("growing" in s.later) return stationSlot("GARDEN") && parseStationPath(from.file.path)?.slot === "GARDEN" ? "not painted: the dead garden, a little greener" : parseStationPath(from.file.path) ? "not painted: the garden in flower, its colour gone" : null;
     return s.lamps ? "not painted: the room with its lamps lit" : s.relit ? "not painted: the room's picture, a little brighter" : "not painted: made from the room's picture";
   };
 
@@ -335,7 +343,7 @@ export function StationPictures(props: { source: AssetSource }) {
                     else cards.current.delete(s.slot);
                   }}
                 >
-                  <StationPreview all={all} files={files} hd={outside} slot={s.slot} hour={s.views ? hour : 6} own={!!pic} made={pic ? null : madeFrom(s)} onDrawn={s.later ? undefined : onDrawn} />
+                  <StationPreview all={all} files={files} hd={outside} slot={s.slot} hour={s.views ? hour : 6} own={!!pic} made={pic ? null : madeFrom(s)} onDrawn={s.later && !("growing" in s.later) ? undefined : onDrawn} />
                   <div className="muted small">
                     {s.where}
                   </div>
@@ -401,7 +409,7 @@ function StationPreview(props: { all: readonly StationFile[]; files: SceneFiles;
           ctx.imageSmoothingQuality = "high";
           ctx.drawImage(bmp, 0, 0, c.width, c.height);
           onDrawn?.(slot, c);
-          setNote(own ? "your picture" : made ?? "not painted: a room that stands in");
+          setNote(own ? (pic.how?.people ? "your picture, with a troop there" : "your picture") : made ?? "not painted: a room that stands in");
         }
         bmp.close();
         return;

@@ -283,6 +283,16 @@ export class HdFrames {
     return out;
   }
 
+  /**
+   * What was made of the last frame may not be the last word on it: a change is
+   * under way, or a room looked half drawn (black parts of a room and what isn't
+   * drawn yet look the same). Pushed again once nothing has come for STILL_MS,
+   * the frame is read as a picture that stands still.
+   */
+  get unsettled(): boolean {
+    return this.hasBefore && (this.change !== null || (this.shown.plate !== null && this.clean === null));
+  }
+
   /** This picture stands still now. */
   private settle(px: Int32Array): void {
     const st = (this.still ??= { px: new Int32Array(N), plate: null, hd: false, figures: 0 });

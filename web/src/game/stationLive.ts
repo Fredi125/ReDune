@@ -22,6 +22,7 @@ import type { GameMemory } from "../engine/memory";
 import {
   ensureStation,
   isStation,
+  roomsWork,
   STATION_DS,
   STATION_POINTER_DS,
   STATION_POINTER_WAS,
@@ -101,6 +102,12 @@ export async function keepStation(link: Pick<MemLink, "write" | "writeDiff">, me
     await setWord(rules.on ? STATION_POINTER : STATION_POINTER_WAS);
   }
   return view();
+}
+
+/** As days pass: the good the rooms in use do the troops there (stationUse.ts), written into the game. Only the bytes that changed, so the game's own work on the troops stays as it is. */
+export async function workRooms(link: Pick<MemLink, "writeChanges">, mem: GameMemory, rules: StationRules): Promise<boolean> {
+  const before = mem.clone();
+  return roomsWork(mem, rules) && (await link.writeChanges(before, mem)) >= 0;
 }
 
 /** After a choice there: the doors it opened (what was done is written already). */

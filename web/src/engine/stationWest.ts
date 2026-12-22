@@ -24,6 +24,9 @@
  * - **the little makers** in the sixth tank go down the third pipe.
  * - **work for a troop** (or the robot): the way through the sand, and the
  *   botanists' own crawler under it.
+ * - **rooms to live in**: the mess hall, the infirmary and three more can be
+ *   put back into use, for the good of the troops that are there
+ *   (stationUse.ts).
  *
  * Why nobody came off: the doors of the wing shut at the second bell, and
  * nobody had touched them. Eight went out through the sand lock to get help,
@@ -90,6 +93,7 @@ import {
 } from "./stationLayout";
 import type { StationRules } from "./stationRules";
 import type { StationChoice } from "./station";
+import { useChoices, type UseChoiceId, useDo, usePage, useStatus } from "./stationUse";
 import { isPackPlace } from "./travel";
 import { allMotivationUp } from "./troopWork";
 import { locations, type LocationRec } from "./world";
@@ -124,7 +128,7 @@ export const WEST_NAMES: Record<number, string> = {
   [ROOM.farCell]: "the inside of a buttress",
 };
 
-export type WestChoiceId = `find-${string}` | `look-${string}` | "fuses" | "tags" | "callOff" | "listen" | "speak" | "makers" | "crawler" | "dig" | "layToRest" | "lens" | "bringIn";
+export type WestChoiceId = `find-${string}` | `look-${string}` | "fuses" | "tags" | "callOff" | "listen" | "speak" | "makers" | "crawler" | "dig" | "layToRest" | "lens" | "bringIn" | UseChoiceId;
 
 // ---- the tiny finds --------------------------------------------------------
 
@@ -427,6 +431,12 @@ const PAGES: Record<number, Page> = {
 };
 const CALL = "The set has been waiting for the line to come back, and it goes on with what it was doing. It's a man's voice, very tired, and it says the same thing over and over: “This is the west wing. There are nine of us on shift. The doors have shut, and we can't get them open. Is anybody there?” It was sending that before the first harvester came to Arrakis.";
 
+/** A room that still has something small in it that can be seen by now, for the talk over a meal. */
+const stillThere = (mem: GameMemory): string | null => {
+  const f = FINDS.find((x) => !has1(mem, x) && (lit(mem) || !x.lit) && !x.hidden?.(mem));
+  return f ? WEST_NAMES[f.room] : null;
+};
+
 /** What a place's store holds, in its order. */
 const STOCK: readonly (readonly [string, string])[] = [["harvester", "harvesters"], ["ornithopter", "ornithopters"], ["krys knife", "krys knives"], ["laser gun", "laser guns"], ["weirding module", "weirding modules"], ["atomic", "atomics"], ["bulb", "bulbs"]];
 const c = (id: WestChoiceId, action: string, info: string, blocked: string | null = null): StationChoice => ({ id, action, info, blocked });
@@ -445,7 +455,7 @@ export function westVisit(mem: GameMemory, rules: StationRules, room: number, fi
   const on = lit(mem);
   const r = rules.west;
   const choices: StationChoice[] = [];
-  let text = first ? page.first(mem) : page.again(mem);
+  let text = usePage(mem, rules, room) ?? (first ? page.first(mem) : page.again(mem));
   if (mouseHere(mem, room)) text += ` ${MOUSE_WAY[mem.u8(at(MOUSE))].text}`;
 
   // the room's own business first
@@ -493,6 +503,7 @@ export function westVisit(mem: GameMemory, rules: StationRules, room: number, fi
       }
       break;
   }
+  choices.push(...useChoices(mem, rules, room));
   for (const f of FINDS) if (f.room === room && !has1(mem, f) && (on || !f.lit) && !f.hidden?.(mem)) choices.push(c(`find-${f.id}`, f.action, f.info, f.blocked?.(mem) ?? null));
   for (const l of LOOKS) if (l.room === room && (on || !l.lit)) choices.push(c(`look-${l.id}`, l.action, l.info));
   return { text, choices };
@@ -512,6 +523,8 @@ export function westDo(mem: GameMemory, rules: StationRules, id: string, deed: (
     if (FUSES.includes(f)) return `${said} (${fusesFound(mem)} of ${FUSES.length} for the cabinet at the tower's foot.)`;
     return said;
   }
+  const used = useDo(mem, rules, id, deed, rng, stillThere(mem));
+  if (used !== null) return used;
   switch (id as WestChoiceId) {
     case "fuses":
       raiseWest(mem, W_LINE);
@@ -580,5 +593,6 @@ export function westStatus(mem: GameMemory): string[] {
     const days = wait(mem, LAMP_AT);
     out.push(days ? `the lamp burns` : "somebody has seen the lamp");
   }
+  out.push(...useStatus(mem));
   return out;
 }

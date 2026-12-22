@@ -177,11 +177,13 @@ import {
   WEATHER_AT,
 } from "./stationLayout";
 import type { StationRules } from "./stationRules";
+import { useList, usedRooms } from "./stationUse";
 import { WEST_NAMES, type WestChoiceId, westDo, westNews, westSeen, westStatus, westVisit } from "./stationWest";
 
 export { BLOOM_SECTION, isDeepRoom, isWestRoom, ROOM, STATION_DS, STATION_KIND, STATION_ROOMS, STATION_ROOMS_DS, STATION_SIZE, STATION_VERSION } from "./stationLayout";
 export { stormTarget, unprospected } from "./stationHelp";
 export { hasPlan } from "./stationWest";
+export { roomsWork } from "./stationUse";
 export * from "./stationRules";
 
 /** DS:0x13C4 + 2 × kind: the layout word the running game needs to find the rooms. */
@@ -504,7 +506,8 @@ export interface StationState {
   machine: 0 | 1 | 2 | 3;
   /** Paul stood before it */
   met: boolean;
-  /** the garden is in flower */
+  /** the garden has had water and something is coming up; it's in flower */
+  growing: boolean;
   bloom: boolean;
   /** parts the robot has (0–3); with all three it wakes */
   robot: number;
@@ -525,6 +528,9 @@ export interface StationState {
   /** the passage behind the wall is dug free; the crawler is out of the sand */
   dug: boolean;
   crawler: boolean;
+  /** the rooms of the wing that are in use again (stationUse.ts U_*), and whether a troop of yours is there to use them */
+  used: number;
+  people: boolean;
 }
 export function stationState(mem: GameMemory): StationState | null {
   if (!isStation(mem)) return null;
@@ -539,6 +545,7 @@ export function stationState(mem: GameMemory): StationState | null {
     blue: has2(mem, F2_BLUE),
     machine: picked(mem, MACHINE),
     met: seen(mem, ROOM.machine),
+    growing: watered(mem) > 0 && !has(mem, F_BLOOM),
     bloom: has(mem, F_BLOOM),
     robot: ROBOT_PARTS.filter((p) => mem.u8(at(ROBOT)) & p.bit).length,
     robotAwake: robotState(mem).awake && !robotAway(mem),
@@ -551,6 +558,8 @@ export function stationState(mem: GameMemory): StationState | null {
     lamp: hasWest(mem, W_LAMP),
     dug: hasWest(mem, W_DUG),
     crawler: hasWest(mem, W_CRAWLER),
+    used: usedRooms(mem),
+    people: crewMen(mem) > 0,
   };
 }
 
@@ -581,8 +590,13 @@ function workList(mem: GameMemory, rules: StationRules): string {
     "blocked, men wanted, in the cistern",
   )} ${job(has2(mem, F2_PRESS), "Press", "wants a cutting head out of a laser gun, in the hangar")} ${
     men >= rules.crew ? `You have ${men} men here to do it.` : robotHome(mem) ? "The robot can do it by itself, if it has the parts." : `It takes ${rules.crew} men: ${men ? `you have ${men} here` : "a troop has to come here, with what it needs"}.`
-  }`;
+  }${rooms(mem)}`;
 }
+/** …and under it, once there's light in the west wing, what could be lived in again. */
+const rooms = (mem: GameMemory) => {
+  const left = hasWest(mem, W_LINE) ? useList(mem) : null;
+  return left ? ` Under it, in a new hand and with new chalk: “We could live here.” And a list: ${left}.` : "";
+};
 
 /** What the robot is missing, and what each part comes out of. */
 const ROBOT_PARTS = [

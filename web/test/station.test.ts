@@ -106,7 +106,8 @@ import { hdVehiclePath, VEHICLES } from "../src/game/hdVehicles";
 import { questCharPath, villageSpotsPath, villageTilePath } from "../src/game/hdVillage";
 import { hdTargetOf, indexPlayHd, placePicturePath, placeSpotsPath } from "../src/game/playHd";
 import { importProfileEntries, isHdFile } from "../src/game/profiles";
-import { keepStation, openDoors, STATION_POINTER, STATION_RANGES, tellOfStation } from "../src/game/stationLive";
+import { keepStation, openDoors, STATION_POINTER, STATION_RANGES, tellOfStation, workRooms } from "../src/game/stationLive";
+import { roomsWork, U_DRILL, U_MESS } from "../src/engine/stationUse";
 import { TRAIL_CLUES } from "../src/engine/footMap";
 import { hdTrailPath } from "../src/game/trailClues";
 import { cardLines, kindText } from "../src/game/mapCard";
@@ -355,10 +356,13 @@ if (!existsSync(stilgar) || !["MAP.HSQ", "TABLAT.BIN", "CONDIT.HSQ"].every((f) =
     ok("the shutter up, the garden is on the right", go(mem, "right") === ROOM.garden && roomInfo(mem)!.sectionByte === 0x76 && /0 of 3/.test(visit(mem).text));
     walkTo(mem, ROOM.cistern);
     const g0 = mem.u8(0x29);
+    const grows = [stationState(mem)!];
     for (let i = 0; i < R.waterings; i++) {
       act(mem, "garden");
       mem.set16(2, mem.u16(2) + R.pump * 16);
+      grows.push(stationState(mem)!);
     }
+    ok("the garden between the first watering and the last: something's coming up", grows.map((s) => (s.bloom ? "flower" : s.growing ? "growing" : "dead")).join() === "dead,growing,growing,flower");
     ok("three waterings and it blooms: another picture, and the Fremen hear of it", mem.u8(0x29) === Math.min(0xc8, g0 + deeds.garden) && /all the water/.test(choice(mem, "garden")!.blocked ?? ""));
     walkTo(mem, ROOM.garden);
     const s0 = cell(0x1a);
@@ -613,6 +617,7 @@ if (!existsSync(stilgar) || !["MAP.HSQ", "TABLAT.BIN", "CONDIT.HSQ"].every((f) =
     })());
     ok("no room of it is the game's own: rings only over the cistern, seats only in the quarters", !isWestRoom(4) && !isWestRoom(2));
   }
+  const USE_IDS = new Set<string>(["stove", "places", "meal", "herbs", "sickbay", "drill", "school", "sort", "charts"]);
   const wing = (set: (mem: GameMemory) => void = () => {}) => {
     const { mem } = inside();
     go(mem, "up", "left");
@@ -745,6 +750,8 @@ if (!existsSync(stilgar) || !["MAP.HSQ", "TABLAT.BIN", "CONDIT.HSQ"].every((f) =
       if (pages[0] === pages[1] || pages.some((t) => /undefined|NaN|\[object/.test(t))) wrong.push(`page ${room}`);
       for (const c of visit(mem).choices) {
         words.push(c.action);
+        // (rooms to live in take a troop: tested below)
+        if (USE_IDS.has(c.id)) continue;
         if (c.blocked) wrong.push(`${c.id}: ${c.blocked}`);
         const said = act(mem, c.id);
         if (!said || /undefined|NaN|\[object|\bnull\b/.test(said)) wrong.push(`${c.id}: ${said}`);
@@ -763,6 +770,148 @@ if (!existsSync(stilgar) || !["MAP.HSQ", "TABLAT.BIN", "CONDIT.HSQ"].every((f) =
     const none = wing((m) => near(m).forEach((l) => m.set8(l.ds + 0x0a, m.u8(l.ds + 0x0a) | 0x80)));
     walkTo(none, ROOM.mess);
     ok("nowhere to send it: it stays where it is, and says why", /no sietch on your map/.test(choice(none, "find-knife")!.blocked ?? "") && /no sietch/.test(act(none, "find-knife")) && !!choice(none, "find-knife"));
+  }
+  {
+    // rooms put back into use, and the good they do
+    const crewIn = (mem: GameMemory, men: number) => {
+      const from = locations(mem).find((l) => l.n !== SLOT && l.kind < 0x20 && trainable(mem, l)[0] === 0x8aa + 27 * (mem.u8(l.ds + 9) - 1))!;
+      const id = mem.u8(from.ds + 9);
+      const t = 0x8aa + 27 * (id - 1);
+      mem.set8(from.ds + 9, mem.u8(t + 1));
+      mem.set8(t + 1, 0);
+      mem.set16(t + 4, SLOT_DS);
+      mem.set8(SLOT_DS + 9, id);
+      mem.set8(t + 0x1a, men);
+      return t;
+    };
+    const why = (mem: GameMemory, id: StationChoiceId) => choice(mem, id)?.blocked ?? "";
+    const day = (mem: GameMemory, n = 1) => (mem.set16(2, mem.u16(2) + 16 * n), roomsWork(mem, R));
+    const mem = wing((m) => (POWER(m), m.set16(0xa0, 0)));
+    walkTo(mem, ROOM.kitchen);
+    const dark = why(mem, "stove");
+    walkTo(mem, ROOM.mess);
+    const dead = why(mem, "places");
+    const before = visit(mem).text;
+    mem.set16(STATION_DS + 17, 1 | 8);
+    const cold = why(mem, "places");
+    walkTo(mem, ROOM.kitchen);
+    const alone = why(mem, "stove");
+    mem.set8(STATION_DS + 101, 7 | 8); // the robot, awake and at home
+    const robot = why(mem, "stove");
+    mem.set8(STATION_DS + 101, 0);
+    const t = crewIn(mem, R.crew);
+    const poor = why(mem, "stove");
+    mem.set16(0xa0, 100);
+    const lit = act(mem, "stove");
+    const paid = mem.u16(0xa0) === 100 - R.rooms.spice / 10;
+    ok(
+      "the mess hall: light, then second shift off, then a warm stove, which takes men (not the robot) and spice; each step says what's missing",
+      /west line/.test(dark) && /nine people are still expected/.test(dead) && /stove in the kitchen is cold/.test(cold) && /no troop of yours is here/.test(alone) && /nobody would sit down/.test(robot) && /200 kg of spice/.test(poor) && /fire/.test(lit) && paid && !choice(mem, "stove") && /stove is lit/.test(visit(mem).text),
+      [dark, dead, cold, alone, robot, poor].join(" | "),
+    );
+    walkTo(mem, ROOM.mess);
+    mem.set8(t + 0x15, 30);
+    mem.set8(0x29, 40);
+    const others = motivation(mem).filter((x) => x !== t).map((x) => [x, mem.u8(x + 0x15)] as const);
+    const opened = act(mem, "places");
+    const page = visit(mem).text;
+    ok(
+      "…then it has two looks: nine dead places before, and after it every bench full; word gets round",
+      /Nine are still laid|nine places laid/.test(before) && /shelf for them over the door/.test(opened) && /Every bench is full/.test(page) && new RegExp(`motivation: ${mem.u8(t + 0x15)} now`).test(page) && others.every(([x, v]) => mem.u8(x + 0x15) >= Math.min(100, v + R.rooms.word)) && mem.u8(0x29) === 40 + deeds.room && !choice(mem, "places") && !!choice(mem, "meal"),
+      page,
+    );
+    mem.set8(t + 0x15, 30);
+    const [m1, m2] = [day(mem), mem.u8(t + 0x15)];
+    const same = !roomsWork(mem, R) && mem.u8(t + 0x15) === m2;
+    day(mem, 2);
+    const three = mem.u8(t + 0x15);
+    day(mem, 40);
+    ok("every day a troop is there its motivation goes up, once a day; days nobody counted are made up for, three at most", m1 && m2 === 30 + R.rooms.mess && same && three === 30 + 3 * R.rooms.mess && mem.u8(t + 0x15) === 30 + 6 * R.rooms.mess);
+    const elsewhere = motivation(mem).find((x) => x !== t)!;
+    const e0 = mem.u8(elsewhere + 0x15);
+    day(mem);
+    ok("…and only those who are there", mem.u8(elsewhere + 0x15) === e0);
+    mem.set8(t + 0x15, 30);
+    const meal = act(mem, "meal");
+    const full = why(mem, "meal");
+    day(mem, R.rooms.meals);
+    const meal2 = act(mem, "meal", 1);
+    ok("sitting down with them: “Usul” the first time, a story after that, and a word about what's still to find", /Usul/.test(meal) && /still something in the/.test(meal) && /again in 2 days/.test(full) && !/Usul/.test(meal2) && mem.u8(t + 0x15) >= 30 + 2 * R.rooms.meal[0], meal);
+    // the infirmary
+    walkTo(mem, ROOM.infirmary);
+    const herbs = why(mem, "sickbay");
+    walkTo(mem, ROOM.drying);
+    act(mem, "herbs");
+    mem.set8(t + 0x1a, R.rooms.full - 7);
+    walkTo(mem, ROOM.infirmary);
+    act(mem, "sickbay");
+    day(mem);
+    const men = mem.u8(t + 0x1a);
+    day(mem);
+    const men2 = mem.u8(t + 0x1a);
+    day(mem);
+    ok("the infirmary: medicines out of the drying room; men back on their feet until the troop has two hundred", /drying room/.test(herbs) && men === R.rooms.full - 7 + R.rooms.sick && men2 === R.rooms.full && mem.u8(t + 0x1a) === R.rooms.full && /two of them are taken/.test(visit(mem).text));
+    // the three schools
+    walkTo(mem, ROOM.crawler);
+    const inTheWay = !choice(mem, "drill");
+    act(mem, "crawler");
+    mem.set8(SLOT_DS + 0x17, 0);
+    for (const l of near(mem)) mem.set8(l.ds + 0x17, 0);
+    const noGun = why(mem, "drill");
+    mem.set8(SLOT_DS + 0x17, 1);
+    act(mem, "drill");
+    const gun = mem.u8(SLOT_DS + 0x17) === 0;
+    walkTo(mem, ROOM.drying);
+    mem.set8(SLOT_DS + 0x1a, R.rooms.seeds);
+    act(mem, "school");
+    walkTo(mem, ROOM.records);
+    act(mem, "sort");
+    const sorting = why(mem, "charts");
+    stationSeen(mem, ROOM.records);
+    const status = stationStatus(mem, R)!;
+    day(mem, R.rooms.sort);
+    act(mem, "charts");
+    for (const k of [0, 1, 2]) mem.set8(t + 0x16 + k, 20);
+    day(mem);
+    const up = [0, 1, 2].map((k) => mem.u8(t + 0x16 + k));
+    mem.set8(t + 0x17, R.rooms.top - 1);
+    mem.set8(t + 0x18, 0x50);
+    day(mem);
+    ok(
+      "a drill floor where the crawler stood, a seed school, a chart room after days of sorting: a skill each, up to where only fighting and the Mothers take it further",
+      inTheWay && /laser gun to practise/.test(noGun) && gun && mem.u8(SLOT_DS + 0x1a) === 0 && /3 more days/.test(sorting) && up.join() === [20 + R.rooms.charts, 20 + R.rooms.drill, 20 + R.rooms.school].join() && mem.u8(t + 0x17) === R.rooms.top && mem.u8(t + 0x18) === 0x50,
+      `${up.join()}, ${sorting}`,
+    );
+    ok("the map's card says what's in use", /in use: mess hall, infirmary, drill floor and seed school, the papers sorted in 3 days/.test(status), status);
+    walkTo(mem, ROOM.quarters);
+    const listed = wing((m) => (POWER(m), m.set16(STATION_DS + 17, 1)));
+    walkTo(listed, ROOM.quarters);
+    ok("the board in the quarters lists what could be lived in, until all of it is", /We could live here/.test(act(listed, "worklist")) && /mess hall, the infirmary/.test(act(listed, "worklist")) && !/We could live here/.test(act(mem, "worklist")));
+    // nobody there: the rooms are empty, and say so
+    mem.set8(t + 3, mem.u8(t + 3) | 0x40);
+    walkTo(mem, ROOM.mess);
+    ok("with the troop gone the mess hall is in use and empty", /no troop of yours here to sit down/.test(visit(mem).text) && /no troop/.test(why(mem, "meal")) && stationState(mem)!.used === 0xff && !stationState(mem)!.people);
+    const pages: string[] = [];
+    for (const people of [0, 0x40])
+      for (const room of [ROOM.mess, ROOM.kitchen, ROOM.infirmary, ROOM.crawler, ROOM.drying, ROOM.records]) {
+        mem.set8(t + 3, (mem.u8(t + 3) & ~0x40) | people);
+        walkTo(mem, room);
+        pages.push(visit(mem).text);
+      }
+    ok("every room in use has words of its own, with people and without", new Set(pages).size === 12 && pages.every((p) => !/undefined|NaN|null/.test(p)));
+    // the running original: written while time passes, only what changed
+    mem.set8(t + 3, mem.u8(t + 3) & ~0x40);
+    mem.set8(t + 0x15, 20);
+    mem.set16(2, mem.u16(2) + 16);
+    const was = mem.clone();
+    const wrote: number[] = [];
+    const live = { writeChanges: async (a: GameMemory, b: GameMemory) => (Array.from({ length: 0x5000 }, (_, i) => i).forEach((i) => a.has(i) && a.u8(i) !== b.u8(i) && wrote.push(i)), 1) };
+    const did = await workRooms(live as never, mem, R);
+    const twice = await workRooms(live as never, mem, R);
+    ok("in the running game the same is written into its memory, once a day, and nothing but the troop there", did && !twice && wrote.includes(t + 0x15) && wrote.every((i) => i >= t && i < t + 27) && was.u8(t + 0x15) === 20, wrote.map((i) => (i - t).toString(16)).join());
+    const p = parseEventRules('{"station": {"rooms": {"mess": 7, "meal": [1, 2]}}}');
+    const bad = parseEventRules('{"station": {"rooms": {"mess": -1, "meal": 3, "sauna": 1}}}');
+    ok("rules: what the rooms do can be set", !p.problems.length && p.rules.station.rooms.mess === 7 && p.rules.station.rooms.meal[1] === 2 && p.rules.station.rooms.sick === R.rooms.sick && bad.problems.length === 3);
   }
   {
     // work for a troop, and the tanks
@@ -1624,6 +1773,42 @@ if (!existsSync(stilgar) || !["MAP.HSQ", "TABLAT.BIN", "CONDIT.HSQ"].every((f) =
       "what can't be made waits for its picture: the crawler gone, the sand dug away, the empty chair; the lamp lit can",
       pictureFor([f("HD/STATION/CRAWLER.PNG")], "CRAWLEROUT") === null && slotShown([f("HD/STATION/CRAWLER.PNG")], stationSlot("CRAWLER")!, { machine: 0, crawler: true }).slot === "CRAWLER" && slotShown([f("HD/STATION/CRAWLEROUT.PNG")], stationSlot("CRAWLER")!, { machine: 0, crawler: true, west: true }).slot === "CRAWLEROUT" &&
         slotShown([f("HD/STATION/LAMP.PNG")], stationSlot("LAMP")!, { machine: 0, lamp: "rest" }).slot === "LAMP" && slotShown([f("HD/STATION/LAMP.PNG")], stationSlot("LAMP")!, { machine: 0, lamp: "lit" }).slot === "LAMPON",
+    );
+    // the garden: dead, beginning to grow, in flower
+    const garden = f(hdRoomPath("PALACE", 0xcf), 51);
+    const green = (files: StationFile[], look: StationLook) => {
+      const s = slotShown(files, stationSlot("GARDEN")!, look);
+      const p = pictureFor(files, s.slot, look)!;
+      return `${s.slot}<${p.file.path.split("/").pop()}${p.how?.age ? ` ${p.how.age.colour}` : ""}`;
+    };
+    const wet: StationLook = { machine: 0, power: true, growing: true, room: ROOM.garden };
+    const gardens = [green([garden], NEW_LOOK), green([garden], wet), green([garden, f("HD/STATION/BLOOM.PNG", 52)], wet), green([f("HD/STATION/GARDEN.PNG", 53), f("HD/STATION/BLOOM.PNG", 52)], wet), green([f("HD/STATION/GARDEN.PNG", 53), f("HD/STATION/SPROUTING.PNG", 54)], wet)];
+    ok("the garden has a look between dead and in flower: painted, or greener than the dead one, or the one in flower with its colour gone", gardens.join("; ") === "GARDEN<0XCF.PNG 0.22; SPROUTING<0XCF.PNG 0.52; SPROUTING<BLOOM.PNG 0.5; SPROUTING<GARDEN.PNG 1.35; SPROUTING<SPROUTING.PNG" && /pale green shoots/.test(stationPrompt("SPROUTING")) && /It shows the garden of an abandoned/.test(stationPrompt("SPROUTING")) && isHdFile(stationPicturePath("SPROUTING")), gardens.join("; "));
+    // rooms in use again: a second look, and people in it
+    const chars = [f("HD/CHAR/0X0E.PNG", 31), f("HD/CHAR/0X0F.PNG", 32)];
+    const table = f(hdRoomPath("PALACE", 0x26), 33);
+    const busy: StationLook = { ...west, used: U_MESS, people: true, room: ROOM.mess };
+    const quiet: StationLook = { ...busy, people: false };
+    const mess = stationSlot("MESS")!;
+    const of = (files: StationFile[], look: StationLook) => {
+      const s = slotShown(files, mess, look);
+      const p = pictureFor(files, s.slot, look)!;
+      return `${s.slot}<${p.file.path.split("/").pop()} people ${p.how?.people?.length ?? 0} lamps ${p.how?.lamps?.lamps.length ?? 0}`;
+    };
+    const looks = [of([...chars, table], west), of([...chars, table], quiet), of([...chars, table], busy), of([table], busy), of([...chars, table, f("HD/STATION/MESS.PNG", 34)], busy), of([...chars, f("HD/STATION/MESS.PNG", 34), f("HD/STATION/MESSON.PNG", 35)], busy), of([...chars, f("HD/STATION/MESS.PNG", 34), f("HD/STATION/MESSINUSE.PNG", 36)], busy), of([...chars, f("HD/STATION/MESS.PNG", 34), f("HD/STATION/MESSINUSE.PNG", 36)], quiet)];
+    ok(
+      "the mess hall has two looks: as it was, and in use, with Fremen in it while a troop is there; painted, or made from what there is",
+      looks.join("; ") === ["MESSON<0X26.PNG people 0 lamps 3", "MESSINUSE<0X26.PNG people 0 lamps 3", "MESSINUSE<0X26.PNG people 3 lamps 3", "MESSINUSE<0X26.PNG people 0 lamps 3", "MESSINUSE<MESS.PNG people 3 lamps 3", "MESSINUSE<MESSON.PNG people 3 lamps 0", "MESSINUSE<MESSINUSE.PNG people 3 lamps 0", "MESSINUSE<MESSINUSE.PNG people 0 lamps 0"].join("; "),
+      looks.join("; "),
+    );
+    ok("…a troop coming or going makes its picture again, elsewhere nothing changes", stationFilesKey([...chars, table], busy) !== stationFilesKey([...chars, table], quiet) && stationFilesKey([...chars, ...pics], { ...busy, room: ROOM.crossing, used: 0 }) === stationFilesKey([...chars, ...pics], { ...quiet, room: ROOM.crossing, used: 0 }));
+    const drill = (files: StationFile[]) => { const p = pictureFor(files, "CRAWLERINUSE", { ...busy, used: U_DRILL, crawler: true }); return p?.file.path.split("/").pop(); };
+    ok("the drill floor is never made from the picture with the crawler in it", drill([f("HD/STATION/CRAWLER.PNG", 41), f(hdRoomPath("HARK", 0xa7), 42)]) === "0XA7.PNG" && drill([f("HD/STATION/CRAWLER.PNG", 41), f("HD/STATION/CRAWLEROUT.PNG", 43)]) === "CRAWLEROUT.PNG");
+    const used = STATION_SLOTS.filter((s) => s.later && "inUse" in s.later);
+    ok(
+      "six rooms have one: a file, a prompt that leaves the floor free for the people, and people inside the picture",
+      used.length === 6 && used.every((s) => isHdFile(stationPicturePath(s.slot)) && parseStationPath(stationPicturePath(s.slot))!.slot === s.slot && /open floor in the foreground/.test(stationPrompt(s.slot)) && /No people/.test(stationPrompt(s.slot)) && !/abandoned place/.test(stationPrompt(s.slot)) && s.lived!.people.every((p) => p.x > 20 && p.x < 300 && p.feet < 150 && p.feet - p.h > 20)),
+      used.map((s) => s.slot).join(),
     );
     const near = await round(pics, { machine: 0, room: ROOM.crossing });
     ok("only the rooms round you are made", near.made.map((m) => m.split("<")[0]).join() === "CROSSING,PASSAGE,RECORDS,TOWER", near.made.join(" "));

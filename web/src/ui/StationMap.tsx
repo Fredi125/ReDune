@@ -10,7 +10,7 @@
 import { useState, type ReactElement } from "react";
 import { DIR_DELTA, DIRS } from "../codecs/roomGraph";
 import { opensLater, STATION_NEW_ROOMS, STATION_PLAN } from "../engine/stationLayout";
-import { STATION_MAIN, type StationSlot, type StationSlotInfo } from "../game/hdStation";
+import { STATION_MAIN, STATION_SLOTS, type StationSlot, type StationSlotInfo } from "../game/hdStation";
 import { CH, CW, GAP, MiniRoom, PAD, sidePoint, WayOut } from "./RoomMiniMap";
 
 /** How much bigger than the Location map, with room for it. */
@@ -30,7 +30,8 @@ const upper = (s: string) => s.replace(/^./, (c) => c.toUpperCase());
 const DOOR = STATION_PLAN[1];
 const CELLS: Cell[] = [
   ...Object.entries(STATION_PLAN).map(([n, [x, y]]) => {
-    const slots = STATION_MAIN.filter((s) => s.room === +n && !s.step);
+    // (the garden has three looks)
+    const slots = STATION_SLOTS.filter((s) => s.room === +n && !s.step && (!s.later || "growing" in s.later));
     return { id: n, num: n, name: upper(slots[0].name.replace(/,.*/, "")), where: slots[0].where, slots, x, y };
   }),
   // (from the door you walk back into the desert: the steps run on to the right, where the plan has nothing)

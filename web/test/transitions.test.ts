@@ -59,7 +59,7 @@ else {
 
   // ---- the ornithopter's painting, cut and put together ----
   console.log("\nThe ornithopter taking off, from its painting (loc_047FB):");
-  const files = ["HD/ROOM/PALACE/0X61.PNG", "HD/ROOM/PALACE/0X26.PNG", "HD/ROOM/SIET/0X73.PNG", "HD/ROOM/SIET/0X7D.PNG", "HD/VIEW/DS0@09.PNG", "HD/VIEW/DP1@09.PNG", "HD/CHAR/0X01.PNG", "HD/VEHICLE/ORNY.PNG"].map((path) => ({ path, blob: new Blob([new Uint8Array(1)]) }));
+  const files = ["HD/ROOM/PALACE/0X61.PNG", "HD/ROOM/PALACE/0X26.PNG", "HD/ROOM/SIET/0X73.PNG", "HD/ROOM/SIET/0X78.PNG", "HD/ROOM/SIET/0X7D.PNG", "HD/VIEW/DS0@09.PNG", "HD/VIEW/DP1@09.PNG", "HD/CHAR/0X01.PNG", "HD/VEHICLE/ORNY.PNG"].map((path) => ({ path, blob: new Blob([new Uint8Array(1)]) }));
   (globalThis as { createImageBitmap?: unknown }).createImageBitmap = async () => ({ width: 1920, height: 912, close() {} });
   const cache = new Map<string, { bytes: Uint8Array; path: string } | null>();
   const source = {
@@ -274,6 +274,25 @@ else {
     const step = loaded.rooms.map((x) => ({ ...x, key: `next/${x.id}` }));
     const inside = [3, 12, 20].map((frame) => play(cave, throne, dissolve, undefined, { frame, first: loaded.rooms, rooms: step }));
     ok("dissolve while only the pictures change (a step inside it): followed as if nothing had", inside.every((x) => x.worst < 0.01 && x.people < 0.12 && x.done && x.key === `next/${throne.id}`), inside.map(pct).join(" "));
+  }
+  {
+    // the room before had no HD picture (still loading, say), and the new one has black parts; then the game is paused
+    const dark = roomPic("room/SIET/0x78");
+    const hd = start(cave.px, loaded.rooms.filter((x) => x.id !== cave.id));
+    let now = 320;
+    for (const step of dissolve) {
+      const px = new Int32Array(N);
+      for (let i = 0; i < N; i++) {
+        const [w, q] = step(i);
+        px[i] = w === 1 ? cave.px[q] : w === 2 ? dark.px[q] : 0;
+      }
+      push(hd, px, (now += 60));
+    }
+    const own = (s: HdShown) => (s.overlay ? s.overlay.mask.subarray(0, N).reduce((n, v) => n + (v ? 1 : 0), 0) / N : 1);
+    const last = own(push(hd, dark.px, (now += 60)));
+    const asks = hd.unsettled;
+    const after = own(push(hd, dark.px, now + STILL_MS + 30));
+    ok("a room with black in it dissolved in over one without HD, then nothing more: its last frame is looked at again, and it's whole", (last < 0.01 || asks) && after < 0.01 && !hd.unsettled, `${(100 * last).toFixed(1)}% the game's own, then ${(100 * after).toFixed(1)}%`);
   }
   // 0x04: the flip (Paul's mirror)
   const flip = (which: 1 | 2, order: number[]): Step[] => order.map((s): Step => (i) => { const y = flipRows(s)[(i / W) | 0]; return y < 0 ? [0, i] : [which, y * W + (i % W)]; });

@@ -242,7 +242,12 @@ export const SIGNAL_AT = 20; // word: the signal room can be used again
 export const LAMP_AT = 22; // word: somebody has seen the lamp again
 /** Rooms you've set foot in, a bit each like SEEN (a page can be missed by walking on quickly). */
 export const WALKED = 24;
-// (30–82: free. From here on it's where versions 4 and 5 had it.)
+/** Rooms of the wing put back into use (stationUse.ts U_*), the day their good was counted up to (+ 1; 0: not yet), and the hours when Paul can sit down in the mess hall again and the papers are sorted. */
+export const USED = 30;
+export const USED_DAY = 31; // word
+export const MEAL_AT = 33; // word
+export const SORT_AT = 35; // word
+// (37–82: free. From here on it's where versions 4 and 5 had it.)
 export const STATE = 83;
 export const FLAGS = STATE; // F_*
 /** Versions 4 and 5: the rooms seen, one word. */

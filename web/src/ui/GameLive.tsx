@@ -91,7 +91,7 @@ import { keepFind, type StationWorld } from "../engine/robot";
 import { leadsOn, spotAt, stationSpots, type StationSpot } from "../engine/stationSpots";
 import { lookKey, NEW_LOOK, slotNow, type StationLook } from "../game/hdStation";
 import { putStationFigure } from "../game/stationFigure";
-import { keepStation, openDoors, STATION_RANGES, type StationLiveView, tellOfStation } from "../game/stationLive";
+import { keepStation, openDoors, STATION_RANGES, type StationLiveView, tellOfStation, workRooms } from "../game/stationLive";
 import { gameStatus } from "../engine/status";
 import { EventsEditor } from "./PlayDesert";
 import { useProfiles } from "./ProfileContext";
@@ -159,6 +159,8 @@ interface Meeting {
 
 /** How long you're in a room of the old station before its page opens (the game's dissolve is over by then). */
 const STATION_WAIT_MS = 1500;
+/** …and no longer than this for the game to finish drawing the room (a pause would keep it half drawn). */
+const STATION_WAIT_MOST_MS = 5000;
 /** The old station's page over the paused game: what's in the room, what came of your choices. */
 interface StationPage {
   visit: StationVisit;
@@ -319,6 +321,8 @@ export function GameLive(props: {
   onFramePatch?: (patch: FramePatch | null) => void;
   /** HD pictures are on (the meetings' own pictures are shown then) */
   hdOn?: boolean;
+  /** the room on the screen is all there: no dissolve under way */
+  drawn?: () => boolean;
   /** where the game's picture is in the overlay host (CSS pixels) and the frame's height, for the meeting's picture */
   view?: () => { x: number; y: number; w: number; h: number; frameH: number } | null;
   /** the game's last frame (320×200, RGBA or RGB): the trail's clue takes its colours from the sand there */
@@ -748,6 +752,7 @@ export function GameLive(props: {
       // the old testing station in Celimyn-Tuek's record (before anything reads the places)
       if (rulesReady.current && !meetingRef.current && !stationPageRef.current) {
         const sv = await keepStation(link, mem, stationWord, stationRooms, rulesRef.current.station);
+        if (sv.on) await workRooms(link, mem, rulesRef.current.station);
         if (stop) return;
         setStation((was) => (was && was.on === sv.on && was.found === sv.found && was.inView === sv.inView && lookKey(was.look) === lookKey(sv.look) && was.off === sv.off ? was : sv));
         stationRoomRef.current(mem, !!(screen.flag & 0x80));
@@ -852,7 +857,8 @@ export function GameLive(props: {
     }
     const now = performance.now();
     if (stationSince.current?.room !== v.room) stationSince.current = { room: v.room, at: now };
-    if (v.first && now - stationSince.current.at >= STATION_WAIT_MS) void openStation();
+    const here = now - stationSince.current.at;
+    if (v.first && here >= STATION_WAIT_MS && (here >= STATION_WAIT_MOST_MS || (props.drawn?.() ?? true))) void openStation();
   };
   const stationRoomRef = useRef(stationRoomNow);
   stationRoomRef.current = stationRoomNow;

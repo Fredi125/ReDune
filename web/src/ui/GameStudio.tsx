@@ -640,7 +640,7 @@ export function GameStudio(props: { active?: boolean }) {
 
   // ---- run control ------------------------------------------------------
   /** Show a frame of the game, with what we put into it (a copy: the emulator may reuse its buffer). */
-  const showFrame = (r: GameRenderer, f: { w: number; h: number; rgb: Uint8Array | null; rgba: Uint8Array | null }) => {
+  const showFrame = (r: GameRenderer, f: { w: number; h: number; rgb: Uint8Array | null; rgba: Uint8Array | null }, again = false) => {
     let { rgb, rgba } = f;
     const src = rgba ?? rgb;
     const patch = patchRef.current;
@@ -655,11 +655,12 @@ export function GameStudio(props: { active?: boolean }) {
     const { overlay, old } = hd.push(src, f.rgba ? 4 : 3, f.w, f.h, performance.now());
     r.pushFrame(f.w, f.h, rgb, rgba, overlay, old);
     // The game sends a frame only when its screen changes: once none has come
-    // for a moment, what's left of the picture before goes.
+    // for a moment, what's left of the picture before goes, and a room that
+    // looked half drawn is looked at again (once).
     window.clearTimeout(stillTimer.current);
-    if (old)
+    if (old || (hd.unsettled && !again))
       stillTimer.current = window.setTimeout(() => {
-        if (lastFrame.current && rendererRef.current === r) showFrame(r, lastFrame.current);
+        if (lastFrame.current && rendererRef.current === r) showFrame(r, lastFrame.current, true);
       }, STILL_MS + 30);
   };
 
@@ -1117,6 +1118,7 @@ export function GameStudio(props: { active?: boolean }) {
             setPatchRev((n) => n + 1);
           }}
           hdOn={settings.hd}
+          drawn={() => !hd.unsettled}
           view={() => {
             const r = rendererRef.current;
             return r ? { ...r.view, frameH: r.frameH || 200 } : null;

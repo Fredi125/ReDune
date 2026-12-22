@@ -439,6 +439,7 @@ metal down there is the same.
 | Weather room | `HD/STATION/CONTROL.PNG` | brass dials and levers under dust; an iron shutter on the right, the hatch back down on the left |
 | Seed vault | `HD/STATION/VAULT.PNG` | three crates on a plinth, wires to the blades over the door; the round door on the left |
 | Garden, dead | `HD/STATION/GARDEN.PNG` | a buried greenhouse, grey beds, one green shoot; the shutter on the left |
+| Garden, beginning to grow | `HD/STATION/SPROUTING.PNG` | the same greenhouse after its first water: wet black beds, thin lines of pale green shoots, the dead stalks still between them; until it's painted, the dead one a little greener |
 | Garden, in flower | `HD/STATION/BLOOM.PNG` | the same greenhouse, green and full of water |
 | Shaft | `HD/STATION/SHAFT.PNG` | a vast round pit under an iron dome, dark metal without rust below the rim, eight round openings, cables down the middle; stairs down on the right |
 | Worm hall | `HD/STATION/WORMHALL.PNG` | a dead worm hung head down over a basin stained blue, winches, glass vessels, a rack of teeth; a doorway right of the middle, and a way on at each edge of the picture (📋 "add the ways left and right" puts those into a picture painted before) |
@@ -481,6 +482,22 @@ passage is made from it), `SANDCROSS`, `SANDWAY`, `BOOTS`, `STORES`, `DEN`. With
 the west line on, `<NAME>ON` (lamps are lit in the picture there is until
 it's painted); later `LAMPREST` (the empty chair), `LAMPON` (the lamp burning),
 `CRAWLEROUT`, `SANDWAYOPEN`.
+
+**Rooms in use again** (`engine/stationUse.ts`): six rooms have a second look
+for when your people have put them back into use, with a card each under "In use
+again". Paint them **empty**: while a troop is at the station, the profile's
+Fremen (`HD/CHAR/0X0E`, `0X0F`) are drawn over them, so the prompt asks for
+open floor on the left and on the right. The template is your picture of the
+room as it was, with its lamps on if you have that one.
+
+| Picture | File | What it shows |
+|---|---|---|
+| Mess hall, in use | `HD/STATION/MESSINUSE.PNG` | tables laid for thirty, a steaming pot, cloaks on the benches, nine cups on a shelf over the door |
+| Kitchen, the stove lit | `HD/STATION/KITCHENINUSE.PNG` | fire in the stove, the smallest pot, flat bread |
+| Infirmary, in use | `HD/STATION/INFIRMARYINUSE.PNG` | clean blankets, two beds slept in, bottles, bunches of herbs |
+| Crawler bay, a drill floor | `HD/STATION/CRAWLERINUSE.PNG` | no crawler: trodden sand with three circles, a rack of tin knives |
+| Drying room, a seed school | `HD/STATION/DRYINGINUSE.PNG` | trays of wet soil with seedlings under the hanging plants |
+| Records office, a chart room | `HD/STATION/RECORDSINUSE.PNG` | the floor clear, charts of the dunes from ceiling to floor |
 
 The four painted rooms can be clicked in the Play tab, at the places read off
 the Remaster pack's pictures (`engine/stationSpots.ts`): keep things where
