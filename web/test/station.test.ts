@@ -47,6 +47,10 @@ import {
   stationVisit,
   type StationChoiceId,
 } from "../src/engine/station";
+import { keepFind, robotState, squaresTo, type StationWorld } from "../src/engine/robot";
+import { type QuestLog as QuestLogType, parseSpotKey, QuestLog, spotShown } from "../src/engine/footMap";
+import { footMapNow, spotsNow } from "../src/engine/encounters";
+import { FootMaps } from "../src/engine/footMap";
 import { DEEP_FROM, STATION_NEW_ROOMS } from "../src/engine/stationLayout";
 import { trainable } from "../src/engine/council";
 import { loadSpriteFile } from "../src/codecs/sprite";
@@ -76,6 +80,7 @@ import {
   SHARED_CAVES,
   sharedFiles,
   slotNow,
+  pictureFor,
   slotOf,
   slotShown,
   standInSource,
@@ -727,7 +732,230 @@ if (!existsSync(stilgar) || !["MAP.HSQ", "TABLAT.BIN", "CONDIT.HSQ"].every((f) =
     act((go(mem, "left", "left", "up"), mem), "seal");
     go(mem, "down", "right", "right");
     const after = talk();
-    ok("awake it can be talked to, and it knows what became of the machine", ids(mem) === "talk" && /behind the slab/.test(one) && /next door/.test(met) && /You shut it in/.test(after) && [one, met, after].every((t) => /what you want it to do/.test(t)));
+    ok("awake it can be talked to, and it knows what became of the machine", ids(mem) === "search,fortress,carry,talk" && /behind the slab/.test(one) && /next door/.test(met) && /You shut it in/.test(after) && [one, met, after].every((t) => /what you want it to do/.test(t)));
+  }
+
+  {
+    // the robot once it's awake (engine/robot.ts): its jobs
+    const awake = () => {
+      const { mem, map } = deep();
+      down(mem);
+      for (const l of locations(mem)) if (l.kind < 0x20) for (const off of [0x14, 0x15, 0x17]) mem.set8(l.ds + off, 9);
+      go(mem, "right", "right");
+      stationSeen(mem, ROOM.robot);
+      for (const p of ["heart", "eye", "arm"] as const) act(mem, p);
+      mem.set8(0x29, 100);
+      return { mem, map };
+    };
+    const later = (mem: GameMemory, days: number) => mem.set16(2, mem.u16(2) + 16 * days);
+    const FORT = (mem: GameMemory) => /at (.+);/.exec(choice(mem, "fortress")!.info)![1];
+    {
+      const { mem } = awake();
+      const before = Buffer.from(bytes(mem));
+      const off = act(mem, "carry");
+      ok("sent with water: gone for two days, the workshop empty, nothing to ask of it", /back in two days/.test(off) && ids(mem) === "" && /workshop is empty/.test(visit(mem).text) && /in 2 days/.test(visit(mem).text) && /the robot back in 2 days/.test(stationStatus(mem, R) ?? "") && stationState(mem)!.robotAway && !stationState(mem)!.robotAwake, stationStatus(mem, R) ?? "");
+      ok("…only its own bytes tell of it", bytes(mem).every((b, i) => b === before[i] || i >= 101) && !go(mem, "left") === false && !choice(mem, "walkMoulds"));
+      go(mem, "right");
+      later(mem, 1);
+      const soon = visit(mem).text;
+      later(mem, 1);
+      ok("…back on its day, with what it has to tell", /back tomorrow/.test(soon) && /The robot is back/.test(visit(mem).text) && ids(mem) === "report" && /the robot is back/.test(stationStatus(mem, R) ?? "") && !stationState(mem)!.robotAway);
+      const told = act(mem, "report");
+      ok("…charisma 50 → 52, and it can be sent again", /threw stones/.test(told) && /50 → 52/.test(told) && mem.u8(0x29) === 104 && robotState(mem).trips === 1 && ids(mem) === "search,fortress,carry,talk", told);
+      const said = new Set([told]);
+      for (let i = 1; i < R.robot.trips; i++) {
+        act(mem, "carry");
+        later(mem, 2);
+        said.add(act(mem, "report"));
+      }
+      ok("five trips win back what waking it cost, and no more; each has its own story", mem.u8(0x29) === 100 - deeds.robotWoken && said.size === R.robot.trips && /every village/.test(choice(mem, "carry")!.blocked ?? ""), `charisma ${mem.u8(0x29) >> 1}`);
+      act(mem, "fortress");
+      later(mem, 150);
+      ok("left alone for months, it's still back", ids(mem) === "report");
+    }
+    {
+      const { mem } = awake();
+      const name = FORT(mem);
+      const f = locations(mem).find((l) => l.name === name)!;
+      for (const i of [0, 1, 2, 3, 4, 5]) mem.set8(f.ds + 0x14 + i, 6);
+      const men = () => Array.from({ length: 68 }, (_, i) => mem.u8(0x8aa + 27 * i + 0x1a)).join();
+      const m0 = men();
+      const go4 = act(mem, "fortress");
+      later(mem, 4);
+      const got = act(mem, "report", 99);
+      const left = [0, 1, 2, 3, 4, 5].map((i) => mem.u8(f.ds + 0x14 + i));
+      ok("sent to the closest fortress: laser guns, ornithopters and harvesters broken there, nothing else, and no man hurt", go4.includes(name) && /four days/.test(go4) && /laser guns?, .*ornithopters? and .*harvesters?/i.test(got) && got.includes(name) && left[0] < 6 && left[1] < 6 && left[3] < 6 && left[2] === 6 && left[4] === 6 && left[5] === 6 && men() === m0 && !choice(mem, "arm"), got);
+      ok("…what it says it broke is what's gone", (() => {
+        const n = (w: string) => ["no", "one", "two", "three", "four"].indexOf((new RegExp(`(\\w+) ${w}`, "i").exec(got)?.[1] ?? "").toLowerCase());
+        return n("harvesters?") === 6 - left[0] && n("ornithopters?") === 6 - left[1] && n("laser guns?") === 6 - left[3];
+      })(), left.join());
+      // a garrison that holds everything in its hands
+      const t = 0x8aa + 27 * (mem.u8(f.ds + 9) - 1);
+      mem.set8(t + 0x19, 0x90);
+      for (const i of [0, 1, 3]) mem.set8(f.ds + 0x14 + i, i === 1 ? 0 : 1);
+      act(mem, "fortress");
+      later(mem, 5);
+      const seen = act(mem, "report", 0);
+      ok("…out of the garrison's hands too, when nothing lies about", /one laser gun/i.test(seen) && /one harvester/i.test(seen) && !/ornithopter/.test(seen) && mem.u8(t + 0x19) === 0 && [0, 1, 3].every((i) => mem.u8(f.ds + 0x14 + i) === 0), seen);
+      const c0 = mem.u8(0x29);
+      ok("…seen there: home without its arm, and it wants another before it goes anywhere", /arm is gone/.test(seen) && ids(mem) === "arm" && /Where its arm was/.test(visit(mem).text) && /wants an arm/.test(stationStatus(mem, R) ?? "") && !/wakes/.test(choice(mem, "arm")!.info), choice(mem, "arm")!.info);
+      const again = act(mem, "arm");
+      ok("…mended with one more ornithopter, and it costs no charisma this time", /more careful with this one/.test(again) && mem.u8(0x29) === c0 && ids(mem) === "search,fortress,carry,talk");
+    }
+    {
+      // the search
+      const { mem, map } = awake();
+      mem.set8(0x2a, 0x60);
+      const rules = DEFAULT_EVENTS;
+      const world = (done: QuestLogType): StationWorld => ({ map, rules, done });
+      const send = (m: GameMemory, w: StationWorld, v: number[]) => {
+        let i = 0;
+        const r = { rand: () => v[i++ % v.length] };
+        stationDo(m, R, "search", deeds, r, w);
+        later(m, 4);
+        const text = stationDo(m, R, "report", deeds, r, w);
+        keepFind(m, w);
+        return text;
+      };
+      let bad = "";
+      const kinds = new Set<string>();
+      for (let i = 0; i < 60; i++) {
+        const m = mem.clone();
+        const w = world(new QuestLog());
+        const n0 = spotsNow(m, rules, w.done).length;
+        const text = send(m, w, [i, i * 7 + 1, i * 13 + 5]);
+        const now = spotsNow(m, rules, w.done);
+        const p = w.done.keys().map(parseSpotKey)[0];
+        const home = p && locations(m).find((l) => l.n === p.homeN);
+        if (now.length !== n0 + 1 || !p || !home) bad ||= `${i}: ${now.length - n0} found`;
+        else {
+          kinds.add(p.kind);
+          const x = ((p.lon - m.u16(home.ds + 2)) << 16) >> 16;
+          const y = p.latF - (((m.u16(home.ds + 4) & 0xff) << 24) >> 24) * 256;
+          if (home.status & 0x80 || !text.includes(home.name) || !text.includes(squaresTo(x, y))) bad ||= `${i}: ${home.name} ${text}`;
+          if (Math.abs(x) + Math.abs(y) < 3 || Math.abs(x) > 24 || Math.abs(y) > 24) bad ||= `${i}: ${x},${y}`;
+          if (p.kind === "reverendMothers") bad ||= `${i}: the Mothers`;
+        }
+        // nothing on your map of Dune changed: no place shown
+        if (locations(m).some((l, k) => (l.status & 0x80) !== (locations(mem)[k].status & 0x80))) bad ||= `${i}: a place shown`;
+      }
+      ok("the search: one spot not met before, by a sietch on your map, where it says; no place is ever shown", !bad && kinds.size >= 2, bad || [...kinds].join());
+      const m = mem.clone();
+      const w = world(new QuestLog());
+      send(m, w, [2, 3, 4]);
+      const p = w.done.keys().map(parseSpotKey)[0]!;
+      const home = locations(m).find((l) => l.n === p.homeN)!;
+      // out of that sietch on foot: it's on your map there
+      m.set16(0x1150, home.ds);
+      m.set16(6, 0);
+      m.set8(0x11c9, 0);
+      const fm = footMapNow(new FootMaps(w.done) as never, m, rules, map);
+      ok("…it's on your map on foot from there, for good", !!fm && fm.spots.some((c) => c.kind === p.kind && spotShown(c)), fm ? fm.spots.map((c) => c.kind).join() : "not on foot here");
+      let n = 0;
+      for (; n < 30 && !stationVisit((later(mem, 4), mem), R, deeds, w)!.choices[0].blocked; n++) send(mem, w, [n, n + 1, n + 2]);
+      const all = spotsNow(mem, rules, w.done);
+      ok("…until there's nothing left to find: never more than a game has of each", n > 3 && n < 30 && /nothing round your sietches/.test(stationVisit(mem, R, deeds, w)!.choices[0].blocked ?? "") && (["cistern", "spiceBlow", "botanists"] as const).every((k) => all.filter((c) => c.kind === k).length <= rules.spots[k].max), `${n} searches`);
+    }
+    {
+      // at home it does the men's work
+      const { mem } = awake();
+      mem.set8(SLOT_DS + 0x14, 1);
+      mem.set8(SLOT_DS + 0x15, 1);
+      go(mem, "left", "left", "down", "down", "down", "right");
+      const t = 0x8aa + 27 * 40;
+      const can = !choice(mem, "main")!.blocked;
+      const said = act(mem, "main");
+      ok("the main line without a single man: the robot does it", stationRoom(mem) === ROOM.hangar && can && /The robot takes the two cells/.test(said) && /work of 30 men/.test(said) && !/motivation/.test(said) && stationState(mem)!.main, said.slice(0, 80));
+      const id = mem.u8(t);
+      const from = locations(mem).find((l) => l.kind < 0x20 && l.n !== SLOT && trainable(mem, l)[0] === 0x8aa + 27 * (mem.u8(l.ds + 9) - 1))!;
+      const k = mem.u8(from.ds + 9);
+      const x = 0x8aa + 27 * (k - 1);
+      mem.set8(from.ds + 9, mem.u8(x + 1));
+      mem.set8(x + 1, 0);
+      mem.set16(x + 4, SLOT_DS);
+      mem.set8(SLOT_DS + 9, k);
+      mem.set8(x + 0x1a, 5);
+      mem.set8(x + 0x19, 0);
+      mem.set8(x + 0x15, 40);
+      go(mem, "left", "left", "up");
+      const dug = act(mem, "pipe");
+      ok("…with too few men there: it does it too, and they don't like it", id > 0 && stationRoom(mem) === ROOM.cistern && /The robot goes in head first/.test(dug) && /motivation down by 5/.test(dug) && mem.u8(x + 0x15) === 35, dug.slice(-120));
+      mem.set8(x + 0x1a, R.crew);
+      mem.set8(SLOT_DS + 0x1a, R.feed);
+      const fed = act(mem, "flood", 99);
+      ok("…with enough men it leaves it to them", !/robot/i.test(fed) && mem.u8(x + 0x15) === 35);
+      mem.set8(x + 0x1a, 5);
+      later(mem, 4);
+      mem.set8(SLOT_DS + 0x1a, R.feed);
+      go(mem, "down", "right", "up", "up", "up", "right", "right");
+      const there = stationRoom(mem) === ROOM.robot;
+      act(mem, "carry");
+      go(mem, "left", "left", "down", "down", "down", "left", "up");
+      ok("…and while it's out the men are wanted again", there && stationRoom(mem) === ROOM.cistern && /it takes 30 men, and you have 5 here/.test(choice(mem, "flood")!.blocked ?? ""), choice(mem, "flood")!.blocked ?? "");
+    }
+    {
+      // who won?
+      const story = () => {
+        const { mem } = awake();
+        go(mem, "left");
+        const moulds = act(mem, "walkMoulds");
+        go(mem, "left", "left");
+        const glass = act(mem, "walkGlass");
+        go(mem, "left");
+        const offered = !!choice(mem, "walkGlobe");
+        const globe = act(mem, "walkGlobe");
+        const once = !choice(mem, "walkGlobe");
+        go(mem, "right");
+        go(mem, "right");
+        act(mem, "rest");
+        go(mem, "right", "right");
+        const shut = choice(mem, "sendIn")!.blocked ?? "";
+        go(mem, "left", "left", "up");
+        stationSeen(mem, ROOM.machine);
+        go(mem, "down", "right", "right");
+        return { mem, shut, said: [moulds, glass, globe], ok: offered && once && stationRoom(mem) === ROOM.robot };
+      };
+      const { mem: first } = awake();
+      const asks = act(first, "talk");
+      const a = story();
+      ok("“Who won?”: it asks to be walked round, and each of the three rooms gives it something back, once", /the glass, the globe, the moulds/i.test(asks) && a.ok && /They slept here/.test(a.said[1]) && /drank all of this/.test(a.said[2]) && /I was the first/.test(a.said[0]) && /knows? what it wants now/.test(a.said[2]) && !/what it wants now/.test(a.said[0]), a.said[2].slice(-80));
+      ok("then it knows what the machine wants, and what becomes of it is up to you", ids(a.mem) === "search,fortress,carry,wants,letGo,sendIn,talk" && /I'm the pattern/.test(act(a.mem, "wants")) && /stopped asking/.test(act(a.mem, "talk")) && visit(a.mem).choices.every((c) => !/hand/i.test(c.action)));
+      // let go
+      const b = a.mem.clone();
+      b.set8(0x29, 100);
+      const s0 = b.u8(SLOT_DS + 0x1a);
+      const gone = act(b, "letGo");
+      ok("let go: charisma 50 → 55, seedlings for the station, and it never comes back", /50 → 55/.test(gone) && b.u8(0x29) === 100 + deeds.robotFreed && b.u8(SLOT_DS + 0x1a) === s0 + R.robot.seeds && visit(b).choices.length === 0 && /they don't come back/.test(visit(b).text) && (later(b, 40), visit(b).choices.length === 0) && stationState(b)!.robotAway && !/robot/.test(stationStatus(b, R) ?? ""));
+      // sent in
+      const c = a.mem.clone();
+      c.set8(0x29, 100);
+      const broke = act(c, "sendIn");
+      ok("sent in: the machine broken without an atomic, the robot with it", /laser gun/.test(broke) && stationState(c)!.machine === 3 && c.u8(0x29) === 100 + deeds.machineBroken && visit(c).choices.length === 0 && /nothing at all/.test(visit(c).text) && robotState(c).end === "broke");
+      go(c, "left", "left", "up");
+      ok("…the machine's room and the weather room as after the atomic", stationRoom(c) === ROOM.machine && visit(c).choices.length === 0 && go(c, "down", "down", "down", "down", "right", "right") === ROOM.weather && /dials are dead/.test(choice(c, "storm")!.blocked ?? ""));
+      const d = a.mem.clone();
+      go(d, "left", "left", "up");
+      act(d, "seal");
+      go(d, "down", "right", "right");
+      ok("sealed in, the machine can't be reached any more, by it either; it can still be let go", stationState(d)!.machine === 2 && /behind the slab/.test(a.shut) && /shut for good/.test(choice(d, "sendIn")!.blocked ?? "") && !choice(d, "letGo")!.blocked);
+      // Thufir
+      const { mem: e } = awake();
+      const without = !choice(e, "thufir");
+      follow(e, 3);
+      const him = Array.from({ length: 16 }, (_, i) => e.u8(0xfd8 + 16 * i + 0x0e)).indexOf(3);
+      if (!choice(e, "thufir")) for (let i = 0; i < 16; i++) (follow(e, i), choice(e, "thufir") || follow(e, i, false));
+      const asked = act(e, "thufir");
+      ok("Thufir asks it once: one memory less to walk for", without && him >= 0 && /Mentat/.test(asked) && robotState(e).memories.join() === "glass" && !choice(e, "thufir") && (go(e, "left", "left", "left"), !choice(e, "walkGlass")));
+      // kept in the save
+      const data = a.mem.data ? new GameMemory(a.mem.clone().data) : a.mem.clone();
+      ok("it's all in the save", JSON.stringify(robotState(data)) === JSON.stringify(robotState(a.mem)) && robotState(data).memories.length === 3);
+    }
+    {
+      const p = parseEventRules('{"station": {"robot": {"search": [1, 2], "water": 1, "breaks": {"lasers": [0, 9]}, "seen": 0}}}').rules.station.robot;
+      const bad = parseEventRules('{"station": {"robot": {"search": [3, 1], "trips": 8, "breaks": {"men": [1, 2]}, "colour": 1}}}');
+      ok("its settings can be changed, and mistakes are named", p.search[1] === 2 && p.water === 1 && p.breaks.lasers[1] === 9 && p.seen === 0 && p.fortress[0] === R.robot.fortress[0] && bad.problems.length === 4 && JSON.stringify(bad.rules.station.robot) === JSON.stringify(R.robot), bad.problems.join("; "));
+      ok("squares in words", squaresTo(5, -2) === "five squares east and two north" && squaresTo(-1, 0) === "one square west" && squaresTo(0, 3) === "three squares south");
+    }
   }
 
   {
@@ -954,7 +1182,7 @@ if (!existsSync(stilgar) || !["MAP.HSQ", "TABLAT.BIN", "CONDIT.HSQ"].every((f) =
   const f = (path: string, n = 1) => ({ path, blob: blob(n) });
   ok(
     "a path for every picture, read back",
-    STATION_MAIN.length === 21 && STATION_SLOTS.length === 35 &&
+    STATION_MAIN.length === 21 && STATION_SLOTS.length === 36 &&
       STATION_SLOTS.every((s) => ["PNG", "jpeg", "webp"].every((e) => {
         const p = parseStationPath(stationPicturePath(s.slot, e));
         return p?.slot === s.slot && !p.spots && p.sky === (s.views ? REF_SKY : null);
@@ -1054,6 +1282,14 @@ if (!existsSync(stilgar) || !["MAP.HSQ", "TABLAT.BIN", "CONDIT.HSQ"].every((f) =
     ok("the robot awake: its own picture, else the workshop's a little brighter", awake.b === "66" && awake.made === "ROBOTAWAKE<HD/STATION/ROBOT.PNG" && below.made === "");
     ok("what the Game tab loads apart for the rooms below: their pictures and the characters", below.shared === "42,43,44,46", below.shared);
     ok("the set is made again between up here and below, and when the robot wakes", new Set([{ machine: 0 }, { machine: 0, deep: true }, { machine: 0, deep: true, robot: true }].map((l) => stationFilesKey(both, l as StationLook))).size === 3);
+    const away: StationLook = { machine: 0, deep: true, robot: "away" };
+    ok(
+      "the robot out: the empty workshop's picture, never the one it sits in",
+      slotOf(both, { room: 16 }, away)?.slot === "ROBOTGONE" &&
+        pictureFor([f("HD/STATION/ROBOT.PNG"), f("HD/STATION/ROBOTAWAKE.PNG")], "ROBOTGONE", away) === null &&
+        pictureFor([f("HD/STATION/ROBOT.PNG"), f("HD/STATION/ROBOTGONE.PNG")], "ROBOTGONE", away)?.file.path === "HD/STATION/ROBOTGONE.PNG" &&
+        stationFilesKey(both, away) !== stationFilesKey(both, { machine: 0, deep: true, robot: true }),
+    );
     ok("which of the two rooms is on the screen follows from its number", slotOf(both, { room: 9 }, NEW_LOOK)?.slot === "GARDEN" && slotOf(both, { room: 13 }, { machine: 0, deep: true })?.slot === "GLASS" && slotOf(both, { room: 16 }, { machine: 0, deep: true, robot: true })?.slot === "ROBOTAWAKE");
   }
   {

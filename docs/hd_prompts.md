@@ -447,6 +447,7 @@ metal down there is the same.
 | Gate hall, quarters, cistern, hangar, the power on | `HD/STATION/GATEON.PNG`, `QUARTERSON`, `CISTERNON`, `HANGARON` | optional: the same picture with its lamps lit (a green one over the gate hall's far doorway, a blackboard in the quarters, the press in the hangar) |
 | Gallery, shaft, worm hall, glass hall, globe, moulds, lit | `HD/STATION/GALLERYON.PNG`, `SHAFTON`, `WORMHALLON`, `GLASSON`, `GLOBEON`, `MOULDSON` | optional: the same picture once the main line is coupled |
 | Workshop, the robot awake | `HD/STATION/ROBOTAWAKE.PNG` | optional: the workshop's picture with the robot on its feet |
+| Workshop, the robot out | `HD/STATION/ROBOTGONE.PNG` | optional: the workshop's picture without the robot, a clean patch in the dust where it sat; until it's painted, a borrowed room (never the picture with the robot in it) |
 | Gate hall, the plate open | `HD/STATION/GATEOPEN.PNG` | optional: the gate hall's picture with the round plate open |
 | Long gallery, a plate open | `HD/STATION/GALLERYOPEN.PNG` | optional: the gallery's picture with the third plate on the left open |
 | Machine room, broken | `HD/STATION/MACHINEBROKEN.PNG` | optional: the machine room's picture with the machine a dark, rusting heap |

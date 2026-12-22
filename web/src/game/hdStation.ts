@@ -73,6 +73,7 @@ export type StationSlot =
   | "GALLERYOPEN"
   | "MACHINEBROKEN"
   | "ROBOTAWAKE"
+  | "ROBOTGONE"
   | "GATEON"
   | "QUARTERSON"
   | "CISTERNON"
@@ -90,8 +91,8 @@ const OLD_NAMES: Record<string, StationSlot> = { NEAR: "STEP1", FAR: "STEP4" };
 export interface StationLook {
   /** the machine (station.ts stationState: 0 untouched, 1 used, 2 sealed, 3 broken) */
   machine: 0 | 1 | 2 | 3;
-  /** the robot is awake */
-  robot?: boolean;
+  /** the robot is awake, or out (on a job, or for good) */
+  robot?: boolean | "away";
   /** the generator runs: light in the rooms upstairs */
   power?: boolean;
   /** the main line is coupled: light on the way down, and below */
@@ -102,11 +103,11 @@ export interface StationLook {
 export const NEW_LOOK: StationLook = { machine: 0 };
 export const stationLook = (mem: GameMemory): Required<StationLook> => {
   const s = stationState(mem);
-  return { machine: s?.machine ?? 0, robot: s?.robot === 3, power: !!s?.power, main: !!s?.main, deep: (stationRoom(mem) ?? 0) >= DEEP_FROM };
+  return { machine: s?.machine ?? 0, robot: s?.robotAway ? "away" : !!s?.robotAwake, power: !!s?.power, main: !!s?.main, deep: (stationRoom(mem) ?? 0) >= DEEP_FROM };
 };
 
 /** When a room's later look is what you see. */
-export type StationWhen = { machine: 1 | 3 } | { robot: true } | { power: true } | { main: true };
+export type StationWhen = { machine: 1 | 3 } | { robot: true | "away" } | { power: true } | { main: true };
 
 /** A lamp: where it is, how far its light reaches (room pixels), how much brighter it makes what's next to it, its colour, and how big it is itself (0: only its light). */
 export type Lamp = readonly [x: number, y: number, reach: number, power: number, colour: keyof typeof LIGHT, size: number];
@@ -134,7 +135,7 @@ export interface StationSlotInfo {
   ways: string;
   /** the profile's room that stands in until it's painted, and how it's aged */
   standIn?: { sal: "SIET" | "PALACE" | "HARK"; section: number; colour: number; light: number; tint: [number, number, number] };
-  /** the same room, seen instead of that slot when the machine is in that state, once the robot is awake, or with the power or the main line on */
+  /** the same room, seen instead of that slot when the machine is in that state, once the robot is awake or out, or with the power or the main line on */
   later?: { of: StationSlot } & StationWhen;
   /** until it's painted: the lamps that are lit in that slot's picture */
   lamps?: StationLamps;
@@ -439,6 +440,17 @@ export const STATION_SLOTS: StationSlotInfo[] = [
     relit: { colour: 1, light: 1.12, tint: [1.04, 1, 0.95] },
     later: { of: "ROBOT", robot: true },
   },
+  {
+    slot: "ROBOTGONE",
+    name: "Workshop, the robot out",
+    room: ROOM.robot,
+    views: null,
+    section: section(ROOM.robot),
+    where: "the workshop while the robot is out on a job, or once it's gone",
+    about: "the same workshop without the robot: against the far wall where it sat there's only a clean patch in the dust in the shape of a sitting man, larger than a man, and big footprints lead from it across the floor to the doorway; the hand tools lie on the bench in a perfect row, in order of size",
+    ways: STAYS,
+    later: { of: "ROBOT", robot: "away" },
+  },
   // with the generator running
   {
     slot: "GATEON",
@@ -660,13 +672,13 @@ export const SHARED_CAVES: ReadonlySet<number> = new Set(
 const onLevel = (s: StationSlotInfo, look: StationLook) => s.section === null || !SHARED_CAVES.has(s.section) || isDeep(s) === !!look.deep;
 /** A later look's time has come. */
 const isNow = ({ later }: StationSlotInfo, look: StationLook) =>
-  !!later && ("machine" in later ? later.machine === look.machine : "robot" in later ? !!look.robot : "power" in later ? !!look.power : !!look.main);
+  !!later && ("machine" in later ? later.machine === look.machine : "robot" in later ? (look.robot ?? false) === later.robot : "power" in later ? !!look.power : !!look.main);
 /** The look a card or a test needs to see that slot. */
 export const lookFor = (s: StationSlotInfo): StationLook => {
   const deep = isDeep(s);
   if (!s.later) return { machine: 0, deep };
   if ("machine" in s.later) return { machine: s.later.machine, power: true, deep };
-  return "robot" in s.later ? { machine: 0, robot: true, deep } : { machine: 0, power: true, main: "main" in s.later, deep };
+  return "robot" in s.later ? { machine: 0, robot: s.later.robot, deep } : { machine: 0, power: true, main: "main" in s.later, deep };
 };
 
 /** The rooms and views as you first see them, without the looks they take later. */
@@ -757,6 +769,8 @@ export function pictureFor<F extends { path: string }>(files: readonly F[], slot
     const from = before ? { file: before, how: {} } : roomOf(base);
     return from && { file: from.file, how: { ...from.how, lamps: s.lamps } };
   }
+  // (the room's own picture has the robot in it)
+  if (isEmptied(s)) return asIs ?? roomOf(base);
   if (s.opens) {
     // the same room with its light on, when it is
     const lit = STATION_SLOTS.find((o) => o.lamps && o.later!.of === base.slot && (s.powered || isNow(o, look)));
@@ -957,9 +971,11 @@ export function standInPicture(file: { path: string; blob: Blob }, slot: Station
   return p;
 }
 
+/** The workshop without its robot: never shown by the picture that has the robot in it. */
+const isEmptied = (o: StationSlotInfo) => !!o.later && "robot" in o.later && o.later.robot === "away";
 /** The slot whose picture a room shows: a later look only when there's a picture of it (or one can be made); an open plate goes before the light. */
 export function slotShown(files: readonly { path: string }[], s: StationSlotInfo, look: StationLook): StationSlotInfo {
-  return STATION_SLOTS.find((o) => o.later?.of === s.slot && isNow(o, look) && pictureFor(files, o.slot, look)) ?? s;
+  return STATION_SLOTS.find((o) => o.later?.of === s.slot && isNow(o, look) && (isEmptied(o) || pictureFor(files, o.slot, look))) ?? s;
 }
 
 /** The slot of the station's room (or view from outside) you see, and whether the profile has its own picture of it. */
@@ -969,7 +985,7 @@ export function slotOf(files: readonly { path: string }[], at: { room: number; b
   const s = slotShown(files, main, look);
   // (a later look made from the profile's picture of the room is still that picture, and so is a step cut out of the picture from further away)
   const from = s.step ? stepSource(files, s.step) : null;
-  return { slot: s.slot, own: !!stationPicture(files, s.slot) || (!!s.later && !!stationPicture(files, s.later.of)) || (!!from && from.step > s.step!) };
+  return { slot: s.slot, own: !!stationPicture(files, s.slot) || (!!s.later && !isEmptied(s) && !!stationPicture(files, s.later.of)) || (!!from && from.step > s.step!) };
 }
 
 /** …of the room you're in (or its door), from the game's memory; null when you're not in the station. */

@@ -86,6 +86,7 @@ import { parsePlaces, PLACES_PATH, type PackPlace } from "../engine/places";
 import { HOME_KEY, SLOT } from "../engine/spareSlot";
 import { SpareLive, type SpareView } from "../game/spareLive";
 import { ROOM_NAMES, stationDo, stationSeen, stationVisit, TALKERS, type StationChoice, type StationVisit } from "../engine/station";
+import { keepFind, type StationWorld } from "../engine/robot";
 import { leadsOn, spotAt, stationSpots, type StationSpot } from "../engine/stationSpots";
 import { slotNow } from "../game/hdStation";
 import { putStationFigure } from "../game/stationFigure";
@@ -305,7 +306,7 @@ export function GameLive(props: {
   /** a meeting is open (the Game tab then hides its own "paused" button) */
   onMeeting: (open: boolean) => void;
   /** the old station: on your map (its pictures are worth loading), and what you see now (they're used) */
-  onStation?: (s: { found: boolean; inView: boolean; machine: 0 | 1 | 2 | 3; robot: boolean; power: boolean; main: boolean; deep: boolean }) => void;
+  onStation?: (s: { found: boolean; inView: boolean; machine: 0 | 1 | 2 | 3; robot: boolean | "away"; power: boolean; main: boolean; deep: boolean }) => void;
   /** what goes into each frame of the game before it's shown (the station's figure on the map screen; `out` is a copy of `frame`), or null */
   onFramePatch?: (patch: FramePatch | null) => void;
   /** HD pictures are on (the meetings' own pictures are shown then) */
@@ -376,7 +377,7 @@ export function GameLive(props: {
   const stationFoundNow = !!station?.found;
   const stationInViewNow = !!station?.inView;
   const machineNow = station?.machine ?? 0;
-  const robotNow = !!station?.robot;
+  const robotNow = station?.robot ?? false;
   const powerNow = !!station?.power;
   const mainNow = !!station?.main;
   const deepNow = !!station?.deep;
@@ -679,6 +680,8 @@ export function GameLive(props: {
   const events = useMemo(() => (eventsText ? parseEventRules(eventsText) : { rules: DEFAULT_EVENTS, problems: [] as string[] }), [eventsText]);
   const rulesRef = useRef(events.rules);
   rulesRef.current = events.rules;
+  /** what the station's robot searches: the desert as it is, the meetings' rules, the quest log */
+  const stationWorld = (): StationWorld => ({ map: mapRef.current, rules: rulesRef.current, done: footMaps.current.done });
   // (the profile's own rules may still be on their way: nothing about the station is decided before)
   const rulesReady = useRef(false);
   rulesReady.current = !eventsFile || eventsText !== null;
@@ -836,7 +839,7 @@ export function GameLive(props: {
 
   /** Each reading in the old station: the room you're in; its page opens by itself the first time you're there. */
   const stationRoomNow = (mem: GameMemory, onMap: boolean) => {
-    const v = onMap ? null : stationVisit(mem, rulesRef.current.station, rulesRef.current.charisma);
+    const v = onMap ? null : stationVisit(mem, rulesRef.current.station, rulesRef.current.charisma, stationWorld());
     setStationHere((was) => (was?.room === v?.room ? was : v ? { room: v.room, name: v.name } : null));
     if (!v) {
       stationSince.current = null;
@@ -858,7 +861,7 @@ export function GameLive(props: {
     if (!link || meetingRef.current || stationPageRef.current) return;
     props.pause();
     const got = await link.snapshot();
-    const v = got ? stationVisit(got.mem, rulesRef.current.station, rulesRef.current.charisma) : null;
+    const v = got ? stationVisit(got.mem, rulesRef.current.station, rulesRef.current.charisma, stationWorld()) : null;
     if (!got || !v) {
       props.resume();
       return;
@@ -881,15 +884,17 @@ export function GameLive(props: {
     const page = stationPage;
     if (!page || !link || c.blocked) return;
     const got = await link.snapshot();
-    const now = got ? stationVisit(got.mem, rulesRef.current.station, rulesRef.current.charisma) : null;
+    const now = got ? stationVisit(got.mem, rulesRef.current.station, rulesRef.current.charisma, stationWorld()) : null;
     if (!got || !now?.choices.some((x) => x.id === c.id && !x.blocked)) {
       setStationPage({ ...page, lines: [...page.lines, "The game's memory can't be read right now: nothing was changed."] });
       return;
     }
     const before = got.mem.clone();
-    const text = stationDo(got.mem, rulesRef.current.station, c.id, events.rules.charisma);
+    const world = stationWorld();
+    const text = stationDo(got.mem, rulesRef.current.station, c.id, events.rules.charisma, undefined, world);
     const n = await link.writeChanges(before, got.mem);
-    const after = n < 0 ? page.visit : stationVisit(got.mem, rulesRef.current.station, rulesRef.current.charisma) ?? page.visit;
+    if (n >= 0) keepFind(got.mem, world);
+    const after = n < 0 ? page.visit : stationVisit(got.mem, rulesRef.current.station, rulesRef.current.charisma, stationWorld()) ?? page.visit;
     setStationPage({ visit: after, looks: looksOf(got.mem, after), lines: [...page.lines, n < 0 ? "The game's memory couldn't be written: nothing was changed." : text] });
   };
 

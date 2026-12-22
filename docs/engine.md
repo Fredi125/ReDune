@@ -921,8 +921,9 @@ nothing, and saved with the game.
 | 0xBC5D | 1 | waterings (low half), victories the machine gave (high half) |
 | 0xBC5E | 12 | hours (DS:2) when the gallery or the dial, the pump, the weather room, the seedlings, the machine and the press are ready again (0 = now) |
 | 0xBC6A | 1 | flags: 1 the stairs climbed, 2 the blue water shared, 4 something knocked back, 8 the satchel found, 0x10 the main line, 0x20 the third pipe, 0x40 the press |
-| 0xBC6B | 1 | the robot's parts: 1 heart, 2 arm, 4 eye |
-| 0xBC6C | 2 | free, for what the robot does once it's awake |
+| 0xBC6B | 1 | the robot: its parts (1 heart, 2 arm, 4 eye), 8 it has been awake, 0x70 its job (1 search, 2 fortress, 3 water), 0x80 Thufir has asked it |
+| 0xBC6C | 1 | the day it's back (the game's day, low byte) |
+| 0xBC6D | 1 | its story: 1 / 2 / 4 what it remembers (glass, globe, moulds), 0x18 how it ended (1 let go, 2 sent in to the machine), 0xE0 trips with water |
 
 Older saves are brought up to date as they're opened, in either tab,
 wherever Paul is (`update`), and what was done stays done: version 1 had
@@ -1004,7 +1005,7 @@ steps never leave the place you came from. Its store is empty at first.
   each from the closest sietch with one to spare, in any order. With the
   third it wakes, and that costs 10 charisma as the game shows it
   (`robotWoken`, −20 raw): machines like it were outlawed long ago. What it
-  does from there is still open.
+  does from there: "The robot" below.
 * **The machine room.** The machine speaks of what you did with the teeth; the
   Fremen with you stay outside. ASK IT FOR A VICTORY, every 5 days: 40–60 %
   of the closest Harkonnen garrison marches into the desert, charisma −6;
@@ -1032,6 +1033,36 @@ hands):
    ornithopter (1000 kg), a laser gun (a krys knife and 400 kg), a weirding
    module (2 laser guns and 800 kg). It goes into the station's store.
 
+**The robot** (`engine/robot.ts`), once it's awake. It takes one job at a
+time and is away for days; the workshop stands empty until it's back
+(HEAR ITS REPORT).
+
+* **SEND IT TO SEARCH** (3–4 days): it finds one permanent spot you haven't
+  met yet (a cistern where it's green, a spice blow from GameStage 0x4F, a
+  botanists' camp) by one of the four sietches closest to the station that
+  has room for one, within the game's limits (`spotOpen`), where a quest's
+  path from there would end (`layPath`). It goes into the quest log like a
+  spot met on foot. It never finds the Reverend Mothers, and never shows a
+  place.
+* **SEND IT TO A FORTRESS** (4–5 days): at the closest place the Harkonnens
+  hold it breaks 2–4 laser guns, 1–2 ornithopters and 1–2 harvesters, free
+  ones first, then out of the garrison's hands. No man is hurt. 20 % of the
+  time it's seen and comes home without its arm: another ornithopter mends
+  it, without costing charisma again.
+* **SEND IT WITH WATER** (2 days): charisma +2 as shown (`robotWater`) for
+  each of the first five trips: what waking it cost.
+* **At home** it does the station's work when there aren't `crew` men there
+  (`hands`, `robotWorked`); troops of yours that are there lose 5 motivation
+  each time.
+
+*Who won?* In the glass hall, the globe and the hall of moulds FETCH THE
+ROBOT gives it a memory back (Thufir, with Paul, can shake one loose, once).
+With all three it knows what the machine wants for what it lends: the robot,
+the pattern of the ninety-nine moulds. Then LET IT GO (for good; charisma +5,
+`robotFreed`, ten seedlings for the station's store) or, once you've been in
+the machine's room, SEND IT IN: the machine is broken as by an atomic, and
+the robot with it.
+
 A room's page opens by itself the first time, later with 🔎 Look round.
 **The pictures can be clicked** in the Play tab (`engine/stationSpots.ts`):
 the ways on, what the choices are about (a click makes a harmless one at
@@ -1051,7 +1082,9 @@ Paul isn't inside. The numbers, WORLD/EVENTS.JSON `station`:
     "storm": [15, 30], "weather": 4, "waterings": 3, "bulbs": [4, 6], "seeds": 4,
     "satchel": [1, 2], "climb": 79, "teeth": [3, 5], "blue": [20, 40], "victory": [40, 60], "ask": 5, "asks": 3, "morale": 15,
     "crew": 30, "flood": [30, 50], "field": 30, "feed": 2, "worm": 25, "work": 2,
-    "press": { "harvester": 400, "ornithopter": 1000, "laser": 400, "weirding": 800 } } }
+    "press": { "harvester": 400, "ornithopter": 1000, "laser": 400, "weirding": 800 },
+    "robot": { "search": [3, 4], "fortress": [4, 5], "water": 2, "trips": 5, "seen": 20, "grudge": 5, "seeds": 10,
+               "breaks": { "lasers": [2, 4], "ornithopters": [1, 2], "harvesters": [1, 2] } } } }
 ```
 
 **Its pictures** (`game/hdStation.ts`, `HD/STATION/<SLOT>.PNG`). The game
@@ -1065,7 +1098,8 @@ different later keeps its section byte and gets another file
 (`StationLook`): GATEON, QUARTERSON, CISTERNON and HANGARON once the
 generator runs; GALLERYON, SHAFTON, WORMHALLON, GLASSON, GLOBEON and
 MOULDSON once the main line is coupled; GATEOPEN and GALLERYOPEN once the
-machine was used, MACHINEBROKEN, ROBOTAWAKE. Until they're painted they're
+machine was used, MACHINEBROKEN, ROBOTAWAKE, ROBOTGONE (the workshop while
+the robot is out). Until they're painted they're
 made from the room's own picture (`pictureFor`): its lamps are lit
 (`lightPixels`: each has a place, a reach and a colour; what's near gets
 brighter in that colour, the corners stay dark), and `openPlate` draws the
@@ -1317,6 +1351,16 @@ Harkonnens') or, with Paul's powers (DS:0x1176 ≥ 2), CONTACT FREMEN TROOPS,
 SEE SPICE DENSITY (dim before GameStage 5), TAKE AN ORNITHOPTER (dim when
 none is free) and from GameStage 5 FIND PROSPECTORS. Hovering a place shows
 its name (ours).
+
+**The old station's figure** (`game/stationFigure.ts`; ours): Celimyn-Tuek
+has a rusted wall with buttresses, a tower and a gateway there instead of a
+sietch's cliff, 27×17 in ONMAP's own colours (0xA8–0xAE, 0xD3–0xD5), darker
+out of Paul's reach like the game's figures. In the Play tab it's the
+place's marker. In the Game tab the original has drawn its sietch into the
+frame already: `putStationFigure` looks for that sprite (0x7A / 0x7F) where
+the place is, through fades and up to 20 pixels off while the map scrolls,
+and swaps only the pixels that really show it, so the pointer, boxes and
+Paul's marker stay on top. Nothing in the game's memory or files changes.
 
 **The globe** (the globe button, loc_0B8C6; drawn by @0xB827): in fb1 the
 ground 0xF0, the ring (FRESK 2 at (91,20)), the planet (entry 23) and the

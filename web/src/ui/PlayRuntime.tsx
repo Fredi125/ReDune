@@ -7,6 +7,7 @@
  */
 import { ensureStation, ROOM_NAMES, stationDo, stationFound, stationInView, stationRumour, stationSeen, stationVisit, TALKERS, type StationChoice, type StationVisit } from "../engine/station";
 import { gatewayFrom, leadsOn, spotAt, stationSpots, type StationSpot } from "../engine/stationSpots";
+import { keepFind, type StationWorld } from "../engine/robot";
 import { NEW_LOOK, slotNow, slotOf, stationLook } from "../game/hdStation";
 import { useStationHd } from "./useStationHd";
 import { bindWorld, reportText } from "../engine/hourly";
@@ -907,6 +908,8 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
     bump();
   };
   const roomTitle = (room: number) => (ROOM_NAMES[room] ?? "The old station").replace(/^./, (c) => c.toUpperCase());
+  /** what the station's robot searches: the desert, the meetings' rules, the quest log */
+  const stationWorld = (): StationWorld => ({ map: travel?.map ?? null, rules: events.rules, done: footMaps.current.done });
   /** What the old station's room holds, as a line of the log (its page won't open by itself again). */
   const looked = (v: StationVisit): Said => {
     if (mem) stationSeen(mem, v.room);
@@ -914,7 +917,7 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
     return { who: roomTitle(v.room), text: v.text, note: v.first ? "(the old station, from your profile: not in the original)" : undefined };
   };
   const lookRound = () => {
-    const v = mem && stationVisit(mem, events.rules.station, events.rules.charisma);
+    const v = mem && stationVisit(mem, events.rules.station, events.rules.charisma, stationWorld());
     if (!v) return;
     setTalk(null);
     setLog([looked(v)]);
@@ -924,7 +927,9 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
   };
   const stationChoice = (c: StationChoice) => {
     if (!mem) return;
-    const text = stationDo(mem, events.rules.station, c.id, events.rules.charisma);
+    const world = stationWorld();
+    const text = stationDo(mem, events.rules.station, c.id, events.rules.charisma, undefined, world);
+    keepFind(mem, world);
     setLog((g) => [...g, { who: "Paul", text: "", you: true, note: c.blocked ? `${c.action.toLowerCase()}: ${c.blocked}` : c.action.toLowerCase() }, ...(c.blocked ? [] : [{ who: roomTitle(place(mem).room), text }])]);
     if (!c.blocked) {
       tell(text);
@@ -971,7 +976,7 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
     const speaker = r.moved ? r.arrive : r.leave;
     if (speaker) setScript(speaker.id);
     // a room of the old station: what's there, by itself the first time (LOOK ROUND after that)
-    const visit = speaker ? null : stationVisit(mem, events.rules.station, events.rules.charisma);
+    const visit = speaker ? null : stationVisit(mem, events.rules.station, events.rules.charisma, stationWorld());
     if (visit?.first) out.push(looked(visit));
     setMenu(speaker ? { kind: "talk", id: speaker.id } : visit?.first ? { kind: "station" } : { kind: "walk" });
     setMenuPageNo(0);
@@ -1028,7 +1033,7 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
   const clickSpot = (s: StationSpot) => {
     if (!mem || talk?.asking || busy) return;
     if (s.way && leadsOn(mem, s)) return go(s.way);
-    const v = stationVisit(mem, events.rules.station, events.rules.charisma);
+    const v = stationVisit(mem, events.rules.station, events.rules.charisma, stationWorld());
     const act = v?.choices.find((c) => c.id === s.act);
     if (act) return stationChoice(act);
     setTalk(null);
@@ -1448,7 +1453,7 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
   const stopTalking = () => {
     setTalk(null);
     // someone spoke as you walked into a room of the old station: now what's there
-    if (mem && stationVisit(mem, events.rules.station, events.rules.charisma)?.first) return lookRound();
+    if (mem && stationVisit(mem, events.rules.station, events.rules.charisma, stationWorld())?.first) return lookRound();
     setMenu({ kind: "walk" });
     setMenuPageNo(0);
   };
@@ -1608,7 +1613,7 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
     return [...items.slice(p * per, p * per + per), strItem({ str: STR_OTHERS, cmd: "others" }, () => setMenuPageNo((n) => n + 1))];
   };
   /** the old station's room you're in (null: elsewhere, or at its door) */
-  const station = mem ? stationVisit(mem, events.rules.station, events.rules.charisma) : null;
+  const station = mem ? stationVisit(mem, events.rules.station, events.rules.charisma, stationWorld()) : null;
   const menuItems: MenuItem[] = !mem
     ? []
     : menu.kind === "ended"

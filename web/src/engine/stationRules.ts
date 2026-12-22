@@ -51,6 +51,23 @@ export interface StationRules {
   /** the press: kg of spice for each piece, and days between two */
   press: { harvester: number; ornithopter: number; laser: number; weirding: number };
   work: number;
+  robot: RobotRules;
+}
+/** The robot once it's awake (robot.ts). */
+export interface RobotRules {
+  /** days it's away: searching, at a fortress, carrying water */
+  search: [number, number];
+  fortress: [number, number];
+  water: number;
+  /** trips with water that win charisma back (up to 7) */
+  trips: number;
+  /** what it breaks at the fortress, from..to; how often it's seen and loses its arm (%) */
+  breaks: { lasers: [number, number]; ornithopters: [number, number]; harvesters: [number, number] };
+  seen: number;
+  /** motivation your troops at the station lose each time it does the work there instead of men */
+  grudge: number;
+  /** seedlings it leaves you when you let it go */
+  seeds: number;
 }
 export const DEFAULT_STATION: StationRules = {
   on: true,
@@ -83,6 +100,7 @@ export const DEFAULT_STATION: StationRules = {
   worm: 25,
   press: { harvester: 400, ornithopter: 1000, laser: 400, weirding: 800 },
   work: 2,
+  robot: { search: [3, 4], fortress: [4, 5], water: 2, trips: 5, breaks: { lasers: [2, 4], ornithopters: [1, 2], harvesters: [1, 2] }, seen: 20, grudge: 5, seeds: 10 },
 };
 export const copyStation = (r: StationRules): StationRules => ({
   ...r,
@@ -98,6 +116,7 @@ export const copyStation = (r: StationRules): StationRules => ({
   victory: [...r.victory],
   flood: [...r.flood],
   press: { ...r.press },
+  robot: { ...r.robot, search: [...r.robot.search], fortress: [...r.robot.fortress], breaks: { lasers: [...r.robot.breaks.lasers], ornithopters: [...r.robot.breaks.ornithopters], harvesters: [...r.robot.breaks.harvesters] } },
 });
 
 /** WORLD/EVENTS.JSON `station`: the settings that are right; the wrong ones are reported and keep their default. */
@@ -154,6 +173,30 @@ export function readStation(v: unknown, problems: string[]): StationRules {
   num("feed", 0, 50);
   num("worm", 0, 100);
   num("work", 1, 1000);
+  if (o.robot !== undefined) {
+    const x = o.robot as Record<string, unknown> | null;
+    const t = r.robot;
+    const two = (v: unknown, hi: number, set: (v: [number, number]) => void, name: string) => {
+      if (Array.isArray(v) && v.length === 2 && int(v[0], 0, hi) && int(v[1], v[0] as number, hi)) set([v[0] as number, v[1] as number]);
+      else problems.push(`station.robot.${name} should be [from, to], whole numbers up to ${hi}`);
+    };
+    if (!x || typeof x !== "object" || Array.isArray(x)) problems.push("station.robot should be an object");
+    else
+      for (const [k, v] of Object.entries(x)) {
+        if (k === "search" || k === "fortress") two(v, 100, (n) => (t[k] = n), k);
+        else if (k === "breaks") {
+          if (!v || typeof v !== "object" || Array.isArray(v)) problems.push("station.robot.breaks should be an object");
+          else
+            for (const [b, n] of Object.entries(v as Record<string, unknown>))
+              if (b in t.breaks) two(n, 50, (q) => (t.breaks[b as keyof typeof t.breaks] = q), `breaks.${b}`);
+              else problems.push(`station.robot.breaks: unknown setting "${b}"`);
+        } else if (k === "water" || k === "trips" || k === "seen" || k === "grudge" || k === "seeds") {
+          const [lo, hi] = { water: [1, 100], trips: [0, 7], seen: [0, 100], grudge: [0, 100], seeds: [0, 100] }[k];
+          if (int(v, lo, hi)) t[k] = v as number;
+          else problems.push(`station.robot.${k} should be a whole number from ${lo} to ${hi}`);
+        } else problems.push(`station.robot: unknown setting "${k}"`);
+      }
+  }
   if (o.press !== undefined) {
     const x = o.press as Record<string, unknown> | null;
     if (!x || typeof x !== "object" || Array.isArray(x)) problems.push("station.press should be an object");

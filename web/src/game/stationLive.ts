@@ -42,8 +42,8 @@ export interface StationLiveView {
   inView: boolean;
   /** the machine (station.ts stationState): some rooms look different by it */
   machine: 0 | 1 | 2 | 3;
-  /** the robot is awake: the workshop looks different */
-  robot: boolean;
+  /** the robot is awake, or out: the workshop looks different */
+  robot: boolean | "away";
   /** the generator runs; the main line is coupled: there's light */
   power: boolean;
   main: boolean;

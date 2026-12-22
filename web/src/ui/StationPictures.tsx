@@ -71,8 +71,8 @@ const PLACES = (() => {
 })();
 
 /** One slot for each of the looks the cards show (hdStation.ts `lookFor`): the rooms upstairs and below, and as they are later. */
-const LOOKS = (["GATE", "SHAFT", "GATEON", "GALLERYON", "SHAFTON", "GATEOPEN", "MACHINEBROKEN", "ROBOTAWAKE"] as const).map((slot) => lookFor(stationSlot(slot)!));
-const lookKey = (l: StationLook) => [l.machine, !!l.robot, !!l.power, !!l.main, !!l.deep].join();
+const LOOKS = (["GATE", "SHAFT", "GATEON", "GALLERYON", "SHAFTON", "GATEOPEN", "MACHINEBROKEN", "ROBOTAWAKE", "ROBOTGONE"] as const).map((slot) => lookFor(stationSlot(slot)!));
+const lookKey = (l: StationLook) => [l.machine, l.robot ?? false, !!l.power, !!l.main, !!l.deep].join();
 
 /** The cards, in the order the player comes to see them. */
 const GROUPS: { name: string; about: string; has: (s: StationSlotInfo) => boolean }[] = [
@@ -89,7 +89,7 @@ const GROUPS: { name: string; about: string; has: (s: StationSlotInfo) => boolea
   },
   {
     name: "Later",
-    about: "After the machine was used or broken, and with the robot awake. Optional: until you paint one, it's made from the picture you have of the room.",
+    about: "After the machine was used or broken, and with the robot awake or out. Optional: until you paint one, it's made from the picture you have of the room.",
     has: (s) => !!s.later && ("machine" in s.later || "robot" in s.later),
   },
 ];
@@ -241,7 +241,8 @@ export function StationPictures(props: { source: AssetSource }) {
   const madeFrom = (s: StationSlotInfo): string | null => {
     const step = s.step ? stepSource(all, s.step) : null;
     if (step) return step.zoom > 1 ? `not painted: cut out of “${stationSlot(`STEP${step.step}`)!.name}”` : `not painted: your picture “${stationSlot(`STEP${step.step}`)!.name}”`;
-    if (!s.later || !pictureFor(all, s.slot, lookFor(s))) return null;
+    // (the workshop without its robot is never made from the picture with the robot in it: a room stands in)
+    if (!s.later || ("robot" in s.later && s.later.robot === "away") || !pictureFor(all, s.slot, lookFor(s))) return null;
     return s.lamps ? "not painted: the room's picture with its lamps lit" : s.relit ? "not painted: the room's picture, a little brighter" : "not painted: made from the room's picture";
   };
 

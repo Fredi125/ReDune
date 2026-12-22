@@ -47,7 +47,7 @@ dune1992-re/
 │   ├── src/codecs/         ← TS ports: compression, sprite, sal, text, voc, map, font, dialogue, condit, conditVM, save, globdata, dat, hnm, herad, tablat, palette, lop, portrait (validated vs Python)
 │   ├── src/ui/             ← Game, Sprites, Rooms, Map, Font, Text, Audio, Music, Video, Story, Play, SaveEditor, ConditStudio, Archive
 │   ├── src/game/           ← Game tab: DOSBox boot (emulators pkg), WebGL filters, audio, input, file loading, live memory link
-│   ├── src/engine/         ← the game's logic rebuilt (Play tab): memory, world (walk), events (leave/arrive), talk, lines, actions, story (chapters, book), smuggler (shop, bills), travel (map, flying), places (new places from packs), desert (on foot), troops, encounters (desert meetings), villages (village squares: market day, a sick child), station (the old testing station), panel (menus, compass, dial), globe (map screen, globe, results), density (SEE SPICE DENSITY), mapTroops (troops on the map), troopTalk (FIND PROSPECTORS, troop contacts), troopOrders (occupation, equipment, moving troops), hourly + troopWork (the hourly update), emperor (shipments, messages), raids, news, ending, music (songs, sounds), random, scene, text
+│   ├── src/engine/         ← the game's logic rebuilt (Play tab): memory, world (walk), events (leave/arrive), talk, lines, actions, story (chapters, book), smuggler (shop, bills), travel (map, flying), places (new places from packs), desert (on foot), troops, encounters (desert meetings), villages (village squares: market day, a sick child), station + robot (the old testing station), panel (menus, compass, dial), globe (map screen, globe, results), density (SEE SPICE DENSITY), mapTroops (troops on the map), troopTalk (FIND PROSPECTORS, troop contacts), troopOrders (occupation, equipment, moving troops), hourly + troopWork (the hourly update), emperor (shipments, messages), raids, news, ending, music (songs, sounds), random, scene, text
 │   └── test/codecs.test.ts ← Byte-for-byte cross-check against lib/ using gamedata (83 checks)
 ├── docs/               ← Technical documentation
 │   ├── save_format.md      ← Complete save file map
@@ -663,7 +663,7 @@ python3 tools/condit_decompiler.py samples/CONDIT.HSQ --chains
   an abandoned botanical station you walk through like the palace: place
   kind 0x1F, whose layout word DS:0x1402 (0x134C in the EXE, not saved)
   points at sixteen room records of ours at DS:0xBC09 in the saved spare
-  bytes 0xBC06..0xBC6D ("RS", version 4; 2 left, for the robot), which also
+  bytes 0xBC06..0xBC6D ("RS", version 4, all used), which also
   hold its state, so it goes with the save (`update` brings versions 1–3 up
   to date). ⚠ Room 2 is the cistern, the gate hall 4: the game seats troops
   in room 2 and their leader stops you before any room above 3 (DIALOGUE
@@ -678,8 +678,14 @@ python3 tools/condit_decompiler.py samples/CONDIT.HSQ --chains
   room: a thinking machine (a victory every 5 days for charisma −6, sealed,
   or broken with an atomic, which ends the storms); left of the worm hall the
   glass hall and the globe, right the hall of moulds and the workshop with a
-  robot to mend (harvester + ornithopter + laser gun, charisma −10; its quest
-  arcs are still to be decided with the user); the cistern's pump fills
+  robot to mend (harvester + ornithopter + laser gun, charisma −10); the
+  **robot** awake (`engine/robot.ts`) goes out on one job at a time: search
+  (3–4 days: one permanent spot not met yet, into the quest log), fortress
+  (4–5 days: breaks laser guns, ornithopters, harvesters; 20 % it loses its
+  arm), water to the villages (2 days, charisma +2 shown, five times), and at
+  home it does the 30 men's work (troops there −5 motivation); its story
+  "Who won?": three memories (glass, globe, moulds; Thufir one), then let it
+  go or send it in to break the machine; the cistern's pump fills
   the two closest wind-traps every 3 days. **Work for a troop there** (30 men
   and what they brought): couple the main line (light below), clear the third
   pipe → flood the deep sand every 3 days (spice density +30–50, a worm
@@ -689,14 +695,18 @@ python3 tools/condit_decompiler.py samples/CONDIT.HSQ --chains
   put over the sietch's caves and views only while the station is what you
   see; a room not painted borrows one of the profile's, aged; later looks
   `<ROOM>ON` with the power / main line, GATEOPEN / GALLERYOPEN /
-  MACHINEBROKEN by the machine's state, ROBOTAWAKE, made from the room's
+  MACHINEBROKEN by the machine's state, ROBOTAWAKE / ROBOTGONE, made from the room's
   picture until painted: `pictureFor`, `lightPixels`; STEP1–STEP4 from
   outside), clickable in both tabs
   (`stationSpots`, areas of the Remaster pack's pictures), Rooms tab → 🏚 Old station
   (`ui/StationPictures.tsx`: switch, plan, template, prompt, add); the
   Game tab puts it into the running original (`game/stationLive.ts`,
   nothing written when DS:0x1402 isn't 0x134C or ours; checked with a
-  stand-in EXE, not the real game yet). `profiles.ts` `isHdFile` knows
+  stand-in EXE, not the real game yet). **On the map screens** it has a
+  figure of its own instead of a sietch's cliff (`game/stationFigure.ts`,
+  27×17 in ONMAP's colours, dimmed out of reach): a marker in the Play tab,
+  swapped into the original's frame in the Game tab (`putStationFigure`,
+  `FramePatch`). `profiles.ts` `isHdFile` knows
   every HD folder now (`HD_FOLDER_FILES`): village squares, quest people,
   new places' pictures and the camp's looks used to be lost when a pack
   was loaded or shared.
@@ -708,6 +718,10 @@ python3 tools/condit_decompiler.py samples/CONDIT.HSQ --chains
   `ui/QuestScreen.tsx`; Play tab in the menu itself, Game tab drawn over the
   paused game in the colours its panel has). Still open: things to click in
   the meetings' pictures like the station's (`engine/stationSpots.ts`).
+- [ ] **The robot's third ending, "Hand it over"** (user, Dec 2026: wait, it
+  might break lots of game mechanics): the machine gets its pattern back and
+  the ninety-nine moulds close. Needs a design with the user before it's
+  built (`engine/robot.ts`; the ending has two bits, value 3 is free).
 - [ ] Stage 2: own emulator core with replacement gfx/music/sound drivers + a
   harness that diffs against the original. Stage 3: HD presentation. Stage 4:
   gradual logic port.

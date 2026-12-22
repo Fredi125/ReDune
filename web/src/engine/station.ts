@@ -47,16 +47,34 @@
  * people and a globe of what Arrakis was, to the right the moulds of its
  * hands and, in the botanists' workshop, the last of them. That robot can be
  * mended with a harvester, an ornithopter and a laser gun. It wakes, and what
- * it does from there on is still to come: it asks for work, and two bytes
- * are left for it (`SPARE`).
+ * it does from there on is in robot.ts: it goes out for days on four kinds of
+ * work, and has a story that ends for good.
  */
 import { trainable } from "./council";
-import { CHANI, companions, DEFAULT_DEEDS, doDeed, HARAH, STILGAR, type Deed, type DeedRules } from "./deeds";
+import { CHANI, companions, DEFAULT_DEEDS, doDeed, HARAH, STILGAR, THUFIR, type Deed, type DeedRules } from "./deeds";
 import { drankWaterOfLife } from "./desert";
 import { refreshPopulations, WATER, WATER_MAX } from "./encounters";
 import { harkonnenHeld } from "./mapInfo";
 import type { GameMemory } from "./memory";
 import { random } from "./random";
+import {
+  givePart,
+  R_ARM,
+  R_EYE,
+  R_HEART,
+  robotAway,
+  robotChoices,
+  type RobotChoiceId,
+  robotDo,
+  type RobotHelp,
+  robotHome,
+  type RobotMemory,
+  robotPage,
+  robotState,
+  robotWalk,
+  robotWords,
+  type StationWorld,
+} from "./robot";
 import { HOME_RECORD, SLOT, SLOT_DS } from "./spareSlot";
 import { revealPlace } from "./story";
 import { freeEquipment, isPackPlace } from "./travel";
@@ -124,10 +142,9 @@ const ASK_AT = STATE + 13; // word: the machine can be asked again
 const PRESS_AT = STATE + 15; // word: the press is free again
 const FLAGS2 = STATE + 17; // F2_*
 const ROBOT = STATE + 18; // R_*
-/** Free, for what the robot does once it's awake. */
-export const SPARE = STATE + 19;
-export const SPARE_SIZE = 2;
-if (SPARE + SPARE_SIZE !== STATION_SIZE) throw new Error("the station's state doesn't fit");
+/** The robot's day back and its story (robot.ts, which reads and writes these three itself). */
+const ROBOT_MORE = STATE + 19;
+if (ROBOT_MORE + 2 !== STATION_SIZE) throw new Error("the station's state doesn't fit");
 
 // PICKS: each one's place
 const SIGN = 0; // the vault's sign, 0–3
@@ -157,12 +174,6 @@ const M_USED = 1;
 const M_SEALED = 2;
 const M_BROKEN = 3;
 
-// the robot: which parts it has; with all three it's awake
-const R_HEART = 1;
-const R_ARM = 2;
-const R_EYE = 4;
-const R_ALL = 7;
-
 const s16 = (v: number) => ((v & 0xffff) << 16) >> 16;
 const pick = ([lo, hi]: [number, number], rng: { rand(): number }) => lo + (rng.rand() % (hi - lo + 1));
 const at = (off: number) => STATION_DS + off;
@@ -180,7 +191,6 @@ const watered = (mem: GameMemory) => mem.u8(at(COUNTS)) & 15;
 const setWatered = (mem: GameMemory, n: number) => mem.set8(at(COUNTS), (mem.u8(at(COUNTS)) & 0xf0) | Math.min(15, n));
 const victories = (mem: GameMemory) => mem.u8(at(COUNTS)) >> 4;
 const setVictories = (mem: GameMemory, n: number) => mem.set8(at(COUNTS), watered(mem) | (Math.min(15, n) << 4));
-const robotAwake = (mem: GameMemory) => (mem.u8(at(ROBOT)) & R_ALL) === R_ALL;
 /** Point a room's way (1 up, 2 right, 3 down, 4 left) to `room`. */
 const setWay = (mem: GameMemory, room: number, way: number, to: number) => mem.set8(at(3 + (room - 1) * 5 + way), to);
 const setSection = (mem: GameMemory, room: number, section: number) => mem.set8(at(3 + (room - 1) * 5), section);
@@ -425,6 +435,7 @@ export type StationChoiceId =
   | "arm"
   | "eye"
   | "talk"
+  | RobotChoiceId
   | "worklist"
   | "main"
   | "pipe"
@@ -524,8 +535,11 @@ export interface StationState {
   met: boolean;
   /** the garden is in flower */
   bloom: boolean;
-  /** parts the robot has (0–3); with all three it's awake */
+  /** parts the robot has (0–3); with all three it wakes */
   robot: number;
+  /** it's awake and in the workshop; it's out on a job, or gone for good */
+  robotAwake: boolean;
+  robotAway: boolean;
   /** the main line: light in the gallery, the shaft and the worm hall */
   main: boolean;
   /** the third pipe runs down to the deep sand */
@@ -548,6 +562,8 @@ export function stationState(mem: GameMemory): StationState | null {
     met: seen(mem, ROOM.machine),
     bloom: has(mem, F_BLOOM),
     robot: ROBOT_PARTS.filter((p) => mem.u8(at(ROBOT)) & p.bit).length,
+    robotAwake: robotState(mem).awake && !robotAway(mem),
+    robotAway: robotAway(mem),
     main: has2(mem, F2_MAIN),
     pipe: has2(mem, F2_PIPE),
     press: has2(mem, F2_PRESS),
@@ -576,11 +592,18 @@ function takeThere(mem: GameMemory, i: number): void {
   }
   mem.set8(SLOT_DS + STORE + i, Math.max(0, mem.u8(SLOT_DS + STORE + i) - 1));
 }
-/** Why the station's work can't be done: not enough of your people there. */
+/** Why the station's work can't be done: not enough of your people there (and the robot isn't home to do it for them). */
 function hands(mem: GameMemory, rules: StationRules): string | null {
   const men = crewMen(mem);
-  if (men >= rules.crew) return null;
+  if (men >= rules.crew || robotHome(mem)) return null;
   return men ? `it takes ${rules.crew} men, and you have ${men} here` : `it takes ${rules.crew} men, and no troop of yours is here: send one from the map`;
+}
+/** What's said when the robot did the work: your people there don't like it (their motivation goes down). */
+function robotWorked(mem: GameMemory, rules: StationRules): string {
+  if (crewMen(mem) >= rules.crew || !robotHome(mem)) return "";
+  const troops = crew(mem);
+  for (const t of troops) mem.set8(t + 0x15, Math.max(0, mem.u8(t + 0x15) - rules.robot.grudge));
+  return ` The robot did the work of ${rules.crew} men, in the dark, without a word.${troops.length && rules.robot.grudge ? ` Your people here won't stand next to it (motivation down by ${rules.robot.grudge}).` : ""}`;
 }
 /** Where the bulbs for the deep sand come from: the station's own, else the closest sietch with enough. */
 const feedFrom = (mem: GameMemory, n: number): LocationRec | null => (freeEquipment(mem, SLOT_DS)[6] >= n ? SELF : closest(mem, (l) => freeEquipment(mem, l.ds)[6] >= n));
@@ -605,7 +628,7 @@ function workList(mem: GameMemory, rules: StationRules): string {
     "Third pipe, down to the deep sand",
     "blocked, men wanted, in the cistern",
   )} ${job(has2(mem, F2_PRESS), "Press", "wants a cutting head out of a laser gun, in the hangar")} ${
-    men >= rules.crew ? `You have ${men} men here to do it.` : `It takes ${rules.crew} men: ${men ? `you have ${men} here` : "a troop has to come here, with what it needs"}.`
+    men >= rules.crew ? `You have ${men} men here to do it.` : robotHome(mem) ? "The robot can do it by itself, if it has the parts." : `It takes ${rules.crew} men: ${men ? `you have ${men} here` : "a troop has to come here, with what it needs"}.`
   }`;
 }
 
@@ -616,21 +639,8 @@ const ROBOT_PARTS = [
   { id: "eye", bit: R_EYE, part: "an eye", now: "a laser gun's crystal for an eye", action: "SCRAP A LASER GUN", i: 3, off: LASERS, one: "laser gun", why: "its crystal for an eye" },
 ] as const;
 
-/** What the robot says when Paul talks to it: it only knows what it made of the machine's story so far. */
-function robotWords(mem: GameMemory): string {
-  const m = picked(mem, MACHINE);
-  const it =
-    m === M_BROKEN
-      ? "“It's quiet next door,” it says. “It was never quiet. I don't know yet what I do in the quiet.”"
-      : m === M_SEALED
-        ? "“You shut it in,” it says. “Good. It's still counting. I can hear it through the wall.”"
-        : m === M_USED
-          ? "“You asked it for something,” it says. “It doesn't give. It lends. Did it tell you what it wants back?”"
-          : seen(mem, ROOM.machine)
-            ? "“It talks well, the one next door,” it says. “It made us so that it wouldn't have to get up.”"
-            : "“There's one behind the slab that talks better than I do,” it says. “It made us so that it wouldn't have to get up. Don't let it ask you anything.”";
-  return `${it} Then it asks what you want it to do, and waits. You have no answer for it yet. It doesn't mind waiting.`;
-}
+/** What the robot needs to know to answer (robot.ts). */
+const robotHelp = (mem: GameMemory, rules: StationRules, deeds: DeedRules, world?: StationWorld): RobotHelp => ({ rules, deeds, world, target: stormTarget(mem), machine: picked(mem, MACHINE), met: seen(mem, ROOM.machine), thufir: withPaul(mem, THUFIR) });
 
 /** What the clean round plate in the gate hall is like now. */
 function plateText(mem: GameMemory): string {
@@ -654,12 +664,14 @@ const GARDEN = [
  * What there is in the room you're in, or null outside the station (and at
  * its door). `deeds` (WORLD/EVENTS.JSON `charisma`): what waking the robot costs.
  */
-export function stationVisit(mem: GameMemory, rules: StationRules, deeds: DeedRules = DEFAULT_DEEDS): StationVisit | null {
+export function stationVisit(mem: GameMemory, rules: StationRules, deeds: DeedRules = DEFAULT_DEEDS, world?: StationWorld): StationVisit | null {
   const room = stationRoom(mem);
   if (room === null || room < 2 || room > STATION_ROOMS) return null;
   const first = !seen(mem, room);
   const power = has(mem, F_POWER);
   const c = (id: StationChoiceId, action: string, info: string, blocked: string | null = null): StationChoice => ({ id, action, info, blocked });
+  /** showing the robot this room */
+  const walk = (m: RobotMemory): StationChoice[] => [robotWalk(mem, m)].filter((x) => x !== null);
   const visit = (text: string, choices: StationChoice[] = []): StationVisit => ({ room, name: ROOM_NAMES[room], text, choices, first });
 
   switch (room) {
@@ -957,42 +969,41 @@ export function stationVisit(mem: GameMemory, rules: StationRules, deeds: DeedRu
         first
           ? "One of the round openings, big enough to go in bent. The hall behind it is so long that its far end is only a guess. Glass columns stand in it in rows, floor to ceiling, full of something clear that isn't water, and in every one hangs a harness of straps. Every harness has the shape of a man. They're all empty. The straps are worn. On the left a second opening leads on."
           : "The glass columns stand in their rows, lit from nowhere. You count them as you go past, and you never get the same number twice. The worm hall is to the right, the second opening to the left." + (has2(mem, F2_MAIN) ? " They're brighter since the main line came on, all but one, right at the end. Nobody ever ran a wire down here." : ""),
-        [c("glass", "LOOK INTO THE GLASS", ""), c("marks", "READ THE MARKS", "somebody cut them into the edge of a column")],
+        [c("glass", "LOOK INTO THE GLASS", ""), c("marks", "READ THE MARKS", "somebody cut them into the edge of a column"), ...walk("glass")],
       );
     case ROOM.globe:
       return visit(
         first
           ? "The passage comes out on a walkway over nothing. In front of you, in the dark, with nothing to hold it, a globe turns, as big as a house and lit from inside: blue seas, white clouds, green coasts, a little ice at both ends. It takes you a long time to know it. It's the mountains that do it in the end. This is Arrakis."
           : "The globe turns in the dark over its pit, blue and white and green, and doesn't make a sound. The only way is back, to the right." + (has2(mem, F2_MAIN) ? " With the main line on, the lights along its coasts have come back, thousands of them. There's one dark patch, where the palace stands." : ""),
-        [c("arrakeen", "FIND ARRAKEEN", ""), c("turn", "WATCH IT TURN", "")],
+        [c("arrakeen", "FIND ARRAKEEN", ""), c("turn", "WATCH IT TURN", ""), ...walk("globe")],
       );
     case ROOM.moulds:
       return visit(
         first
           ? "They hooked the broken winch to a slab in this wall, and the slab gave by the width of a man before the winch did. You squeeze through, and your knife is out before you understand: the people standing along both walls aren't people. They're moulds, split open like seed pods, and each of them is hollow in the shape of a man. None of the hollows has a face. On the right there's lamplight, yellow, and the smell of rust."
           : "The moulds stand open along both walls, as clean as if somebody meant to use them tomorrow. The worm hall is back through the gap on the left, the lamplight is on the right." + (has2(mem, F2_MAIN) ? " Since the main line came on a thin line of light runs round the edge of every mould. It's cold and blue, except round the last one." : ""),
-        [c("hollow", "TOUCH A HOLLOW HAND", ""), c("places", "COUNT THE MOULDS", "")],
+        [c("hollow", "TOUCH A HOLLOW HAND", ""), c("places", "COUNT THE MOULDS", ""), ...walk("moulds")],
       );
     case ROOM.robot: {
-      if (robotAwake(mem)) {
-        const alone = fremenWith(mem);
-        return visit(
-          `The robot stands by the bench where it sat for so long. It has put the tools back in order of size. It looks up when you come in, and the crystal that was a laser gun's gets a little brighter.${alone.length ? ` ${list(alone)} ${alone.length === 1 ? "doesn't" : "don't"} turn their back on it.` : ""}`,
-          [c("talk", "TALK TO IT", "it's waiting to be told what to do")],
-        );
-      }
+      const alone = fremenWith(mem);
+      const page = robotPage(mem, alone.length ? ` ${list(alone)} ${alone.length === 1 ? "doesn't" : "don't"} turn their back on it.` : "");
+      const robot = robotState(mem);
+      const work: StationChoice[] = robotChoices(mem, robotHelp(mem, rules, deeds, world));
+      if (page && (robot.parts === 7 || robot.end || robot.job)) return visit(page, [...work, ...(robotHome(mem) ? [c("talk", "TALK TO IT", "it's waiting to be told what to do")] : [])]);
       const got = ROBOT_PARTS.filter((p) => mem.u8(at(ROBOT)) & p.bit);
       const left = ROBOT_PARTS.filter((p) => !(mem.u8(at(ROBOT)) & p.bit));
       const cost = -(deeds.robotWoken ?? 0) >> 1;
       return visit(
-        first
+        page ??
+        (first
           ? "Somebody cut a doorway into the dark metal here and framed it in iron: the botanists had a workshop. Benches, lamps, tools laid out by size and rusted fast. And against the far wall sits what they were working on. It has the shape of a man, and it's the same clean dark metal as the walls, legs stretched out, head on its chest. One arm is gone, its chest is open and empty, and there's a hole where its one eye was. Every child in the Imperium knows the words: thou shalt not make a machine in the likeness of a human mind. Over the bench hangs a list in the director's small neat hand. “A heart, an arm, an eye. Then we ask it what happened here.”"
           : got.length
             ? `The robot sits against the far wall as you left it, with ${list(got.map((p) => p.now))}. Something in it has begun to tick. It still wants ${list(left.map((p) => p.part))}.`
-            : "The robot sits against the far wall, its head on its chest. The director's list still hangs over the bench: a heart, an arm, an eye.",
+            : "The robot sits against the far wall, its head on its chest. The director's list still hangs over the bench: a heart, an arm, an eye."),
         left.map((p) => {
           const from = closest(mem, (l) => freeEquipment(mem, l.ds)[p.i] > 0);
-          const wakes = left.length === 1 ? `; it's the last part: the robot wakes${cost > 0 ? `, and it costs you ${cost} charisma` : ""}` : "";
+          const wakes = robot.awake ? "; it's whole again with it" : left.length === 1 ? `; it's the last part: the robot wakes${cost > 0 ? `, and it costs you ${cost} charisma` : ""}` : "";
           return c(p.id, p.action, from ? `${p.why}, from ${from.name}'s free ones${wakes}` : "", from ? null : `no sietch on your map has ${p.one === "ornithopter" ? "an" : "a"} ${p.one} to spare`);
         }),
       );
@@ -1015,10 +1026,11 @@ function give(mem: GameMemory, l: LocationRec, off: number, n: number): number {
 
 /**
  * Do one of the visit's choices (nothing when it's blocked): what happened.
- * `deeds`: WORLD/EVENTS.JSON `charisma`.
+ * `deeds`: WORLD/EVENTS.JSON `charisma`. `world`: for the robot's search,
+ * whose find the caller keeps once the memory is written (`keepFind`).
  */
-export function stationDo(mem: GameMemory, rules: StationRules, id: StationChoiceId, deeds: DeedRules, rng: { rand(): number } = random): string {
-  const v = stationVisit(mem, rules, deeds);
+export function stationDo(mem: GameMemory, rules: StationRules, id: StationChoiceId, deeds: DeedRules, rng: { rand(): number } = random, world?: StationWorld): string {
+  const v = stationVisit(mem, rules, deeds, world);
   const choice = v?.choices.find((c) => c.id === id);
   if (!v || !choice) return "";
   if (choice.blocked) return `${choice.action}: ${choice.blocked}.`;
@@ -1026,6 +1038,8 @@ export function stationDo(mem: GameMemory, rules: StationRules, id: StationChoic
     const t = doDeed(mem, deeds, d);
     return t ? ` ${t}` : "";
   };
+  /** the robot does the station's work, not enough men being there for it */
+  const byRobot = crewMen(mem) < rules.crew && robotHome(mem);
   switch (id) {
     case "log":
       raise(mem, F_LOG);
@@ -1077,10 +1091,10 @@ export function stationDo(mem: GameMemory, rules: StationRules, id: StationChoic
       takeThere(mem, 0);
       takeThere(mem, 1);
       raise2(mem, F2_MAIN);
-      return "Your people take the two cells out, carry them in on poles, and set them down beside the first. Somebody counts to three. The generator drops a whole tone, the lamps go out, and then they come on again, all of them, and from the gate hall comes a sound like a long breath: rib after rib, the lamps are lighting up along the gallery, and down.";
+      return `${byRobot ? "The robot takes the two cells out with its hands, carries them in under one arm, and sets them down beside the first." : "Your people take the two cells out, carry them in on poles, and set them down beside the first. Somebody counts to three."} The generator drops a whole tone, the lamps go out, and then they come on again, all of them, and from the gate hall comes a sound like a long breath: rib after rib, the lamps are lighting up along the gallery, and down.${robotWorked(mem, rules)}`;
     case "pipe":
       raise2(mem, F2_PIPE);
-      return "They dig for a night and half a day, and hand up the sand in water skins, because it's wet. Nobody says anything about that. Then the pipe takes a breath of its own, and you can hear how far down it goes. In the pump's log there's one line about it: “Third pipe open. The little makers will do the rest.”";
+      return `${byRobot ? "The robot goes in head first, and for a night and half a day there's only the sound of it, further and further down. It hands up the sand in both its palms, and the sand is wet." : "They dig for a night and half a day, and hand up the sand in water skins, because it's wet. Nobody says anything about that."} Then the pipe takes a breath of its own, and you can hear how far down it goes. In the pump's log there's one line about it: “Third pipe open. The little makers will do the rest.”${robotWorked(mem, rules)}`;
     case "flood": {
       const from = feedFrom(mem, rules.feed);
       if (from) mem.set8(from.ds + BULBS, mem.u8(from.ds + BULBS) - rules.feed);
@@ -1097,14 +1111,14 @@ export function stationDo(mem: GameMemory, rules: StationRules, id: StationChoic
         else if (there(mem, 1)) worm = " Then the worm comes, as it always does. The ornithopter has the harvester in the air before it breaks the surface.";
         else {
           takeThere(mem, 0);
-          worm = " Then the worm comes, as it always does, and there's no ornithopter here to lift the harvester clear. Your men get away. The harvester doesn't.";
+          worm = ` Then the worm comes, as it always does, and there's no ornithopter here to lift the harvester clear. ${byRobot ? "The robot walks away from it, and it doesn't follow. The harvester can't." : "Your men get away. The harvester doesn't."}`;
         }
-      return `The lake drops by the height of a hand. Far down the water meets what the little makers have left there for a thousand years, and for a while nothing happens. Towards evening the dune behind the station lifts, and splits, and the wind smells of cinnamon. Spice density at the station: ${was} → ${now}.${worm}`;
+      return `The lake drops by the height of a hand. Far down the water meets what the little makers have left there for a thousand years, and for a while nothing happens. Towards evening the dune behind the station lifts, and splits, and the wind smells of cinnamon. Spice density at the station: ${was} → ${now}.${worm}${robotWorked(mem, rules)}`;
     }
     case "press":
       takeThere(mem, 3);
       raise2(mem, F2_PRESS);
-      return "The laser gun goes into the press's head as if it had been made for it, and perhaps the press was made for something like it. The first cut goes through a finger's breadth of iron and two of the floor. Your people look at each other. They could make things with this.";
+      return `The laser gun goes into the press's head as if it had been made for it, and perhaps the press was made for something like it. The first cut goes through a finger's breadth of iron and two of the floor. ${byRobot ? "“I know this machine,” the robot says. “It made my feet.”" : "Your people look at each other. They could make things with this."}${robotWorked(mem, rules)}`;
     case "makeHarvester":
     case "makeOrni":
     case "makeLaser":
@@ -1114,7 +1128,7 @@ export function stationDo(mem: GameMemory, rules: StationRules, id: StationChoic
       mem.set16(0xa0, mem.u16(0xa0) - Math.round(rules.press[p.price] / 10));
       give(mem, SELF, p.off, 1);
       later(mem, PRESS_AT, rules.work);
-      return `The press works through the night, and your people with it. In the morning there's ${p.one} on the hangar floor, still too hot to touch (${kg(mem.u16(0xa0) * 10)} left). It's the station's: any troop here can take it.`;
+      return `The press works through the night, and ${byRobot ? "the robot" : "your people"} with it. In the morning there's ${p.one} on the hangar floor, still too hot to touch (${kg(mem.u16(0xa0) * 10)} left). It's the station's: any troop here can take it.${robotWorked(mem, rules)}`;
     }
     case "still":
       raise(mem, F_SEEKER);
@@ -1243,10 +1257,8 @@ export function stationDo(mem: GameMemory, rules: StationRules, id: StationChoic
     case "break": {
       const from = closest(mem, (l) => freeEquipment(mem, l.ds)[5] > 0)!;
       mem.set8(from.ds + ATOMICS, mem.u8(from.ds + ATOMICS) - 1);
-      setPick(mem, MACHINE, M_BROKEN);
-      setDoors(mem);
-      if (rules.morale) allMotivationUp(mem, rules.morale);
-      return `The atomic comes down the shaft on the worm's own cables, from ${from.name}, and you set it at the machine's feet. It watches you do it. “You could have asked,” it says. The whole desert feels it. When you climb down again there's a heap of dark metal, and there's already rust on it.${deed("machineBroken")} Every troop of yours has heard what you broke (motivation up by ${rules.morale}). In the weather room all the needles have dropped at once.`;
+      const heard = breakMachine(mem, rules, deed);
+      return `The atomic comes down the shaft on the worm's own cables, from ${from.name}, and you set it at the machine's feet. It watches you do it. “You could have asked,” it says. The whole desert feels it. When you climb down again there's a heap of dark metal, and there's already rust on it.${heard}`;
     }
     case "glass":
       return "Your own face looks back at you, and behind it the harness hangs with its arms a little open. Then it turns, slowly, the way a thing turns in water when something has gone past. Nothing has gone past.";
@@ -1266,19 +1278,34 @@ export function stationDo(mem: GameMemory, rules: StationRules, id: StationChoic
       const p = ROBOT_PARTS.find((x) => x.id === id)!;
       const from = closest(mem, (l) => freeEquipment(mem, l.ds)[p.i] > 0)!;
       mem.set8(from.ds + p.off, mem.u8(from.ds + p.off) - 1);
-      mem.set8(at(ROBOT), mem.u8(at(ROBOT)) | p.bit);
+      const again = robotState(mem).awake;
+      const whole = givePart(mem, p.bit);
       const did = {
         heart: `They take a harvester apart at ${from.name} and carry its cell down the stairs in a sling. It goes into the open chest as if the hollow had been made for it, and something in there begins to tick.`,
         arm: `They take an ornithopter apart at ${from.name}, and bring you the joint of a wing. It's too long, and the colour of sand. You hold it to the shoulder, and the dark metal closes round it by itself.`,
         eye: `They take a laser gun apart at ${from.name}. All you want of it is the crystal, no bigger than a date stone. You set it in the empty socket, and it stays there.`,
       }[id];
-      if (!robotAwake(mem)) return did;
+      if (again) return `${did} The robot opens its new hand and closes it. “Thank you,” it says. “I'll be more careful with this one.”`;
+      if (!whole) return did;
       const friends = fremenWith(mem);
       return `${did} For a moment nothing else happens. Then the robot lifts its head off its chest and finds you. It gets up, and goes on getting up until it has to stoop under the lamps. It looks at its new hand, opens it and closes it. “Thank you,” it says. “Who won?”${friends.length ? ` ${list(friends)} ${friends.length === 1 ? "has a knife" : "have their knives"} out, for all the good it would do.` : ""}${deed("robotWoken")}`;
     }
     case "talk":
-      return robotWords(mem);
+      return robotWords(mem, picked(mem, MACHINE), seen(mem, ROOM.machine));
+    default: {
+      const r = robotDo(mem, id, robotHelp(mem, rules, deeds, world), rng);
+      if (!r.broke) return r.text;
+      return `${r.text}${breakMachine(mem, rules, deed)}`;
+    }
   }
+}
+
+/** The machine is broken: what comes of it, whoever did it. */
+function breakMachine(mem: GameMemory, rules: StationRules, deed: (d: Deed) => string): string {
+  setPick(mem, MACHINE, M_BROKEN);
+  setDoors(mem);
+  if (rules.morale) allMotivationUp(mem, rules.morale);
+  return `${deed("machineBroken")} Every troop of yours has heard what you broke (motivation up by ${rules.morale}). In the weather room all the needles have dropped at once.`;
 }
 
 /** Send a share of a garrison's men (%) under the sand, the last man of each troop excepted. */
@@ -1315,6 +1342,9 @@ export function stationStatus(mem: GameMemory, rules: StationRules): string | nu
   if (has2(mem, F2_PRESS)) say("press", wait(mem, PRESS_AT));
   if (has2(mem, F2_PIPE)) out.push(`spice density ${mem.u8(SLOT_DS + DENSITY)}`);
   const parts = stationState(mem)!.robot;
-  if (seen(mem, ROOM.robot) && parts < ROBOT_PARTS.length) out.push(`the robot has ${parts} of ${ROBOT_PARTS.length} parts`);
+  const robot = robotState(mem);
+  if (robot.job) out.push(robot.days ? `the robot back ${robot.days === 1 ? "tomorrow" : `in ${robot.days} days`}` : "the robot is back");
+  else if (robot.awake && !robot.end && parts < ROBOT_PARTS.length) out.push("the robot wants an arm");
+  else if (!robot.awake && seen(mem, ROOM.robot) && parts < ROBOT_PARTS.length) out.push(`the robot has ${parts} of ${ROBOT_PARTS.length} parts`);
   return out.join(", ");
 }

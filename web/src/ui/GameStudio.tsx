@@ -349,7 +349,7 @@ export function GameStudio(props: { active?: boolean }) {
   // instead of the profile's while the live link says it's what you see. Four
   // of its caves are drawn for two rooms each, one upstairs and one below:
   // both pictures are ready, and how deep you are says which is meant.
-  const [stationNow, setStationNow] = useState<{ found: boolean; inView: boolean; machine: StationLook["machine"]; robot: boolean; power: boolean; main: boolean; deep: boolean }>({ found: false, inView: false, machine: 0, robot: false, power: false, main: false, deep: false });
+  const [stationNow, setStationNow] = useState<{ found: boolean; inView: boolean; machine: StationLook["machine"]; robot: boolean | "away"; power: boolean; main: boolean; deep: boolean }>({ found: false, inView: false, machine: 0, robot: false, power: false, main: false, deep: false });
   const [stationRooms, setStationRooms] = useState<{ up: HdRoomsLoaded["rooms"]; deep: HdRoomsLoaded["rooms"]; all: HdRoomsLoaded["rooms"] } | null>(null);
   const profileAtlas = hdRooms?.charAtlas ?? null;
   useEffect(() => {
