@@ -301,7 +301,7 @@ export function GameLive(props: {
   /** a meeting is open (the Game tab then hides its own "paused" button) */
   onMeeting: (open: boolean) => void;
   /** the old station: on your map (its pictures are worth loading), and what you see now (they're used) */
-  onStation?: (s: { found: boolean; inView: boolean; machine: 0 | 1 | 2 | 3; robot: boolean; deep: boolean }) => void;
+  onStation?: (s: { found: boolean; inView: boolean; machine: 0 | 1 | 2 | 3; robot: boolean; power: boolean; main: boolean; deep: boolean }) => void;
   /** HD pictures are on (the meetings' own pictures are shown then) */
   hdOn?: boolean;
   /** where the game's picture is in the overlay host (CSS pixels) and the frame's height, for the meeting's picture */
@@ -371,8 +371,10 @@ export function GameLive(props: {
   const stationInViewNow = !!station?.inView;
   const machineNow = station?.machine ?? 0;
   const robotNow = !!station?.robot;
+  const powerNow = !!station?.power;
+  const mainNow = !!station?.main;
   const deepNow = !!station?.deep;
-  useEffect(() => onStation?.({ found: stationFoundNow, inView: stationInViewNow, machine: machineNow, robot: robotNow, deep: deepNow }), [stationFoundNow, stationInViewNow, machineNow, robotNow, deepNow]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => onStation?.({ found: stationFoundNow, inView: stationInViewNow, machine: machineNow, robot: robotNow, power: powerNow, main: mainNow, deep: deepNow }), [stationFoundNow, stationInViewNow, machineNow, robotNow, powerNow, mainNow, deepNow]); // eslint-disable-line react-hooks/exhaustive-deps
   // the game has been on a while (then the screen says if the link isn't there)
   const lateRef = useRef(false);
   const [, setLate] = useState(false);
@@ -733,7 +735,7 @@ export function GameLive(props: {
       if (rulesReady.current && !meetingRef.current && !stationPageRef.current) {
         const sv = await keepStation(link, mem, sw[0] | (sw[1] << 8), rulesRef.current.station);
         if (stop) return;
-        setStation((was) => (was && was.on === sv.on && was.found === sv.found && was.inView === sv.inView && was.machine === sv.machine && was.robot === sv.robot && was.deep === sv.deep && was.off === sv.off ? was : sv));
+        setStation((was) => (was && was.on === sv.on && was.found === sv.found && was.inView === sv.inView && was.machine === sv.machine && was.robot === sv.robot && was.power === sv.power && was.main === sv.main && was.deep === sv.deep && was.off === sv.off ? was : sv));
         stationRoomRef.current(mem, !!(screen.flag & 0x80));
       }
       observeRef.current(mem, steps);

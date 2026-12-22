@@ -22,9 +22,12 @@
  *   that has its shape (a fortress's hall, the palace's stores…), drained and
  *   tinted to rust. Without that either, the game's cave shows.
  * - A room can look different later (GATEOPEN, GALLERYOPEN once the machine
- *   was used, MACHINEBROKEN, ROBOTAWAKE). There's no cave left for them, so
+ *   was used, MACHINEBROKEN, ROBOTAWAKE; GATEON… once the generator runs,
+ *   GALLERYON… once the main line is coupled). There's no cave left for them, so
  *   they go over the same one: which file is used follows what was done there
- *   (`StationLook`), and the set is made again when that changes.
+ *   (`StationLook`), and the set is made again when that changes. One nobody
+ *   painted is made from the room's own picture: its lamps are lit
+ *   (`lightPixels`), a plate is drawn open (`pictureFor`).
  * - The four rooms beside the worm hall have the caves of rooms upstairs
  *   (stationLayout.ts). Which of the two is meant follows from how deep you
  *   are (`StationLook.deep`: in the shaft or below).
@@ -34,7 +37,7 @@
 import { renderScene, renderView, type Scene, type SceneFiles } from "../engine/scene";
 import { HOME_RECORD, SLOT, SLOT_DS } from "../engine/spareSlot";
 import type { GameMemory } from "../engine/memory";
-import { DEFAULT_STATION, ensureStation, stationRoom, stationState } from "../engine/station";
+import { DEFAULT_STATION, ensureStation, ROOM, stationRoom, stationState } from "../engine/station";
 import { BLOOM_SECTION, DEEP_FROM, STATION_DS, STATION_KIND, STATION_ROOM_SECTIONS } from "../engine/stationLayout";
 import { keyOf } from "./files";
 import { memoryAt } from "./hdEvents";
@@ -69,7 +72,17 @@ export type StationSlot =
   | "GATEOPEN"
   | "GALLERYOPEN"
   | "MACHINEBROKEN"
-  | "ROBOTAWAKE";
+  | "ROBOTAWAKE"
+  | "GATEON"
+  | "QUARTERSON"
+  | "CISTERNON"
+  | "HANGARON"
+  | "GALLERYON"
+  | "SHAFTON"
+  | "WORMHALLON"
+  | "GLASSON"
+  | "GLOBEON"
+  | "MOULDSON";
 /** Older names of a slot's file. */
 const OLD_NAMES: Record<string, StationSlot> = { NEAR: "STEP1", FAR: "STEP4" };
 
@@ -79,14 +92,30 @@ export interface StationLook {
   machine: 0 | 1 | 2 | 3;
   /** the robot is awake */
   robot?: boolean;
+  /** the generator runs: light in the rooms upstairs */
+  power?: boolean;
+  /** the main line is coupled: light on the way down, and below */
+  main?: boolean;
   /** you're in the shaft or below it: the caves the original draws twice are the deep rooms' */
   deep?: boolean;
 }
 export const NEW_LOOK: StationLook = { machine: 0 };
-export const stationLook = (mem: GameMemory): StationLook => {
+export const stationLook = (mem: GameMemory): Required<StationLook> => {
   const s = stationState(mem);
-  return { machine: s?.machine ?? 0, robot: s?.robot === 3, deep: (stationRoom(mem) ?? 0) >= DEEP_FROM };
+  return { machine: s?.machine ?? 0, robot: s?.robot === 3, power: !!s?.power, main: !!s?.main, deep: (stationRoom(mem) ?? 0) >= DEEP_FROM };
 };
+
+/** When a room's later look is what you see. */
+export type StationWhen = { machine: 1 | 3 } | { robot: true } | { power: true } | { main: true };
+
+/** A lamp: where it is, how far its light reaches (room pixels), how much brighter it makes what's next to it, its colour, and how big it is itself (0: only its light). */
+export type Lamp = readonly [x: number, y: number, reach: number, power: number, colour: keyof typeof LIGHT, size: number];
+/** Light put into a picture: all of it `ambient` times as bright, and the lamps. */
+export interface StationLamps {
+  ambient: number;
+  lamps: readonly Lamp[];
+}
+const LIGHT = { warm: [1.16, 0.96, 0.66], green: [0.5, 1.2, 0.62], cold: [0.74, 0.96, 1.26], pale: [1.02, 1, 0.94] } as const;
 
 export interface StationSlotInfo {
   slot: StationSlot;
@@ -105,8 +134,12 @@ export interface StationSlotInfo {
   ways: string;
   /** the profile's room that stands in until it's painted, and how it's aged */
   standIn?: { sal: "SIET" | "PALACE" | "HARK"; section: number; colour: number; light: number; tint: [number, number, number] };
-  /** the same room, seen instead of that slot when the machine is in that state, or once the robot is awake */
-  later?: { of: StationSlot; machine: 1 | 3 } | { of: StationSlot; robot: true };
+  /** the same room, seen instead of that slot when the machine is in that state, once the robot is awake, or with the power or the main line on */
+  later?: { of: StationSlot } & StationWhen;
+  /** until it's painted: the lamps that are lit in that slot's picture */
+  lamps?: StationLamps;
+  /** by the time you see it the power is on: its picture is painted with it */
+  powered?: boolean;
   /** until a later look is painted: how the room's own picture is changed for it (without: like a stand-in) */
   relit?: { colour: number; light: number; tint: [number, number, number] };
   /** a view from outside: how many steps south */
@@ -121,6 +154,7 @@ const RUST: [number, number, number] = [1.08, 0.86, 0.66];
 const DAMP: [number, number, number] = [0.86, 1, 0.98];
 const DEAD: [number, number, number] = [1.05, 0.94, 0.78];
 const COLD: [number, number, number] = [0.62, 0.86, 1.14];
+const STAYS = "Everything else stays exactly where it is.";
 const section = (room: number) => STATION_ROOM_SECTIONS[room - 1];
 
 export const STATION_SLOTS: StationSlotInfo[] = [
@@ -207,7 +241,7 @@ export const STATION_SLOTS: StationSlotInfo[] = [
     views: null,
     section: section(2),
     where: "down the stairs from the quarters",
-    about: "a dark lake under an iron ceiling on rusted pillars, black still water to the far wall, an old hand-built pump on a platform in front, two pipes leaving it, one along the wall and one up into the rock",
+    about: "a dark lake under an iron ceiling on rusted pillars, black still water to the far wall, a wide iron platform along the whole foreground with an old hand-built pump at its far edge, three pipes leaving it: one along the wall, one up into the rock, and one straight down into the floor, choked with sand",
     ways: "You came down the stairs behind the viewer: no other door.",
     standIn: { sal: "SIET", section: 0x7d, colour: 0.55, light: 0.8, tint: DAMP },
   },
@@ -364,8 +398,9 @@ export const STATION_SLOTS: StationSlotInfo[] = [
     section: section(4),
     where: "the gate hall once the machine has been asked for something",
     about: "the same hall, with one change: the round plate low on the right stands open like a hatch, and there's only blackness behind it",
-    ways: "Everything else stays exactly where it is.",
+    ways: STAYS,
     later: { of: "GATE", machine: 1 },
+    powered: true,
     opens: { plate: [270, 289, 66, 104], lid: -1 },
   },
   {
@@ -376,7 +411,7 @@ export const STATION_SLOTS: StationSlotInfo[] = [
     section: section(6),
     where: "the gallery once the machine has been asked for something",
     about: "the same gallery, with one change: the third round plate along the left wall stands open like a hatch, and there's only blackness behind it",
-    ways: "Everything else stays exactly where it is.",
+    ways: STAYS,
     later: { of: "GALLERY", machine: 1 },
     opens: { plate: [107, 115, 74, 98], lid: 1 },
   },
@@ -400,9 +435,219 @@ export const STATION_SLOTS: StationSlotInfo[] = [
     section: section(16),
     where: "the workshop once the robot has its three parts",
     about: "the same workshop, with one change: the robot is awake. It no longer sits against the wall: it stands by the bench in the middle, stooping a little under the lamps, and looks at the viewer with one small steady amber light for an eye; a harvester's power cell glows dull orange in its open chest, and its missing arm is now the long jointed strut of an ornithopter's wing, the colour of sand",
-    ways: "Everything else stays exactly where it is.",
+    ways: STAYS,
     relit: { colour: 1, light: 1.12, tint: [1.04, 1, 0.95] },
     later: { of: "ROBOT", robot: true },
+  },
+  // with the generator running
+  {
+    slot: "GATEON",
+    name: "Gate hall, the power on",
+    room: ROOM.gate,
+    views: null,
+    section: section(ROOM.gate),
+    where: "the gate hall once the generator runs",
+    about: "the same hall with the station's power on again: a small green lamp glows over the open doorway in the middle of the far wall, dim yellow work lamps in wire cages burn high on the iron ribs, a few of them dead, and their light lies in pools on the sand and catches the rust",
+    ways: STAYS,
+    later: { of: "GATE", power: true },
+    lamps: {
+      ambient: 1.12,
+      lamps: [
+        [165, 59, 24, 2.4, "green", 1.5],
+        [82, 24, 44, 1.1, "warm", 1.7],
+        [240, 24, 44, 1.1, "warm", 1.7],
+        [111, 42, 30, 1.6, "warm", 1.2],
+        [214, 42, 30, 1.6, "warm", 1.2],
+        [134, 54, 20, 2, "warm", 0.8],
+        [196, 54, 20, 2, "warm", 0.8],
+      ],
+    },
+  },
+  {
+    slot: "QUARTERSON",
+    name: "Quarters, the power on",
+    room: ROOM.quarters,
+    views: null,
+    section: section(ROOM.quarters),
+    where: "the quarters once the generator runs",
+    about: "the same sleeping quarters with the station's power on again: caged yellow lamps burn over the bunks, one of them flickering, and in their light a blackboard has come out of the dark beside the doorway, a list of work in chalk on it, too worn to read from here",
+    ways: STAYS,
+    later: { of: "QUARTERS", power: true },
+    lamps: {
+      ambient: 1.18,
+      lamps: [
+        [58, 26, 54, 1, "warm", 1.6],
+        [160, 20, 54, 1, "warm", 1.6],
+        [262, 26, 54, 1, "warm", 1.6],
+      ],
+    },
+  },
+  {
+    slot: "CISTERNON",
+    name: "Cistern, the power on",
+    room: ROOM.cistern,
+    views: null,
+    section: section(ROOM.cistern),
+    where: "the cistern once the generator runs",
+    about: "the same lake under the iron ceiling with the station's power on again: a few yellow lamps burn on the pillars, every one of them doubled in the black water, the needles on the old pump stand up, and thin rings run out over the water from its platform",
+    ways: STAYS,
+    later: { of: "CISTERN", power: true },
+    lamps: {
+      ambient: 1.15,
+      lamps: [
+        [56, 44, 40, 1.3, "warm", 1.4],
+        [124, 50, 30, 1.5, "warm", 1],
+        [202, 50, 30, 1.5, "warm", 1],
+        [268, 44, 40, 1.3, "warm", 1.4],
+        [56, 104, 26, 0.9, "warm", 0],
+        [268, 104, 26, 0.9, "warm", 0],
+      ],
+    },
+  },
+  {
+    slot: "HANGARON",
+    name: "Hangar, the power on",
+    room: ROOM.hangar,
+    views: null,
+    section: section(ROOM.hangar),
+    where: "the hangar once the generator runs",
+    about: "the same hangar with the station's power on again: the generator runs with a red glow in its grille, yellow lamps burn along the walls, and along the back wall their light shows a tall iron press for forging machine parts, whole, its jaws open; the hatch at the top of the stairs on the right stands open with light behind it",
+    ways: STAYS,
+    later: { of: "HANGAR", power: true },
+    lamps: {
+      ambient: 1.1,
+      lamps: [
+        [38, 46, 40, 1.2, "warm", 1.4],
+        [102, 42, 34, 1.3, "warm", 1.2],
+        [218, 42, 34, 1.3, "warm", 1.2],
+        [282, 46, 40, 1.2, "warm", 1.4],
+      ],
+    },
+  },
+  // with the main line coupled: the way down, and below
+  {
+    slot: "GALLERYON",
+    name: "Long gallery, lit",
+    room: ROOM.gallery,
+    views: null,
+    section: section(ROOM.gallery),
+    where: "the gallery once the main line is coupled",
+    about: "the same gallery with its lamps lit: one yellow lamp in a wire cage under the roof at every iron rib, rib after rib, smaller and smaller, so that for the first time you see how far it runs and how far down it goes, and the round plates along both walls shine",
+    ways: STAYS,
+    later: { of: "GALLERY", main: true },
+    lamps: {
+      ambient: 1.12,
+      lamps: [
+        [160, 15, 62, 1.2, "warm", 2.2],
+        [160, 31, 44, 2, "warm", 1.7],
+        [160, 43, 32, 2.8, "warm", 1.3],
+        [160, 53, 24, 3.6, "warm", 1],
+        [160, 61, 18, 4.4, "warm", 0.8],
+        [160, 67, 13, 5, "warm", 0.6],
+        [160, 72, 9, 6, "warm", 0.45],
+      ],
+    },
+  },
+  {
+    slot: "SHAFTON",
+    name: "Shaft, lit",
+    room: ROOM.shaft,
+    views: null,
+    section: section(ROOM.shaft),
+    where: "the shaft once the main line is coupled",
+    about: "the same pit with a ring of yellow lamps lit round its rim, one at the foot of every iron rib, their light running down the first of the smooth dark wall; far below, where the four cables end in the blue mist, there's the pale shape of something very big hanging on them",
+    ways: STAYS,
+    later: { of: "SHAFT", main: true },
+    lamps: {
+      ambient: 1.1,
+      lamps: [
+        [21, 59, 30, 1.4, "warm", 1.5],
+        [62, 55, 26, 1.5, "warm", 1.3],
+        [96, 52, 22, 1.7, "warm", 1.1],
+        [126, 51, 18, 1.9, "warm", 0.9],
+        [193, 51, 18, 1.9, "warm", 0.9],
+        [224, 52, 22, 1.7, "warm", 1.1],
+        [262, 55, 26, 1.5, "warm", 1.3],
+        [302, 59, 30, 1.4, "warm", 1.5],
+        [160, 112, 26, 0.9, "pale", 0],
+      ],
+    },
+  },
+  {
+    slot: "WORMHALLON",
+    name: "Worm hall, lit",
+    room: ROOM.wormHall,
+    views: null,
+    section: section(ROOM.wormHall),
+    where: "the worm hall once the main line is coupled",
+    about: "the same hall under two white floodlights on the iron rails, one on each side, both turned on the worm: every ring of its hide stands out, with a number painted beside each of them, its teeth shine like glass, and its shadow lies long across the far wall",
+    ways: STAYS,
+    later: { of: "WORMHALL", main: true },
+    lamps: {
+      ambient: 1.12,
+      lamps: [
+        [82, 16, 26, 1.2, "pale", 2.2],
+        [236, 26, 26, 1.2, "pale", 2.2],
+        [152, 56, 58, 1.1, "pale", 0],
+        [152, 106, 56, 0.8, "cold", 0],
+      ],
+    },
+  },
+  {
+    slot: "GLASSON",
+    name: "Glass hall, lit",
+    room: ROOM.glass,
+    views: null,
+    section: section(ROOM.glass),
+    where: "the glass hall once the main line is coupled",
+    about: "the same hall, the light inside the glass columns grown strong and even, so that they stand in two bright rows all the way to the far end, where one last column across the hall is dark",
+    ways: STAYS,
+    later: { of: "GLASS", main: true },
+    lamps: {
+      ambient: 1.12,
+      lamps: [
+        [44, 70, 34, 1.7, "cold", 0],
+        [92, 70, 26, 1.8, "cold", 0],
+        [126, 70, 18, 2, "cold", 0],
+        [194, 70, 18, 2, "cold", 0],
+        [228, 70, 26, 1.8, "cold", 0],
+        [276, 70, 34, 1.7, "cold", 0],
+      ],
+    },
+  },
+  {
+    slot: "GLOBEON",
+    name: "Globe, lit",
+    room: ROOM.globe,
+    views: null,
+    section: section(ROOM.globe),
+    where: "the globe once the main line is coupled",
+    about: "the same chamber and the same globe, which has turned a little and shines brighter: the lights along its shores have come on again, thousands of them, whole coasts drawn in light, except for one dark patch in the middle of the largest land; its blue light reaches the chamber's far wall",
+    ways: STAYS,
+    later: { of: "GLOBE", main: true },
+    lamps: { ambient: 1.15, lamps: [[160, 66, 78, 1, "cold", 0]] },
+  },
+  {
+    slot: "MOULDSON",
+    name: "Hall of moulds, lit",
+    room: ROOM.moulds,
+    views: null,
+    section: section(ROOM.moulds),
+    where: "the hall of moulds once the main line is coupled",
+    about: "the same hall with a thin line of cold light running round the edge of every open mould, as if they were being kept ready; only round the last one on the right, the one that stands wider open, the line of light is a warm yellow",
+    ways: STAYS,
+    later: { of: "MOULDS", main: true },
+    lamps: {
+      ambient: 1.12,
+      lamps: [
+        [40, 68, 34, 1.4, "cold", 0],
+        [92, 68, 26, 1.6, "cold", 0],
+        [130, 68, 18, 1.8, "cold", 0],
+        [190, 68, 18, 1.8, "cold", 0],
+        [232, 68, 26, 1.6, "cold", 0],
+        [282, 68, 34, 1.5, "warm", 0],
+      ],
+    },
   },
 ];
 /** The room is in the shaft or below it. */
@@ -414,7 +659,15 @@ export const SHARED_CAVES: ReadonlySet<number> = new Set(
 /** Its picture is in the set for that look: of two rooms with one cave, the one on your level. */
 const onLevel = (s: StationSlotInfo, look: StationLook) => s.section === null || !SHARED_CAVES.has(s.section) || isDeep(s) === !!look.deep;
 /** A later look's time has come. */
-const isNow = (s: StationSlotInfo, look: StationLook) => !!s.later && ("robot" in s.later ? !!look.robot : s.later.machine === look.machine);
+const isNow = ({ later }: StationSlotInfo, look: StationLook) =>
+  !!later && ("machine" in later ? later.machine === look.machine : "robot" in later ? !!look.robot : "power" in later ? !!look.power : !!look.main);
+/** The look a card or a test needs to see that slot. */
+export const lookFor = (s: StationSlotInfo): StationLook => {
+  const deep = isDeep(s);
+  if (!s.later) return { machine: 0, deep };
+  if ("machine" in s.later) return { machine: s.later.machine, power: true, deep };
+  return "robot" in s.later ? { machine: 0, robot: true, deep } : { machine: 0, power: true, main: "main" in s.later, deep };
+};
 
 /** The rooms and views as you first see them, without the looks they take later. */
 export const STATION_MAIN: StationSlotInfo[] = STATION_SLOTS.filter((s) => !s.later);
@@ -469,21 +722,59 @@ export const zoomRect = (w: number, h: number, zoom: number) => {
   return { x: (DOORWAY_AT[0] / 320) * (w - cw), y: (DOORWAY_AT[1] / 152) * (h - ch), w: cw, h: ch };
 };
 
+/** What's done to a picture to make a slot's out of it, in this order. */
+export interface Making {
+  /** another room, or another time: its colours drained, darkened and tinted */
+  age?: NonNullable<StationSlotInfo["relit"]>;
+  /** its lamps lit */
+  lamps?: StationLamps;
+  /** a round plate drawn open */
+  opens?: NonNullable<StationSlotInfo["opens"]>;
+}
+
 /**
- * What stands in for a slot nobody painted: the picture of the same room as
- * it was before (a plate drawn open, a broken machine from the whole one),
- * else the profile's room of its shape (null: it hasn't got it). From
- * outside: the picture from another step.
+ * The picture a room's slot shows, and what's done to it (null: it's the
+ * profile's own, as it is): a later look nobody painted is made from the
+ * picture of the same room before (its lamps lit, a plate drawn open, a broken
+ * machine out of the whole one), a room nobody painted from the profile's
+ * room of its shape. Null: there's nothing to make it from.
  */
-export function standInSource<F extends { path: string }>(files: readonly F[], slot: StationSlot): F | null {
+export function pictureFor<F extends { path: string }>(files: readonly F[], slot: StationSlot, look: StationLook = NEW_LOOK): { file: F; how: Making | null } | null {
+  const s = stationSlot(slot)!;
+  const roomOf = (o: StationSlotInfo): { file: F; how: Making } | null => {
+    if (!o.standIn) return null;
+    const id = parseHdPath(hdRoomPath(o.standIn.sal, o.standIn.section))!.id;
+    const file = files.find((f) => parseHdPath(f.path)?.id === id);
+    return file ? { file, how: { age: o.standIn } } : null;
+  };
+  const own = stationPicture(files, slot);
+  const asIs = own && { file: own, how: null };
+  if (!s.later) return asIs ?? roomOf(s);
+  const base = stationSlot(s.later.of)!;
+  const before = stationPicture(files, base.slot);
+  if (s.lamps) {
+    if (asIs) return asIs;
+    const from = before ? { file: before, how: {} } : roomOf(base);
+    return from && { file: from.file, how: { ...from.how, lamps: s.lamps } };
+  }
+  if (s.opens) {
+    // the same room with its light on, when it is
+    const lit = STATION_SLOTS.find((o) => o.lamps && o.later!.of === base.slot && (s.powered || isNow(o, look)));
+    const litPicture = lit && stationPicture(files, lit.slot);
+    if (asIs && (!lit || s.powered)) return asIs;
+    if (litPicture) return { file: litPicture, how: { opens: s.opens } };
+    if (own) return { file: own, how: { lamps: lit!.lamps } };
+    return before && { file: before, how: { lamps: lit?.lamps, opens: s.opens } };
+  }
+  return asIs ?? (before ? { file: before, how: { age: s.relit ?? s.standIn } } : roomOf(s));
+}
+
+/** The picture a slot nobody painted is made from (null: it's painted, or there's none). From outside: the picture from another step. */
+export function standInSource<F extends { path: string }>(files: readonly F[], slot: StationSlot, look: StationLook = NEW_LOOK): F | null {
   const info = stationSlot(slot);
   if (info?.step) return stepSource(files, info.step)?.file ?? null;
-  const before = info?.later ? stationPicture(files, info.later.of) : null;
-  if (before) return before;
-  const s = info?.standIn;
-  if (!s) return null;
-  const id = parseHdPath(hdRoomPath(s.sal, s.section))!.id;
-  return files.find((f) => parseHdPath(f.path)?.id === id) ?? null;
+  const p = info && pictureFor(files, slot, look);
+  return p?.how ? p.file : null;
 }
 
 /** Age a picture in place: its colours drained, darkened and tinted. */
@@ -496,6 +787,59 @@ export function agePixels(px: Uint8ClampedArray, w: number, h: number, a: { colo
       const l = 0.299 * px[i] + 0.587 * px[i + 1] + 0.114 * px[i + 2];
       for (let c = 0; c < 3; c++) px[i + c] = (l + (px[i + c] - l) * a.colour) * a.light * a.tint[c] * v;
     }
+  }
+}
+
+const LAMP_GRID = [81, 39] as const; // a node every 4 room pixels
+/** Light a picture's lamps in place: what's near them gets brighter in their colour, and they shine themselves. */
+export function lightPixels(px: Uint8ClampedArray, w: number, h: number, l: StationLamps): void {
+  const [gw, gh] = LAMP_GRID;
+  const gain = new Float32Array(gw * gh * 3);
+  for (let y = 0; y < gh; y++)
+    for (let x = 0; x < gw; x++) {
+      const o = (y * gw + x) * 3;
+      for (let c = 0; c < 3; c++) gain[o + c] = l.ambient;
+      for (const [lx, ly, reach, power, colour] of l.lamps) {
+        const d2 = ((x * 4 - lx) ** 2 + (y * 4 - ly) ** 2) / (reach * reach);
+        if (d2 > 9) continue;
+        const k = power * Math.exp(-1.6 * d2);
+        for (let c = 0; c < 3; c++) gain[o + c] += k * LIGHT[colour][c];
+      }
+    }
+  const [sx, sy] = [320 / w, 152 / h];
+  // (bright things don't burn out: from 190 on they get less and less)
+  const soft = (v: number) => (v <= 190 ? v : 255 - 65 * Math.exp((190 - v) / 65));
+  for (let y = 0; y < h; y++) {
+    const gy = Math.min(gh - 1.001, ((y + 0.5) * sy) / 4);
+    const y0 = gy | 0;
+    const fy = gy - y0;
+    for (let x = 0; x < w; x++) {
+      const gx = Math.min(gw - 1.001, ((x + 0.5) * sx) / 4);
+      const x0 = gx | 0;
+      const fx = gx - x0;
+      const o = (y0 * gw + x0) * 3;
+      const i = (y * w + x) * 4;
+      for (let c = 0; c < 3; c++) {
+        const top = gain[o + c] * (1 - fx) + gain[o + 3 + c] * fx;
+        const low = gain[o + gw * 3 + c] * (1 - fx) + gain[o + gw * 3 + 3 + c] * fx;
+        px[i + c] = soft(px[i + c] * (top * (1 - fy) + low * fy));
+      }
+    }
+  }
+  for (const [lx, ly, , , colour, size] of l.lamps) {
+    if (!size) continue;
+    const far = size * 7;
+    for (let y = Math.max(0, Math.floor((ly - far) / sy)); y < Math.min(h, (ly + far) / sy); y++)
+      for (let x = Math.max(0, Math.floor((lx - far) / sx)); x < Math.min(w, (lx + far) / sx); x++) {
+        const d = Math.hypot((x + 0.5) * sx - lx, (y + 0.5) * sy - ly) / size;
+        const shine = d < 0.8 ? 1 : Math.exp(-(d - 0.8) * 1.5) * 0.85;
+        const halo = 0.22 * Math.max(0, 1 - d / 7) ** 2;
+        const i = (y * w + x) * 4;
+        for (let c = 0; c < 3; c++) {
+          const glow = Math.min(255, 235 * LIGHT[colour][c] + (d < 0.8 ? 40 : 0));
+          px[i + c] = px[i + c] + (glow - px[i + c]) * Math.min(1, shine + halo);
+        }
+      }
   }
 }
 
@@ -566,13 +910,14 @@ function openPlate(cx: CanvasRenderingContext2D, w: number, h: number, o: NonNul
 
 /** The widest a stand-in is drawn (it's drained and dark: more shows nothing). */
 const STAND_IN_W = 1280;
-const made = new WeakMap<Blob, Map<StationSlot, Promise<Blob | null>>>();
+const made = new WeakMap<Blob, Map<string, Promise<Blob | null>>>();
 
-/** A stand-in's picture, made once per source picture (browser only). From outside it's cut out of the picture from further away. */
-export function standInPicture(file: { path: string; blob: Blob }, slot: StationSlot): Promise<Blob | null> {
+/** A stand-in's picture, made once per source picture and what's done to it (browser only; `pictureFor`). From outside it's cut out of the picture from further away. */
+export function standInPicture(file: { path: string; blob: Blob }, slot: StationSlot, how: Making | null = pictureFor([file], slot)?.how ?? null): Promise<Blob | null> {
+  const key = `${slot}|${how?.age ? "a" : ""}${how?.lamps ? "l" : ""}${how?.opens ? "o" : ""}`;
   let of = made.get(file.blob);
   if (!of) made.set(file.blob, (of = new Map()));
-  let p = of.get(slot);
+  let p = of.get(key);
   if (!p) {
     p = (async () => {
       const bmp = await createImageBitmap(new Blob([file.blob], { type: hdMime(file.path) }));
@@ -588,7 +933,7 @@ export function standInPicture(file: { path: string; blob: Blob }, slot: Station
         bmp.close();
         return new Promise<Blob | null>((r) => c.toBlob(r, "image/jpeg", 0.94));
       }
-      const own = !!info.opens || !!info.relit;
+      const own = !how?.age || !!info.relit;
       const w = Math.min(own ? 1920 : STAND_IN_W, bmp.width);
       const h = Math.round((bmp.height * w) / bmp.width);
       const c = document.createElement("canvas");
@@ -598,23 +943,23 @@ export function standInPicture(file: { path: string; blob: Blob }, slot: Station
       cx.imageSmoothingQuality = "high";
       cx.drawImage(bmp, 0, 0, w, h);
       bmp.close();
-      if (info.opens) openPlate(cx, w, h, info.opens);
-      else {
+      if (how?.age || how?.lamps) {
         const img = cx.getImageData(0, 0, w, h);
-        agePixels(img.data, w, h, info.relit ?? info.standIn!);
+        if (how.age) agePixels(img.data, w, h, how.age);
+        if (how.lamps) lightPixels(img.data, w, h, how.lamps);
         cx.putImageData(img, 0, 0);
       }
+      if (how?.opens) openPlate(cx, w, h, how.opens);
       return new Promise<Blob | null>((r) => c.toBlob(r, "image/jpeg", own ? 0.94 : 0.9));
     })().catch(() => null);
-    of.set(slot, p);
+    of.set(key, p);
   }
   return p;
 }
 
-/** The slot whose picture a room shows: a later look only when there's a picture of it (or one can be made). */
+/** The slot whose picture a room shows: a later look only when there's a picture of it (or one can be made); an open plate goes before the light. */
 export function slotShown(files: readonly { path: string }[], s: StationSlotInfo, look: StationLook): StationSlotInfo {
-  const now = STATION_SLOTS.find((o) => o.later?.of === s.slot && isNow(o, look));
-  return now && (stationPicture(files, now.slot) || standInSource(files, now.slot)) ? now : s;
+  return STATION_SLOTS.find((o) => o.later?.of === s.slot && isNow(o, look) && pictureFor(files, o.slot, look)) ?? s;
 }
 
 /** The slot of the station's room (or view from outside) you see, and whether the profile has its own picture of it. */
@@ -646,7 +991,7 @@ const VIEWS = STATION_MAIN.flatMap((s) => (s.views ?? []).map((v) => ({ view: v,
 export async function stationHdFiles(
   files: readonly StationFile[],
   look: StationLook = NEW_LOOK,
-  standIn: (file: { path: string; blob: Blob }, slot: StationSlot) => Promise<Blob | null> = standInPicture,
+  standIn: (file: { path: string; blob: Blob }, slot: StationSlot, how?: Making | null) => Promise<Blob | null> = standInPicture,
 ): Promise<StationFile[]> {
   const out: StationFile[] = [];
   const kept = new Set(VIEWS.map((v) => `view/${v.view}`));
@@ -676,18 +1021,13 @@ export async function stationHdFiles(
   await Promise.all(
     STATION_MAIN.filter((s) => s.section !== null && onLevel(s, look)).map(async (main) => {
       const s = slotShown(files, main, look);
-      const own = of(s.slot);
-      const pic = own.find((f) => !parseStationPath(f.path)!.spots);
-      if (pic) {
-        out.push({ path: hdRoomPath("SIET", s.section!, ext(pic.path)), blob: pic.blob });
-        // (a later look keeps the character spots of the room as it was)
-        const spots = [...own, ...of(main.slot)].find((f) => parseStationPath(f.path)!.spots);
-        if (spots) out.push({ path: hdRoomPath("SIET", s.section!, "JSON"), blob: spots.blob });
-        return;
-      }
-      const src = standInSource(files, s.slot);
-      const blob = src && (await standIn(src, s.slot));
-      if (blob) out.push({ path: hdRoomPath("SIET", s.section!, "JPG"), blob });
+      const pic = pictureFor(files, s.slot, look);
+      const blob = pic && (pic.how ? await standIn(pic.file, s.slot, pic.how) : pic.file.blob);
+      if (!blob) return;
+      out.push({ path: hdRoomPath("SIET", s.section!, pic.how ? "JPG" : ext(pic.file.path)), blob });
+      // (a later look keeps the character spots of the room as it was; a room that stands in has none of the station's)
+      const spots = [...of(s.slot), ...of(main.slot)].find((f) => parseStationPath(f.path)!.spots);
+      if (spots && parseStationPath(pic.file.path)) out.push({ path: hdRoomPath("SIET", s.section!, "JSON"), blob: spots.blob });
     }),
   );
   return out;
@@ -719,7 +1059,10 @@ export const sharedFiles = (set: readonly StationFile[]): StationFile[] =>
 
 /** The profile's files the station's set is made of and the looks its rooms have, as one key (it's made again when this changes). */
 export const stationFilesKey = (files: readonly StationFile[], look: StationLook = NEW_LOOK) =>
-  `${STATION_MAIN.filter((s) => onLevel(s, look)).map((s) => slotShown(files, s, look).slot).join()}|` +
+  `${STATION_MAIN.filter((s) => onLevel(s, look)).map((s) => {
+    const o = slotShown(files, s, look);
+    return `${o.slot}${pictureFor(files, o.slot, look)?.how?.lamps ? "*" : ""}`;
+  }).join()}|` +
   files
     .filter((f) => /^HD\/(STATION|CHAR|VEHICLE|VIEW|ROOM|QUEST)\//.test(keyOf(f.path)))
     .map((f) => `${f.path}:${f.blob.size}`)
@@ -763,7 +1106,11 @@ Wide landscape format (${size.width}×${size.height}, about 1.75:1), with nothin
   if (s.later)
     return `Repaint the attached picture for a remastered version of the 1992 Dune video game by Cryo. It shows the ${stationSlot(s.later.of)!.name.toLowerCase()} of ${STATION}. Paint ${s.about}.
 
-${s.ways} The player walks into the same room and sees that something in it has changed, so the camera, every wall, every object and the light must match the attached picture exactly, apart from that change.
+${s.ways} ${
+      s.lamps
+        ? "The player walks into the same room again after the power has come back, so the camera, every wall and every object must match the attached picture exactly. Only the lamps, what they light up and what's described here are different; the corners stay dark, and it's still an old, abandoned place."
+        : "The player walks into the same room and sees that something in it has changed, so the camera, every wall, every object and the light must match the attached picture exactly, apart from that change."
+    }
 
 Style: the same as the attached picture. No people, text, frame, border, logo or interface.
 

@@ -505,8 +505,9 @@ python3 tools/condit_decompiler.py samples/CONDIT.HSQ --chains
   someone talks); the game's menus (walking, outside, on foot, flying, talk
   menu DS:0x1F7E, Mixer Panel DS:0x201A, Others...; desert meetings' choices
   there too); close-ups while someone talks (their animations played in
-  turn, the line in a box of ours: the bubble @0x8F28 isn't decoded; the
-  book shows BOOK.HSQ's cover only); music by situation (loc_0AA96, songs
+  turn, the line in the game's own speech bubble @0x8F28, `game/bubble.ts`:
+  ICONES 0x1C tiled, tall font in 0xF0, sizes DS:0x2224, a place per head
+  DS:0x22A8; the book shows BOOK.HSQ's cover only); music by situation (loc_0AA96, songs
   DS:0x375C, soft = 1.5 s fade, hard = finish first, CD-style playlist
   DS:0x37FA) on the rebuilt AdLib driver; sounds: book page, sietch room 4
   drip, harvester, take-off, landing; ♪ / 🔊 sliders.
@@ -661,27 +662,37 @@ python3 tools/condit_decompiler.py samples/CONDIT.HSQ --chains
   docs/engine.md): Celimyn-Tuek (record 69, never found in the original) is
   an abandoned botanical station you walk through like the palace: place
   kind 0x1F, whose layout word DS:0x1402 (0x134C in the EXE, not saved)
-  points at twelve room records of ours at DS:0xBC09 in the saved spare
-  bytes 0xBC06..0xBC6D ("RS", version 2; 19 left), which also hold its
-  state, so it goes with the save (version 1, nine rooms, is updated on
-  opening). Found from chapter 0x48 (from the air, or told of by people met
+  points at sixteen room records of ours at DS:0xBC09 in the saved spare
+  bytes 0xBC06..0xBC6D ("RS", version 4; 2 left, for the robot), which also
+  hold its state, so it goes with the save (`update` brings versions 1–3 up
+  to date). ⚠ Room 2 is the cistern, the gate hall 4: the game seats troops
+  in room 2 and their leader stops you before any room above 3 (DIALOGUE
+  entry 124). Found from chapter 0x48 (from the air, or told of by people met
   in the desert). Doors open as you work them out (`setDoors`): generator
   (a harvester's or ornithopter's cell) → long gallery (hunter-seeker;
   right the vault: a sign from the logbook's riddle, one of three crates)
   and hangar → weather room (storm over a fortress / prospecting, every 4
   days) → garden (3 waterings from the cistern, then bulbs); down from the
   gallery the shaft (stairs from GameStage 0x4F, or Stilgar / Chani), the
-  worm hall (the teeth taken or laid to rest, the blue water) and the last
+  worm hall (the teeth taken or laid to rest, the blue water) and the machine
   room: a thinking machine (a victory every 5 days for charisma −6, sealed,
-  or broken with an atomic, which ends the storms); the cistern's pump fills
-  the two closest wind-traps every 3 days. EVENTS.JSON `station` +
+  or broken with an atomic, which ends the storms); left of the worm hall the
+  glass hall and the globe, right the hall of moulds and the workshop with a
+  robot to mend (harvester + ornithopter + laser gun, charisma −10; its quest
+  arcs are still to be decided with the user); the cistern's pump fills
+  the two closest wind-traps every 3 days. **Work for a troop there** (30 men
+  and what they brought): couple the main line (light below), clear the third
+  pipe → flood the deep sand every 3 days (spice density +30–50, a worm
+  25 %), set up the press → a harvester / ornithopter / laser gun / weirding
+  module out of spice every 2 days. EVENTS.JSON `station` +
   `charisma` deeds; pictures `HD/STATION/<SLOT>.PNG` (`game/hdStation.ts`:
   put over the sietch's caves and views only while the station is what you
   see; a room not painted borrows one of the profile's, aged; later looks
-  GATEOPEN / GALLERYOPEN / MACHINEBROKEN by the machine's state, drawn from
-  the room's picture until painted), clickable in the Play tab
-  (`stationSpots`, areas of the Remaster pack's pictures; "look closer"
-  buttons in the Game tab), Rooms tab → 🏚 Old station
+  `<ROOM>ON` with the power / main line, GATEOPEN / GALLERYOPEN /
+  MACHINEBROKEN by the machine's state, ROBOTAWAKE, made from the room's
+  picture until painted: `pictureFor`, `lightPixels`; STEP1–STEP4 from
+  outside), clickable in both tabs
+  (`stationSpots`, areas of the Remaster pack's pictures), Rooms tab → 🏚 Old station
   (`ui/StationPictures.tsx`: switch, plan, template, prompt, add); the
   Game tab puts it into the running original (`game/stationLive.ts`,
   nothing written when DS:0x1402 isn't 0x134C or ours; checked with a
@@ -689,15 +700,14 @@ python3 tools/condit_decompiler.py samples/CONDIT.HSQ --chains
   every HD folder now (`HD_FOLDER_FILES`): village squares, quest people,
   new places' pictures and the camp's looks used to be lost when a pack
   was loaded or shared.
-- [ ] **All quests in the game's own interface, like the old station** (user
-  request, Dec 2026, to start once the current state is stable): the desert
-  meetings, permanent spots, village squares and the Mothers' council as the
-  station does it. Play tab: their choices are in the game's menu already
-  (`meetingItems`); to do: things to click in their pictures (like
-  `engine/stationSpots.ts`: areas per picture, a look at each) and the
-  dimmed reasons listed the same way. Game tab: the choices in the game's
-  menu panel look (`game/panelRender.ts`) over the paused game instead of
-  our box.
+- [x] **All quests in the game's own interface** (user request, Dec 2026):
+  the desert meetings, permanent spots, village squares, the Mothers' council
+  and the old station speak in the game's speech bubble, page by page, and
+  their choices are the lines of its menu, with what a choice takes or why it
+  can't be made while the pointer is on it (`game/bubble.ts`,
+  `ui/QuestScreen.tsx`; Play tab in the menu itself, Game tab drawn over the
+  paused game in the colours its panel has). Still open: things to click in
+  the meetings' pictures like the station's (`engine/stationSpots.ts`).
 - [ ] Stage 2: own emulator core with replacement gfx/music/sound drivers + a
   harness that diffs against the original. Stage 3: HD presentation. Stage 4:
   gradual logic port.

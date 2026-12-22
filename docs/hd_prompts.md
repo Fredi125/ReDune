@@ -420,17 +420,17 @@ same buttons as the meetings (⤓ template, 📋 prompt, 🖼 add…, ⤓, ✕),
 station's on/off switch. The prompt says what the room shows and where its
 ways on are, so the compass matches the picture. Attach the ⤓ template (for
 the size and the camera) and, for a room, your picture of the door too: the
-inside is built of the same rusted iron. For the last room attach the shaft's
-picture: the metal down there is the same.
+inside is built of the same rusted iron. For the machine room and the four
+rooms beside the worm hall attach the shaft's or the worm hall's picture: the
+metal down there is the same.
 
 | Picture | File | What to paint |
 |---|---|---|
 | At the door | `HD/STATION/DOOR@09.PNG` | the foot of the rusted walls, a great dark doorway in the middle |
-| Close by | `HD/STATION/NEAR@09.PNG` | the station across a hundred paces of sand |
-| From afar | `HD/STATION/FAR@09.PNG` | the whole station small under the sky |
+| 1 to 4 steps back | `HD/STATION/STEP1@09.PNG` … `STEP4@09.PNG` | the same station from further and further away across the dunes, the doorway at the same place and smaller each time (a step without a picture is cut out of one from further away; `NEAR@09` and `FAR@09` are the older names of the first and the last) |
 | Gate hall | `HD/STATION/GATE.PNG` | leaning iron ribs and drifts of sand, a fallen wall plate, one clean round plate low on the right; a dark doorway ahead, gaps between the ribs left and right |
 | Quarters | `HD/STATION/QUARTERS.PNG` | stripped bunks, a logbook, smugglers' crates; stairs down in the back wall, a doorway on the right |
-| Cistern | `HD/STATION/CISTERN.PNG` | a black lake under an iron ceiling, an old pump, two pipes |
+| Cistern | `HD/STATION/CISTERN.PNG` | a black lake under an iron ceiling, a wide platform in front (your troops camp there) with an old pump, three pipes, the third going down into the floor |
 | Hangar | `HD/STATION/HANGAR.PNG` | a fallen roof, an ancient ornithopter under a tarpaulin, a generator; a doorway on the left, a stairway up to a hatch on the right |
 | Long gallery | `HD/STATION/GALLERY.PNG` | iron ribs running down into darkness, round plates without rust along both walls (the nearest on the right is the vault door) |
 | Weather room | `HD/STATION/CONTROL.PNG` | brass dials and levers under dust; an iron shutter on the right, the hatch back down on the left |
@@ -438,11 +438,18 @@ picture: the metal down there is the same.
 | Garden, dead | `HD/STATION/GARDEN.PNG` | a buried greenhouse, grey beds, one green shoot; the shutter on the left |
 | Garden, in flower | `HD/STATION/BLOOM.PNG` | the same greenhouse, green and full of water |
 | Shaft | `HD/STATION/SHAFT.PNG` | a vast round pit under an iron dome, dark metal without rust below the rim, eight round openings, cables down the middle; stairs down on the right |
-| Worm hall | `HD/STATION/WORMHALL.PNG` | a dead worm hung head down over a basin stained blue, winches, glass vessels, a rack of teeth; a doorway right of the middle |
-| The last room | `HD/STATION/MACHINE.PNG` | a bare round room of the same dark metal, a tall still machine without a face in the middle, round plates turned towards the viewer |
+| Worm hall | `HD/STATION/WORMHALL.PNG` | a dead worm hung head down over a basin stained blue, winches, glass vessels, a rack of teeth; a doorway right of the middle, and a way on at each edge of the picture (📋 "add the ways left and right" puts those into a picture painted before) |
+| Machine room | `HD/STATION/MACHINE.PNG` | a bare round room of the same dark metal, a tall still machine without a face in the middle, round plates turned towards the viewer |
+| Glass hall | `HD/STATION/GLASS.PNG` | rows of tall glass columns, an empty harness in the shape of a man in each |
+| Globe | `HD/STATION/GLOBE.PNG` | a walkway round a dark chamber, Arrakis with seas and green coasts hanging in it, lit from inside |
+| Hall of moulds | `HD/STATION/MOULDS.PNG` | open moulds in the shape of men along both walls, the last one on the right wider open |
+| Workshop | `HD/STATION/ROBOT.PNG` | the botanists' benches and lamps, a robot sitting against the far wall without an arm, its eye and its heart |
+| Gate hall, quarters, cistern, hangar, the power on | `HD/STATION/GATEON.PNG`, `QUARTERSON`, `CISTERNON`, `HANGARON` | optional: the same picture with its lamps lit (a green one over the gate hall's far doorway, a blackboard in the quarters, the press in the hangar) |
+| Gallery, shaft, worm hall, glass hall, globe, moulds, lit | `HD/STATION/GALLERYON.PNG`, `SHAFTON`, `WORMHALLON`, `GLASSON`, `GLOBEON`, `MOULDSON` | optional: the same picture once the main line is coupled |
+| Workshop, the robot awake | `HD/STATION/ROBOTAWAKE.PNG` | optional: the workshop's picture with the robot on its feet |
 | Gate hall, the plate open | `HD/STATION/GATEOPEN.PNG` | optional: the gate hall's picture with the round plate open |
 | Long gallery, a plate open | `HD/STATION/GALLERYOPEN.PNG` | optional: the gallery's picture with the third plate on the left open |
-| The last room, broken | `HD/STATION/MACHINEBROKEN.PNG` | optional: the last room's picture with the machine a dark, rusting heap |
+| Machine room, broken | `HD/STATION/MACHINEBROKEN.PNG` | optional: the machine room's picture with the machine a dark, rusting heap |
 
 The four painted rooms can be clicked in the Play tab, at the places read off
 the Remaster pack's pictures (`engine/stationSpots.ts`): keep things where

@@ -345,7 +345,7 @@ export function GameStudio(props: { active?: boolean }) {
   // instead of the profile's while the live link says it's what you see. Four
   // of its caves are drawn for two rooms each, one upstairs and one below:
   // both pictures are ready, and how deep you are says which is meant.
-  const [stationNow, setStationNow] = useState<{ found: boolean; inView: boolean; machine: StationLook["machine"]; robot: boolean; deep: boolean }>({ found: false, inView: false, machine: 0, robot: false, deep: false });
+  const [stationNow, setStationNow] = useState<{ found: boolean; inView: boolean; machine: StationLook["machine"]; robot: boolean; power: boolean; main: boolean; deep: boolean }>({ found: false, inView: false, machine: 0, robot: false, power: false, main: false, deep: false });
   const [stationRooms, setStationRooms] = useState<{ up: HdRoomsLoaded["rooms"]; deep: HdRoomsLoaded["rooms"]; all: HdRoomsLoaded["rooms"] } | null>(null);
   const profileAtlas = hdRooms?.charAtlas ?? null;
   useEffect(() => {
@@ -355,7 +355,7 @@ export function GameStudio(props: { active?: boolean }) {
     }
     let live = true;
     const source = assetSourceOver(() => ({ profile: overrides, profileName: profile?.name || "", base: filesRef.current }));
-    const look = { machine: stationNow.machine, robot: stationNow.robot };
+    const look = { machine: stationNow.machine, robot: stationNow.robot, power: stationNow.power, main: stationNow.main };
     const options = { ownRooms: true, charAtlas: profileAtlas };
     Promise.all([
       stationHdFiles(hdFiles, look).then((set) => loadHdRooms(set, source, { prefix: "station/", ...options })),
@@ -370,7 +370,7 @@ export function GameStudio(props: { active?: boolean }) {
     return () => {
       live = false;
     };
-  }, [stationNow.found, stationNow.machine, stationNow.robot, hdRooms]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [stationNow.found, stationNow.machine, stationNow.robot, stationNow.power, stationNow.main, hdRooms]); // eslint-disable-line react-hooks/exhaustive-deps
   hdRef.current.on = settings.hd;
   const hdList = (stationNow.inView ? (stationNow.deep ? stationRooms?.deep : stationRooms?.up) : hdRooms?.rooms) || NO_ROOMS;
   if (hdRef.current.rooms !== hdList) {

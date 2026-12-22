@@ -192,12 +192,12 @@ export function leadsOn(mem: GameMemory, s: StationSpot): boolean {
   return !way || way.kind !== "room" || way.room !== place(mem).room;
 }
 
-/** The gateway in the picture from 1, 2, 3 and 4 steps south (game/hdStation.ts STEP1–STEP4: the doorway stays where it is and gets smaller). */
+/** The gateway in the picture from 1, 2, 3 and 4 steps south (game/hdStation.ts STEP1–STEP4), with a little room round the far ones. */
 const GATEWAYS: readonly SpotArea[] = [
   [238, 248, 45, 89],
-  [238, 252, 52, 80],
-  [238, 251, 55, 77],
-  [241, 247, 59, 73],
+  [249, 264, 58, 85],
+  [237, 250, 57, 75],
+  [224, 235, 62, 74],
 ];
 /** On foot south of the station: the gateway in its picture from there (`steps` away) is the way back. */
 export function gatewayFrom(steps: number): StationSpot[] {

@@ -51,7 +51,8 @@ would have saved, and loads in it.
 | The command panel under the picture, pixel for pixel, and where it takes clicks | `game/panelRender.ts` `drawPanel`, `panelHit`; `ui/PlayScreen.tsx` `PlayPanel` | `ui_set_and_draw_frieze_sides` @0xD795 (sets DS:0x1C36…0x1C66), loc_0D741, loc_0D763, `ui_draw_date_and_time_indicator` @0x1A34, `ui_draw_head_and_shoulders` @0x1797, the element list DS:0x1AE6 (clicks @0xE00A) |
 | The menus: walking, outside, on foot, flying, talking, the Mixer Panel, Others... | `engine/panel.ts` `walkMenu`, `talkMenu`, `MIXER_MENU`, `menuPage` | loc_02EFB, loc_03090, loc_02FAA, loc_02FD7, DS:0x1F7E + loc_090BD, DS:0x201A |
 | The compass, the dial, the day, the followers' faces, Paul's head | `compass`, `sunMoon`, `dayLabel`, `followerFaces`, `headFrame` | loc_03020, DS:0x1E7E, DS:0x1152 / 0x1153, DS:0xE8, `ui_head_animate_up` @0x17E6 |
-| Close-ups while someone talks | `ui/PlayScreen.tsx` `CloseUps`, `talkingFrames`, `drawSpeech` | the talking heads' animation block (`codecs/portrait.ts`); the bubble is ours (below) |
+| Close-ups while someone talks | `ui/PlayScreen.tsx` `CloseUps`, `talkingFrames` | the talking heads' animation block (`codecs/portrait.ts`) |
+| The speech bubble; what quests say in it | `game/bubble.ts`, `ui/QuestScreen.tsx` | `draw_speech_bubble` @0x8F28, loc_08E16, loc_08DF0, DS:0x2224, DS:0x22A8 (below) |
 | Music by situation, soft and hard changes, CD-style order | `engine/music.ts` `musicSituation`, `musicFor`; `audio/gameAudio.ts` `GameAudio` | loc_0AA96, DS:0x375C, loc_0AD5E, loc_0ADBE, the playlist DS:0x37FA (loc_0ACE6) |
 | Sound effects | `SFX`, `dripsHere`, `GameAudio.sound` | `audio_start_voc` @0xAB15; played @0xB031, room_frame_task @0xC0B6, @0x4D45, @0x47F6, @0x4904 (below) |
 
@@ -904,7 +905,7 @@ it watches; the weather room can lean on storms because it does it.
 **Where it lives.** Record 69 with place kind (+8) **0x1F**, which no place
 of the game has. loc_03EFE @0x3EFE finds a room's exits through a word per
 kind at DS:0x13C4 + 2 · kind; for 0x1F that's **DS:0x1402**, 0x134C in the
-EXE (a sietch's layout). The station's twelve records of 5 bytes
+EXE (a sietch's layout). The station's sixteen records of 5 bytes
 `[section, up, right, down, left]` sit at **DS:0xBC09**, in 0x68 bytes
 DS:0xBC06..0xBC6D at the end of the saved dialogue area that DIALOGUE.HSQ
 (0x1190 of 0x11F8 bytes) doesn't fill: zero in every sample save, read by
@@ -912,41 +913,49 @@ nothing, and saved with the game.
 
 | Offset | Size | What |
 |---|---|---|
-| 0xBC06 | 3 | "RS", version 2 |
-| 0xBC09 | 60 | the rooms' records, changed as doors open (`setDoors`, from what follows) |
-| 0xBC45 | 1 | flags: 1 power, 2 seeker gone, 4 crates, 8 logbook, 0x10 vault open, 0x20 shutter, 0x40 ornithopter mended, 0x80 garden in flower |
-| 0xBC46 | 2 | rooms whose page was read (a bit each) |
-| 0xBC48 | 1 | the vault's sign, 0–3 |
-| 0xBC49 | 1 | waterings |
-| 0xBC4A | 10 | hours (DS:2) when the dial, the gallery, the pump, the weather room and the seedlings are ready again (0 = now) |
-| 0xBC54 | 1 | what was taken from the vault (1–3) |
-| 0xBC55 | 1 | flags: 1 the stairs climbed, 2 the blue water shared, 4 something knocked back, 8 the satchel found |
-| 0xBC56 | 1 | the worm's teeth: 1 taken, 2 laid to rest |
-| 0xBC57 | 1 | the machine: 0 untouched, 1 used, 2 sealed, 3 broken |
-| 0xBC58 | 3 | victories it gave; the hour it can be asked again |
+| 0xBC06 | 3 | "RS", version 4 |
+| 0xBC09 | 80 | the rooms' records, changed as doors open (`setDoors`, from what follows) |
+| 0xBC59 | 1 | flags: 1 power, 2 seeker gone, 4 crates, 8 logbook, 0x10 vault open, 0x20 shutter, 0x40 ornithopter mended, 0x80 garden in flower |
+| 0xBC5A | 2 | rooms whose page was read (a bit each; bit 0 = room 16) |
+| 0xBC5C | 1 | two bits each: the vault's sign; what was taken from it; the worm's teeth (1 taken, 2 laid to rest); the machine (1 used, 2 sealed, 3 broken) |
+| 0xBC5D | 1 | waterings (low half), victories the machine gave (high half) |
+| 0xBC5E | 12 | hours (DS:2) when the gallery or the dial, the pump, the weather room, the seedlings, the machine and the press are ready again (0 = now) |
+| 0xBC6A | 1 | flags: 1 the stairs climbed, 2 the blue water shared, 4 something knocked back, 8 the satchel found, 0x10 the main line, 0x20 the third pipe, 0x40 the press |
+| 0xBC6B | 1 | the robot's parts: 1 heart, 2 arm, 4 eye |
+| 0xBC6C | 2 | free, for what the robot does once it's awake |
 
-19 bytes are left. Version 1 (Dec 2026) had nine rooms, 45 bytes, and its
-state 15 bytes lower, with the weather room up from the gallery: such a save
-is brought up to date as it's opened, in either tab, wherever Paul is
-(`update`), and what was done stays done.
+Older saves are brought up to date as they're opened, in either tab,
+wherever Paul is (`update`), and what was done stays done: version 1 had
+nine rooms, version 2 twelve, version 3 these sixteen with the gate hall as
+room 2. Whoever stood in a room whose number changed is still in it.
 
 So everything done there goes with the save, and loading an older one brings
 the older station back. In plain DOSBox, without our tool, DS:0x1402 is the
 EXE's and the rooms are a sietch's caves; nothing else changes.
 
 ```
-             12 The last room
-                   │
-             11 Worm hall
-                   │
-             10 Shaft
-                   │
-  4 Cistern   6 Long gallery ── 8 Seed vault
-     │             │
-  3 Quarters ─ 2 Gate hall ──── 5 Hangar ── 7 Weather room ── 9 Garden
-                   │
-              1 At the door
+                             12 Machine room
+                             │
+  14 Globe ── 13 Glass hall ─ 11 Worm hall ── 15 Moulds ── 16 Workshop
+                             │
+                             10 Shaft
+                             │
+                 2 Cistern   6 Long gallery ─ 8 Seed vault
+                 │           │
+                 3 Quarters ─ 4 Gate hall ─── 5 Hangar ─ 7 Weather room ─ 9 Garden
+                             │
+                             1 At the door
 ```
+
+**Why the gate hall is room 4**: the game seats a place's troops in room 2
+(loc_03127), and their leader stops you on the way to any room above 3
+unless Stilgar is there (DIALOGUE entry 124, "Wait… I haven't finished
+yet!"; its condition reads DS:0x0C, the room you head for). With the gate
+hall as room 2 a troop there shut the rest of the station off. The cistern's
+only way out is room 3, so your people camp by the water and Paul walks past
+them freely. A sietch has twelve caves to draw and the first twelve rooms
+use them all up; 13–16 have those of rooms 9, 3, 7 and the garden in flower
+again, and which of the two is meant follows from how deep you are.
 
 A shut way leads back into the same room until it opens (the compass is
 only redrawn when the room changes).
@@ -960,7 +969,8 @@ steps never leave the place you came from. Its store is empty at first.
   AT THE PLATE (what it's like says what became of the machine); under the
   fallen wall plate a satchel: 1–2 bulbs and a warning, once.
 * **Quarters.** The logbook's riddle names the vault's sign (one of four,
-  drawn when the station is made). The smugglers' crates: 2–3 laser guns
+  drawn when the station is made). With power, the work list on the board
+  by the doorway: the three jobs below. The smugglers' crates: 2–3 laser guns
   and 2–3 krys knives for the closest sietch.
 * **Cistern.** With power, every 3 days: 20–35 water for each of the two
   closest wind-traps with room, or water for the garden.
@@ -986,7 +996,16 @@ steps never leave the place you came from. Its store is empty at first.
   teeth: 3–5 krys knives for the closest sietch and charisma −4, or +4 for
   laying them to rest. The blue water, once, after the Water of Life or with
   Chani: motivation +20–40 for your troops at one sietch.
-* **The last room.** The machine speaks of what you did with the teeth; the
+* **Glass hall, globe, hall of moulds.** Nothing to win there: glass columns
+  with empty harnesses, Arrakis as it was with its seas, moulds in the shape
+  of men. Each has two things to look at.
+* **Workshop.** A robot the botanists were mending. Its heart comes out of a
+  free harvester, its arm out of an ornithopter, its eye out of a laser gun,
+  each from the closest sietch with one to spare, in any order. With the
+  third it wakes, and that costs 10 charisma as the game shows it
+  (`robotWoken`, −20 raw): machines like it were outlawed long ago. What it
+  does from there is still open.
+* **The machine room.** The machine speaks of what you did with the teeth; the
   Fremen with you stay outside. ASK IT FOR A VICTORY, every 5 days: 40–60 %
   of the closest Harkonnen garrison marches into the desert, charisma −6;
   after the third it can't be sealed or broken any more. SEAL IT IN:
@@ -994,14 +1013,33 @@ steps never leave the place you came from. Its store is empty at first.
   with one (the seed vault can supply it), charisma +8, motivation +15 for
   every troop, and the weather room's storms and sands stop for good.
 
+**Work for a troop.** The station is a sietch of the game's, so MOVE TROOP
+reaches it, and a troop there can mine the field it lies on by the game's own
+rules. The station's own work takes `crew` (30) men of yours who are there,
+and what they brought with them (`there`: free in its store, or in a troop's
+hands):
+
+1. **Couple the main line** (hangar): a harvester's cell and an
+   ornithopter's. Light in the gallery and everything below it.
+2. **Clear the third pipe** (cistern, once the main line is on). Then, every
+   3 days with the pump: FLOOD THE DEEP SAND for 2 bulbs (the station's, else
+   the closest sietch's): spice density +30–50 (+0x12, at most 250), the
+   field bigger by 30 (+0x11, so it lasts longer) and prospected. A worm
+   comes 25 % of the time and takes a harvester that's there, unless an
+   ornithopter is there too.
+3. **Set up the press** (hangar, once the main line is on): a laser gun for
+   its cutting head. Then, every 2 days, one of: a harvester (400 kg), an
+   ornithopter (1000 kg), a laser gun (a krys knife and 400 kg), a weirding
+   module (2 laser guns and 800 kg). It goes into the station's store.
+
 A room's page opens by itself the first time, later with 🔎 Look round.
 **The pictures can be clicked** in the Play tab (`engine/stationSpots.ts`):
 the ways on, what the choices are about (a click makes a harmless one at
 once and opens the menu on the others), and things there's only something
 to see of. The areas are read off the Remaster pack's pictures, so they
 count only where the profile's own picture is shown; on foot the gateway in
-NEAR and FAR leads back. In the Game tab the same looks are a row of
-buttons under the page ("look closer").
+STEP1–STEP4 leads back. In the Game tab they're clicked in the picture while
+the room's page is open.
 What can't be done is dimmed with its reason. The map's card shows what's
 ready (`stationStatus`). Switched off (Rooms tab → 🏚 Old station, or
 `on: false`), Celimyn-Tuek is the original's hidden sietch again, once
@@ -1011,7 +1049,9 @@ Paul isn't inside. The numbers, WORLD/EVENTS.JSON `station`:
 { "station": { "on": true, "from": 72, "rumour": true, "lasers": [2, 3], "krys": [2, 3], "repair": 500,
     "water": [20, 35], "pump": 3, "jam": 2, "vault": { "atomics": 1, "weirding": 3, "bulbs": 10 },
     "storm": [15, 30], "weather": 4, "waterings": 3, "bulbs": [4, 6], "seeds": 4,
-    "satchel": [1, 2], "climb": 79, "teeth": [3, 5], "blue": [20, 40], "victory": [40, 60], "ask": 5, "asks": 3, "morale": 15 } }
+    "satchel": [1, 2], "climb": 79, "teeth": [3, 5], "blue": [20, 40], "victory": [40, 60], "ask": 5, "asks": 3, "morale": 15,
+    "crew": 30, "flood": [30, 50], "field": 30, "feed": 2, "worm": 25, "work": 2,
+    "press": { "harvester": 400, "ornithopter": 1000, "laser": 400, "weirding": 800 } } }
 ```
 
 **Its pictures** (`game/hdStation.ts`, `HD/STATION/<SLOT>.PNG`). The game
@@ -1022,9 +1062,16 @@ DS0–DS4), so its pictures go over those, in a set of files of their own
 nobody painted takes a room of the profile with its shape, drained and
 rusted. All twelve caves of a sietch are taken, so a room that looks
 different later keeps its section byte and gets another file
-(`StationLook`, the machine's state): GATEOPEN and GALLERYOPEN once it was
-used, MACHINEBROKEN. Until they're painted they're made from the room's own
-picture (`openPlate` draws the hatch open). `HD/STATION/<SLOT>.JSON` says
+(`StationLook`): GATEON, QUARTERSON, CISTERNON and HANGARON once the
+generator runs; GALLERYON, SHAFTON, WORMHALLON, GLASSON, GLOBEON and
+MOULDSON once the main line is coupled; GATEOPEN and GALLERYOPEN once the
+machine was used, MACHINEBROKEN, ROBOTAWAKE. Until they're painted they're
+made from the room's own picture (`pictureFor`): its lamps are lit
+(`lightPixels`: each has a place, a reach and a colour; what's near gets
+brighter in that colour, the corners stay dark), and `openPlate` draws the
+hatch open. From 1 to 4 steps away there's a picture each (STEP1–STEP4; NEAR
+and FAR are the older names of the first and the last); one that isn't there
+is cut out of the picture from further away. `HD/STATION/<SLOT>.JSON` says
 where people left there stand. The outside views aren't painted over the sietch's, so they're
 recoloured for the hour by height (`bandTransfer`).
 
@@ -1034,10 +1081,11 @@ isn't saved). If the word holds anything but 0x134C or ours, it's not the
 version we know and nothing is written.
 
 Checked with `test/station.test.ts` and in headless Chromium: the Play tab
-through every room and choice, and the Game tab with a stand-in
+through the rooms, the choices and a troop's work, and the Game tab with a stand-in
 DNCDPRG.EXE (a data segment from Stilgar.SAV and the frames the game would
 draw): the link puts it in, each room shows its picture, the choices write
-the program's memory (a game with the version 1 station gets the new rooms),
+the program's memory (a game with the version 2 station gets the new rooms),
+the lit pictures come once the main line is coupled,
 a sietch afterwards has its own pictures back. Not
 yet checked with the real game.
 
@@ -1222,11 +1270,27 @@ room; the face's animations (Leto: 20, 14, 22, 10 frames, each a whole face:
 group 0 plus eyes and mouth) play one after another, 10 frames a second,
 while the line shows (55 ms a character, 1.8–7 s), then it rests.
 
-**Ours, not the game's yet**: the speech bubble (`draw_speech_bubble`
-@0x8F28 builds it from runtime rects at DS:0x4784… and ICONES 0x1C; here a
-plain box in the panel's colours, with the game's tall font, 9 rows), the
-talking heads' timing and the book (BOOK.HSQ's cover only: the page
-layout isn't decoded).
+**The speech bubble** (`game/bubble.ts`; `draw_speech_bubble` @0x8F28, laid
+out by loc_08E16 / loc_08DF0): ICONES 0x1C (33×29) tiled over a rectangle,
+the words in colour 0xF0 in DNCHAR's tall font, 10 rows a line, both sides
+straight. Three sizes (DS:0x2224, by how much there is to say), and it
+starts further right or left for each head (DS:0x22A8), so it never covers
+the face.
+
+**Quests speak in it too** (`ui/QuestScreen.tsx`): the desert's meetings,
+the village squares, the permanent spots and the old station say what they
+have to say in the bubble, a page at a time (the small arrow = more), and
+their choices are the lines of the game's menu. While the pointer is on one
+the bubble says what it takes, or why it can't be made ("Not now: …"). In
+the Game tab the same is drawn over the paused game: in the colours its
+panel has at that hour, voted off the frame (`panelPaletteOf`; the
+fallback's when they couldn't be read), with Space / Enter / click for the
+next page, ↑ ↓ and Enter or a click for a choice, Esc to leave; by touch the
+first tap says, the second does. The small notes over the running game are
+strips of the bubble.
+
+**Ours, not the game's yet**: the talking heads' timing and the book
+(BOOK.HSQ's cover only: the page layout isn't decoded).
 
 ### The map screen and the globe
 
@@ -2329,5 +2393,5 @@ it there (Habbanya-Pyort, look 5). Not yet checked with the real game.
   cells with bits 0x30), what happens on arriving (loc_02170 characters
   moving, loc_0503C battles where you are).
 * The narrator's voice (see Voices);
-  the speech bubble's own shape and the talking heads' timing; the book's
+  the talking heads' timing; the book's
   pages (its cover only).

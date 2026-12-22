@@ -49,6 +49,8 @@ import {
 } from "../src/engine/station";
 import { DEEP_FROM, STATION_NEW_ROOMS } from "../src/engine/stationLayout";
 import { trainable } from "../src/engine/council";
+import { bindWorld, passHours } from "../src/engine/hourly";
+import { applyJob, sendTroop } from "../src/engine/troopWork";
 import { makeCtx } from "../src/engine/talk";
 import { enterAt, WorldMap } from "../src/engine/travel";
 import { location, locations, roomInfo, roomSeating } from "../src/engine/world";
@@ -61,12 +63,15 @@ import { hdEventPath } from "../src/game/hdEvents";
 import { hdRoomPath, hdViewPath, parseHdPath, REF_SKY } from "../src/game/hdOverlay";
 import {
   agePixels,
+  lightPixels,
+  lookFor,
   NEW_LOOK,
   parseStationPath,
   SHARED_CAVES,
   sharedFiles,
   slotNow,
   slotOf,
+  slotShown,
   standInSource,
   stationAddPrompt,
   STATION_MAIN,
@@ -77,8 +82,10 @@ import {
   stationPicturePath,
   stationPrompt,
   stationScene,
+  stationSlot,
   stepSource,
   zoomRect,
+  type StationFile,
   type StationLook,
 } from "../src/game/hdStation";
 import { hdVehiclePath, VEHICLES } from "../src/game/hdVehicles";
@@ -570,6 +577,9 @@ if (!existsSync(stilgar) || !["MAP.HSQ", "TABLAT.BIN", "CONDIT.HSQ"].every((f) =
     const holds = (i: number) => !!(mem.u8(t + 0x19) & (0x80 >> i));
     for (let i = 0; i < 7; i++) mem.set8(SLOT_DS + 0x14 + i, 0);
     go(mem, "down", "left");
+    const deepText = (room: number) => (mem.set8(4, room), stationSeen(mem, room), visit(mem).text);
+    const dark = [ROOM.glass, ROOM.globe, ROOM.moulds].map(deepText);
+    mem.set8(4, ROOM.quarters);
     ok("the quarters: a work list on the wall, once there's light", /third pipe/i.test(act(mem, "worklist")) && /a troop has to come here/.test(act(mem, "worklist")) && !!choice(mem, "worklist"));
     go(mem, "up");
     ok("the cistern's third pipe waits for the main line", /main line/.test(choice(mem, "pipe")!.blocked ?? "") && !choice(mem, "flood"));
@@ -586,6 +596,9 @@ if (!existsSync(stilgar) || !["MAP.HSQ", "TABLAT.BIN", "CONDIT.HSQ"].every((f) =
     const line = act(mem, "main");
     ok("the troop's harvester and ornithopter go into it, out of its hands and the store", /lamps/.test(line) && !holds(0) && !holds(1) && !store(0) && !store(1) && stationState(mem)!.main && !choice(mem, "main") && ids(mem).includes("press"));
     ok("the ways down are lit from then on", go(mem, "left", "up") === ROOM.gallery && /Lamps burn/.test(visit(mem).text) && go(mem, "up") === ROOM.shaft && /rim are lit/.test(visit(mem).text) && go(mem, "down", "down", "left", "up") === ROOM.cistern);
+    const lit = [ROOM.glass, ROOM.globe, ROOM.moulds].map(deepText);
+    mem.set8(4, ROOM.cistern);
+    ok("and the rooms below have woken up a little too", lit.every((t, i) => t !== dark[i] && t.startsWith(dark[i]) && /main line came on|main line on/.test(t)));
     const spice = () => [mem.u8(SLOT_DS + 0x11), mem.u8(SLOT_DS + 0x12)];
     act(mem, "pipe");
     const near = locations(mem).filter((l) => l.kind < 0x20 && l.n !== SLOT);
@@ -638,6 +651,32 @@ if (!existsSync(stilgar) || !["MAP.HSQ", "TABLAT.BIN", "CONDIT.HSQ"].every((f) =
     next();
     mem.set8(t + 3, mem.u8(t + 3) | 0x40);
     ok("a laser gun out of a krys knife, a weirding module out of two laser guns; none of it without the troop", /there are none here/.test(noKnife) && gun && /there is one here/.test(oneGun) && !store(3) && store(4) === 1 && /no troop of yours is here/.test(choice(mem, "makeOrni")!.blocked ?? ""), `${noKnife} | ${oneGun}`);
+  }
+
+  {
+    // sent there with the game's own MOVE TROOP, and what it does there by the game's own hours
+    const { mem, map } = deep();
+    act((go(mem, "down"), mem), "plate");
+    const ctx = makeCtx(condit, mem, () => "");
+    bindWorld(mem, map);
+    const station = location(mem, SLOT)!;
+    const from = locations(mem).filter((l) => l.n !== SLOT && l.kind < 0x20 && trainable(mem, l).some((x) => mem.u8(x + 0x19) & 0x80 && mem.u8(x + 0x1a) >= R.crew))[0];
+    const t = trainable(mem, from).find((x) => mem.u8(x + 0x19) & 0x80 && mem.u8(x + 0x1a) >= R.crew)!;
+    // Paul waits outside, so nobody holds him up
+    const sent = sendTroop(ctx, map, t, SLOT_DS);
+    let hours = 0;
+    while (hours < 400 && !trainable(mem, station).includes(t)) (passHours(ctx, 1), hours++);
+    ok("a troop is sent there with MOVE TROOP, and arrives with its harvester", !!sent && trainable(mem, station).includes(t) && mem.u8(SLOT_DS + 0x14) >= 1 && mem.u8(t + 0x19) & 0x80 ? true : false, `from ${from.name}, ${hours} hours, store ${mem.u8(SLOT_DS + 0x14)}`);
+    const visitAt = (room: number) => (mem.set8(4, room), visit(mem));
+    mem.set16(6, (SLOT << 8) | 0x80);
+    ok("…and can do the station's work", visitAt(ROOM.hangar).choices.some((c) => c.id === "main" && /ornithopter/.test(c.blocked ?? "") && !/harvester/.test(c.blocked ?? "")), visitAt(ROOM.hangar).choices.find((c) => c.id === "main")?.blocked ?? "");
+    // it mines the field the station lies on, once it's prospected (flooding shows it)
+    mem.set8(SLOT_DS + 0x0a, mem.u8(SLOT_DS + 0x0a) | 0x40);
+    applyJob(mem, t, 0);
+    const [spice, density] = [mem.u16(0xa0), mem.u8(SLOT_DS + 0x12)];
+    let mined = 0;
+    for (let i = 0; i < 40; i++) mined += passHours(ctx, 1).spice ?? 0;
+    ok("a troop mines the station's field by the game's own rules", mem.u8(SLOT_DS + 0x12) < density && mined > 0, `density ${density} → ${mem.u8(SLOT_DS + 0x12)}, ${mined * 10} kg in all, stock ${spice} → ${mem.u16(0xa0)}`);
   }
 
   {
@@ -793,7 +832,7 @@ if (!existsSync(stilgar) || !["MAP.HSQ", "TABLAT.BIN", "CONDIT.HSQ"].every((f) =
     ok("the worm hall's ways left and right are at its picture's edges, behind the winches", sides === "left,right", sides);
     ok("the vault's door opens the menu on its signs, the stairs are climbed, then lead down", vault?.id === "vault" && vault.menu?.length === 4 && first && then);
     ok("a small thing wins over the big one round it, and the bare wall is nothing", spotAt([{ id: "a", name: "", areas: [[0, 100, 0, 100]], look: "" }, { id: "b", name: "", areas: [[10, 20, 10, 20]], look: "" }], 15, 15)?.id === "b" && spotAt(stationSpots(mem), 200, 140) === null);
-    ok("on foot the gateway in its picture leads back, near and far", gatewayFrom(2)[0].way === "up" && spotAt(gatewayFrom(2), 243, 60) !== null && spotAt(gatewayFrom(3), 243, 60) !== null && spotAt(gatewayFrom(4), 243, 50) === null && gatewayFrom(5).length === 0 && gatewayFrom(0).length === 0);
+    ok("on foot the gateway in its picture leads back, near and far", gatewayFrom(2)[0].way === "up" && spotAt(gatewayFrom(2), 256, 72) !== null && spotAt(gatewayFrom(3), 243, 66) !== null && spotAt(gatewayFrom(4), 229, 68) !== null && spotAt(gatewayFrom(4), 243, 50) === null && gatewayFrom(5).length === 0 && gatewayFrom(0).length === 0);
     const tall = [1, 2, 3, 4].map((n) => gatewayFrom(n)[0].areas[0]).map(([, , a, b]) => b - a);
     ok("…and gets smaller with every step", tall.every((h, i) => !i || h < tall[i - 1]), tall.join(" "));
     for (const c of ["PUMP IT TO THE SIETCHES", "SNATCH IT OUT OF THE AIR", "MEND THE OLD ORNITHOPTER"]) names.add(c);
@@ -824,7 +863,7 @@ if (!existsSync(stilgar) || !["MAP.HSQ", "TABLAT.BIN", "CONDIT.HSQ"].every((f) =
   const f = (path: string, n = 1) => ({ path, blob: blob(n) });
   ok(
     "a path for every picture, read back",
-    STATION_MAIN.length === 21 && STATION_SLOTS.length === 25 &&
+    STATION_MAIN.length === 21 && STATION_SLOTS.length === 35 &&
       STATION_SLOTS.every((s) => ["PNG", "jpeg", "webp"].every((e) => {
         const p = parseStationPath(stationPicturePath(s.slot, e));
         return p?.slot === s.slot && !p.spots && p.sky === (s.views ? REF_SKY : null);
@@ -925,6 +964,44 @@ if (!existsSync(stilgar) || !["MAP.HSQ", "TABLAT.BIN", "CONDIT.HSQ"].every((f) =
     ok("what the Game tab loads apart for the rooms below: their pictures and the characters", below.shared === "42,43,44,46", below.shared);
     ok("the set is made again between up here and below, and when the robot wakes", new Set([{ machine: 0 }, { machine: 0, deep: true }, { machine: 0, deep: true, robot: true }].map((l) => stationFilesKey(both, l as StationLook))).size === 3);
     ok("which of the two rooms is on the screen follows from its number", slotOf(both, { room: 9 }, NEW_LOOK)?.slot === "GARDEN" && slotOf(both, { room: 13 }, { machine: 0, deep: true })?.slot === "GLASS" && slotOf(both, { room: 16 }, { machine: 0, deep: true, robot: true })?.slot === "ROBOTAWAKE");
+  }
+  {
+    // with the light on
+    const from = async (files: StationFile[], look: StationLook) => {
+      const made: string[] = [];
+      const out = await stationHdFiles(files, look, async (src, slot, how) => (made.push(`${slot}<${src.path.split("/").pop()}:${Object.keys(how ?? {}).filter((k) => how![k as keyof typeof how]).join("+")}`), blob(90)));
+      return { made: made.sort().join(), size: (c: number) => out.filter((x) => parseHdPath(x.path)?.id === parseHdPath(hdRoomPath("SIET", c))!.id).map((x) => x.blob.size).join(), spots: out.filter((x) => /JSON$/.test(x.path)).length };
+    };
+    const [gate, gallery, quarters] = [0x73, 0x77, 0x7d];
+    const own4 = [f("HD/STATION/GATE.PNG", 13), f("HD/STATION/GATE.JSON", 3), f("HD/STATION/GALLERY.PNG", 14), f(hdRoomPath("PALACE", 0x5e), 15)];
+    const off = await from(own4, { machine: 0 });
+    const on = await from(own4, { machine: 0, power: true });
+    ok("the power on: the lamps are lit in the pictures of the rooms upstairs, the gallery stays dark, people keep their spots", off.made === "QUARTERS<0X5E.PNG:age" && on.made === "GATEON<GATE.PNG:lamps,QUARTERSON<0X5E.PNG:age+lamps" && on.size(gallery) === "14" && on.size(gate) === "90" && on.size(quarters) === "90" && on.spots === 1, on.made);
+    const main = await from(own4, { machine: 0, power: true, main: true });
+    ok("…and the gallery's with the main line", main.made === "GALLERYON<GALLERY.PNG:lamps,GATEON<GATE.PNG:lamps,QUARTERSON<0X5E.PNG:age+lamps", main.made);
+    const painted = await from([...own4, f("HD/STATION/GATEON.PNG", 21), f("HD/STATION/GALLERYON.PNG", 22)], { machine: 0, power: true, main: true });
+    ok("painted ones are used as they are", painted.size(gate) === "21" && painted.size(gallery) === "22" && painted.made === "QUARTERSON<0X5E.PNG:age+lamps", painted.made);
+    const used = { machine: 1, power: true } as const;
+    const plates = [await from(own4, used), await from(own4, { ...used, main: true }), await from([...own4, f("HD/STATION/GALLERYON.PNG", 22), f("HD/STATION/GATEON.PNG", 21)], { ...used, main: true }), await from([...own4, f("HD/STATION/GALLERYOPEN.PNG", 23), f("HD/STATION/GATEOPEN.PNG", 24)], { ...used, main: true })];
+    const q = ",QUARTERSON<0X5E.PNG:age+lamps";
+    ok(
+      "a plate opened by the machine and the light go together, whichever of the two is painted",
+      plates[0].made === `GALLERYOPEN<GALLERY.PNG:opens,GATEOPEN<GATE.PNG:lamps+opens${q}` && plates[1].made === `GALLERYOPEN<GALLERY.PNG:lamps+opens,GATEOPEN<GATE.PNG:lamps+opens${q}` &&
+        plates[2].made === `GALLERYOPEN<GALLERYON.PNG:opens,GATEOPEN<GATEON.PNG:opens${q}` && plates[3].made === `GALLERYOPEN<GALLERYOPEN.PNG:lamps${q}` && plates[3].size(gate) === "24",
+      plates.map((p) => p.made).join(" | "),
+    );
+    ok("the set is made again when the light comes on", new Set([{ machine: 0 }, { machine: 0, power: true }, { machine: 0, power: true, main: true }, used, { ...used, main: true }].map((l) => stationFilesKey(own4, l as StationLook))).size === 5);
+    ok("every later look has a card's look that shows it", STATION_SLOTS.filter((s) => s.later).every((s) => slotShown([f(`HD/STATION/${s.slot}.PNG`)], stationSlot(s.later!.of)!, lookFor(s)).slot === s.slot));
+    // the light itself
+    const [w, h] = [320, 152];
+    const grey = new Uint8ClampedArray(w * h * 4).fill(40);
+    lightPixels(grey, w, h, { ambient: 1.1, lamps: [[160, 76, 40, 2, "warm", 2]] });
+    const p = (x: number, y: number) => [0, 1, 2].map((c) => grey[(y * w + x) * 4 + c]);
+    ok("a lamp shines, lights what's near it in its colour, and leaves the far corner as dark as it was", p(160, 76)[0] > 240 && p(180, 76)[0] > 90 && p(180, 76)[0] > p(180, 76)[2] * 1.3 && p(180, 76)[0] > p(200, 76)[0] && p(2, 2).every((v) => v === 44) && grey[3] === 40, `${p(160, 76)} ${p(180, 76)} ${p(2, 2)}`);
+    const bright = new Uint8ClampedArray(w * h * 4).fill(230);
+    lightPixels(bright, w, h, { ambient: 1.1, lamps: [[160, 76, 40, 3, "pale", 0]] });
+    ok("what's bright already doesn't burn out to one flat white", bright[(76 * w + 160) * 4] <= 255 && bright[(76 * w + 100) * 4] < 252 && bright[(76 * w + 100) * 4] > 230);
+    ok("each prompt says what changes and that the rest stays", STATION_SLOTS.filter((s) => s.lamps).every((s) => /power has come back/.test(stationPrompt(s.slot)) && /must match the attached picture exactly/.test(stationPrompt(s.slot))));
   }
   const opened: string[] = [];
   await stationHdFiles([f("HD/STATION/GATE.PNG", 13), f("HD/STATION/GALLERY.PNG", 14)], { machine: 1 }, async (src, slot) => (opened.push(`${slot}<${src.path}`), blob(5)));

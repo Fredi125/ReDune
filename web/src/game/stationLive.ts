@@ -12,7 +12,6 @@
  */
 import type { GameMemory } from "../engine/memory";
 import {
-  DEEP_FROM,
   ensureStation,
   isStation,
   STATION_DS,
@@ -21,13 +20,12 @@ import {
   STATION_SIZE,
   stationFound,
   stationInView,
-  stationRoom,
   stationRumour,
-  stationState,
   type StationRules,
 } from "../engine/station";
 import { SLOT_DS } from "../engine/spareSlot";
 import { LOCATION_SIZE } from "../engine/world";
+import { stationLook } from "./hdStation";
 import type { MemLink } from "./memLink";
 
 /** The word once the station's in: its first room's record. */
@@ -46,6 +44,9 @@ export interface StationLiveView {
   machine: 0 | 1 | 2 | 3;
   /** the robot is awake: the workshop looks different */
   robot: boolean;
+  /** the generator runs; the main line is coupled: there's light */
+  power: boolean;
+  main: boolean;
   /** you're in the shaft or below it (hdStation.ts StationLook) */
   deep: boolean;
   /** why it can't be there */
@@ -56,10 +57,10 @@ export interface StationLiveView {
 export async function keepStation(link: Pick<MemLink, "write" | "writeDiff">, mem: GameMemory, word: number, rules: StationRules): Promise<StationLiveView> {
   const view = (off: string | null = null): StationLiveView => {
     const on = isStation(mem);
-    return { on, found: on && stationFound(mem), inView: on && stationInView(mem), machine: stationState(mem)?.machine ?? 0, robot: stationState(mem)?.robot === 3, deep: (stationRoom(mem) ?? 0) >= DEEP_FROM, off };
+    return { on, found: on && stationFound(mem), inView: on && stationInView(mem), ...stationLook(mem), off };
   };
   if (word !== STATION_POINTER && word !== STATION_POINTER_WAS)
-    return { on: false, found: false, inView: false, machine: 0, robot: false, deep: false, off: `not this version of the game (DS:0x1402 = ${word.toString(16)})` };
+    return { on: false, found: false, inView: false, machine: 0, robot: false, power: false, main: false, deep: false, off: `not this version of the game (DS:0x1402 = ${word.toString(16)})` };
   const setWord = (v: number) => (word === v ? Promise.resolve(true) : link.write(STATION_POINTER_DS, Uint8Array.of(v & 0xff, v >> 8)));
   const before = mem.clone();
   const changed = ensureStation(mem, rules);

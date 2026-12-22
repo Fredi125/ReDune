@@ -682,7 +682,7 @@ export function stationVisit(mem: GameMemory, rules: StationRules, deeds: DeedRu
       const to = closest(mem);
       const crates = has(mem, F_CRATES);
       return visit(
-        `Bunks for thirty, stripped to the springs. The botanists left in a hurry, and smugglers found the place after them: ${crates ? "their crates stand open and empty" : "their crates are stacked to the ceiling, the mark of the Tueks burnt into the lids"}. A logbook lies on the last bunk. Narrow stairs lead down, and the air that comes up them is damp.`,
+        `Bunks for thirty, stripped to the springs. The botanists left in a hurry, and smugglers found the place after them: ${crates ? "their crates stand open and empty" : "their crates are stacked to the ceiling, the mark of the Tueks burnt into the lids"}. A logbook lies on the last bunk. Narrow stairs lead down, and the air that comes up them is damp.${power ? " The lamps are on over the bunks, and by the doorway they've brought a blackboard out of the dark." : ""}`,
         [
           c("log", "READ THE LOGBOOK", has(mem, F_LOG) ? "read it again" : "the last page is marked"),
           ...(power ? [c("worklist", "READ THE WORK LIST", "a board by the doorway, now that there's light")] : []),
@@ -956,21 +956,21 @@ export function stationVisit(mem: GameMemory, rules: StationRules, deeds: DeedRu
       return visit(
         first
           ? "One of the round openings, big enough to go in bent. The hall behind it is so long that its far end is only a guess. Glass columns stand in it in rows, floor to ceiling, full of something clear that isn't water, and in every one hangs a harness of straps. Every harness has the shape of a man. They're all empty. The straps are worn. On the left a second opening leads on."
-          : "The glass columns stand in their rows, lit from nowhere. You count them as you go past, and you never get the same number twice. The worm hall is to the right, the second opening to the left.",
+          : "The glass columns stand in their rows, lit from nowhere. You count them as you go past, and you never get the same number twice. The worm hall is to the right, the second opening to the left." + (has2(mem, F2_MAIN) ? " They're brighter since the main line came on, all but one, right at the end. Nobody ever ran a wire down here." : ""),
         [c("glass", "LOOK INTO THE GLASS", ""), c("marks", "READ THE MARKS", "somebody cut them into the edge of a column")],
       );
     case ROOM.globe:
       return visit(
         first
           ? "The passage comes out on a walkway over nothing. In front of you, in the dark, with nothing to hold it, a globe turns, as big as a house and lit from inside: blue seas, white clouds, green coasts, a little ice at both ends. It takes you a long time to know it. It's the mountains that do it in the end. This is Arrakis."
-          : "The globe turns in the dark over its pit, blue and white and green, and doesn't make a sound. The only way is back, to the right.",
+          : "The globe turns in the dark over its pit, blue and white and green, and doesn't make a sound. The only way is back, to the right." + (has2(mem, F2_MAIN) ? " With the main line on, the lights along its coasts have come back, thousands of them. There's one dark patch, where the palace stands." : ""),
         [c("arrakeen", "FIND ARRAKEEN", ""), c("turn", "WATCH IT TURN", "")],
       );
     case ROOM.moulds:
       return visit(
         first
           ? "They hooked the broken winch to a slab in this wall, and the slab gave by the width of a man before the winch did. You squeeze through, and your knife is out before you understand: the people standing along both walls aren't people. They're moulds, split open like seed pods, and each of them is hollow in the shape of a man. None of the hollows has a face. On the right there's lamplight, yellow, and the smell of rust."
-          : "The moulds stand open along both walls, as clean as if somebody meant to use them tomorrow. The worm hall is back through the gap on the left, the lamplight is on the right.",
+          : "The moulds stand open along both walls, as clean as if somebody meant to use them tomorrow. The worm hall is back through the gap on the left, the lamplight is on the right." + (has2(mem, F2_MAIN) ? " Since the main line came on a thin line of light runs round the edge of every mould. It's cold and blue, except round the last one." : ""),
         [c("hollow", "TOUCH A HOLLOW HAND", ""), c("places", "COUNT THE MOULDS", "")],
       );
     case ROOM.robot: {

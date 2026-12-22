@@ -15,6 +15,8 @@ import type { AssetSource } from "../game/assetSource";
 import { keyOf } from "../game/files";
 import { hdMime, ROOM_H, ROOM_W } from "../game/hdOverlay";
 import {
+  lookFor,
+  pictureFor,
   standInPicture,
   standInSource,
   STATION_MAIN,
@@ -27,6 +29,7 @@ import {
   stationSlot,
   stepSource,
   zoomRect,
+  type StationLook,
   type StationSlot,
   type StationSlotInfo,
 } from "../game/hdStation";
@@ -67,11 +70,29 @@ const PLACES = (() => {
   return at;
 })();
 
-/** Looks for the cards of rooms as they are later, and of the rooms below. */
-const USED = { machine: 1 } as const;
-const BROKEN = { machine: 3 } as const;
-const DEEP = { machine: 0, deep: true } as const;
-const AWAKE = { machine: 0, deep: true, robot: true } as const;
+/** One slot for each of the looks the cards show (hdStation.ts `lookFor`): the rooms upstairs and below, and as they are later. */
+const LOOKS = (["GATE", "SHAFT", "GATEON", "GALLERYON", "SHAFTON", "GATEOPEN", "MACHINEBROKEN", "ROBOTAWAKE"] as const).map((slot) => lookFor(stationSlot(slot)!));
+const lookKey = (l: StationLook) => [l.machine, !!l.robot, !!l.power, !!l.main, !!l.deep].join();
+
+/** The cards, in the order the player comes to see them. */
+const GROUPS: { name: string; about: string; has: (s: StationSlotInfo) => boolean }[] = [
+  { name: "As you find it", about: "", has: (s) => !s.later },
+  {
+    name: "With the power on",
+    about: "Once the generator runs. Optional: until you paint one, the lamps are lit in the picture you have of the room.",
+    has: (s) => !!s.later && "power" in s.later,
+  },
+  {
+    name: "With the main line coupled",
+    about: "The way down and the rooms below, once a troop has coupled the main line in the hangar. Optional, as above.",
+    has: (s) => !!s.later && "main" in s.later,
+  },
+  {
+    name: "Later",
+    about: "After the machine was used or broken, and with the robot awake. Optional: until you paint one, it's made from the picture you have of the room.",
+    has: (s) => !!s.later && ("machine" in s.later || "robot" in s.later),
+  },
+];
 
 const toBlob = (c: HTMLCanvasElement): Promise<Blob | null> => new Promise((res) => c.toBlob(res, "image/png"));
 const extOf = (name: string) => /\.(jpe?g|webp)$/i.exec(name)?.[1] ?? "png";
@@ -81,12 +102,8 @@ export function StationPictures(props: { source: AssetSource }) {
   const pf = useProfiles();
   const all = useMemo(() => pf.active?.files ?? [], [pf.active?.files]);
   const files = useMemo(() => new SceneFiles((n) => source.find(n).then((f) => f?.bytes ?? null)), [source]);
-  const hd = useStationHd(true, all, files);
-  const hdUsed = useStationHd(true, all, files, USED);
-  const hdBroken = useStationHd(true, all, files, BROKEN);
-  const hdDeep = useStationHd(true, all, files, DEEP);
-  const hdAwake = useStationHd(true, all, files, AWAKE);
-  const hdFor = (s: StationSlotInfo) => (!s.later ? (s.room >= DEEP_FROM ? hdDeep : hd) : "robot" in s.later ? hdAwake : s.later.machine === 1 ? hdUsed : hdBroken);
+  const sets = LOOKS.map((look) => useStationHd(true, all, files, look)); // eslint-disable-line react-hooks/rules-of-hooks -- always the same looks
+  const hdFor = (s: StationSlotInfo) => sets[LOOKS.findIndex((l) => lookKey(l) === lookKey(lookFor(s)))] ?? null;
   const events = useEventRules("rooms");
   const [pending, setPending] = useState<boolean | null>(null);
   const on = pending ?? events.rules.station.on;
@@ -140,8 +157,10 @@ export function StationPictures(props: { source: AssetSource }) {
       );
       return;
     }
+    // (a later look: the room as it was, with its light on if it's on by then)
+    const lit = s.later && s.powered ? STATION_SLOTS.find((o) => o.lamps && o.later!.of === s.later!.of && picOf(o.slot)) : null;
     const other = s.later
-      ? (picOf(s.later.of) ? stationSlot(s.later.of) : null)
+      ? (lit ?? (picOf(s.later.of) ? stationSlot(s.later.of) : null))
       : s.views
         ? STATION_SLOTS.find((o) => o.views && o.slot !== slot && picOf(o.slot))
         : null;
@@ -222,7 +241,8 @@ export function StationPictures(props: { source: AssetSource }) {
   const madeFrom = (s: StationSlotInfo): string | null => {
     const step = s.step ? stepSource(all, s.step) : null;
     if (step) return step.zoom > 1 ? `not painted: cut out of “${stationSlot(`STEP${step.step}`)!.name}”` : `not painted: your picture “${stationSlot(`STEP${step.step}`)!.name}”`;
-    return s.later && standInSource(all, s.slot) ? (s.relit ? "not painted: the room's picture, a little brighter" : "not painted: made from the room's picture") : null;
+    if (!s.later || !pictureFor(all, s.slot, lookFor(s))) return null;
+    return s.lamps ? "not painted: the room's picture with its lamps lit" : s.relit ? "not painted: the room's picture, a little brighter" : "not painted: made from the room's picture";
   };
 
   return (
@@ -274,57 +294,64 @@ export function StationPictures(props: { source: AssetSource }) {
           {msg}
         </div>
       )}
-      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(300px, 1fr))", gap: 10, marginTop: 10 }}>
-        {STATION_SLOTS.map((s) => {
-          const pic = picOf(s.slot);
-          const id = `station-pic-${s.slot.toLowerCase()}`;
-          return (
-            <div
-              key={s.slot}
-              className="col"
-              style={{ gap: 4 }}
-              data-testid={id}
-              ref={(el) => {
-                if (el) cards.current.set(s.slot, el);
-                else cards.current.delete(s.slot);
-              }}
-            >
-              <StationPreview files={files} hd={hdFor(s)} slot={s.slot} hour={s.views ? hour : 6} own={!!pic} made={pic ? null : madeFrom(s)} />
-              <div className="muted small">
-                {s.where}
-                {s.later ? (s.relit ? " (optional: until then the room's own picture stays)" : " (optional: until then it's made from the room's own picture)") : ""}
-              </div>
-              <PictureButtons
-                name={s.name}
-                id={id}
-                path={pic?.path ?? null}
-                busy={busy === s.slot}
-                disabled={busy !== null}
-                templateTitle={s.later ? "Your picture of the room as it was before" : s.step ? "The station as it lies from here, cut out of your picture from further away" : s.views ? "Another picture of the station if you have one, else the game's view from there" : "The room that stands in for it, for the size and the camera"}
-                onTemplate={() => void template(s.slot)}
-                onPrompt={() => prompt(s.slot)}
-                onAdd={() => {
-                  forSlot.current = s.slot;
-                  input.current?.click();
-                }}
-                onDownload={async () => pic && downloadBytes(pic.path.split("/").pop()!, new Uint8Array(await pic.blob.arrayBuffer()))}
-                onRemove={() => {
-                  if (!pic) return;
-                  pf.revert(keyOf(pic.path));
-                  setMsg(`Removed ${pic.path}.`);
-                }}
-              />
-              {pic && s.added && (
-                <div>
-                  <button className="btn tiny" data-testid={`${id}-added`} onClick={() => promptAdded(s)} title="The way to the left and the way to the right are newer than the first prompt for this room: this one puts them into the picture you have">
-                    📋 prompt: add the ways left and right
-                  </button>
+      {GROUPS.map((g) => (
+        <section key={g.name} data-testid={`station-group-${g.name.split(" ").pop()!.toLowerCase()}`} style={{ marginTop: 14 }}>
+          <b>{g.name}</b>{" "}
+          <span className="muted small">
+            {STATION_SLOTS.filter((s) => g.has(s) && picOf(s.slot)).length} of {STATION_SLOTS.filter(g.has).length} painted. {g.about}
+          </span>
+          <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(300px, 1fr))", gap: 10, marginTop: 6 }}>
+            {STATION_SLOTS.filter(g.has).map((s) => {
+              const pic = picOf(s.slot);
+              const id = `station-pic-${s.slot.toLowerCase()}`;
+              return (
+                <div
+                  key={s.slot}
+                  className="col"
+                  style={{ gap: 4 }}
+                  data-testid={id}
+                  ref={(el) => {
+                    if (el) cards.current.set(s.slot, el);
+                    else cards.current.delete(s.slot);
+                  }}
+                >
+                  <StationPreview files={files} hd={hdFor(s)} slot={s.slot} hour={s.views ? hour : 6} own={!!pic} made={pic ? null : madeFrom(s)} />
+                  <div className="muted small">
+                    {s.where}
+                  </div>
+                  <PictureButtons
+                    name={s.name}
+                    id={id}
+                    path={pic?.path ?? null}
+                    busy={busy === s.slot}
+                    disabled={busy !== null}
+                    templateTitle={s.later ? "Your picture of the room as it was before" : s.step ? "The station as it lies from here, cut out of your picture from further away" : s.views ? "Another picture of the station if you have one, else the game's view from there" : "The room that stands in for it, for the size and the camera"}
+                    onTemplate={() => void template(s.slot)}
+                    onPrompt={() => prompt(s.slot)}
+                    onAdd={() => {
+                      forSlot.current = s.slot;
+                      input.current?.click();
+                    }}
+                    onDownload={async () => pic && downloadBytes(pic.path.split("/").pop()!, new Uint8Array(await pic.blob.arrayBuffer()))}
+                    onRemove={() => {
+                      if (!pic) return;
+                      pf.revert(keyOf(pic.path));
+                      setMsg(`Removed ${pic.path}.`);
+                    }}
+                  />
+                  {pic && s.added && (
+                    <div>
+                      <button className="btn tiny" data-testid={`${id}-added`} onClick={() => promptAdded(s)} title="The way to the left and the way to the right are newer than the first prompt for this room: this one puts them into the picture you have">
+                        📋 prompt: add the ways left and right
+                      </button>
+                    </div>
+                  )}
                 </div>
-              )}
-            </div>
-          );
-        })}
-      </div>
+              );
+            })}
+          </div>
+        </section>
+      ))}
     </div>
   );
 }
