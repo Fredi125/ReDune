@@ -52,11 +52,13 @@ import {
   vehicleInfo,
   vehicleOutline,
   vehicleStamps,
+  flightStamps,
   viewVehicles,
   VEHICLES,
   type VehicleArt,
   type VehicleStamp,
 } from "./hdVehicles";
+import { clearWhiteGaps, FLIGHT_SHEET, type FlightPiece, nearGap, ornyFlight } from "./ornyFlight";
 
 /** A sky-lit room or view: its pictures (one per light painted) and its lights. */
 export interface HdSkyRoom {
@@ -86,6 +88,8 @@ export interface HdRoomVehicles {
   /** The light `stamps` are coloured for (-1: not yet), and each vehicle's colour map from daylight to it. */
   light: number;
   maps: Map<number, Float32Array | null>;
+  /** What the last frame showed, per place (findVehicles). */
+  last?: Map<number, VehicleStamp>;
 }
 
 /** The HD pictures of the characters, packed into one texture (hdChars.ts packAtlas). */
@@ -99,6 +103,8 @@ export interface CharAtlas {
   rects: Map<number, AtlasRect>;
   /** Per look: the file it came from. */
   paths: Map<number, string>;
+  /** Where the flying ornithopter's painted pieces go (ornyFlight.ts), by their key. */
+  boxes?: Map<number, FlightPiece["box"]>;
 }
 
 export interface HdRoom {
@@ -297,6 +303,7 @@ export async function loadHdRooms(files: { path: string; blob: Blob; band?: bool
   }
 
   let charAtlas: CharAtlas | null = null;
+  let flightSheet: SpriteFile | null = null;
   if (charFiles.size) {
     const p = vehicleKeys.size < charFiles.size ? await loadPers() : null;
     const outlines = new Map<number, Outline>();
@@ -309,7 +316,20 @@ export async function loadHdRooms(files: { path: string; blob: Blob; band?: bool
       outlines.set(key, vehicleOutline(art));
       fits.set(key, fitVehiclePicture);
     }
-    charAtlas = set.charAtlas ?? (await buildCharAtlas(charFiles, outlines, problems, fits));
+    // The ornithopter taking off and landing: more poses, made from its painting.
+    const more = new Map<number, (img: Rgba) => FlightPiece[]>();
+    const orny = arts.get(vehicleInfo("ORNY").key);
+    const parked = orny ? await source.find(vehicleInfo("ORNY").sheet) : null;
+    const flying = orny ? await source.find(FLIGHT_SHEET) : null;
+    if (orny) {
+      const gap = nearGap(orny.frames[0], orny.box.w, orny.box.h);
+      more.set(vehicleInfo("ORNY").key, (img) => {
+        clearWhiteGaps(img, gap);
+        return parked && flying ? ornyFlight(img, orny.box, loadSpriteFile(parked.bytes), loadSpriteFile(flying.bytes)) : [];
+      });
+    }
+    charAtlas = set.charAtlas ?? (await buildCharAtlas(charFiles, outlines, problems, fits, more));
+    if (flying && charAtlas?.boxes?.size) flightSheet = loadSpriteFile(flying.bytes);
   }
   // Characters' pictures (not only the vehicles'): the rooms find their figures.
   const charPics = !!charAtlas && charFiles.size > vehicleKeys.size;
@@ -321,7 +341,9 @@ export async function loadHdRooms(files: { path: string; blob: Blob; band?: bool
     const hists = new Map<number, Uint32Array>();
     const orny = arts.get(vehicleInfo("ORNY").key);
     if (vv.orny && orny) {
-      stamps.push(...vehicleStamps(orny, vehicleInfo("ORNY").key, ornyAnchors(vv.orny === "sietch")));
+      const at = ornyAnchors(vv.orny === "sietch");
+      stamps.push(...vehicleStamps(orny, vehicleInfo("ORNY").key, at));
+      if (flightSheet && charAtlas?.boxes) stamps.push(...flightStamps(flightSheet, vehicleInfo("ORNY").key, at, charAtlas.boxes));
       hists.set(vehicleInfo("ORNY").key, vehicleHistogram(orny));
     }
     const hv = arts.get(vehicleInfo("HARVESTER").key);
@@ -431,8 +453,11 @@ export async function buildCharAtlas(
   problems: HdRoomsLoaded["problems"],
   /** How to fit a picture of another shape, per key (default: a character's, fitCharPicture). */
   fits?: ReadonlyMap<number, (img: Rgba, outline: Outline) => CharFit | null>,
+  /** More pictures made from one of them (it may clean the picture up too), per key. */
+  more?: ReadonlyMap<number, (img: Rgba) => FlightPiece[]>,
 ): Promise<CharAtlas | null> {
-  const pics: { look: number; path: string; image: ImageBitmap | HTMLCanvasElement | OffscreenCanvas }[] = [];
+  const pics: { look: number; path: string; image: ImageBitmap | HTMLCanvasElement | OffscreenCanvas; size: number }[] = [];
+  const boxes = new Map<number, FlightPiece["box"]>();
   for (const [look, f] of files) {
     try {
       const bmp = await decodeImage(f);
@@ -445,6 +470,7 @@ export async function buildCharAtlas(
       if (keyed) ctx.putImageData(img, 0, 0);
       const outline = outlines.get(look);
       const fit = outline ? (fits?.get(look) ?? fitCharPicture)(img, outline) : null;
+      let made: (typeof pics)[number]["image"] = keyed ? c : bmp;
       if (fit) {
         // Not the template's shape: laid over the figure by its outline.
         const out = makeCanvas(fit.width, fit.height);
@@ -453,8 +479,27 @@ export async function buildCharAtlas(
         octx.imageSmoothingEnabled = true;
         octx.imageSmoothingQuality = "high";
         octx.drawImage(c as CanvasImageSource, fit.sx, fit.sy, fit.sw, fit.sh, fit.dx, fit.dy, fit.dw, fit.dh);
-        pics.push({ look, path: f.path, image: out });
-      } else pics.push({ look, path: f.path, image: keyed ? c : bmp });
+        made = out;
+      }
+      const make = more?.get(look);
+      if (make) {
+        const canvas = made === bmp ? c : (made as HTMLCanvasElement | OffscreenCanvas);
+        const cx = canvas.getContext("2d") as CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D;
+        const data = cx.getImageData(0, 0, canvas.width, canvas.height);
+        for (const p of make(data)) {
+          const pc = makeCanvas(p.image.width, p.image.height);
+          const px = pc.getContext("2d") as CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D | null;
+          if (!px) continue;
+          const to = px.createImageData(p.image.width, p.image.height);
+          to.data.set(p.image.data);
+          px.putImageData(to, 0, 0);
+          pics.push({ look: p.key, path: f.path, image: pc, size: f.blob.size });
+          boxes.set(p.key, p.box);
+        }
+        cx.putImageData(data, 0, 0);
+        made = canvas;
+      }
+      pics.push({ look, path: f.path, image: made, size: f.blob.size });
     } catch (e) {
       problems.push({ path: f.path, reason: `couldn't be read (${e instanceof Error ? e.message : e})` });
     }
@@ -477,10 +522,10 @@ export async function buildCharAtlas(
     const r = packed.rects.get(p.look)!;
     ctx.drawImage(p.image as CanvasImageSource, r.x, r.y, r.w, r.h);
     rects.set(p.look, { x: r.x / packed.width, y: r.y / packed.height, w: r.w / packed.width, h: r.h / packed.height });
-    paths.set(p.look, p.path);
+    if (files.has(p.look)) paths.set(p.look, p.path);
   }
-  const key = atlasKey(pics.map((p) => ({ look: p.look, path: p.path, size: files.get(p.look)!.blob.size })), packed.rects);
-  return { key, image: atlas as TexImageSource, width: packed.width, height: packed.height, rects, paths };
+  const key = atlasKey(pics.map((p) => ({ look: p.look, path: p.path, size: p.size })), packed.rects);
+  return { key, image: atlas as TexImageSource, width: packed.width, height: packed.height, rects, paths, boxes };
 }
 
 function makeCanvas(w: number, h: number): HTMLCanvasElement | OffscreenCanvas {

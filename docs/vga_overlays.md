@@ -262,7 +262,9 @@ table @0x2468** (code offsets there are file offset + 0x100, like every
 | 0x22 | 0x2C35 | page-flip scroll wipe (DNCDPRG @0x1527) |
 | 0x18 | 0x2BAA | vertical scroll with a band of colour 7 |
 | 0x02 | 0x294A | block reveal (`ui_transition_to_map_interface`, DNCDPRG @0x5A50) |
-| 0x04, 0x0E | 0x3025, 0x29B3 | not decoded yet |
+| 0x04 | 0x3025 | **the flip** (`loc_00EA6` / `loc_00EB9`: Paul's mirror, so every save and load): the old picture squeezed to its middle row in 8 steps, black, the new one opened the same way (below) |
+| 0x0E | 0x29B3 | page turn (the book) |
+| 0x00 | 0x2BAC | used when the globe opens (not read closely: next to 0x18's scroll) |
 
 When `transition` returns, the game copies the back buffer to the screen
 whole (`gfx_copy_whole_framebuf_to_screen` @0xC12A), so every effect ends on
@@ -293,6 +295,34 @@ dissolve from its first pass. The match also says which of the 16 phases
 looked for on those pixels only, so their HD versions dissolve with the
 room (`drawnTest`, `findCharacters` / `findVehicles` with a drawn test).
 
+**The flip (@0x3025).** Eight steps down, eight up (the palette between
+them), each drawn whole by @0x3062: from the middle (rows 75 and 76)
+outwards it copies `run` rows, leaves out `skip`, and so on; the rest of the
+152 rows is black. The table @0x2FE5 (`run, skip`): `17,1  7,1  4,1  2,1  3,2
+4,5  1,2  1,5`, so the picture is 95, 88, 80, 67, 61, 47, 34 and 17 % high.
+
+**In place, no black.** 0x02 (the map) writes the new palette first, then
+blocks from the middle outwards; 0x08 / 0x3C change pixels one by one.
+
+**The rings (@0x2646).** A second table (@0x30E2, file offset) holds effects
+drawn over the picture as it stands, for `room_frame_task` (DNCDPRG @0xC0B6,
+room 4 of any place of kind < 0x20): 0x0C is ring k = 1…65 on a sietch's
+pool, an ellipse with half axes 8k and k round (176, 91), its upper half
+half as high, drawn (@0x27CE, a midpoint walk) in 4×4 blocks that take the
+colour of their corner pixel; rows 71–148 only, no block over a colour below
+0x80 or taking one from 0xF0 up. 0x0A (@0x3405) scrolls, 0x18 (@0x327E)
+opens the menu panel.
+
+**What the overlay does with them** (`web/src/game/hdFrames.ts`,
+`hdTransitions.ts`; the geometry is checked against the real driver run in an
+x86 emulator: all 16 flip steps, all 65 rings). A frame mid-change is part one
+picture, part another, so the last picture that stood still is kept: a pixel
+that still has its colour still shows the old HD picture (the renderer copies
+what it last drew, people and all: `OldLayer`), and the pixels that changed
+say which room is coming. The flip squeezes both (`squash`), the pool's
+blocks are taken off the frame and a smooth ring runs over the HD picture
+(`ring`).
+
 **The mosaics** (stages @0x2EB2 2×2, @0x2EEA 4×4, @0x2F22 8×8; drawers
 @0x2FBA, @0x2F82, @0x2F38). A pass fills the room's 152 rows with N×N
 blocks, each the colour of one back-buffer pixel at the same offset in
@@ -314,7 +344,15 @@ nothing), so the room is the same before and after. The HD overlay
 band of the frame against the last plain frame of the room (a frame can
 catch the driver part-way down), and the renderer reads the HD picture, the
 figures and the mask at each block's pixel, so the picture blurs block for
-block with the game.
+block with the game. The last pulse is another effect: `loc_02C92` goes from
+the room to the vision (VIS.HSQ, resource 0x23, and a face over it) with
+0x06, and `loc_0189A` back with 0x06; coming back there's no plain frame of
+the room to compare with, so the one from before the vision is used, or the
+empty rooms (`HdFrames.mosaicIn`).
+
+**The ornithopter's take-off and landing** aren't effects: loc_047FB draws a
+pose every 20 ticks over the place's view (ORNYTK.HSQ; engine side in
+`web/src/game/ornyFlight.ts`).
 - **Looping scroll @0x3408** (counter `cs:0x3501`): increments and wraps at a
   caller-supplied limit; runs a short RET-terminated row micro-program — a cyclic
   background-scroll effect.

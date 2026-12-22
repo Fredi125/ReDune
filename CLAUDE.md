@@ -48,6 +48,7 @@ dune1992-re/
 │   ├── src/ui/             ← Game, Sprites, Rooms, Map, Font, Text, Audio, Music, Video, Story, Play, SaveEditor, ConditStudio, Archive
 │   ├── src/game/           ← Game tab: DOSBox boot (emulators pkg), WebGL filters, audio, input, file loading, live memory link
 │   ├── src/engine/         ← the game's logic rebuilt (Play tab): memory, world (walk), events (leave/arrive), talk, lines, actions, story (chapters, book), smuggler (shop, bills), travel (map, flying), places (new places from packs), desert (on foot), troops, encounters (desert meetings), villages (village squares: market day, a sick child), station + robot (the old testing station), panel (menus, compass, dial), globe (map screen, globe, results), density (SEE SPICE DENSITY), mapTroops (troops on the map), troopTalk (FIND PROSPECTORS, troop contacts), troopOrders (occupation, equipment, moving troops), hourly + troopWork (the hourly update), emperor (shipments, messages), raids, news, ending, music (songs, sounds), random, scene, text
+│   ├── test/transitions.test.ts ← HD pictures through every screen effect, the ornithopter's flight
 │   └── test/codecs.test.ts ← Byte-for-byte cross-check against lib/ using gamedata (83 checks)
 ├── docs/               ← Technical documentation
 │   ├── save_format.md      ← Complete save file map
@@ -781,7 +782,14 @@ python3 tools/condit_decompiler.py samples/CONDIT.HSQ --chains
   against the last plain frame (frames catch the driver part-way), the
   shader reads picture, figures and mask at each block's pixel, so the HD
   picture blurs block for block (stand-in DOS program: every frame of both
-  effects followed). Rooms tab: pictures per light, template and
+  effects followed). **Every transition in HD** (Dec 2026,
+  `game/hdFrames.ts`, `game/hdTransitions.ts`; docs/vga_overlays.md): the
+  Game tab's frame logic is one class now, `HdFrames.push` → overlay + the
+  `OldLayer` (the renderer's copy of what it showed before, kept where the
+  game hasn't drawn over it); followed: dissolves, map blocks, fizzles, the
+  vision's way in and out (0x06, VIS.HSQ), the flip of Paul's mirror (0x04,
+  every save / load: `squash`), half-copied frames, the station's picture set
+  coming in mid-dissolve; a pool's rings are smooth (`ring`). Rooms tab: pictures per light, template and
   recoloured preview at the hour picked, "HD n of m views" on place cards.
   Verified in headless Chromium with a DOS program switching lights (GPU
   result within ~2/255 of the CPU recolour). **Characters in HD rooms**
@@ -840,7 +848,11 @@ python3 tools/condit_decompiler.py samples/CONDIT.HSQ --chains
   loc_04D06, MOIS.HSQ; its dust plume stays the game's); one colour map
   from daylight per light; drawn by the Play tab, found in the frame and
   swapped in over HD views by the Game tab (character layer, slot 31,
-  shader tint; a view's light is found even with machines over it).
+  shader tint; a view's light is found even with machines over it, and
+  gives the view's colours). **Taking off and landing** (`game/ornyFlight.ts`:
+  loc_047FB, ORNYTK.HSQ, 34 poses): made from the parked painting at load
+  (cut into hull, wing, legs; wing refitted per pose, legs bent), found and
+  drawn in pieces in the Game tab (the Play tab doesn't play it yet).
   `parsePortrait` now reads the last piece group (it was dropped).
   Everything else (sprites, UI, fonts, video) still needs the own-core hooks.
 

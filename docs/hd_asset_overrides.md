@@ -232,7 +232,28 @@ screen), sharp, on transparency, e.g. `CHAR_02_Thufir_Hawat_162x540.png`.
   characters only when the profile has character pictures; the vehicles
   don't count. The light of a view is now found even when machines cover
   part of it (`lightOf` takes the light agreeing on ≥ 85 % of the view's
-  pixels).
+  pixels), and the view is recoloured with that light's own colours (a wing
+  over a narrow band of sky used to outvote it: streaks behind the machine).
+  People half hidden behind a machine are found on what's left of them.
+- **Taking off and landing** (`game/ornyFlight.ts`): no pictures to paint.
+  The 34 poses of the game's animation (ORNYTK.HSQ: loc_047FB) are made from
+  ORNY.PNG when it loads: cut along the game's pieces (hull, wing, legs; the
+  cut stops at the painted edges), the wing laid over each wing sprite's
+  outline and mirrored for the left one, held where its struts hold it, the
+  legs turned at the hips and knees. 30 pieces in the characters' atlas,
+  about half a second at load. Paper-white patches a paint tool left between
+  struts and legs are taken out (`clearWhiteGaps`; the file isn't changed).
+
+**While the game changes its picture** (`game/hdFrames.ts`): the old HD
+picture stays where the game hasn't drawn over it yet, the new one comes in
+on the pixels that are its own, whatever the effect: dissolves, the map's
+blocks, the comm room's fizzle, Paul's visions (in and out), the flip of his
+mirror (squeezed), a half-copied frame, another set of pictures coming in at
+the old station's door. A sietch pool's coarse rings become smooth ones.
+Measured with the driver's own recordings, original art left in the worst
+frame: 0–3 % (before: up to 100 % in the flip and on the way back from a
+vision), but one frame when the palette changes under a vision's largest
+blocks. `test/transitions.test.ts` acts every effect out.
 
 **Consequence:** frame matching covers rooms already, but sprites, UI chrome,
 fonts and video frames need IDs the frames don't carry. Those need

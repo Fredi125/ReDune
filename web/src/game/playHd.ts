@@ -38,10 +38,12 @@ import {
   slotCovers,
   spotKey,
   type Outline,
+  type Rgba,
   type SpotPlace,
   type Spots,
 } from "./hdChars";
 import { buildCharAtlas, type CharAtlas } from "./hdRooms";
+import { clearWhiteGaps, nearGap } from "./ornyFlight";
 import { applyColourMap, fitVehiclePicture, parseVehiclePath, vehicleArtOf, vehicleColourMap, vehicleInfo, vehicleOutline, VEHICLES } from "./hdVehicles";
 import { bandTransfer, colourTransfer, packPalette, pickKey, refStats, tintPicture, type RefStats } from "./hdSky";
 import { parseQuestCharPath, parseVillagePath } from "./hdVillage";
@@ -355,6 +357,7 @@ export class PlayHd {
     if (!this.atlas) {
       const outlines = new Map<number, Outline>();
       const fits = new Map<number, typeof fitVehiclePicture>();
+      const more = new Map<number, (img: Rgba) => []>();
       for (const look of this.index.chars.keys()) {
         const v = VEHICLES.find((x) => x.key === look);
         if (v) {
@@ -363,6 +366,13 @@ export class PlayHd {
           if (art) {
             outlines.set(look, vehicleOutline(art));
             fits.set(look, fitVehiclePicture);
+            if (v.kind === "ORNY") {
+              const gap = nearGap(art.frames[0], art.box.w, art.box.h);
+              more.set(look, (img) => {
+                clearWhiteGaps(img, gap);
+                return [];
+              });
+            }
           }
           continue;
         }
@@ -370,7 +380,7 @@ export class PlayHd {
         const o = this.pers ? lookOutline(lookSprites(this.pers, questCharOfKey(look)?.look ?? look)) : null;
         if (o) outlines.set(look, o);
       }
-      this.atlas = buildCharAtlas(this.index.chars, outlines, this.problems, fits).catch(() => null);
+      this.atlas = buildCharAtlas(this.index.chars, outlines, this.problems, fits, more).catch(() => null);
     }
     return this.atlas;
   }

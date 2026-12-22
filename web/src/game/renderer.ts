@@ -72,6 +72,15 @@ uniform float uHdGain;
 uniform int uTint;
 // A mosaic of the room, per band of 8 rows (block size, the block's pixel): 0 = none.
 uniform int uMosaicOn;
+// The flip (Paul's mirror): the picture squeezed to this share of its height, round row 76.
+uniform float uSquash;
+// What was shown before the picture began to change (a copy of this very view), where it still is.
+uniform int uOldOn;
+uniform sampler2D uOld;
+uniform sampler2D uOldMask;
+uniform float uOldSquash;
+// The pool's ring (hdTransitions.ts): its number, 0 = none.
+uniform float uRing;
 uniform vec3 uMosaic[${ROOM_H / 8}];
 // Characters moved to their spots in the picture (hdChars.ts placeCharacters):
 // which figure the game drew at each room pixel, and each figure's boxes in
@@ -119,6 +128,21 @@ float covered(vec2 sp, int slot) {
   float cc = coveredAt(i + ivec2(0, 1), slot), d = coveredAt(i + ivec2(1, 1), slot);
   return smoothstep(0.25, 0.75, mix(mix(a, b, w.x), mix(cc, d, w.x), w.y));
 }
+// Where a point of the squeezed picture is when it's open (rows of the room, 0-1).
+float opened(float y, float squash) { return 0.5 + (y - 0.5) / max(squash, 1e-3); }
+// The ring over the pool: how far it bends the picture at room point rp (xy, room pixels), and how much light it adds (z).
+vec3 ringAt(vec2 rp) {
+  float lower = step(92.0, rp.y);
+  vec2 e = vec2((rp.x - 178.0) / 8.0, (rp.y - 92.0) * mix(2.0, 1.0, lower));
+  float d = length(e);
+  vec2 g = vec2(e.x / 8.0, e.y * mix(2.0, 1.0, lower)) / max(d, 1e-3);
+  float gl = max(length(g), 1e-3);
+  float t = (d - uRing) / gl;                        // room pixels from the crest
+  float w = exp(-t * t / 5.0);
+  // fades as it runs out, and stays on the water (rows 71-149 of the original)
+  float on = smoothstep(70.0, 74.0, rp.y) * (1.0 - smoothstep(145.0, 150.0, rp.y)) * (1.0 - smoothstep(40.0, 66.0, uRing));
+  return vec3(g / gl * t * w * 1.1, (t < 0.0 ? 0.16 : -0.10) * abs(t) * w) * on;
+}
 void main() {
   // One output pixel in room rows (for a smooth cut line), taken here where
   // every pixel runs the same code.
@@ -131,6 +155,7 @@ void main() {
   // Mid-mosaic, the room's layers are all read at the pixel the block takes
   // its colour from (the game's own pixels are mosaicked already).
   vec2 uv = vUv;
+  if (uHdOn == 1 && uSquash < 1.0 && rpAll.y >= 0.0 && rpAll.y < ${ROOM_H}.0) uv.y = uHdRect.y + opened(rpAll.y / ${ROOM_H}.0, uSquash) * uHdRect.w;
   if (uHdOn == 1 && uMosaicOn == 1) {
     vec2 rr = rpAll / vec2(${ROOM_W}.0, ${ROOM_H}.0);
     if (rr.x >= 0.0 && rr.y >= 0.0 && rr.x < 1.0 && rr.y < 1.0) {
@@ -153,9 +178,10 @@ void main() {
   // HD picture behind the game's own foreground (mask: 1 = the game's pixel).
   if (uHdOn == 1) {
     vec2 r = (uv - uHdRect.xy) / uHdRect.zw;
+    vec3 wave = uRing > 0.0 ? ringAt(r * vec2(${ROOM_W}.0, ${ROOM_H}.0)) : vec3(0.0);
     if (r.x >= 0.0 && r.y >= 0.0 && r.x <= 1.0 && r.y <= 1.0) {
       float m = smoothstep(0.2, 0.8, texture(uMask, uv).r);
-      vec3 h = texture(uHd, r).rgb;
+      vec3 h = texture(uHd, clamp(r + wave.xy / vec2(${ROOM_W}.0, ${ROOM_H}.0), 0.0, 1.0)).rgb * (1.0 + wave.z);
       if (uTint == 1) h = tintHd(h, r);
       c = mix(h * uHdGain, c, m);
       // The figures, at their spots, under the game's own foreground (the cursor).
@@ -189,7 +215,9 @@ void main() {
           vec2 sp = uCharSrc[k].xy + q * uCharSrc[k].zw;
           ivec2 si = ivec2(floor(sp));
           if (abs(texelFetch(uCharIdx, si, 0).r * 255.0 - float(k + 1)) > 0.5) continue;
-          vec2 fuv = uHdRect.xy + sp / vec2(${ROOM_W}.0, ${ROOM_H}.0) * uHdRect.zw;
+          vec2 fr = sp / vec2(${ROOM_W}.0, ${ROOM_H}.0);
+          if (uSquash < 1.0) fr.y = 0.5 + (fr.y - 0.5) * uSquash;
+          vec2 fuv = uHdRect.xy + fr * uHdRect.zw;
           c = texelFetch(uTex, ivec2(min(floor(fuv * uTexSize), uTexSize - 1.0)), 0).rgb;
         }
       }
@@ -202,6 +230,18 @@ void main() {
     int m = int(mod(gl_FragCoord.x, 3.0));
     if (m == 0) mask.r = 1.18; else if (m == 1) mask.g = 1.18; else mask.b = 1.18;
     c = clamp(c * scan * mask * 1.32, 0.0, 1.0);
+  }
+  // The picture before, where the game hasn't drawn over it yet (the new one, on its own pixels, goes first).
+  if (uOldOn == 1) {
+    vec2 q = vec2(vUv.x, vUv.y / ${ROOM_H / 200});
+    if (q.y < 1.0) {
+      float y = uOldSquash < 1.0 ? opened(q.y, uOldSquash) : q.y;
+      if (y >= 0.0 && y < 1.0) {
+        vec2 at = vec2(vUv.x, y * ${ROOM_H / 200});
+        float k = uOldSquash < 1.0 ? 1.0 : smoothstep(0.2, 0.8, texture(uOldMask, vUv).r);
+        c = mix(c, texture(uOld, vec2(at.x, 1.0 - at.y)).rgb, k);
+      }
+    }
   }
   o = vec4(c, 1.0);
 }`;
@@ -235,6 +275,23 @@ export interface FrameOverlay {
    * `ox, oy`, like the game's blocks; null = the band is drawn plainly.
    */
   mosaic?: readonly ({ n: number; ox: number; oy: number } | null)[];
+  /** The flip (Paul's mirror): the picture is squeezed to this share of its height, round the room's middle row. */
+  squash?: number;
+  /** The pool's ring running over the picture: its number (hdTransitions.ts ringBlocks), 0 = none. */
+  ring?: number;
+}
+
+/**
+ * The picture before, while the game changes it (hdFrames.ts): the renderer
+ * keeps a copy of what it showed when a new `id` first comes, and draws it
+ * where the old picture still is.
+ */
+export interface OldLayer {
+  id: number;
+  /** Frame-sized, 255 = the old picture is still there (none: everywhere in the room). */
+  mask?: Uint8Array;
+  /** The flip: squeezed to this share of its height. */
+  squash?: number;
 }
 
 interface Pass {
@@ -262,8 +319,16 @@ export class GameRenderer {
   private out: WebGLProgram | null = null;
   private passes: Pass[] = [];
   private raf = 0;
-  private pending: { w: number; h: number; rgb: Uint8Array | null; rgba: Uint8Array | null; overlay: FrameOverlay | null } | null = null;
+  private pending: { w: number; h: number; rgb: Uint8Array | null; rgba: Uint8Array | null; overlay: FrameOverlay | null; old: OldLayer | null } | null = null;
   private overlay: FrameOverlay | null = null;
+  /** The picture before, while it's being replaced: the layer, and the copy of the view it's drawn from. */
+  private old: OldLayer | null = null;
+  private oldTex: WebGLTexture | null = null;
+  private oldMaskTex: WebGLTexture | null = null;
+  private oldId = 0;
+  private oldSize = "";
+  /** The view as it's on the canvas now: its size, and whether an HD picture shows in it. */
+  private drawn = { size: "", hd: false };
   /** One texture per HD picture, uploaded ahead of time (see preloadOverlays). */
   private hdTexs = new Map<string, { tex: WebGLTexture; image: TexImageSource }>();
   private maskTex: WebGLTexture | null = null;
@@ -322,6 +387,12 @@ export class GameRenderer {
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8UI, 1, 1, 0, gl.RGBA_INTEGER, gl.UNSIGNED_BYTE, new Uint8Array(4));
     this.charPicTex = this.makeTex();
+    this.oldTex = this.makeTex();
+    this.oldMaskTex = this.makeTex();
+    for (const t of [this.oldTex, this.oldMaskTex]) {
+      gl.bindTexture(gl.TEXTURE_2D, t);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.R8, 1, 1, 0, gl.RED, gl.UNSIGNED_BYTE, new Uint8Array(1));
+    }
     for (let i = 0; i < 3; i++) {
       const t = this.makeTex();
       // Float textures are read texel by texel (TINT_GLSL interpolates itself).
@@ -342,6 +413,12 @@ export class GameRenderer {
     unit("uCharIdx", 6);
     unit("uCharPic", 7);
     unit("uCharCov", 8);
+    unit("uOld", 9);
+    unit("uOldMask", 10);
+    gl.activeTexture(gl.TEXTURE9);
+    gl.bindTexture(gl.TEXTURE_2D, this.oldTex);
+    gl.activeTexture(gl.TEXTURE10);
+    gl.bindTexture(gl.TEXTURE_2D, this.oldMaskTex);
     gl.activeTexture(gl.TEXTURE8);
     gl.bindTexture(gl.TEXTURE_2D, this.charCovTex);
     gl.activeTexture(gl.TEXTURE0);
@@ -360,8 +437,8 @@ export class GameRenderer {
   }
 
   /** Queue a frame from the emulator (and its HD overlay, if any); drawn on the next animation frame. */
-  pushFrame(w: number, h: number, rgb: Uint8Array | null, rgba: Uint8Array | null, overlay: FrameOverlay | null = null) {
-    this.pending = { w, h, rgb, rgba, overlay };
+  pushFrame(w: number, h: number, rgb: Uint8Array | null, rgba: Uint8Array | null, overlay: FrameOverlay | null = null, old: OldLayer | null = null) {
+    this.pending = { w, h, rgb, rgba, overlay, old };
     if (!this.raf) this.raf = requestAnimationFrame(() => this.flush());
   }
 
@@ -373,13 +450,54 @@ export class GameRenderer {
   private flush() {
     this.raf = 0;
     if (this.pending) {
-      const { w, h, rgb, rgba, overlay } = this.pending;
+      const { w, h, rgb, rgba, overlay, old } = this.pending;
       this.pending = null;
+      this.keepOld(old, w, h);
       this.upload(w, h, rgb, rgba);
       this.uploadOverlay(overlay, w, h);
     }
     this.draw();
   }
+
+  /**
+   * The picture before: when a change begins (a new `id`), what's on the
+   * canvas is still the last frame, so a copy of it is the old picture with
+   * everything in it (light, people, machines). If that isn't there (a resize
+   * in between, no HD picture on it), the change goes without.
+   */
+  private keepOld(old: OldLayer | null, w: number, h: number) {
+    const gl = this.gl;
+    this.old = null;
+    if (!gl || !old || w !== ROOM_W || (old.mask && old.mask.length < w * h)) return;
+    if (old.id !== this.oldId) {
+      this.oldId = old.id;
+      this.oldSize = "";
+      if (this.drawn.hd && this.drawn.size === this.viewSize()) {
+        const [x, y, vw, vh] = this.viewPx();
+        gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+        gl.activeTexture(gl.TEXTURE9);
+        gl.bindTexture(gl.TEXTURE_2D, this.oldTex);
+        gl.copyTexImage2D(gl.TEXTURE_2D, 0, gl.RGB8, x, y, vw, vh, 0);
+        gl.activeTexture(gl.TEXTURE0);
+        this.oldSize = this.drawn.size;
+      }
+    }
+    if (!this.oldSize || this.oldSize !== this.viewSize()) return;
+    if (old.mask) {
+      gl.activeTexture(gl.TEXTURE10);
+      gl.bindTexture(gl.TEXTURE_2D, this.oldMaskTex);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.R8, w, h, 0, gl.RED, gl.UNSIGNED_BYTE, old.mask);
+      gl.activeTexture(gl.TEXTURE0);
+    }
+    this.old = old;
+  }
+  /** The picture's rect in canvas pixels, from the bottom left (what gl.viewport takes). */
+  private viewPx(): [number, number, number, number] {
+    const v = this.view;
+    const dpr = window.devicePixelRatio || 1;
+    return [Math.round(v.x * dpr), Math.round(this.canvas.height - (v.y + v.h) * dpr), Math.round(v.w * dpr), Math.round(v.h * dpr)];
+  }
+  private viewSize = () => `${this.canvas.width}x${this.canvas.height}:${this.viewPx().join()}`;
 
   private upload(w: number, h: number, rgb: Uint8Array | null, rgba: Uint8Array | null) {
     this.frameW = w;
@@ -582,7 +700,7 @@ export class GameRenderer {
 
     const ow = v.w * dpr;
     const oh = v.h * dpr;
-    gl.viewport(Math.round(v.x * dpr), Math.round(this.canvas.height - (v.y + v.h) * dpr), Math.round(ow), Math.round(oh));
+    gl.viewport(...this.viewPx());
     gl.useProgram(this.out);
     gl.activeTexture(gl.TEXTURE0);
     gl.bindTexture(gl.TEXTURE_2D, tex);
@@ -594,6 +712,11 @@ export class GameRenderer {
     gl.uniform1f(u("uLines"), fh);
     gl.uniform1i(u("uMode"), mode);
     const o = this.overlay;
+    const old = this.old && this.oldSize === this.viewSize() ? this.old : null;
+    gl.uniform1i(u("uOldOn"), old ? 1 : 0);
+    gl.uniform1f(u("uOldSquash"), old?.squash ?? 1);
+    gl.uniform1f(u("uSquash"), o?.squash ?? 1);
+    gl.uniform1f(u("uRing"), o?.ring ?? 0);
     gl.uniform1i(u("uHdOn"), o ? 1 : 0);
     gl.uniform1i(u("uHd"), 1);
     gl.uniform1i(u("uMask"), 2);
@@ -659,6 +782,7 @@ export class GameRenderer {
       gl.uniform1i(u("uMosaicOn"), 0);
     }
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+    this.drawn = { size: this.viewSize(), hd: !!o || !!old };
   }
 
   dispose() {

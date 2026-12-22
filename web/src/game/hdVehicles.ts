@@ -8,8 +8,9 @@
  *   (0) at (dx, bx), the cockpit (1) at +6,+30, the legs (2) at +4,+50 and
  *   the wings (8) at −81,−3; get_orni_position @0x3A95 starts at (149, 57) at
  *   a sietch (DS:5 < 0x20) and (202, 73) elsewhere, each next one +70,+10
- *   (in front of the one before). The take-off (ORNYTK.HSQ, @0x4821) flaps
- *   the wings and folds the legs: those frames stay the game's own.
+ *   (in front of the one before). Taking off and landing (ORNYTK.HSQ,
+ *   @0x4821) it opens its wings and folds its legs: ornyFlight.ts makes
+ *   those poses from the same painting.
  * - **the spice harvester** (`HD/VEHICLE/HARVESTER.PNG`): near the place you
  *   left (DS:0x1150), on its longitude and row (loc_04D06 @0x4D06): MOIS.HSQ
  *   (resource 0x31) animation 1 (parked: pieces group 1 | group 3) at
@@ -35,6 +36,7 @@ import { keyOf } from "./files";
 import { blitSprite } from "./roomRender";
 import { CHAR_TEMPLATE_X, CHAR_TEMPLATE_Y, opaqueBox, showsColour, type AtlasRect, type CharFit, type CharLayer, type Outline, type Rgba } from "./hdChars";
 import { ROOM_H, ROOM_W } from "./hdOverlay";
+import { type FlightPiece, LAST_POSE, poseKeys, posePieces, poseShift } from "./ornyFlight";
 
 export type VehicleKind = "ORNY" | "HARVESTER";
 
@@ -434,6 +436,8 @@ export interface VehicleStamp {
   /** Their colours in the light shown (6-bit packed, see colourStamps). */
   col: Int32Array;
   probe: Int32Array;
+  /** Drawn from several painted pieces (a flying ornithopter), back to front: their atlas keys and boxes in room pixels. */
+  pieces?: { key: number; rect: { x: number; y: number; w: number; h: number } }[];
 }
 
 /** The stamps of a vehicle at each of `anchors` (in drawing order), every frame. */
@@ -472,6 +476,45 @@ export function vehicleStamps(art: VehicleArt, key: number, anchors: readonly { 
   return out;
 }
 
+/** Where a flying ornithopter's painted pieces go, from (dx, bx) (ornyFlight.ts). */
+export type FlightBoxes = ReadonlyMap<number, FlightPiece["box"]>;
+
+/**
+ * The stamps of the ornithopter taking off (and landing) from `anchors[0]`,
+ * drawn from ORNYTK.HSQ, every pose; the ones parked behind it are drawn
+ * from that sheet too meanwhile, in pose 0. The orders are those of
+ * vehicleStamps for the same anchors.
+ */
+export function flightStamps(sheet: SpriteFile, key: number, anchors: readonly { x: number; y: number }[], boxes: FlightBoxes): VehicleStamp[] {
+  const out: VehicleStamp[] = [];
+  if (!anchors.length) return out;
+  const poses = new Map<number, VehicleArt | null>();
+  const poseArt = (p: number) => {
+    // (from pose 20 on only its place changes)
+    const k = Math.min(p, 20);
+    if (!poses.has(k)) poses.set(k, artOf("ORNY", sheet, [posePieces(k)]));
+    return poses.get(k)!;
+  };
+  const parked = poseArt(0);
+  if (!parked) return out;
+  out.push(...vehicleStamps(parked, key, anchors));
+  for (const landing of [false, true])
+    for (let p = landing ? 15 : 1; p <= LAST_POSE; p++) {
+      const art = poseArt(p);
+      if (!art) continue;
+      const d = poseShift(p, landing);
+      const at = { x: anchors[0].x + d.x, y: anchors[0].y + d.y };
+      for (const st of vehicleStamps(art, key, [at])) {
+        const pieces = poseKeys(p).flatMap((k) => {
+          const b = boxes.get(k);
+          return b ? [{ key: k, rect: { x: at.x + b.x, y: at.y + b.y, w: b.w, h: b.h } }] : [];
+        });
+        out.push({ ...st, frame: p, pieces });
+      }
+    }
+  return out;
+}
+
 /** Colour the stamps for a light (a 6-bit packed palette, hdSky.ts packPalette). */
 export function colourStamps(stamps: readonly VehicleStamp[], pal: Int32Array): void {
   for (const st of stamps) for (let j = 0; j < st.idx.length; j++) st.col[j] = pal[st.idx[j]];
@@ -490,9 +533,11 @@ export const VEHICLE_SHOWN = 0.6;
 /**
  * The vehicles a frame shows, from the stamps of its view: at most one frame
  * per place, the last drawn checked first so the ones behind are judged on
- * what's left of them. Returned in drawing order.
+ * what's left of them. Returned in drawing order. `seenLast` (per place, kept
+ * by the caller) is what the frame before showed: looked for first, so the
+ * other poses are given up on early.
  */
-export function findVehicles(frame: Uint8Array, stride: number, stamps: readonly VehicleStamp[], gain = 1, drawn?: (i: number) => boolean): VehicleHit[] {
+export function findVehicles(frame: Uint8Array, stride: number, stamps: readonly VehicleStamp[], gain = 1, drawn?: (i: number) => boolean, seenLast?: Map<number, VehicleStamp>): VehicleHit[] {
   const byOrder = new Map<number, VehicleStamp[]>();
   for (const st of stamps) {
     const l = byOrder.get(st.order);
@@ -503,7 +548,12 @@ export function findVehicles(frame: Uint8Array, stride: number, stamps: readonly
   const hits: VehicleHit[] = [];
   for (const order of [...byOrder.keys()].sort((a, b) => b - a)) {
     let best: VehicleHit | null = null;
-    for (const st of byOrder.get(order)!) {
+    const list = byOrder.get(order)!;
+    const last = seenLast?.get(order);
+    for (let n0 = last ? -1 : 0; n0 < list.length; n0++) {
+      const st = n0 < 0 ? last! : list[n0];
+      if (n0 >= 0 && st === last) continue;
+      if (best && best.score > 0.9995) break;
       let p = 0;
       let open = 0;
       for (let k = 0; k < st.probe.length; k++) {
@@ -516,7 +566,9 @@ export function findVehicles(frame: Uint8Array, stride: number, stamps: readonly
       const seen = new Uint8Array(st.pix.length);
       let n = 0;
       let free = 0;
-      for (let j = 0; j < st.pix.length; j++) {
+      // it can't be better than the best so far once this many are missing
+      const spare = (1 - (best ? best.score : VEHICLE_SHOWN)) * st.pix.length;
+      for (let j = 0; j < st.pix.length && free - n <= spare; j++) {
         if (claimed.has(st.pix[j]) || (drawn && !drawn(st.pix[j]))) continue;
         free++;
         if (st.col[j] >= 0 && showsColour(frame, st.pix[j] * stride, st.col[j], gain)) {
@@ -525,11 +577,15 @@ export function findVehicles(frame: Uint8Array, stride: number, stamps: readonly
         }
       }
       // mid-dissolve (drawn) a pass draws one pixel in 16 of it
-      if (free < (drawn ? 12 : 48)) continue;
+      if (free < (drawn ? 12 : 48) || free - n > spare) continue;
       const score = n / free;
       if (score >= VEHICLE_SHOWN && (!best || score > best.score)) best = { stamp: st, score, seen };
     }
-    if (!best) continue;
+    if (!best) {
+      seenLast?.delete(order);
+      continue;
+    }
+    seenLast?.set(order, best.stamp);
     for (let j = 0; j < best.seen.length; j++) if (best.seen[j]) claimed.add(best.stamp.pix[j]);
     hits.push(best);
   }
@@ -557,32 +613,38 @@ export function placeVehicles(
 ): number {
   let placed = 0;
   for (const h of hits) {
-    const pic = pics?.get(h.stamp.key);
-    if (!pic || layer.list.length >= max) continue;
+    const parts = h.stamp.pieces ?? [{ key: h.stamp.key, rect: h.stamp.rect }];
+    const shown = parts.flatMap((p) => {
+      const pic = pics?.get(p.key);
+      return pic ? [{ pic, rect: p.rect }] : [];
+    });
+    // (a machine without its hull isn't drawn: the game's own stays)
+    if (!shown.length || (h.stamp.pieces && shown.length < 2) || layer.list.length + shown.length > max) continue;
     const k = layer.list.length + 1;
-    const r = h.stamp.rect;
     for (let j = 0; j < h.seen.length; j++)
       if (h.seen[j]) {
         layer.idx[h.stamp.pix[j]] = k;
         mask[h.stamp.pix[j]] = 0;
       }
-    for (let yy = Math.max(0, r.y); yy < Math.min(ROOM_H, r.y + r.h); yy++)
-      for (let xx = Math.max(0, r.x); xx < Math.min(ROOM_W, r.x + r.w); xx++) {
-        const i = yy * ROOM_W + xx;
-        if (!raw[i]) mask[i] = 0;
-      }
-    layer.list.push({
-      src: { ...r },
-      dst: { ...r },
-      cut: Infinity,
-      tilt: 0,
-      pic,
-      order: 1000 + h.stamp.order,
-      slot: VEHICLE_SLOT,
-      mirror: false,
-      flipY: false,
-      tint: maps.get(h.stamp.key) ?? null,
-    });
+    for (const { pic, rect: r } of shown) {
+      for (let yy = Math.max(0, r.y); yy < Math.min(ROOM_H, r.y + r.h); yy++)
+        for (let xx = Math.max(0, r.x); xx < Math.min(ROOM_W, r.x + r.w); xx++) {
+          const i = yy * ROOM_W + xx;
+          if (!raw[i]) mask[i] = 0;
+        }
+      layer.list.push({
+        src: { ...r },
+        dst: { ...r },
+        cut: Infinity,
+        tilt: 0,
+        pic,
+        order: 1000 + h.stamp.order,
+        slot: VEHICLE_SLOT,
+        mirror: false,
+        flipY: false,
+        tint: maps.get(h.stamp.key) ?? null,
+      });
+    }
     placed++;
   }
   return placed;

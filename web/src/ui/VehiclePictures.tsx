@@ -183,7 +183,8 @@ export function VehiclePictures(props: { source: AssetSource }) {
         The game draws its machines over the place views: the <b>ornithopters</b> you can take parked in front of a place (one per
         ornithopter its troops don't use, side by side), the <b>harvester</b> at the bottom left of a place's views while one is there (its
         dust cloud rising while it mines). One picture each, painted in daylight: it's recoloured for every other hour, drawn where the
-        game draws the machine (the Play tab), and swapped in over your HD views in the Game tab. Get one with <b>📋 prompt</b> and the{" "}
+        game draws the machine (the Play tab), and swapped in over your HD views in the Game tab. The ornithopter&apos;s take-off and landing
+        there (wings opening, legs folding) are made from the same picture. Get one with <b>📋 prompt</b> and the{" "}
         <b>⤓ template</b> attached; a plain background is taken out when you add it.
       </div>
       <input

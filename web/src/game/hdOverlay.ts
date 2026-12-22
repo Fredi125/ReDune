@@ -643,7 +643,7 @@ const rivalCache = new WeakMap<Plate[], Map<Plate, Plate[]>>();
  * as a frame, either room scores ≥ KEEP against the other. Worked out once per
  * set of plates (a profile's pictures).
  */
-function rivalsOf(plates: Plate[], p: Plate): Plate[] {
+export function rivalsOf(plates: Plate[], p: Plate): Plate[] {
   let map = rivalCache.get(plates);
   if (!map) {
     map = new Map();

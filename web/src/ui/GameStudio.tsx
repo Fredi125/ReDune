@@ -47,13 +47,12 @@ import {
 import { bootDos, findFiles } from "../game/emulator";
 import { catchWorkers, type MemLink } from "../game/memLink";
 import { isVoicePath } from "../game/resources";
-import { FILTERS, GameRenderer, type FilterId, type FrameOverlay } from "../game/renderer";
-import { buildMask, drawnTest, hdRoomPath, isHdPath, mosaicMask, mosaicMatch, parseHdPath, ROOM_H, ROOM_W, SCREEN_H, type Plate } from "../game/hdOverlay";
-import { hdPictures, loadHdRooms, type CharAtlas, type HdRoomsLoaded } from "../game/hdRooms";
+import { FILTERS, GameRenderer, type FilterId } from "../game/renderer";
+import { HdFrames, STILL_MS } from "../game/hdFrames";
+import { hdRoomPath, isHdPath, parseHdPath, ROOM_W, SCREEN_H } from "../game/hdOverlay";
+import { hdPictures, loadHdRooms, type HdRoomsLoaded } from "../game/hdRooms";
 import { SHARED_CAVES, sharedFiles, stationHdFiles, type StationLook } from "../game/hdStation";
-import { findCharacters, placeCharacters, type CharLayer } from "../game/hdChars";
-import { colourStamps, findVehicles, placeVehicles, vehicleColourMap } from "../game/hdVehicles";
-import { bandTransfer, colourTransfer, coloursImage, frameVotes, lightOf, pickKey, REF_SKY, findRoomLit, relightAll, skyName } from "../game/hdSky";
+import { skyName } from "../game/hdSky";
 import { assetSourceOver } from "../game/assetSource";
 import { DosAudio } from "../game/audio";
 import { clearGameFiles, deleteGameFile, loadGameFiles, putGameFiles, saveGameFiles } from "../game/store";
@@ -243,56 +242,12 @@ export function GameStudio(props: { active?: boolean }) {
   const audioRef = useRef<DosAudio | null>(null);
   const keysDown = useRef<Set<number>>(new Set());
   const frames = useRef(0);
-  // HD pictures, read by the frame callback (it outlives renders).
-  const hdRef = useRef<{
-    on: boolean;
-    rooms: HdRoomsLoaded["rooms"];
-    plates: Plate[];
-    last: Plate | null;
-    mask: Uint8Array;
-    /** The previous frame (to follow a dissolve over the old picture), and its layout. */
-    prev: Uint8Array | null;
-    prevStride: number;
-    /** The light the sky-lit plates are coloured for (the last one the game showed exactly). */
-    light: number;
-    /** Sky-lit views: the frame's colours per index, the same as RGBA per view pixel, and a counter bumped when they change. */
-    votes: Int32Array;
-    lastVotes: Int32Array;
-    cur: Uint8Array;
-    /** The colour map from the picture in use (`tintKey`) to the frame's colours. */
-    coeffs: Float32Array;
-    tintKey: string;
-    curVersion: number;
-    /** The room pixels that differ from the empty room, before gap closing, and the figures moved to their spots. */
-    raw: Uint8Array;
-    chars: CharLayer;
-    /** The characters' HD pictures (hdRooms.ts buildCharAtlas). */
-    charAtlas: CharAtlas | null;
-    /**
-     * The last frame of a room drawn plainly (not mid-transition): its room
-     * rows, mask and overlay, for the game's mosaics of it (hdOverlay.ts mosaicMatch).
-     */
-    clean: { plate: Plate; stride: number; frame: Uint8Array; mask: Uint8Array; out: FrameOverlay } | null;
-  }>({
-    on: true,
-    rooms: [],
-    plates: [],
-    last: null,
-    mask: new Uint8Array(ROOM_W * SCREEN_H),
-    prev: null,
-    prevStride: 0,
-    light: REF_SKY,
-    votes: new Int32Array(256),
-    lastVotes: new Int32Array(256).fill(-2),
-    cur: new Uint8Array(ROOM_W * ROOM_H * 4),
-    coeffs: new Float32Array(ROOM_W * ROOM_H * 12),
-    tintKey: "",
-    curVersion: 0,
-    raw: new Uint8Array(ROOM_W * ROOM_H),
-    chars: { idx: new Uint8Array(ROOM_W * ROOM_H), list: [] },
-    charAtlas: null,
-    clean: null,
-  });
+  // HD pictures: which go over each frame (read by the frame callback, which outlives renders).
+  const hdRef = useRef<HdFrames | null>(null);
+  hdRef.current ??= new HdFrames();
+  const hd = hdRef.current;
+  /** pushes the last frame again when the game's picture has stopped changing */
+  const stillTimer = useRef(0);
   /** what goes into the game's frames before they're shown (GameLive: the station's figure on the map) */
   const patchRef = useRef<FramePatch | null>(null);
   const patched = useRef<Uint8Array | null>(null);
@@ -375,17 +330,14 @@ export function GameStudio(props: { active?: boolean }) {
       live = false;
     };
   }, [stationNow.found, stationNow.machine, stationNow.robot, stationNow.power, stationNow.main, hdRooms]); // eslint-disable-line react-hooks/exhaustive-deps
-  hdRef.current.on = settings.hd;
+  hd.on = settings.hd;
   const hdList = (stationNow.inView ? (stationNow.deep ? stationRooms?.deep : stationRooms?.up) : hdRooms?.rooms) || NO_ROOMS;
-  if (hdRef.current.rooms !== hdList) {
-    hdRef.current.rooms = hdList;
-    hdRef.current.plates = hdList.map((x) => x.plate);
-    hdRef.current.last = null;
-    hdRef.current.clean = null;
-    hdRef.current.light = REF_SKY; // the loader colours sky-lit plates for daytime
-    hdRef.current.lastVotes.fill(-2);
-    hdRef.current.tintKey = "";
-  }
+  hd.setRooms(hdList);
+  // (which rooms look alike: worked out once per set, ahead of the first step)
+  useEffect(() => {
+    const t = window.setTimeout(() => hd.warm(), 0);
+    return () => window.clearTimeout(t);
+  }, [hdList, hd]);
 
   const update = (patch: Partial<Settings>) =>
     setSettings((s) => {
@@ -685,7 +637,6 @@ export function GameStudio(props: { active?: boolean }) {
   }, []);
 
   // ---- run control ------------------------------------------------------
-  /** The HD picture for this frame, if it shows a room that has one. */
   /** Show a frame of the game, with what we put into it (a copy: the emulator may reuse its buffer). */
   const showFrame = (r: GameRenderer, f: { w: number; h: number; rgb: Uint8Array | null; rgba: Uint8Array | null }) => {
     let { rgb, rgba } = f;
@@ -699,139 +650,22 @@ export function GameStudio(props: { active?: boolean }) {
         else rgb = patched.current;
       }
     }
-    r.pushFrame(f.w, f.h, rgb, rgba, hdOverlayFor(src, f.rgba ? 4 : 3, f.w, f.h));
-  };
-  const hdOverlayFor = (frame: Uint8Array | null, stride: number, w: number, h: number): FrameOverlay | null => {
-    const hd = hdRef.current;
-    if (!hd.on || !hd.rooms.length || !frame || w !== ROOM_W || h !== SCREEN_H) {
-      hd.prev = null;
-      hd.clean = null;
-      return null;
-    }
-    const prev = hd.prev && hd.prevStride === stride && hd.prev.length === frame.length ? hd.prev : null;
-    const keepPrev = () => {
-      // Keep a copy: the emulator may reuse its frame buffer.
-      if (!hd.prev || hd.prev.length !== frame.length) hd.prev = new Uint8Array(frame.length);
-      hd.prev.set(frame);
-      hd.prevStride = stride;
-    };
-    // Paul's visions (news from afar): the game mosaics the room it shows.
-    // The picture is mosaicked the same way, block by block.
-    const cl = hd.clean;
-    if (cl && cl.plate === hd.last && cl.stride === stride) {
-      const mos = mosaicMatch(frame, stride, cl.frame);
-      if (mos) {
-        keepPrev();
-        mosaicMask(frame, stride, cl.frame, cl.mask, mos, hd.mask);
-        return { ...cl.out, mask: hd.mask, mosaic: mos };
-      }
-    }
-    // A view lit by the sky being dissolved in, in another light than the
-    // plates are coloured for (the hour changed while you were indoors), is
-    // found from the pixels drawn so far, and followed from its first passes.
-    const lit = findRoomLit(frame, stride, hd.rooms, hd.plates, hd.last, hd.light, prev);
-    const found = lit.found;
-    hd.light = lit.light;
-    keepPrev();
-    if (!found) {
-      hd.last = null;
-      hd.clean = null;
-      return null;
-    }
-    hd.last = found.plate;
-    const room = hd.rooms.find((x) => x.plate === found.plate)!;
-    const rect = { x: 0, y: 0, w: ROOM_W, h: ROOM_H };
-    const mask = buildMask(frame, stride, found.plate, found.match, hd.mask, hd.raw);
-    // A picture with its own spots for the characters, or HD pictures of
-    // them: the renderer draws the figures the game shows there. Mid-dissolve
-    // they're looked for on the pixels drawn so far, so they dissolve in (or
-    // out) with the room instead of showing the game's own until the end.
-    const drawn = drawnTest(found.match);
-    let chars: CharLayer | undefined;
-    if (room.chars) {
-      const hits = findCharacters(frame, stride, room.chars.stamps, found.match.gain, drawn);
-      if (hits.length) {
-        chars = placeCharacters(mask, hd.raw, hits, room.chars.spots, hd.chars, hd.charAtlas?.rects);
-        chars.cover = room.chars.cover;
-        chars.coverKey = room.key ?? room.id;
-      }
-    }
-    // A plain frame of the room: kept for the game's mosaics of it.
-    const plain = (out: FrameOverlay): FrameOverlay => {
-      if (found.match.mode === "reveal") {
-        hd.clean = null;
-        return out;
-      }
-      const n = ROOM_W * ROOM_H * stride;
-      const c = hd.clean && hd.clean.frame.length === n ? hd.clean : { plate: found.plate, stride, frame: new Uint8Array(n), mask: new Uint8Array(mask.length), out };
-      c.plate = found.plate;
-      c.stride = stride;
-      c.frame.set(frame.subarray(0, n));
-      c.mask.set(mask);
-      c.out = out;
-      hd.clean = c;
-      return out;
-    };
-    if (!room.sky) return plain({ key: room.key ?? room.id, image: room.image, rect, mask, gain: found.match.gain, chars });
-
-    // Lit by the sky: recolour the picture to the colours the game shows now.
-    // Mid-dissolve the undrawn pixels aren't the view, so its colours are the
-    // light the plate is coloured for (a dissolve is only followed in that light).
-    const sky = room.sky;
-    const votes = found.match.mode === "reveal" ? sky.pals.get(hd.light)! : frameVotes(frame, stride, found.plate, hd.votes);
-    if (found.match.mode === "mapped") {
-      // A new light, shown exactly (not mid-fade): colour every sky-lit plate
-      // for it, so the next view's dissolve is followed from its first step.
-      const light = lightOf(votes, sky.hist, sky.pals);
-      if (light !== null && sky.pals.get(light) !== sky.pals.get(hd.light)) {
-        hd.light = light;
-        relightAll(hd.rooms, light);
-      }
-    }
-    // The vehicles in this view (hdVehicles.ts): parked ornithopters, the
-    // harvester. Their pictures are painted in daylight, recoloured for the light shown.
-    const veh = room.vehicles;
-    const vehPal = veh && hd.charAtlas ? sky.pals.get(hd.light) : undefined;
-    if (veh && vehPal) {
-      if (veh.light !== hd.light) {
-        colourStamps(veh.stamps, vehPal);
-        const day = sky.pals.get(REF_SKY)!;
-        veh.maps = new Map([...veh.hists].map(([k, h]) => [k, vehicleColourMap(h, day, vehPal)]));
-        veh.light = hd.light;
-      }
-      const hits = findVehicles(frame, stride, veh.stamps, 1, drawn);
-      if (hits.length) {
-        const layer = chars ?? hd.chars;
-        if (!chars) {
-          layer.idx.fill(0);
-          layer.list.length = 0;
-        }
-        if (placeVehicles(mask, hd.raw, hits, layer, hd.charAtlas!.rects, veh.maps)) chars = layer;
-      }
-    }
-    let changed = false;
-    for (let i = 0; i < 256; i++)
-      if (hd.lastVotes[i] !== votes[i]) {
-        changed = true;
-        break;
-      }
-    const key = pickKey(sky.keys, votes, sky.hist);
-    if (changed || key.key !== hd.tintKey) {
-      hd.lastVotes.set(votes);
-      coloursImage(found.plate, votes, hd.cur);
-      if (key.band) bandTransfer(key.ref, hd.cur, undefined, hd.coeffs);
-      else colourTransfer(key.stats, key.ref, hd.cur, hd.coeffs);
-      hd.tintKey = key.key;
-      hd.curVersion++;
-    }
-    return plain({ key: key.key, image: key.image, rect, mask, gain: 1, tint: { coeffs: hd.coeffs, version: hd.curVersion }, chars });
+    const { overlay, old } = hd.push(src, f.rgba ? 4 : 3, f.w, f.h, performance.now());
+    r.pushFrame(f.w, f.h, rgb, rgba, overlay, old);
+    // The game sends a frame only when its screen changes: once none has come
+    // for a moment, what's left of the picture before goes.
+    window.clearTimeout(stillTimer.current);
+    if (old)
+      stillTimer.current = window.setTimeout(() => {
+        if (lastFrame.current && rendererRef.current === r) showFrame(r, lastFrame.current);
+      }, STILL_MS + 30);
   };
 
   // Upload the pictures to the GPU as soon as they're loaded, not on first sight.
   useEffect(() => {
     rendererRef.current?.preloadOverlays([...hdPictures(hdRooms?.rooms || []), ...hdPictures(stationRooms?.all || [])]);
     rendererRef.current?.setCharAtlas(hdRooms?.charAtlas ?? null);
-    hdRef.current.charAtlas = hdRooms?.charAtlas ?? null;
+    hd.charAtlas = hdRooms?.charAtlas ?? null;
   }, [hdRooms, stationRooms]);
 
   // A picture added, or the box ticked, shows at once: the game only sends a
@@ -1098,7 +932,7 @@ export function GameStudio(props: { active?: boolean }) {
 
   // ---- input ------------------------------------------------------------
   const live = run === "running";
-  const toggleHd = () => update({ hd: !hdRef.current.on });
+  const toggleHd = () => update({ hd: !hd.on });
   const onKey = (e: React.KeyboardEvent, pressed: boolean) => {
     // Our own key: switch between the HD pictures and the original graphics (never sent to the game).
     if (e.code === HD_KEY) {
