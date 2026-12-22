@@ -39,7 +39,7 @@ import {
 } from "../src/engine/spareSlot";
 import { makeCtx } from "../src/engine/talk";
 import { enterAt, fly, land, mapPosition, takeOff, WorldMap } from "../src/engine/travel";
-import { location, locations } from "../src/engine/world";
+import { location, locations, place } from "../src/engine/world";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const ROOT = resolve(here, "..", "..");
@@ -216,8 +216,9 @@ if (!saves.length || !files.every((f) => existsSync(join(GD, f)))) {
     const mem = memOf(stilgar);
     const m = freshMap();
     m.mark(mem);
-    const dest = byName("Arrakeen-Tabr");
     const p0 = mapPosition(mem);
+    // a sietch or a village a way off (over the Harkonnens' fortresses you'd be shot down)
+    const dest = locations(mem).find((l) => l.kind < 0x28 && !(l.status & 0x80) && l.n !== place(mem).location && cellDistance(m, p0, at(l)) > 12)!;
     const d0 = at(dest);
     // a point a few cells short of the destination, on the way
     const dLon = s16((p0.lon - d0.lon) & 0xffff);

@@ -78,7 +78,7 @@ import {
   scrollDensity,
 } from "../engine/density";
 import { MAP_TASK_TICKS, troopMarkers } from "../engine/mapTroops";
-import { troopLook, type LocationRec } from "../engine/world";
+import { troopFace, troopLook, type LocationRec } from "../engine/world";
 import { clampMapView, MAP_SCROLL, mapScreenPos } from "../engine/globe";
 import { GameTablat, GlobeView, MAP_VIEW } from "../game/globeRender";
 import {
@@ -547,8 +547,8 @@ export function PlayGlobe(props: PlayGlobeProps) {
   const leaderVoice = useMapVoice(props.audio, mem, screen === "map" && props.active, { line: contact?.line ?? null, prompt }, props.phraseOf);
   // his face by his troop (loc_07A96 seats him as leader 0, loc_09123: 0x0E + troop id % 3)
   const leaderLook = contact ? (mem.u8(0x2a) === 0xc8 ? 0x0f : troopLook(contact.id)) : null;
-  const leaderFace = leaderLook !== null ? props.leaderFaces?.[leaderLook] ?? null : null;
-  const leaderTalk = useLeaderFrames(props.closeUps, leaderLook, screen === "map");
+  const leaderTalk = useLeaderFrames(props.closeUps, leaderLook, screen === "map", contact && mem.u8(0x2a) !== 0xc8 ? troopFace(contact.id) : 1);
+  const leaderFace = leaderLook !== null ? leaderTalk?.[0] ?? props.leaderFaces?.[leaderLook] ?? null : null;
   const leaderMouth = useVoiceMouth(leaderVoice, leaderTalk?.length ?? 0, () => {
     st.current.dirty = true;
   });
@@ -967,13 +967,10 @@ export function PlayGlobe(props: PlayGlobeProps) {
         letGo();
         return;
       case "flyThere":
-        // @0x50DB: out of the map, off to the place (the Play tab's flight)
+      case "wormThere":
+        // @0x50DB / @0x50EA: out of the map, off to the place (the Play tab's journey)
         setPlaceShown(null);
         props.onCommand(e);
-        return;
-      case "wormThere":
-        setPlaceShown(null);
-        setOrderNote({ done: [], missing: ["GO THERE RIDING A WORM (@0x50EA): worms aren't rebuilt yet"] });
         return;
       case "cancelPlace":
         // 0xD2E2: the map's menu back, loc_05F91 closes the box

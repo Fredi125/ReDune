@@ -198,7 +198,7 @@ export function sendShipment(ctx: Ctx): Shipment | null {
 }
 
 /** loc_040E6 @0x40E6 (si = Duncan): someone who came along for now (+0x0F: 0x40 | 2) stops following you. */
-function stopFollowing(mem: GameMemory, id: number): void {
+export function stopFollowing(mem: GameMemory, id: number): void {
   const si = characterRecord(id);
   const f = mem.u8(si + 0x0f);
   if ((f & 0x42) !== 0x42) return;

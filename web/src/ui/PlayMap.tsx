@@ -1,27 +1,24 @@
 /**
- * The Play tab's map: Dune flat (MAP.HSQ, every row stretched to the same
- * width), the locations on it, and flying an ornithopter between them with
- * the rebuilt engine (engine/travel.ts). The original shows a globe here;
- * the positions, the route and the time it takes are the game's.
+ * The Play tab's flat map: Dune (MAP.HSQ, every row stretched to the same
+ * width) and the locations on it, to choose where an ornithopter or a worm
+ * takes you: a place you know, or a point in the desert to head for
+ * (engine/travel.ts setCourse). The way there is ui/PlayShow.tsx's.
  */
 import { useEffect, useMemo, useRef, useState } from "react";
 import { planetColor } from "../codecs/map";
 import type { GameMemory } from "../engine/memory";
-import type { Ctx } from "../engine/lines";
 import {
+  type Bound,
+  canCallWorm,
   canTakeOrnithopter,
   destinations,
   type Flight,
   flightDestination,
-  fly,
+  headingOnly,
   isPackPlace,
-  land,
   MAX_LAT,
   mapPosition,
   mapXY,
-  overDestination,
-  takeOff,
-  travelStep,
   type WorldMap,
 } from "../engine/travel";
 import { location, locations, type LocationRec, place } from "../engine/world";
@@ -50,21 +47,15 @@ export interface TravelProps {
   mem: GameMemory;
   map: WorldMap;
   rev: number;
-  /** a fresh engine context for the flight's effects */
-  ctx: () => Ctx;
   /** COMMAND strings in the game's language */
   cmd: (i: number, fallback: string) => string;
   /** problems reading the pack's places */
   problems: string[];
-  onChange: () => void;
-  /** landed: the Play tab shows the new place and who greets you */
-  onLanded: (flight: Flight) => void;
-  /** the ornithopter takes off (the Play tab plays its sound) */
-  onTakeOff?: () => void;
-  /** take off for this place at once (a place's box on the map screen: GO THERE FLYING AN ORNI) */
-  takeOffTo?: number | null;
-  /** …taken (or not possible from here) */
-  onTakeOffTo?: () => void;
+  /** what takes you there */
+  by: "orni" | "worm";
+  /** on your way already: choosing another destination */
+  trip: Flight | null;
+  onGo: (to: Bound) => void;
   onClose?: () => void;
   /** the profile's places (WORLD/PLACES.JSON) and how to change them */
   places: PackPlace[];
@@ -78,12 +69,11 @@ export function TravelMap(props: TravelProps) {
   const canvas = useRef<HTMLCanvasElement>(null);
   const [pick, setPick] = useState<number | null>(null);
   const [hover, setHover] = useState<{ l: LocationRec | null; lon: number; lat: number } | null>(null);
-  const [flight, setFlight] = useState<Flight | null>(null);
-  const [speed, setSpeed] = useState(1);
+  /** a point in the desert to head for */
+  const [aim, setAim] = useState<{ lon: number; lat: number } | null>(null);
   const [showHidden, setShowHidden] = useState(false);
   /** placing a pack place: its index, or -1 for a new one */
   const [placing, setPlacing] = useState<number | null>(null);
-  const ctxRef = useRef<Ctx | null>(null);
 
   const terrain = useMemo(() => {
     const img = new ImageData(W, H);
@@ -107,9 +97,11 @@ export function TravelMap(props: TravelProps) {
   }, [map]);
 
   const p = place(mem);
-  const flying = !!(mem.u8(0x11c9) & 3) && !!mem.u16(0x11c5);
-  const dest = flying ? flightDestination(mem) : null;
-  const can = canTakeOrnithopter(mem);
+  const { trip, by } = props;
+  const flight = trip;
+  const flying = !!trip;
+  const dest = flying && !headingOnly(mem) ? flightDestination(mem) : null;
+  const can: { ok: boolean; why?: string } = trip ? { ok: true } : by === "worm" ? canCallWorm(mem) : canTakeOrnithopter(mem);
   const all = locations(mem);
   const shown = all.filter((l) => showHidden || !(l.status & 0x80));
   const choices = new Set(destinations(mem).map((l) => l.n));
@@ -161,6 +153,17 @@ export function TravelMap(props: TravelProps) {
         g.stroke();
       }
     }
+    if (aim) {
+      const [ax, ay] = at(aim.lon, aim.lat);
+      g.strokeStyle = "#fff";
+      g.lineWidth = 2;
+      g.beginPath();
+      g.moveTo(ax - 7, ay);
+      g.lineTo(ax + 7, ay);
+      g.moveTo(ax, ay - 7);
+      g.lineTo(ax, ay + 7);
+      g.stroke();
+    }
     // you
     const me = mapPosition(mem);
     const [mx, my] = at(me.lon, me.lat);
@@ -169,69 +172,12 @@ export function TravelMap(props: TravelProps) {
     g.beginPath();
     g.arc(mx, my, 9, 0, Math.PI * 2);
     g.stroke();
-    if (flying || flight) {
+    if (flying) {
       g.fillStyle = "#fff";
       g.font = "16px sans-serif";
-      g.fillText("🚁", mx - 8, my - 10);
+      g.fillText(by === "worm" ? "🪱" : "🚁", mx - 8, my - 10);
     }
   });
-
-  // Fly: a few steps a frame until you're over the destination.
-  useEffect(() => {
-    if (!flight || flight.arrived) return;
-    let raf = 0;
-    const tick = () => {
-      if (flight.arrived) return;
-      const ctx = ctxRef.current!;
-      for (let i = 0; i < speed; i++) {
-        if (overDestination(mem, map)) {
-          land(ctx, map, flight);
-          break;
-        }
-        travelStep(ctx, map, flight);
-        if (flight.steps > 2000) {
-          flight.notes.push({ text: "the flight went on for 2000 steps without arriving: stopped", rebuilt: true });
-          flight.arrived = true;
-          break;
-        }
-      }
-      props.onChange();
-      if (flight.arrived) {
-        if (place(mem).inside) props.onLanded(flight);
-        setFlight({ ...flight });
-        return;
-      }
-      raf = requestAnimationFrame(tick);
-    };
-    raf = requestAnimationFrame(tick);
-    return () => cancelAnimationFrame(raf);
-  }, [flight, speed]);
-
-  const start = (to: LocationRec) => {
-    ctxRef.current = props.ctx();
-    setFlight(takeOff(ctxRef.current, map, to));
-    props.onTakeOff?.();
-    props.onChange();
-  };
-  // GO THERE FLYING AN ORNI from a place's box on the map screen
-  useEffect(() => {
-    if (props.takeOffTo == null) return;
-    const to = all.find((l) => l.ds === props.takeOffTo) ?? null;
-    props.onTakeOffTo?.();
-    if (to && !flight && can.ok && choices.has(to.n)) start(to);
-  }, [props.takeOffTo]); // eslint-disable-line react-hooks/exhaustive-deps
-  const goOn = () => {
-    ctxRef.current = props.ctx();
-    setFlight({ steps: 0, path: [mapPosition(mem)], notes: [], arrived: false, from: mem.u16(0x1150), spotted: [] });
-  };
-  const landNow = () => {
-    if (!flight) return;
-    const ctx = ctxRef.current!;
-    const done = fly(ctx, map, flight, 2000);
-    if (done) props.onLanded(flight);
-    setFlight({ ...flight, arrived: true });
-    props.onChange();
-  };
 
   const toMap = (e: React.MouseEvent<HTMLCanvasElement>) => {
     const r = e.currentTarget.getBoundingClientRect();
@@ -254,8 +200,7 @@ export function TravelMap(props: TravelProps) {
     return { l: best, lon, lat };
   };
 
-  const flyingNow = !!flight && !flight.arrived;
-  const target = flyingNow ? flightDestination(mem) : picked;
+  const goal: Bound | null = picked && choices.has(picked.n) ? picked : aim;
 
   return (
     <div className="col" style={{ gap: 6 }} data-testid="travel-map">
@@ -280,7 +225,8 @@ export function TravelMap(props: TravelProps) {
               setPlacing(null);
               return;
             }
-            if (h.l && !flyingNow) setPick(h.l.n);
+            setPick(h.l ? h.l.n : null);
+            setAim(h.l ? null : { lon: h.lon, lat: h.lat });
           }}
         />
         {hover && (
@@ -299,43 +245,23 @@ export function TravelMap(props: TravelProps) {
       </div>
 
       <div className="row small" style={{ gap: 8, flexWrap: "wrap", alignItems: "center" }}>
-        {flyingNow ? (
-          <>
-            <span>
-              🚁 flying to <b>{target?.name ?? "?"}</b> · {flight!.steps} steps
-            </span>
-            <label className="muted">speed</label>
-            <input type="range" min={1} max={12} value={speed} onChange={(e) => setSpeed(+e.target.value)} />
-            <button className="btn" onClick={landNow} data-testid="travel-land">⏩ there at once</button>
-          </>
-        ) : flying && !flight ? (
-          <>
-            <span>
-              The save was made on the way to <b>{dest?.name ?? "?"}</b>.
-            </span>
-            <button className="btn primary" onClick={goOn}>▶ fly on</button>
-          </>
-        ) : (
-          <>
-            <span className="muted">{p.inside ? `You're at ${here?.name ?? "?"}.` : "You're in the desert."}</span>
-            {picked ? <b>→ {picked.name}</b> : <span className="muted">Click a place to fly to.</span>}
-            <button
-              className="btn primary"
-              data-testid="travel-fly"
-              disabled={!picked || !can.ok || !choices.has(picked.n)}
-              title={!can.ok ? can.why : picked && !choices.has(picked.n) ? "not on the map yet, or where you are" : ""}
-              onClick={() => picked && start(picked)}
-            >
-              🚁 {props.cmd(88, "GO THERE FLYING AN ORNI")}
-            </button>
-            {!can.ok && <span className="muted">({can.why})</span>}
-          </>
-        )}
+        <span className="muted">{trip ? (dest ? `On your way to ${dest.name}.` : "On your way over the desert.") : p.inside ? `You're at ${here?.name ?? "?"}.` : "You're in the desert."}</span>
+        {picked ? <b>→ {picked.name}</b> : aim ? <b>→ that way, over the desert</b> : <span className="muted">Click a place to go to, or a point in the desert to head for.</span>}
+        <button
+          className="btn primary"
+          data-testid="travel-fly"
+          disabled={!goal || !can.ok}
+          title={!can.ok ? can.why : picked && !goal ? "not on the map yet, or where you are" : aim ? "You go on that way: whoever is with you may spot a place that isn't on the map yet" : ""}
+          onClick={() => goal && can.ok && props.onGo(goal)}
+        >
+          {by === "worm" ? "🪱" : "🚁"} {trip ? props.cmd(0x57, "CHANGE DESTINATION") : by === "worm" ? props.cmd(0x59, "GO THERE RIDING A WORM") : props.cmd(0x58, "GO THERE FLYING AN ORNI")}
+        </button>
+        {!can.ok && <span className="muted">({can.why})</span>}
         <span className="grow" />
         <label className="row" style={{ gap: 4 }} title="Show the places not found yet (for pack authors)">
           <input type="checkbox" checked={showHidden} onChange={(e) => setShowHidden(e.target.checked)} /> not found yet
         </label>
-        {props.onClose && !flyingNow && (
+        {props.onClose && (
           <button className="btn" onClick={props.onClose}>✕ {props.cmd(98, "EXIT MAPS")}</button>
         )}
       </div>
@@ -360,7 +286,7 @@ export function TravelMap(props: TravelProps) {
           Places file: {props.problems.join(" · ")}
         </div>
       )}
-      {!flyingNow && (
+      {!trip && (
         <PlacesEditor
           mem={mem}
           map={props.map}

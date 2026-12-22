@@ -334,9 +334,6 @@ export function waitFor(ctx: Ctx, to: "evening" | "morning"): { hours: number; n
   return { hours, notes, report };
 }
 
-/** CALL A WORM: offered from GameStage 0x4F (@0x2FBA). Riding a worm isn't rebuilt. */
-export const canCallWorm = (mem: GameMemory) => mem.u8(0x2a) >= 0x4f;
-
 /** Resource names the desert uses (the table at DS:0x31FF). */
 const RESOURCE: Record<number, string> = { 0x22: "QSUN.HSQ" };
 ["DS0", "DS1", "DS2", "DS3", "DS4"].forEach((n, i) => (RESOURCE[0x3c + i] = n + ".HSQ"));

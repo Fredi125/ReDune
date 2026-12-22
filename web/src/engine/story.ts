@@ -10,6 +10,7 @@ import { locationName } from "../codecs/constants";
 import { DIRS, roomRecordPtr } from "../codecs/roomGraph";
 import { BOOK_ENTRY, type Ctx, entryPtr, NARRATOR, sayLine, scanLines } from "./lines";
 import type { GameMemory } from "./memory";
+import { setScene } from "./sceneQueue";
 
 const LOCATIONS = 0xe4;
 const LOCATION_SIZE = 28;
@@ -190,10 +191,23 @@ export function dropNews(ctx: Ctx): void {
   for (let i = 0; i < 4; i++) mem.set8(0x1191 + 0x24 + i, 0);
 }
 
-/** loc_01771 @0x1771: a scripted scene (its script at CS:`script`). */
+/** loc_01771 @0x1771: a scripted scene starts (its script at CS:`script`, engine/scenes.ts). */
 export function scene(ctx: Ctx, script: number): void {
   ctx.state.scene = true;
-  ctx.effects.push({ text: `a scripted scene plays (script CS:${hex(script, 4)})`, rebuilt: false });
+  setScene(ctx.mem, script);
+  ctx.effects.push({ text: "a scene begins", rebuilt: true });
+}
+
+/** loc_05098's dx: your troops attacking the place (job 6, not lost). */
+function attackers(mem: GameMemory, di: number): number {
+  let n = 0;
+  for (let id = mem.u8(di + 9), guard = 0; id && guard < 80; guard++) {
+    const t = 0x8aa + 27 * (id - 1);
+    if (!mem.has(t, 27)) break;
+    if (!(mem.u8(t + 3) & 0x20) && !(mem.u8(t + 0x10) & 0x80) && mem.u8(t + 3) === 6) n++;
+    id = mem.u8(t + 1);
+  }
+  return n;
 }
 
 /** Write a byte and say what it means. */
@@ -215,6 +229,17 @@ function openDoor(ctx: Ctx, ds: number) {
 }
 
 const moved = (ds: number, room: number) => `${whose(ds)} goes to room ${room} of the palace`;
+
+/** loc_011CB: chapter 0x60: Chani is in room 2 of the Harkonnens' palace (location 2). */
+export function chaniTaken(ctx: Ctx): void {
+  const { mem } = ctx;
+  mem.set8(0xff, 0);
+  mem.set8(0x2a, 0x60);
+  const di = 0x11c;
+  mem.set16(0x1048, (mem.u8(di + 8) << 8) | 2);
+  mem.set16(0x104a, ((((di - 0x100) / LOCATION_SIZE + 1) & 0xff) << 8) | 0x80);
+  ctx.effects.push({ text: "Chani goes to room 2 of location 2", rebuilt: true });
+}
 
 /** The routines of set_game_phase's table @0x11E7, by chapter (stage). */
 const CHAPTERS: Record<number, (ctx: Ctx) => void> = {
@@ -336,14 +361,30 @@ const CHAPTERS: Record<number, (ctx: Ctx) => void> = {
     mem.set16(0x1156, (mem.u16(2) >> 4) + 3);
     mem.set8(0x1141, mem.u8(0x1141) + 1);
   },
-  // loc_011CB: Chani waits at the entrance of location 2
-  0x60: (ctx) => {
+  // loc_011CB: Chani is in the Harkonnens' palace (location 2)
+  0x60: (ctx) => chaniTaken(ctx),
+  // loc_01F13: Chani is held in the southernmost Harkonnen fortress of the
+  // first seven regions none of yours is attacking (from location 3), and
+  // the message about it
+  0x64: (ctx) => {
     const { mem } = ctx;
-    const di = 0x11c;
-    mem.set16(0x1048, (mem.u8(di + 8) << 8) | 2);
-    mem.set16(0x104a, ((((di - 0x100) / LOCATION_SIZE + 1) & 0xff) << 8) | 0x80);
-    ctx.effects.push({ text: "Chani goes to room 2 of location 2", rebuilt: true });
+    const s16 = (v: number) => (v << 16) >> 16;
+    let best = -100;
+    let si = 0;
+    for (let di = 0x138; mem.has(di, LOCATION_SIZE); di += LOCATION_SIZE) {
+      const lat = s16(mem.u16(di + 4));
+      const held = mem.u8(di + 8) < 0x28 || !!(mem.u8(di + 0x0a) & 8);
+      if (lat > best && !held && !attackers(mem, di)) {
+        best = lat;
+        si = di;
+      }
+      if (!mem.has(di + LOCATION_SIZE, 1) || mem.u8(di + LOCATION_SIZE) >= 8) break;
+    }
+    if (!si) si = 0x100;
+    mem.set16(0x1048, (mem.u8(si + 8) << 8) | 3);
+    mem.set16(0x104a, ((((si - 0x100) / LOCATION_SIZE + 1) & 0xff) << 8) | 0x80);
+    mem.set16(0xf2, (mem.u8(si) << 8) | mem.u8(si + 1));
+    ctx.effects.push({ text: `Chani is held in ${locationName(mem.u8(si), mem.u8(si + 1))}`, rebuilt: true });
+    addMessage(ctx, 0x2b0a);
   },
-  // loc_01F13: the last chapter
-  0x64: (ctx) => ctx.effects.push({ text: "the final chapter begins (loc_01F13)", rebuilt: false }),
 };

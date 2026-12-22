@@ -231,6 +231,8 @@ export function fremenLook(mem: GameMemory, id: number, s: Seating = roomSeating
 }
 /** 0x0E + troop id % 3 (loc_09123). */
 export const troopLook = (troopId: number) => 0x0e + (troopId % 3);
+/** The face of a troop's man in his look's close-ups, from 1 (loc_09155: FRM1 has 15, FRM2 and FRM3 17). */
+export const troopFace = (troopId: number) => 1 + (Math.floor(troopId / 3) % (troopId % 3 ? 0x11 : 0x0f));
 
 /**
  * Set the room up the way entering it does (loc_03093): the troops' people
@@ -303,6 +305,8 @@ export function walk(mem: GameMemory, dir: Dir): boolean {
 
 /** The first half of a step: the visited flags and DS:0x0C = the room you're heading for. */
 export function beginWalk(mem: GameMemory, dir: Dir): number | null {
+  // loc_02FFB: nobody walks in the middle of a battle
+  if (mem.u8(0x2b)) return null;
   const info = roomInfo(mem);
   const way = info?.ways[dir];
   if (!way || way.kind !== "room") return null;

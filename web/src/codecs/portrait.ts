@@ -15,9 +15,15 @@
  *        one too, MOIS.HSQ's ninth dust cloud). A group is a list of 3-byte
  *        pieces [sprite + 1, x, y] (bytes, from the box's corner) ended by 0.
  *        Sprite byte 0xFF (index 254 here) draws nothing.
- *   then the animation table: u16 offsets (from the table) of the
- *        animations, each a list of frames: bytes = group + 2, 0 ends a
- *        frame, 0xFF ends the animation.
+ *   then the animation table: u16 offsets (from the table; the first is
+ *        the table's size) of the animations, each a list of frames: bytes =
+ *        group + 2, 0 ends a frame, 0xFF ends the animation.
+ *
+ * Which animation (loc_09A7B @0x9A7B): most heads have six, 0–3 gestures, 4
+ * = talking (64 frames, entered at a random multiple of 8), 5 = holding
+ * something up (action 10 of a line, loc_09AB4). The Fremen, the smugglers
+ * and Paul have several faces in one file, face v talking in animation
+ * v − 1 (`talkAnimation`). The captain in chains uses the animations 5 on.
  *
  * Frame 0 of animation 0 is the character at rest (mouth closed). The
  * layout was found with swift-dune's reading of it (SpriteAnimation.swift)
@@ -77,9 +83,11 @@ export function parsePortrait(file: SpriteFile): Portrait | null {
   }
   const at = t + u16(d, b + 10) - 2;
   const offs: number[] = [];
+  // (the first offset is the table's size, as in the group table; they always go up)
   for (let k = 0; at + k * 2 + 1 < d.length; k++) {
+    if (offs.length && k * 2 >= offs[0]) break;
     const v = u16(d, at + k * 2);
-    if (offs.length && (v <= offs[offs.length - 1] || v & 0xff00)) break;
+    if (offs.length && v <= offs[offs.length - 1]) break;
     offs.push(v);
   }
   const anims = offs.map((o) => {
@@ -95,6 +103,20 @@ export function parsePortrait(file: SpriteFile): Portrait | null {
     return frames;
   });
   return { x: u16(d, b + 2), y: u16(d, b + 4), width, height, groups, anims };
+}
+
+/**
+ * The animation a head talks with: `face` = DS:0x47D0 (0: a file with one
+ * face, else its face number, from 1), `shift` = DS:0xF0 / 2 (5: the captain
+ * in chains).
+ */
+export function talkAnimation(p: Portrait, face = 0, shift = 0): number[][] {
+  const a = p.anims[(face ? face - 1 : 4) + shift] ?? p.anims[face ? face - 1 : 4] ?? p.anims[0];
+  return a?.length ? a : [[0]];
+}
+/** …and the one it holds something up with (loc_0A25B: 5, the next face's two further). */
+export function showAnimation(p: Portrait, face = 0): number[][] | null {
+  return p.anims[face ? 5 + 2 * (face - 1) + 1 : 5] ?? null;
 }
 
 /** One frame (default: the character at rest) as RGBA in the portrait's box, transparent where nothing is drawn. */

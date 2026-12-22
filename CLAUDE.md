@@ -47,10 +47,11 @@ dune1992-re/
 │   ├── src/codecs/         ← TS ports: compression, sprite, sal, text, voc, map, font, dialogue, condit, conditVM, save, globdata, dat, hnm, herad, tablat, palette, lop, portrait (validated vs Python)
 │   ├── src/ui/             ← Game, Sprites, Rooms, Map, Font, Text, Audio, Music, Video, Story, Play, SaveEditor, ConditStudio, Archive
 │   ├── src/game/           ← Game tab: DOSBox boot (emulators pkg), WebGL filters, audio, input, file loading, live memory link
-│   ├── src/engine/         ← the game's logic rebuilt (Play tab): memory, world (walk), events (leave/arrive), talk, lines, actions, story (chapters, book), smuggler (shop, bills), travel (map, flying), places (new places from packs), desert (on foot), troops, encounters (desert meetings), villages (village squares: market day, a sick child), station + robot (the old testing station), panel (menus, compass, dial), globe (map screen, globe, results), density (SEE SPICE DENSITY), mapTroops (troops on the map), troopTalk (FIND PROSPECTORS, troop contacts), troopOrders (occupation, equipment, moving troops), hourly + troopWork (the hourly update), emperor (shipments, messages), raids, news, ending, music (songs, sounds), random, scene, text
+│   ├── src/engine/         ← the game's logic rebuilt (Play tab): memory, world (walk), events (leave/arrive), talk, lines, actions, story (chapters, book), smuggler (shop, bills), travel (map, flying), places (new places from packs), desert (on foot), troops, encounters (desert meetings), villages (village squares: market day, a sick child), station + robot (the old testing station), panel (menus, compass, dial), globe (map screen, globe, results), density (SEE SPICE DENSITY), mapTroops (troops on the map), troopTalk (FIND PROSPECTORS, troop contacts), troopOrders (occupation, equipment, moving troops), hourly + troopWork (the hourly update), emperor (shipments, messages), raids, news, ending, battle, epidemic, scenes (scripted scenes, finale), music (songs, sounds), random, scene, text
 │   ├── test/stationBoard.test.ts ← the old station's status board: what's on it at every stage
 │   ├── test/spots.test.ts  ← things to click in the station's, the meetings' and the villages' pictures
 │   ├── test/transitions.test.ts ← HD pictures through every screen effect, the ornithopter's flight
+│   ├── test/lateGame.test.ts, playShow.test.ts ← scenes, worms, battles, the end; the films, videos and pictures
 │   └── test/codecs.test.ts ← Byte-for-byte cross-check against lib/ using gamedata (83 checks)
 ├── docs/               ← Technical documentation
 │   ├── save_format.md      ← Complete save file map
@@ -596,9 +597,25 @@ python3 tools/condit_decompiler.py samples/CONDIT.HSQ --chains
   in person or from afar on the idle walking menu (loc_02B2A, entry 132;
   DS:0xFB isn't loaded from a save, @0xB3CD); the end (DS:0x46D9: text
   string reason + 0xBA over the room, RESTART GAME / EXIT GAME, song 13;
-  the Emperor's Sardaukar, the Water of Life under charisma 100). Not yet
-  (shown as "not rebuilt"): scripted scenes, battles where you are, the
-  final scenes, pictures, worms. **The map's info layer** (Dec 2026,
+  the Emperor's Sardaukar, the Water of Life under charisma 100). **The rest
+  of the Play tab** (Dec 2026, docs/engine.md "Journeys, battles and scenes
+  on the screen"): ornithopters take off and land on screen (in HD from the
+  profile's parked painting: `game/films.ts`, `PlayHd.flight`), the way is
+  shown (videos MNT*/DFL2 in the hour's colours, small map, ⏩ pace 6× by
+  default, SKIP TO DESTINATION: `ui/PlayShow.tsx`, `game/videos.ts`,
+  `rideDraw.ts`), you can head out over open desert (`setCourse`; companions
+  spot places), the Harkonnen zone warns and shoots you down, worms are
+  ridden (CALL A WORM, a place's box; `wormDraw.ts`: VER.BIN is the worm's
+  back), battles happen where you are (`engine/battle.ts`,
+  `game/battleDraw.ts`: MASSIVE ATTACK, FIGHT FOR A WHOLE DAY), the scripted
+  scenes play (`engine/scenes.ts`, `game/storyArt.ts`, `storyShots.ts`), the
+  march on the Harkonnens' palace and the finale with THE END, the cast and
+  the credits, the epidemic (`engine/epidemic.ts`), the vision after the
+  Water of Life, screens held up and the map window (line actions 10 / 13),
+  the mirror, the palace plan (`game/palacePlan.ts`), everybody's own face.
+  The flat map (`ui/PlayMap.tsx`) only chooses where to. Still not rebuilt:
+  autosaves, the narrator, the book's pages on screen, the screen effects
+  between rooms. **The map's info layer** (Dec 2026,
   `engine/mapInfo.ts`, `ui/MapInfoLayer.tsx`; docs/engine.md): labels
   over SEE DUNE MAP (Play tab) and over the original's map screen (Game
   tab, live link: DS:0x46EB map flag, DS:0x197C view, DS:0x46EF the

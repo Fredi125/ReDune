@@ -28,7 +28,7 @@
  */
 import type { GameMemory } from "./memory";
 import type { Ctx } from "./lines";
-import { setHourRunner, type WorldMap } from "./travel";
+import { bindWorld, setHourRunner, worldFor, type WorldMap } from "./travel";
 import { addNews } from "./story";
 import { placeVars } from "./troopTalk";
 import { countHolders } from "./globe";
@@ -37,6 +37,8 @@ import { random } from "./random";
 import { emperorHour } from "./emperor";
 import { raidHour } from "./raids";
 import { gameEnd } from "./ending";
+import { battleCheck } from "./battle";
+import { chaniCaresHour, epidemicStarts } from "./epidemic";
 import { LOCATION_BASE, LOCATION_SIZE } from "./world";
 
 export interface HourReport {
@@ -53,13 +55,8 @@ export interface HourReport {
   ended: number;
 }
 
-// The map the troops' hour paints on (the Play tab's), one per memory.
-const worlds = new WeakMap<GameMemory, WorldMap>();
-/** The map whose cells (green, the Fremen's, the Harkonnens') the hours change. */
-export function bindWorld(mem: GameMemory, map: WorldMap): void {
-  worlds.set(mem, map);
-}
-export const worldOf = (mem: GameMemory): WorldMap | null => worlds.get(mem) ?? null;
+export { bindWorld };
+export const worldOf = worldFor;
 
 /** CS:0x1D35: the last room of each place kind (+8: sietch layouts 0x00–0x1F, palace 0x20, villages, fortresses). */
 const LAST_ROOM = [
@@ -89,7 +86,7 @@ function newDay(ctx: Ctx, map: WorldMap | null, log: WorkLog): void {
   if (was !== stage) mem.set8(0xff, 0);
   mem.set8(0xff, mem.u8(0xff) + 1);
   roomsStillThere(mem);
-  if (stage === 0x5c && (mem.u16(2) >> 4) >= mem.u16(0x1156)) log.notRebuilt.add("the chapter-0x5C day's scene (loc_01E43)");
+  epidemicStarts(ctx, log);
   const d5 = (mem.u8(0xd5) + 1) & 0xff;
   if (d5 >= 2) mem.set8(0xd5, d5);
   // the day's spice: what you hold + what went out today − what you held yesterday
@@ -175,10 +172,9 @@ function hour(ctx: Ctx, map: WorldMap | null, log: WorkLog): boolean {
   const isNewDay = ((old & 0xf0) - (t & 0xf0)) & 0xff ? true : false;
   if (isNewDay) newDay(ctx, map, log);
   if (mem.u8(0xc2) >= 7) {
-    log.notRebuilt.add("the end of the game (DS:0xC2)");
     return isNewDay;
   }
-  if (mem.u8(0x2a) === 0x5d && !(mem.u16(0x12) & 0x80)) log.notRebuilt.add("the chapter-0x5D scene (loc_01D9F)");
+  chaniCaresHour(ctx, log);
   const place = mem.u16(0x11ce);
   const saved = mem.u16(0x11f7);
   troopsHour(ctx, map, isNewDay, log);
@@ -203,7 +199,8 @@ function hour(ctx: Ctx, map: WorldMap | null, log: WorkLog): boolean {
   }
   if (place && mem.has(place, LOCATION_SIZE)) placeVars(mem, place);
   mem.set16(0x11f7, saved);
-  if (mem.u8(0x2b)) log.notRebuilt.add("the battle where you are (DS:0x2B, loc_0503C)");
+  // loc_01BEC: a battle round you, decided or not
+  if (mem.u8(0x2b)) battleCheck(mem);
   return isNewDay;
 }
 
@@ -231,6 +228,21 @@ export function passHours(ctx: Ctx, n: number, map: WorldMap | null = worldOf(ct
   return { hours: k, days, spice: log.spice, events: log.events, notRebuilt: [...log.notRebuilt], clockOnly: false, ended: gameEnd(mem) };
 }
 
+/** FIGHT FOR A WHOLE DAY (loc_00FC5): up to 16 hours, while the battle round you goes on. */
+export function fightAllDay(ctx: Ctx, map: WorldMap | null = worldOf(ctx.mem)): HourReport {
+  const total: HourReport = { hours: 0, days: 0, spice: 0, events: [], notRebuilt: [], clockOnly: false, ended: 0 };
+  for (let k = 0; k < 16 && ctx.mem.u8(0x2b) && !gameEnd(ctx.mem); k++) {
+    const r = passHours(ctx, 1, map);
+    total.hours += r.hours;
+    total.days += r.days;
+    total.spice += r.spice;
+    total.events.push(...r.events);
+    for (const t of r.notRebuilt) if (!total.notRebuilt.includes(t)) total.notRebuilt.push(t);
+  }
+  total.ended = gameEnd(ctx.mem);
+  return total;
+}
+
 /** One line for a report ("3 hours pass: 41 kg of spice mined, troop 7 arrives at Tabr"). */
 export function reportText(r: HourReport, max = 4): string {
   const head = r.hours === 1 ? "an hour passes" : `${r.hours} hours pass`;
@@ -244,4 +256,4 @@ export function reportText(r: HourReport, max = 4): string {
 }
 
 // flying passes the hours through here (travel.ts can't import this module: it's below it)
-setHourRunner((ctx, n, map) => passHours(ctx, n, map));
+setHourRunner((ctx, n, map) => passHours(ctx, n, map ?? undefined));

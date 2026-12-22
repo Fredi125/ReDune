@@ -12,7 +12,7 @@
  *   +3      the day you last dealt with him
  *   +4..+8  how many of items 0..4 he has
  *   +9..+D  their prices: (p & 0x7F)·2 in DS:0xA0 units (×10 kg); bit 7 =
- *           restocked every day (loc_01CAE, not rebuilt)
+ *           restocked every day (loc_01CAE, engine/hourly.ts)
  *   +E      word: what you owe him
  *   +10     the day of that bill
  *

@@ -68,6 +68,10 @@ export interface Line {
   text?: string;
   /** what saying the line did */
   effects: Effect[];
+  /** they hold up a screen with a number (action 10, actions.ts phrasePicture) */
+  screen?: { str: number; x: number; y: number; ink: number; ground: number };
+  /** the place (DS) shown in a window of the map while they talk (action 13) */
+  window?: number;
 }
 
 /** What a line did, for the player. */
@@ -89,8 +93,10 @@ export interface TalkState {
   offer: 0 | 1;
   /** [227Eh]: run once the line has been shown */
   after: null | (() => void);
-  /** [4774h]: a scripted scene started (not rebuilt yet) */
+  /** [4774h]: a scripted scene started (engine/scenes.ts plays it) */
   scene: boolean;
+  /** the Water of Life's vision (@0x2CF5): shown, then whoever is there speaks */
+  vision?: boolean;
 }
 
 export const newTalkState = (): TalkState => ({ answer: 0xff, end: false, question: null, offer: 0, after: null, scene: false });
@@ -107,6 +113,12 @@ export interface Ctx {
   format?(line: Line): string;
 }
 
+/** loc_01243, registered by actions.ts: Thufir counts the troops ready for the palace before he speaks. */
+let beforeThufir: ((mem: GameMemory) => void) | null = null;
+export function setBeforeThufir(f: (mem: GameMemory) => void): void {
+  beforeThufir = f;
+}
+
 /**
  * Before each scan the game notes the speaker's follower flag in DS:0x18 and
  * the time since they joined (+8) or left (+0x0A) you in DS:0x16, and for
@@ -114,6 +126,8 @@ export interface Ctx {
  * text codes 0x81/0x82 (loc_094F3 @0x94F3, loc_02E98 @0x2E98).
  */
 export function noteSpeaker(mem: GameMemory, id: number): void {
+  // loc_09F48: Thufir (his count is in actions.ts, which imports this module)
+  if (id === 2) beforeThufir?.(mem);
   if (id >= 0x10) return;
   const si = characterRecord(id);
   const flags = mem.u8(si + 0x0f);

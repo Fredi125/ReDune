@@ -19,11 +19,12 @@
  * the characters there go out to its first room (loc_040AE), and the news
  * "The Harkonnens are attacking -!" (kind 0x0C, or 0x0D when the
  * prospectors are there; the troop leader 0x0F, loc_071B2). If you're there
- * the battle starts round you (DS:0x2B, loc_06144: not rebuilt).
+ * the battle starts round you (DS:0x2B, loc_06144: engine/battle.ts).
  */
 import type { Ctx } from "./lines";
 import type { GameMemory } from "./memory";
 import { addNews } from "./story";
+import { battleBalance } from "./placeBox";
 import { placeVars, troopDs } from "./troopTalk";
 import { allAttack, arrive, battleCount, coin, HARKONNEN_PALACE, placeName, sendTroop, type WorkLog } from "./troopWork";
 import type { WorldMap } from "./travel";
@@ -82,7 +83,7 @@ export interface Raid {
   troops: number[];
   /** the characters who were there (ids), now outside */
   people: number[];
-  /** you're at that place: the battle starts round you (not rebuilt) */
+  /** you're at that place: the battle starts round you (DS:0x2B) */
   here: boolean;
   text: string;
 }
@@ -137,7 +138,7 @@ export function raidHour(ctx: Ctx, map: WorldMap | null, log: WorkLog): Raid | n
     mem.set16(4, dx);
     mem.set8(0x0b, 1);
     mem.set8(0x2b, 1);
-    log.notRebuilt.add("the battle round you at the sietch (DS:0x2B, loc_06144)");
+    mem.set8(0xfd, battleBalance(mem, di) | 1);
   }
   const name = placeName(mem, di);
   const text = `the Harkonnens of ${placeName(mem, bp)} raid ${name}: ${troops.length ? `troop${troops.length > 1 ? "s" : ""} ${troops.join(" and ")} attack` : "no troop could go"}, your troops there fight${kind === 0x0d ? " (the prospectors are there)" : ""}${here ? "; you're there: the battle starts round you" : ""}`;

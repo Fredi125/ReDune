@@ -72,7 +72,7 @@ export function useMapVoice(audio: GameAudio | undefined, mem: GameMemory, on: b
 }
 
 /** The contacted troop leader's close-up talking frames (his look, 0x0E–0x10), for his box. */
-export function useLeaderFrames(closeUps: CloseUps | undefined, look: number | null, on: boolean): CloseUpImage[] | null {
+export function useLeaderFrames(closeUps: CloseUps | undefined, look: number | null, on: boolean, face = 1): CloseUpImage[] | null {
   const [frames, setFrames] = useState<CloseUpImage[] | null>(null);
   useEffect(() => {
     if (!on || !closeUps || look === null) return;
@@ -80,12 +80,12 @@ export function useLeaderFrames(closeUps: CloseUps | undefined, look: number | n
     if (!name) return;
     let live = true;
     closeUps.get(name).then((c) => {
-      if (live) setFrames(c ? talkingFrames(c.portrait).map((f) => closeUpImage(c, f)) : null);
+      if (live) setFrames(c ? talkingFrames(c.portrait, face).map((f) => closeUpImage(c, f)) : null);
     });
     return () => {
       live = false;
     };
-  }, [closeUps, look, on]);
+  }, [closeUps, look, on, face]);
   return frames;
 }
 

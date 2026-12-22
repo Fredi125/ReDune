@@ -266,13 +266,19 @@ Offset   Size   Field
 
 Each 8-byte record maps a latitude index to rendering parameters.
 
-### VER.BIN (Vertex Animation)
+### VER.BIN (the worm's back)
 
-1532 bytes. Intro/version screen vertex animation paths.
+1532 bytes. How VER.HSQ's four pieces move: the worm you ride, seen from its
+back, drawn over the dunes video (`web/src/game/wormDraw.ts`, loc_04285 /
+loc_04D6C; an older note here took it for an intro animation: "ver" is
+French for worm). The talking heads' animation block without its size word:
 
 ```
-Header: 12 × uint16 LE offset table (6 entries × 2)
-Data: 13-byte vertex groups defining animation keyframes
++0, +2   u16 ×2  x, y of the picture (0, 9)
++4, +6   u16 ×2  its far corner
++8       u16     where the animation table starts (from +8)
++10      u16 …   group table: offsets from +10; a group = [sprite + 1, dx, dy] …, 0
+…        u16 …   one animation, 238 frames of group + 2 (1 = + 0x100, the next byte), 0 ends a frame, 0xFF the end
 ```
 
 ### THE_END.BIN (Identity Remap Table)
@@ -565,7 +571,11 @@ dust). MOIS.HSQ (the harvester) and ORNYTK.HSQ (an ornithopter taking off)
 carry the same block: MOIS animation 0 = working (plume groups 0, 2, 4–10
 + body groups 1 | 3), animation 1 = parked.
 
-Frame 0 of animation 0 is the character at rest. Box widths: LETO 148, JESS
+Frame 0 of animation 0 is the character at rest; animation 4 is the one
+they talk with, 5 holding something up (Duncan's tablet, the Emperor's
+projector; loc_09A7B, loc_0A25B). In the files with several faces (SMUG,
+FRM1–3, PAUL) animation n − 1 is face n's (DS:0x47D0; loc_0994F), and HARK's
+5–9 are the captain in chains (DS:0xF0). Box widths: LETO 148, JESS
 175, HAWA 179, IDAH 205, GURN 173, STIL 186, KYNE 256, CHAN 175, HARA 202,
 BARO 154, FEYD 187, EMPR 175, HARK 133, SMUG 143, FRM1 198, FRM2 188, FRM3
 149, PAUL 318. CHANKISS and PERS have no block. The Rooms tab exports the

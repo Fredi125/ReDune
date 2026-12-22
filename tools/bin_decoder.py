@@ -8,7 +8,7 @@ Supported files:
   DNCHAR.BIN   — Font bitmap data (256 chars × 9 bytes, 8×9 mono)
   DNCHAR2.BIN  — Alternate font (Fremen/Dutch language variant)
   TABLAT.BIN   — Globe latitude lookup table (99 × 8-byte records)
-  VER.BIN      — Intro/version screen vertex animation paths
+  VER.BIN      — How the ridden worm's back moves (pieces of VER.HSQ; docs/file_formats.md)
   THE_END.BIN  — Identity palette remap table (2048 × uint16)
 
 Format details:
@@ -359,7 +359,7 @@ def decode_ver(data: bytes) -> dict:
 def show_ver(data: bytes):
     """Display VER.BIN vertex path data."""
     result = decode_ver(data)
-    print(f"=== VER.BIN: Intro Vertex Paths ({len(data)} bytes) ===\n")
+    print(f"=== VER.BIN: the worm's back ({len(data)} bytes; raw view, layout in docs/file_formats.md) ===\n")
     print(f"  Header: {', '.join(f'0x{v:04X}' for v in result['header'])}")
     print(f"  Offset table entries: {result['offset_count']}")
     print(f"  Vertex groups: {len(result['groups'])}\n")

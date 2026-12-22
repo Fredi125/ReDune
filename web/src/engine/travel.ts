@@ -26,7 +26,8 @@
 import { CHARACTERS, CHARACTER_COUNT, CHARACTER_SIZE, LOCATION_BASE, LOCATION_SIZE, location, locations, type LocationRec, markPresent } from "./world";
 import { EXTRA_FIRST, type GameMemory } from "./memory";
 import type { Ctx } from "./lines";
-import { discover } from "./story";
+import { discover, setGamePhase } from "./story";
+import { endGame } from "./ending";
 import { random } from "./random";
 import type { WorkEvent } from "./troopWork";
 
@@ -280,11 +281,29 @@ export interface TravelNote {
  * The hourly update (engine/hourly.ts) registers itself here when it loads,
  * so flying runs it without travel importing it (hourly needs travel).
  */
-export type HourRunner = (ctx: Ctx, n: number, map: WorldMap) => { events: WorkEvent[]; notRebuilt: string[]; spice: number; days: number };
+export type HourRunner = (ctx: Ctx, n: number, map: WorldMap | null) => { events: WorkEvent[]; notRebuilt: string[]; spice: number; days: number };
 let hourRunner: HourRunner | null = null;
 export function setHourRunner(f: HourRunner): void {
   hourRunner = f;
 }
+/** engine/battle.ts registers how a place receives you (loc_0503C), for the same reason. */
+let arrivalRunner: ((mem: GameMemory, di: number) => "peace" | "battle" | "shot") | null = null;
+export function setArrivalRunner(f: (mem: GameMemory, di: number) => "peace" | "battle" | "shot"): void {
+  arrivalRunner = f;
+}
+/** loc_00FD9 for what lies below the hourly update: `n` hours pass (only the clock when it isn't loaded). */
+export function runHours(ctx: Ctx, n: number): void {
+  if (hourRunner) hourRunner(ctx, n, worldFor(ctx.mem));
+  else ctx.mem.set16(2, (ctx.mem.u16(2) + n) & 0xffff);
+}
+
+// The map the troops' hour paints on (the Play tab's), one per memory.
+const worlds = new WeakMap<GameMemory, WorldMap>();
+/** The map whose cells (green, the Fremen's, the Harkonnens') the hours change. */
+export function bindWorld(mem: GameMemory, map: WorldMap): void {
+  worlds.set(mem, map);
+}
+export const worldFor = (mem: GameMemory): WorldMap | null => worlds.get(mem) ?? null;
 
 export interface Flight {
   steps: number;
@@ -296,6 +315,12 @@ export interface Flight {
   from: number;
   /** places your companions spotted on the way (the last one is where you're going) */
   spotted: LocationRec[];
+  /** how: an ornithopter or a worm */
+  how?: "orni" | "worm";
+  /** the Harkonnen zone (loc_04182): "warn" the moment you fly into it, "shot" when they've brought you down */
+  zone?: "" | "warn" | "in" | "shot";
+  /** DS:0x4726: 0, then down by 0x20 a step in the zone, shot down at 0 */
+  danger?: number;
   /** hours flown (one every 16 steps) and what the hourly update did meanwhile */
   hours?: number;
   events?: WorkEvent[];
@@ -367,24 +392,92 @@ export function moveTo(mem: GameMemory, dx: number, bx: number): void {
  * room, the route set (loc_04944), the first step, and one ornithopter less
  * at the location you leave (DS:0x1150).
  */
-export function takeOff(ctx: Ctx, map: WorldMap, dest: LocationRec): Flight {
+export function takeOff(ctx: Ctx, map: WorldMap, dest: Bound): Flight {
   const { mem } = ctx;
-  const flight: Flight = { steps: 0, path: [], notes: [], arrived: false, from: mem.u16(0x1150), spotted: [] };
   moveTo(mem, (mem.u16(4) & 0xff00) | 1, mem.u16(6));
-  mem.set8(0x11c9, 4);
-  setRoute(mem, dest.ds);
-  mem.set8(0x11c9, mem.u8(0x11c9) | (mem.u8(0x11c9) >> 2));
+  const flight = depart(ctx, map, dest, 4);
+  const left = mem.u16(0x1150);
+  if (left && mem.has(left + 0x15)) mem.set8(left + 0x15, Math.max(0, mem.u8(left + 0x15) - 1));
+  return flight;
+}
+
+/** loc_04703: on your way to `dest`, how = 4 an ornithopter, 8 a worm. */
+function depart(ctx: Ctx, map: WorldMap, dest: Bound, how: 4 | 8): Flight {
+  const { mem } = ctx;
+  const flight: Flight = { steps: 0, path: [], notes: [], arrived: false, from: mem.u16(0x1150), spotted: [], how: how === 8 ? "worm" : "orni", zone: "", danger: 0 };
+  mem.set8(0x11c9, how);
+  setCourse(mem, dest);
+  mem.set8(0x11c9, how | (how >> 2));
+  // loc_04718: you leave the battle behind
   if (mem.u8(0x2b)) {
     mem.set8(0x2b, 0);
-    flight.notes.push({ text: "leaving a place under attack (loc_00B21)", rebuilt: false });
+    flight.notes.push({ text: "you leave the battle behind", rebuilt: true });
   }
   flight.path.push(mapPosition(mem));
   mem.set8(8, 0xff);
   travelStep(ctx, map, flight);
   mem.set16(0x114e, 0);
-  const left = mem.u16(0x1150);
-  if (left && mem.has(left + 0x15)) mem.set8(left + 0x15, Math.max(0, mem.u8(left + 0x15) - 1));
   return flight;
+}
+
+/** CALL A WORM (0x42D1): from GameStage 0x4F, in front of a place (in a battle too) or out in the desert (loc_02EFB). */
+export function canCallWorm(mem: GameMemory): { ok: boolean; why?: string } {
+  if (mem.u8(0x2a) < 0x4f) return { ok: false, why: "nobody has shown you how to ride a worm yet" };
+  const inside = (mem.u16(6) & 0xff) === 0x80;
+  if (inside && !(mem.u8(0x2b) && mem.u8(4) === 1)) return { ok: false, why: "worms are called out in the desert" };
+  if (!inside && mem.u8(0x11c9) & 3) return { ok: false, why: "you're on your way" };
+  return { ok: true };
+}
+
+/**
+ * Ride a worm to `dest` (0x42D1 / GO THERE RIDING A WORM @0x50EA, then
+ * loc_04703): from where you stand, at the same pace as a flight, and the
+ * Harkonnens don't see you coming (loc_04182 is for ornithopters only). The
+ * first ride is a chapter of its own (@0x47A8: GameStage 0x50).
+ */
+export function rideWorm(ctx: Ctx, map: WorldMap, dest: Bound): Flight {
+  const flight = depart(ctx, map, dest, 8);
+  const outer = ctx.effects;
+  ctx.effects = [];
+  setGamePhase(ctx, 0x50);
+  for (const e of ctx.effects) flight.notes.push({ text: e.text, rebuilt: e.rebuilt });
+  ctx.effects = outer;
+  return flight;
+}
+
+/** How many steps you last in the Harkonnen zone (DS:0x4726 down from 0x100 by 0x20). */
+export const ZONE_STEPS = 8;
+
+/**
+ * loc_04182 @0x4182, after each step of a flight (not on a worm): over the
+ * Harkonnens' cells, on your way to one of their fortresses or to no place
+ * in particular, they shoot: a warning first, and at the eighth step you're
+ * down (DS:0x46D9 = 2). On your way to a sietch or a village they let you
+ * pass.
+ */
+export function zoneCheck(mem: GameMemory, map: WorldMap, flight: Flight): "" | "warn" | "in" | "shot" {
+  const clear = (): "" => {
+    flight.danger = 0;
+    flight.zone = "";
+    return "";
+  };
+  if ((mem.u8(0x11c9) & 3) !== 1) return clear();
+  if (!mem.u8(0x11cb)) {
+    const di = mem.u16(0x11c5);
+    if (!di || mem.u8(di + 8) < 0x28 || mem.u8(di + 0x0a) & 8) return clear();
+  }
+  const p = mapPosition(mem);
+  if ((map.cells[map.cell(p.lon, p.lat)] & 0x30) !== 0x30) return clear();
+  const first = !flight.danger;
+  flight.danger = ((flight.danger ?? 0) - 0x20) & 0xff;
+  if (!flight.danger) {
+    endGame(mem, 2);
+    flight.zone = "shot";
+    return "shot";
+  }
+  const z = first ? "warn" : "in";
+  flight.zone = z;
+  return z;
 }
 
 /** loc_04944 for a location: aim at it (DS:0x11C5/0x11C7), fraction back to half (loc_05119). */
@@ -397,6 +490,28 @@ export function setRoute(mem: GameMemory, di: number): void {
   mem.set8(0x11c7, a);
   mem.set16(0x11cc, 0x80);
 }
+
+/** Where to: a place, or a point in the desert to head for. */
+export type Bound = LocationRec | { lon: number; lat: number };
+/**
+ * loc_04944 whole: a place on the map is steered for; anywhere else on it
+ * (di ≥ 0xFFF0, a click on the desert) only gives the heading: you go on
+ * that way (DS:0x11CB = 0xFF, 0x11C8 = 1) until you say otherwise (BACK TO
+ * STARTING POINT, TOWARDS NEAREST PLACE, CHANGE DESTINATION) or whoever is
+ * with you spots a place. That's how places not on the map are found.
+ */
+export function setCourse(mem: GameMemory, to: Bound): void {
+  if ("ds" in to) return setRoute(mem, to.ds);
+  const p = mapPosition(mem);
+  const a = headingTo(p.lon, p.lat, to.lon & 0xffff, s16(to.lat)) ?? 0;
+  mem.set8(0x11cb, 0xff);
+  mem.set16(0x11c5, mem.u16(0x1150));
+  mem.set8(0x11c8, 1);
+  mem.set8(0x11c7, a);
+  mem.set16(0x11cc, 0x80);
+}
+/** Only heading somewhere (DS:0x11CB). */
+export const headingOnly = (mem: GameMemory): boolean => !!mem.u8(0x11cb);
 
 /** loc_04B3B: one step on the way, an hour every 16 (loc_00FD9: DS:2 + 1). */
 export function travelStep(ctx: Ctx, map: WorldMap, flight: Flight): void {
@@ -425,6 +540,7 @@ export function travelStep(ctx: Ctx, map: WorldMap, flight: Flight): void {
   mem.set16(6, n.lat & 0xffff);
   flight.path.push(n);
   spotPlaces(ctx, map, flight);
+  zoneCheck(mem, map, flight);
 }
 
 /**
@@ -447,6 +563,8 @@ function spotPlaces(ctx: Ctx, map: WorldMap, flight: Flight): void {
     if (rel >= 0xc0) continue;
     const side = rel >= 0x60 ? 1 : 0;
     mem.set16(0x11f5, side ? 0xd0 : 0xce);
+    // "a sietch" … "a fortress" (get_location_type_string_offset @0x6231 + 0x48)
+    mem.set16(0x11f3, 0x48 + (l.kind < 0x20 ? 0 : l.kind === 0x20 ? 1 : l.kind < 0x28 ? 2 : l.kind < 0x30 ? 3 : 1));
     mem.set8(0xe1, side);
     mem.set8(0x23, 3);
     discover(ctx, l.ds);
@@ -473,8 +591,9 @@ export function overDestination(mem: GameMemory, map: WorldMap): boolean {
 }
 
 /**
- * Fly until you're over the destination, at most `limit` steps (the fast
- * flight loc_04FFB does 200 at a time), then land (loc_04FC3).
+ * SKIP TO DESTINATION (loc_04FFB): fly until you're over the destination, at
+ * most `limit` steps (the game does 200 at a time), then land (loc_04FC3).
+ * It stops at the Harkonnen zone's warning, and when you're shot down.
  */
 export function fly(ctx: Ctx, map: WorldMap, flight: Flight, limit = 200): boolean {
   for (let i = 0; i < limit; i++) {
@@ -483,6 +602,7 @@ export function fly(ctx: Ctx, map: WorldMap, flight: Flight, limit = 200): boole
       return true;
     }
     travelStep(ctx, map, flight);
+    if (flight.zone === "warn" || flight.zone === "shot") return false;
   }
   if (overDestination(ctx.mem, map)) {
     land(ctx, map, flight);
@@ -549,21 +669,89 @@ export function enterPlace(ctx: Ctx, l: LocationRec, notes: TravelNote[] = []): 
   mem.set8(8, dx >> 8);
   mem.set8(9, n);
   if (dx >> 8 >= 0x20) mem.set8(l.ds + 0x0a, mem.u8(l.ds + 0x0a) | 0x10);
-  notes.push({ text: `the characters at ${l.name} may move on your arrival (loc_02170)`, rebuilt: false });
+  peopleMove(mem);
   moveTo(mem, dx, (n << 8) | 0x80);
   markPresent(mem);
 }
 
-/**
- * loc_0503C: a location's state on arriving. A battle there (+0x0A bit 2,
- * a fortress the Harkonnen hold, troops fighting) isn't rebuilt.
- */
+/** loc_0503C: a location's state on arriving (engine/battle.ts): peace, a battle round you, or they shoot you. */
 function arrivalState(mem: GameMemory, l: LocationRec, notes: TravelNote[]): void {
   mem.set8(0xfd, 0);
   mem.set8(0x2b, 0);
-  const kind = mem.u8(l.ds + 8);
-  if (mem.u8(l.ds + 0x0a) & 2 || (kind >= 0x28 && !(mem.u8(l.ds + 0x0a) & 8)))
-    notes.push({ text: `${l.name}: a battle or the Harkonnen (loc_0503C → loc_06144) isn't rebuilt`, rebuilt: false });
+  const s = arrivalRunner?.(mem, l.ds) ?? "peace";
+  if (s === "battle") notes.push({ text: `you're in the middle of the battle for ${l.name}`, rebuilt: true });
+  if (s === "shot") notes.push({ text: `the Harkonnens hold ${l.name}: they shoot as soon as they see you`, rebuilt: true });
+}
+
+/** DS:0x144D: the palace room each of the first nine characters goes to. */
+const PALACE_ROOM = [0x0a, 9, 8, 4, 6, 5, 5, 9, 2] as const;
+
+/**
+ * loc_02170 @0x2170: while you travel the first nine characters who aren't
+ * with you move. Duncan goes back to room 4 of the palace; someone out in
+ * the desert goes to the first room of the nearest place on your map (flag
+ * 4 if it's where you arrive); someone waiting at a place's entrance goes
+ * in, at the palace to their own room; Stilgar and those after him walk
+ * about the palace.
+ */
+export function peopleMove(mem: GameMemory): void {
+  const here = mem.u8(9);
+  const stage = mem.u8(0x2a);
+  for (let k = 0; k < 9; k++) {
+    const si = CHARACTERS + CHARACTER_SIZE * k;
+    if (mem.u8(si + 0x0f) & 0x40) continue;
+    const bx = mem.u16(si + 2);
+    if (k === 3 && bx === 0x180) mem.set8(si, 4);
+    const room = mem.u8(si);
+    const kind = mem.u8(si + 1);
+    if ((bx & 0xff) !== 0x80) {
+      const di = nearestKnown(mem, mem.u16(si), bx);
+      if (!di) continue;
+      const n = (di - LOCATION_BASE) / LOCATION_SIZE;
+      mem.set16(si, (mem.u8(di + 8) << 8) | 1);
+      mem.set16(si + 2, (n << 8) | 0x80);
+      if (n === here) mem.set8(si + 0x0f, mem.u8(si + 0x0f) | 4);
+      continue;
+    }
+    const at = bx >> 8;
+    if (room !== 1) {
+      if (k >= 5 && at === 1) mem.set8(si, palaceRoom(stage));
+      continue;
+    }
+    if (kind >= 0x21 || at === here) continue;
+    const di = at * LOCATION_SIZE + LOCATION_BASE;
+    if (mem.has(di, LOCATION_SIZE) && mem.u8(di + 0x0a) & 2) continue;
+    mem.set8(si, 2);
+    if (at !== 1) continue;
+    const own = PALACE_ROOM[mem.u8(si + 0x0e)] ?? 2;
+    mem.set8(si, own === 6 && stage < 0x24 ? 0x0a : own);
+    mem.set8(si + 0x0f, mem.u8(si + 0x0f) & 0xfb);
+  }
+}
+/** loc_021FA: a palace room (2–12) open by now. */
+function palaceRoom(stage: number): number {
+  for (;;) {
+    const al = random.upTo(10) + 2;
+    if (stage >= 0x54) return al;
+    if (al === 3) continue;
+    if (stage >= 0x24 || (al !== 0x0b && al !== 6)) return al;
+  }
+}
+/** loc_05344: the place on your map nearest to a position (the bigger of its distances, longitudes in 256ths). */
+export function nearestKnown(mem: GameMemory, lon: number, lat: number): number {
+  let best = 0xffff;
+  let at = 0;
+  for (const l of locations(mem)) {
+    if (mem.u8(l.ds + 0x0a) & 0x80 || l.n >= EXTRA_FIRST) continue;
+    const dx = Math.abs(s16(mem.u16(l.ds + 2) - lon)) >> 8;
+    const dy = Math.abs(s16(mem.u16(l.ds + 4)) - s8(lat));
+    const d = Math.max(dx, dy);
+    if (d < best) {
+      best = d;
+      at = l.ds;
+    }
+  }
+  return at;
 }
 
 /** For the map: a position as a fraction of the flat map (x 0..1 east, y 0..1 south). */

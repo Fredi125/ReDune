@@ -22,10 +22,10 @@ export function useStationHd(on: boolean, profileFiles: readonly StationFile[], 
     let live = true;
     const rooms = roomsAround(look.room);
     (async () => {
-      const [set, pers, orny, mois] = await Promise.all([stationHdFiles(profileFiles, look), files.sheet("PERS.HSQ"), files.sheet("ORNY.HSQ"), files.sheet("MOIS.HSQ")]);
+      const [set, pers, orny, mois, tk] = await Promise.all([stationHdFiles(profileFiles, look), files.sheet("PERS.HSQ"), files.sheet("ORNY.HSQ"), files.sheet("MOIS.HSQ"), files.sheet("ORNYTK.HSQ")]);
       if (!live) return;
       const index = indexPlayHd(set);
-      setHave(index.pictures.size || index.chars.size ? { rooms, hd: new PlayHd(index, pers?.file ?? null, new Map([["ORNY.HSQ", orny?.file ?? null], ["MOIS.HSQ", mois?.file ?? null]]), true) } : null);
+      setHave(index.pictures.size || index.chars.size ? { rooms, hd: new PlayHd(index, pers?.file ?? null, new Map([["ORNY.HSQ", orny?.file ?? null], ["MOIS.HSQ", mois?.file ?? null], ["ORNYTK.HSQ", tk?.file ?? null]]), true) } : null);
     })().catch(() => live && setHave(null));
     return () => {
       live = false;

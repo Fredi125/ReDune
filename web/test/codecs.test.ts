@@ -3526,6 +3526,15 @@ console.log("\nMap and travel:");
       const t0 = mem.u16(2);
       mem.set8(0xfd8 + 0x0f, mem.u8(0xfd8 + 0x0f) | 0x40);
       const fl = takeOff(ctx, map, location(mem, d.n)!);
+      if (d.kind >= 0x28 && !(d.status & 8)) {
+        // a Harkonnen fortress: they warn you over their zone and shoot you down (loc_04182), or shoot you at the door
+        for (let k = 0; k < 40 && !gameEnd(mem) && !fl.arrived; k++) fly(ctx, map, fl, 400);
+        if (gameEnd(mem) === 2 || gameEnd(mem) === 4) {
+          arrived++;
+          right++;
+        }
+        continue;
+      }
       if (!fly(ctx, map, fl, 400)) continue;
       arrived++;
       const p = place(mem);
@@ -3559,7 +3568,7 @@ console.log("\nMap and travel:");
     {
       // With someone along, an undiscovered place ahead is spotted and flown to (loc_04101).
       const { mem, map, ctx } = fresh(savs[0]);
-      const hidden = locations(mem).find((l) => l.status & 0x80);
+      const hidden = locations(mem).find((l) => l.status & 0x80 && l.kind < 0x28);
       if (hidden) {
         mem.set8(hidden.ds + 0x0b, 0);
         mem.set16(0x10, 1);
@@ -6975,8 +6984,8 @@ console.log("\nPlay tab screen, music and sounds:");
     const frames = talkingFrames(p);
     const img = closeUpImage({ file: f, portrait: p }, frames[5]);
     ok(
-      "close-up: Leto's four animations (20, 14, 22, 10 frames) played one after another, each frame whole (the face, group 0, plus eyes and mouth)",
-      frames.length === 66 && frames.every((g) => g[0] === 0 && g.length >= 2) && frames[0].join() === "0,1,2" && img.width === 148 && img.height === 152 && img.data.length === 148 * 152 * 4,
+      "close-up: Leto's six animations (20, 14, 22, 10, 64, 14 frames), he talks with the fifth; each frame whole (the face, group 0, plus eyes and mouth)",
+      p.anims.map((a) => a.length).join() === "20,14,22,10,64,14" && frames.length === 64 && frames.every((g) => g.includes(0) && g.length >= 2) && frames[0].join() === "2,0,1" && img.width === 148 && img.height === 152 && img.data.length === 148 * 152 * 4,
       `${frames.length} ${img.width}x${img.height}`,
     );
     const fonts = dncharFonts(read(join(GD, "DNCHAR.BIN")));
@@ -8192,7 +8201,7 @@ console.log("\nThe hourly update:");
       mem.set16(4, (mem.u8(t.sietch + 8) << 8) | 2);
       const log = newLog();
       const r = raidHour(ctx, map, log);
-      ok("loc_01F64: you're there: out to the first room, DS:0x2B = 1 (the battle round you isn't rebuilt)", r!.here && mem.u8(0x2b) === 1 && mem.u8(4) === 1 && mem.u8(0x0b) === 1 && log.notRebuilt.size > 0);
+      ok("loc_01F64: you're there: out to the first room, DS:0x2B = 1, the battle's balance in DS:0xFD", r!.here && mem.u8(0x2b) === 1 && mem.u8(4) === 1 && mem.u8(0x0b) === 1 && (mem.u8(0xfd) & 1) === 1);
     }
   } else skip("the Harkonnens' raids", "needs Stilgar.SAV, MAP.HSQ, TABLAT.BIN, CONDIT.HSQ");
 }

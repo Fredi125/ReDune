@@ -46,7 +46,7 @@ import {
   type Spots,
 } from "./hdChars";
 import { buildCharAtlas, type CharAtlas } from "./hdRooms";
-import { clearWhiteGaps, nearGap } from "./ornyFlight";
+import { clearWhiteGaps, FLIGHT_SHEET, nearGap, ornyFlight, poseKeys, poseShift } from "./ornyFlight";
 import { applyColourMap, fitVehiclePicture, parseVehiclePath, vehicleArtOf, vehicleColourMap, vehicleInfo, vehicleOutline, VEHICLES } from "./hdVehicles";
 import { bandTransfer, colourTransfer, packPalette, pickKey, refStats, tintPicture, type RefStats } from "./hdSky";
 import { parseQuestCharPath, parseVillagePath } from "./hdVillage";
@@ -451,6 +451,74 @@ export class PlayHd {
     const { placed, cover, hdFigures } = await this.drawFigures(scene, ctx, width, spots);
     return { canvas: out, width, height, owner: hdOwnerMap(scene, placed, cover), path: pick.file.path, tinted: tintFrom, hdFigures };
   }
+
+  /**
+   * An ornithopter taking off from (landing at) this view, in HD: the view
+   * without it, and what draws a pose of it over that (ornyFlight.ts, made
+   * from the parked painting once). null: no picture of the view or of the
+   * ornithopter.
+   */
+  async flight(scene: Scene, anchor: { x: number; y: number }, folder: string | null = null): Promise<{ base: Canvas2D; width: number; height: number; draw: (ctx: Ctx2D, pose: number, landing: boolean) => void; others: Canvas2D } | null> {
+    const orny = vehicleInfo("ORNY");
+    const file = this.index.chars.get(orny.key);
+    const parked = this.vehicleSheets.get(orny.sheet);
+    const flying = this.vehicleSheets.get(FLIGHT_SHEET);
+    const art = parked ? vehicleArtOf("ORNY", parked) : null;
+    if (!file || !parked || !flying || !art) return null;
+    const vehicles = scene.figures.filter((f) => f.vehicle);
+    const base = await this.compose({ ...scene, figures: scene.figures.filter((f) => !f.vehicle) }, folder);
+    if (!base) return null;
+    if (!this.pieces) {
+      const gap = nearGap(art.frames[0], art.box.w, art.box.h);
+      const more = new Map([
+        [
+          orny.key,
+          (img: Rgba) => {
+            clearWhiteGaps(img, gap);
+            return ornyFlight(img, art.box, parked, flying);
+          },
+        ],
+      ]);
+      this.pieces = buildCharAtlas(new Map([[orny.key, file]]), new Map([[orny.key, vehicleOutline(art)]]), this.problems, new Map([[orny.key, fitVehiclePicture]]), more).catch(() => null);
+    }
+    const atlas = await this.pieces;
+    if (!atlas?.boxes?.size) return null;
+    // one colour map from daylight for all of it, from the parked one's own colours
+    const hist = new Uint32Array(256);
+    for (const v of art.frames[0]) if (v >= 0) hist[v]++;
+    const map = scene.paletteAt ? vehicleColourMap(hist, scene.paletteAt(REF_SKY), scene.palette) : null;
+    const sheet = makeCanvas(atlas.width, atlas.height);
+    const cx = ctxOf(sheet);
+    cx.drawImage(atlas.image as CanvasImageSource, 0, 0);
+    if (map) {
+      const img = cx.getImageData(0, 0, atlas.width, atlas.height);
+      applyColourMap(img.data, map);
+      cx.putImageData(img, 0, 0);
+    }
+    const { width, height } = base;
+    const others = makeCanvas(width, height);
+    // the one flying is the first; the others stay parked in front of it
+    await this.drawFigures({ ...scene, figures: vehicles.slice(1) }, ctxOf(others), width);
+    const s = width / ROOM_W;
+    return {
+      base: base.canvas,
+      others,
+      width,
+      height,
+      draw: (ctx, pose, landing) => {
+        const by = poseShift(pose, landing);
+        ctx.imageSmoothingEnabled = true;
+        ctx.imageSmoothingQuality = "high";
+        for (const k of poseKeys(pose)) {
+          const r = atlas.rects.get(k);
+          const b = atlas.boxes!.get(k);
+          if (!r || !b) continue;
+          ctx.drawImage(sheet as CanvasImageSource, r.x * atlas.width, r.y * atlas.height, r.w * atlas.width, r.h * atlas.height, (anchor.x + by.x + b.x) * s, (anchor.y + by.y + b.y) * s, b.w * s, b.h * s);
+        }
+      },
+    };
+  }
+  private pieces: Promise<CharAtlas | null> | null = null;
 
   /** A village's square without a picture: the game's view scaled up (sharp), its people over it. */
   private async composeBare(scene: Scene): Promise<HdFrame> {

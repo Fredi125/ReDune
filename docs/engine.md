@@ -36,7 +36,12 @@ would have saved, and loads in it.
 | The map: which cell a position is in, location cells marked | `engine/travel.ts` `WorldMap` | `map_func` @0xB58B, `tablat_lookup` @0xB5A0, start-up @0x00D1 / @0x0169 |
 | TAKE AN ORNITHOPTER, free equipment | `canTakeOrnithopter`, `freeEquipment` | menu 0x20F2 (@0x2F2B), loc_07F27 @0x7F27 |
 | Flying: take-off, steering, each step, landing | `takeOff`, `travelStep`, `step`, `fly`, `land`, `enterAt` | loc_042D9, loc_050DB, loc_04703, loc_04944, loc_05124 / loc_05133, loc_05198, loc_051CB, loc_05206, loc_04B3B, loc_04FFB, loc_04FC3, loc_04002 |
-| Companions spotting places on the way | `travelStep` → `spotPlaces` | loc_04101 @0x4101, loc_0B56C |
+| Companions spotting places on the way, warning of the Harkonnens' zone | `travelStep` → `spotPlaces`, `zoneCheck`; `engine/news.ts` `tripLine` | loc_04101 @0x4101, loc_0B56C, loc_04182, loc_035E9, loc_0366F |
+| Heading out over the desert; riding a worm; who has moved by the time you arrive | `setCourse`, `rideWorm`, `peopleMove` | loc_04944, @0x42D1 / @0x50EA → loc_04703, loc_02170 |
+| Battles where you are: MASSIVE ATTACK, FIGHT FOR A WHOLE DAY | `engine/battle.ts`, `fightAllDay` | loc_0503C, loc_01BEC, loc_07317, @0x0FC5 |
+| The scripted scenes, the finale | `engine/scenes.ts` `SceneRun`, `events.ts` `finaleBegins` | loc_01771 @0x1771, loc_01707, the scripts CS:0x128F…0x1370, @0x4072 |
+| The epidemic, Chani among the sick | `engine/epidemic.ts` | loc_01E43, loc_01D9F, loc_01EDA |
+| Films and pictures in place of the room | `game/films.ts`, `videos.ts`, `storyArt.ts`, `storyShots.ts`, `battleDraw.ts`, `wormDraw.ts`, `rideDraw.ts`, `palacePlan.ts`; `ui/PlayShow.tsx`, `ui/FilmLayer.tsx` | below ("Journeys, battles and scenes on the screen") |
 | New places from packs (WORLD/PLACES.JSON) | `engine/places.ts` | — (the rebuilt game only) |
 | Walking out into the desert, each step, walking back in | `engine/desert.ts` `stepOut`, `walkDesert`, `footStep` | `ui_click_move_room` @0x3F27 → loc_03FD2, @0x3F49, loc_03FF5, loc_0B5CF @0xB5CF, loc_04002 |
 | The sun, collapsing, waking up in the last place | `walkDesert` → `collapse` | loc_02DBF → loc_03723 @0x3723, loc_00E77, loc_00FD9, @0x401F, @0x3780 |
@@ -155,12 +160,12 @@ said bit.
 | Action | Handler | What it does | |
 |---|---|---|---|
 | 1 / 2 / 7 | @0xA1D0 / A1D6 / A1DC | the answer [47A5h] = yes 0xFF / no 0 / 0x80: "no" keeps you in the room, or the follower where they are | ✓ |
-| 3 | @0xA1F7 | a scripted scene, picked by the stage | not rebuilt |
+| 3 | @0xA1F7 | a scripted scene, picked by the stage | ✓ |
 | 4 / 5 | @0xA244 / A248 | a question: the ACCEPT / REFUSE / ARGUE menu, the choice goes to DS:0x9F (1/2/3) and DS:0x1A + 1; [476Dh] = 0 / 1 (an offer); the smuggler haggles | ✓ |
 | 6 | @0xA1E8 | ends the conversation | ✓ |
-| 8 | @0xA125 | by speaker: Jessica's powers (charisma, DS:0x1176, DS:0xD5); Stilgar's Water of Life once the line is shown (DS:0x0A bits 3 and 1, DS:0xD5 = 0xFF; charisma under 100 = death); the captain reveals a fortress; the smuggler's next offer (stage 0x3C); Duncan works out the Emperor's options and finds a bill | ✓ but the vision and the game over |
-| 9 | @0xA157 | Duncan acts on your answer: the amount for the Emperor, or paying, refusing or putting off a bill; Stilgar starts the final attack | ✓ but the attack (the shipment itself leaves from the comms room, not rebuilt) |
-| 10 / 13 | @0xA25B / A28E | a picture for the phrase / the map on a location | not rebuilt |
+| 8 | @0xA125 | by speaker: Jessica's powers (charisma, DS:0x1176, DS:0xD5); Stilgar's Water of Life once the line is shown (DS:0x0A bits 3 and 1, DS:0xD5 = 0xFF, the vision; charisma under 100 = death); the captain reveals a fortress; the smuggler's next offer (stage 0x3C); Duncan works out the Emperor's options and finds a bill | ✓ |
+| 9 | @0xA157 | Duncan acts on your answer: the amount for the Emperor, or paying, refusing or putting off a bill; Stilgar starts the final attack (`convergeOnPalace`) | ✓ (the shipment itself leaves from the comms room) |
+| 10 / 13 | @0xA25B / A28E | they hold up a screen, with a number on it for some phrases (DS:0x1984) / a window with the map round the place they talk about | ✓ |
 | 11 | @0xA219 | the first time: GameStage + 1, the book's message (and Duncan comes to the palace at stage 1) | ✓ |
 | 12 | @0xA235 | the first time: the next chapter, `set_game_phase((stage & 0xFC) + 4)` | ✓ |
 | 14 | @0xA1ED | the first time: DS:0xC2 + 1 (the attack on the Harkonnen palace; 7 is the end) | ✓ |
@@ -216,7 +221,7 @@ record from DS:0x10D8 (ends at a byte 0xFF):
 * **After your answer** (action 9, loc_024EE): for the Emperor (a question,
   [476Dh] = 0) ACCEPT sets DS:0xC0 = option ([1Ah] − 1) & 3 and DS:0x1158 =
   0xFFFF; the shipment leaves when you walk into the comms room (loc_035AD
-  → loc_02566, not rebuilt). For a bill (an offer, [476Dh] = 1) ACCEPT pays
+  → loc_02566, `engine/emperor.ts`). For a bill (an offer, [476Dh] = 1) ACCEPT pays
   it (DS:0xA0 − bill, DS:0x1172 + bill, DS:0x22 − 1), REFUSE sets flag 0x40,
   ARGUE flag 0x20.
 * **Random numbers** aren't saved (DS:0xD824 / 0xD826, seeded from the clock
@@ -237,9 +242,10 @@ silently whenever the stage changes.
 
 `set_game_phase` only moves forward. It clears DS:0xFF, adds the book's
 message, then for stages up to 0x6C calls the stage's handler (the table
-@0x11E7). Rebuilt: 0x04–0x60 (doors opening in the palace, locations found,
+@0x11E7). Rebuilt: 0x04–0x64 (doors opening in the palace, locations found,
 Jessica, Leto, Gurney, Thufir, Kynes and Chani moving, charisma, messages and
-news); not yet: 0x64 (loc_01F13) and the scenes some chapters start.
+news, the scenes some chapters start; 0x64, loc_01F13: Chani held in the
+southernmost Harkonnen fortress none of your troops is attacking).
 
 ### Leaving and arriving
 
@@ -320,10 +326,30 @@ loc_04002 walks you in: DS:0x114E = DS:0x1150 = the record, DS:0x9A = DS:0x98
 DS:6 = number << 8 | 0x80, DS:8/9 = kind and number), a fortress or village
 is marked visited, and the characters following you come along.
 
-Flying uses our flat map (every row stretched to the same width; TAKE AN
-ORNITHOPTER or the 🗺 flat map button opens it): the places found, you, and
-the route as you fly. SEE DUNE MAP opens the game's own map screen (see
-"The map screen and the globe"). Flights from each sample save's location to every place on its map arrive
+**Only a heading.** A click on the open desert instead of a place (di ≥
+0xFFF0 at loc_04944) gives just the direction: DS:0x11CB = 0xFF, DS:0x11C8 =
+1 (no steering), DS:0x11C5 = the place you left. You go on that way until
+you choose otherwise: BACK TO STARTING POINT, TOWARDS NEAREST PLACE (from
+chapter 0x32), CHANGE DESTINATION. With somebody along that's how places
+not on the map are found.
+
+**The Harkonnens' zone** (loc_04182, `zoneCheck`): in an ornithopter over
+their cells (bits 0x30), on the way to one of their fortresses or nowhere in
+particular, a warning the first step, then DS:0x4726 falls by 0x20 a step
+and at the eighth you're shot down (the end, reason 2). A companion gives the
+warning (DS:0x23 = 4, entry 132; loc_0366F picks the first or second face in
+the panel by bit 7 of DS:0); alone it's on the instrument panel's screen
+(string 0xBF). Not on a worm, and not on the way to a sietch or village.
+
+**Riding a worm** (CALL A WORM in the desert or in a battle from chapter
+0x4F; GO THERE RIDING A WORM in a place's box): the same journey with
+DS:0x11C9 = 8 | 2. The first one is a chapter (0x50).
+
+Choosing uses our flat map (every row stretched to the same width; TAKE AN
+ORNITHOPTER, CALL A WORM, CHANGE DESTINATION or the 🗺 flat map button opens
+it): the places found, you, and the route so far. The way itself is on the
+screen (see "Journeys, battles and scenes on the screen"). SEE DUNE MAP
+opens the game's own map screen (see "The map screen and the globe"). Flights from each sample save's location to every place on its map arrive
 (49 of 49, tested), with the time, the ornithopters and the followers as
 above.
 
@@ -1544,7 +1570,7 @@ way, like the game), a rectangle grows from there in 8 steps of 10 ticks
 (loc_0BC99) and the map opens there. EXIT GLOBE turns back to you first.
 The menu (DS:0x204A): EXIT GLOBE, SEE RESULTS (STANDARD VISION while they
 show), LOAD GAME and SAVE GAME (the Play tab's file picker and download),
-EXIT GAME (not rebuilt). Music: WATER on the globe, SEKENCE on the map
+EXIT GAME (the save is closed). Music: WATER on the globe, SEKENCE on the map
 (situations 1 and 2 below).
 
 **SEE RESULTS** (loc_0B96B; the figures loc_0BED7 / loc_0C02E): the
@@ -1876,12 +1902,11 @@ the map in `ui/PlayGlobe.tsx`.
   r1 = yours·256 / (yours + their weapons), r2 = theirs·256 / (theirs +
   your weapons), (r1 − r2)·256 / max with idiv, halved + 0x80 (one byte:
   256 wraps to 0).
-* **GO THERE FLYING AN ORNI** (0x50DB): leaves the map and takes off for
-  the place (our flat flying map, already rebuilt). **Cancel / Esc**: the
-  box closed.
+* **GO THERE FLYING AN ORNI** (0x50DB) / **GO THERE RIDING A WORM**
+  (0x50EA, out in the desert once DS:0x0A bit 6 is set): leaves the map and
+  sets off for the place. **Cancel / Esc**: the box closed.
 * **Ours / not done**: the box appears at once (the game grows it out,
-  loc_0C0E8 → DN386 0x392D); GO THERE RIDING A WORM (0x50EA) only says
-  worms aren't rebuilt.
+  loc_0C0E8 → DN386 0x392D).
 * **Checked**: tests on Stilgar.SAV (the levels of all its places, the
   layout, water, palaces, battles, the menus, drawing with ONMAP and
   DNCHAR); in the browser at 2× and at the game's size: opening, a click
@@ -2297,6 +2322,76 @@ third time), drinking the Water of Life with charisma under 100
   news from afar, walking into the comm room (Duncan ships 2,330 kg),
   reading both messages, the end text, RESTART GAME.
 
+### Journeys, battles and scenes on the screen
+
+The original draws these over the picture while the rest waits; the Play tab
+has a layer for each over the room (`ui/PlayShow.tsx`) and one for films
+that run by themselves (`ui/FilmLayer.tsx`, `game/films.ts`; a click, Space,
+Enter or Esc skips one).
+
+* **Leaving** (loc_04703): first DS:0x23 = 7, a companion's goodbye ("I'm
+  staying here", `departure`), then an ornithopter's take-off (loc_047CE /
+  loc_047FB: ORNYTK.HSQ, poses 0–0x21, 20 ticks each, sound 6) over the
+  place's view, the others left parked, or a worm coming up (VER.HNM, sound
+  8). In HD when the profile has the view and the ornithopter: the flying
+  pieces made from the parked painting (`game/ornyFlight.ts`,
+  `PlayHd.flight`).
+* **On the way** (loc_04F0C): the land under you as videos chosen by the
+  height ahead (loc_04EC6 / loc_04E8E: MNT1 dunes, MNT2 up into mountains,
+  MNT3 over them, MNT4 down; on a worm always DFL2 with the worm's back,
+  VER.HSQ by VER.BIN, over it), each at its own pace (the second byte before
+  its name in the table DS:0x33A3 = ticks a frame) in SKYDN.HSQ's colours for
+  the hour (they bring none for sand and sky). Top right the small map (loc_049A0,
+  (204, 4)–(316, 60)): places, the way so far (ICONES 0x2F), where to
+  (0x2E), you (0x30). A step takes 0x300 ticks (3.8 s) in the game; the Play
+  tab goes 6× by default (⏩ slider, 1–40×); SKIP TO DESTINATION at once.
+  Whoever is with you can be talked to: the cabin (ORNYCAB.HSQ) behind them.
+* **Arriving** (loc_0488A): by air SIET.HNM, PALACE.HNM or FORT.HNM, at a
+  village (and at the old station and packs' places, which have looks of
+  their own) the ornithopter landing (@0x48E5, ORNYTK backwards from 0x1F,
+  sound 7); off a worm straight in. Into a battle: straight in.
+* **The battle** (`battleDraw.ts`: ATTACK.HSQ, the picture of
+  intro_28_night_attack_start @0x0ACD; the shots, tracers, explosions and
+  flashes of its frame task loc_00B45 every 3 ticks): in place of a place's
+  view while DS:0x2B is set. MASSIVE ATTACK and FIGHT FOR A WHOLE DAY show it
+  a few seconds, then say what came of it (ours).
+* **Scenes** (loc_01707, a click an operation, "Continue..." / "WHAT ?"): the
+  line that started it stays up first; then the room with its cast, each
+  speaker's close-up; the night (hours pass to 13) and the kiss
+  (CHANKISS.HSQ over the room, 1½ times as big from row 50: DN386 entry 37,
+  mode 3); the prospectors' leader's words over the map.
+* **The finale**: walking into the Harkonnens' great hall (DS:4 = 0x3002)
+  sets stage 0xC8 and starts the script at 0x128F: everybody in the hall,
+  the sunset (loc_014AC: FINAL.HSQ 0–2, Chani, Paul), the hawk and THE END
+  (loc_014C9), the cast with their rooms (loc_0167C, 600 ticks each, names =
+  COMMAND strings 0x121 + n), CREDITS.HNM. Afterwards you're back in the hall
+  (the original leaves the game).
+* **A line's own pictures**: a screen held up (action 10: the head's
+  animation 5, its last frame held, the string in the small font with its
+  numbers filled in); the map window (action 13: PALPLAN.HSQ 7, the place in
+  the middle with a ring). The game shows that window where the words go,
+  and only when they aren't written (DS:0x28E7 ≠ 1); ours goes under the
+  bubble.
+* **Faces**: every talking head's own animations now (`portraitFace`,
+  loc_09123 / loc_091A0): the smugglers' by region, the Fremen's by troop,
+  the captain's in chains, Paul's by day (`paulFace`).
+* **The mirror** (palace room 9, loc_00ED0; RESTART, LOAD, SAVE, EXIT GAME)
+  and **the palace plan** (the panel's middle, `ui_draw_palace_plan`
+  @0x18EE: a dot for everybody, those with you below, the red one is you).
+* **The vision** after the Water of Life (@0x2CF5: VIS.HSQ, 3 hours, then
+  DS:0x23 = 0x11).
+* **Checked**: `test/lateGame.test.ts` (every script's lines at its stage,
+  the worm, the zone, battles, the epidemic, the march on the palace) and
+  `test/playShow.test.ts` (videos, worm, battle, pictures, plan, headings,
+  companions' words). In the browser on saves made from Stilgar.SAV and
+  SampleSave.SAV, with HD pictures: taking off, flying, spotting
+  Celimyn-Tuek, landing, skipping, a save made in the air, changing course,
+  the zone alone and with company, a worm from the menu and from a place's
+  box, a battle lost and one won, the comm room and Chani's scenes, the
+  whole ending, the vision, the mirror, the plan, Duncan's tablet, the map
+  window. The pace, the fades and how long a massive attack shows are ours;
+  not compared with the original running.
+
 ### Music and sounds
 
 `engine/music.ts` picks the song the way loc_0AA96 does, from where you are
@@ -2586,22 +2681,10 @@ it there (Habbanya-Pyort, look 5). Not yet checked with the real game.
 
 ## Not rebuilt yet
 
-* Scripted scenes (action 3, some chapters), pictures and the map (actions
-  10 and 13), the chapter of stage 0x64.
-* The battle round you when the Harkonnens raid the sietch you're in
-  (DS:0x2B, loc_06144), the final attack, the chief's troop joining you,
-  the troop count Thufir makes before talking at DS:0xC2 = 4 (loc_09F40 →
-  loc_01243). The Emperor's pictures shown with his lines (the spice
-  stocks).
-* The vision after the Water of Life (3 hours, then an arrival event with
-  DS:0x23 = 0x11). The end's own picture and music cue beyond song 13.
-* On the map screen: riding a worm to a place (0x50EA) and the place's
-  box growing out (clicks on places and troops, and the troop's box on a
-  right click, are rebuilt); on the globe, EXIT GAME.
-* Autosaves; worms (CALL A WORM, from stage 0x4F), the palace
-  plan; the music on collapsing (WORMSUIT); dangers on the way (loc_04182:
-  cells with bits 0x30), what happens on arriving (loc_02170 characters
-  moving, loc_0503C battles where you are).
+* The end's own picture beyond its text (when the story ends badly).
+* On the map screen: the place's box growing out.
+* Autosaves; the music on collapsing (WORMSUIT).
+* The screen effects between rooms (the Game tab has the original's).
 * The narrator's voice (see Voices);
   the talking heads' timing; the book's
   pages (its cover only).

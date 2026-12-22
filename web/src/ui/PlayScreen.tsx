@@ -10,7 +10,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { RGB, SpriteFile } from "../codecs/sprite";
 import { gameCodes, textWidth, type GameFont } from "../codecs/font";
-import { parsePortrait, portraitImage, type Portrait } from "../codecs/portrait";
+import { parsePortrait, talkAnimation, portraitImage, type Portrait } from "../codecs/portrait";
 import { drawPanel, PanelArt, panelHit, panelRgba, PANEL_HEAD_TOP, PANEL_TOP, SCREEN_H, SCREEN_W, type PanelHit, type PanelView } from "../game/panelRender";
 
 export interface MenuItem {
@@ -195,13 +195,12 @@ export class CloseUps {
 }
 
 /**
- * The frames a close-up runs through while a line is said: its animations
- * one after the other (each frame is the whole head: shoulders, face and a
- * mouth or eyes group). Which one the game picks for a line isn't read yet.
+ * The frames a close-up runs through while a line is said: the talking
+ * animation the game picks (loc_09A7B; `face`, `shift`: codecs/portrait.ts
+ * talkAnimation, engine/scene.ts portraitFace).
  */
-export function talkingFrames(p: Portrait): number[][] {
-  const out = p.anims.flat();
-  return out.length ? out : [[0]];
+export function talkingFrames(p: Portrait, face = 0, shift = 0): number[][] {
+  return talkAnimation(p, face, shift);
 }
 
 export interface CloseUpImage {

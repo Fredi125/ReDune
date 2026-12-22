@@ -38,6 +38,7 @@ import { freeEquipment, type WorldMap } from "./travel";
 import { forces, motivation, pickedTroop, placeVars, production, PROSPECTORS, troopDs, troopForce } from "./troopTalk";
 import { addNews, increaseCharisma, setGamePhase } from "./story";
 import { random } from "./random";
+import { endGame } from "./ending";
 import { location, LOCATION_BASE, LOCATION_SIZE } from "./world";
 
 const s8 = (v: number) => ((v & 0xff) ^ 0x80) - 0x80;
@@ -70,6 +71,7 @@ export type WorkKind =
   | "arrived"
   | "settled"
   | "found"
+  | "news"
   | "taken"
   | "lost"
   | "battle"
@@ -1021,7 +1023,7 @@ function sweep(ctx: Ctx, map: WorldMap | null, di: number): void {
 
 /**
  * loc_074B6: the Harkonnens take the place back. Where you are it's the
- * battle you see ([46D9h] = 6, not rebuilt). A sietch becomes a fortress
+ * end: you're captured (DS:0x46D9 = 6). A sietch becomes a fortress
  * (+8 = 0x28 + its layout, DS:0x27 − 1, the people there moved), their
  * troops there hide again, yours are lost; the area round it (radius 5) is
  * theirs; +0x0A loses bits 8 and 1.
@@ -1030,7 +1032,9 @@ export function retaken(ctx: Ctx, map: WorldMap | null, di: number, log?: WorkLo
   const { mem } = ctx;
   mem.set8(di + 0x0a, mem.u8(di + 0x0a) & 0xfd);
   if (di === mem.u16(0x114e)) {
-    log?.notRebuilt.add("the battle where you are ([46D9h] = 6, loc_0503C)");
+    // loc_07500: you're there: captured
+    endGame(mem, 6);
+    note(log, mem, "retaken", 0, di, `the Harkonnens win the battle at ${placeName(mem, di)}`);
     return;
   }
   if (mem.u8(di + 8) < 0x28) {
@@ -1433,43 +1437,56 @@ function attack(h: Hour, t: number, di: number): void {
     if (map) for (let c = 0; c < map.cells.length && c < 0xc5f9; c++) if ((map.cells[c] & 0x30) === 0x30) setCell(mem, map, c, map.cells[c] & 0xef);
     addNews(ctx, 0x0f0a, di);
     note(h.log, mem, "taken", t, di, "takes the Harkonnens' palace");
-    h.log.notRebuilt.add("the end of the game (DS:0xC2's scenes)");
     return;
   }
   forces(mem, di);
-  if (!mem.u16(0x94)) {
-    take(ctx, map, di, h.log);
-    return;
-  }
-  if ((random.rand() & 0xff) < mem.u8(0x9c)) {
-    const { cx: theirs } = battleCount(mem, di);
-    let ax = troopForce(mem, t);
-    if (theirs) ax = Math.floor(ax / theirs);
-    let dl = ((ax & 0xff) + 1) & 0xff;
-    if (!dl) dl = 0xff;
-    let cx = 0;
-    let bx = 0;
-    eachAt(mem, di, (s) => {
-      if (!(mem.u8(s + 0x10) & 0x80)) return;
-      bx++;
-      const a = damage(mem, s, dl);
-      cx += a;
-      const left = mem.u8(s + 0x1a) - a;
-      mem.set8(s + 0x1a, left);
-      if (left > 0) return;
-      mem.set8(s + 3, mem.u8(s + 3) | 0x20);
-      mem.set8(s + 0x10, mem.u8(s + 0x10) | 0x10);
-      bx--;
-      if (!random.masked(3)) {
-        mem.set8(s + 0x19, mem.u8(s + 0x19) & 0xfb);
-        takeEquipment(mem, s, mem.u16(s + 4));
-      }
-    });
-    mem.set16(t + 0x0c, (mem.u16(t + 0x0c) + cx) & 0xffff);
-    note(h.log, mem, "battle", t, di, `strikes at ${placeName(mem, di)} (${cx} of theirs fall)`);
-    if (!bx) take(ctx, map, di, h.log);
-    return;
-  }
+  if (!mem.u16(0x94)) take(ctx, map, di, h.log);
+  else if ((random.rand() & 0xff) < mem.u8(0x9c)) strike(ctx, map, t, di, h.log);
+  else struck(ctx, map, t, di, h.log);
+}
+
+/**
+ * loc_073EF: troop `t` strikes: its strength over their troops, against each
+ * (loc_0758D; a dead troop's equipment left for the taking three times in
+ * four); all dead and the place is taken.
+ */
+export function strike(ctx: Ctx, map: WorldMap | null, t: number, di: number, log?: WorkLog): void {
+  const { mem } = ctx;
+  const { cx: theirs } = battleCount(mem, di);
+  let ax = troopForce(mem, t);
+  if (theirs) ax = Math.floor(ax / theirs);
+  let dl = ((ax & 0xff) + 1) & 0xff;
+  if (!dl) dl = 0xff;
+  let cx = 0;
+  let bx = 0;
+  eachAt(mem, di, (s) => {
+    if (!(mem.u8(s + 0x10) & 0x80)) return;
+    bx++;
+    const a = damage(mem, s, dl);
+    cx += a;
+    const left = mem.u8(s + 0x1a) - a;
+    mem.set8(s + 0x1a, left);
+    if (left > 0) return;
+    mem.set8(s + 3, mem.u8(s + 3) | 0x20);
+    mem.set8(s + 0x10, mem.u8(s + 0x10) | 0x10);
+    bx--;
+    if (!random.masked(3)) {
+      mem.set8(s + 0x19, mem.u8(s + 0x19) & 0xfb);
+      takeEquipment(mem, s, mem.u16(s + 4));
+    }
+  });
+  mem.set16(t + 0x0c, (mem.u16(t + 0x0c) + cx) & 0xffff);
+  note(log, mem, "battle", t, di, `strikes at ${placeName(mem, di)} (${cx} of theirs fall)`);
+  if (!bx) take(ctx, map, di, log);
+}
+
+/**
+ * loc_0751D: they strike back at troop `t`: their strength over DS:0x60, and
+ * when it has no one left 30–157 are taken prisoner (loc_0668F) and, with no
+ * one else attacking, the place is theirs again (loc_074B6).
+ */
+export function struck(ctx: Ctx, map: WorldMap | null, t: number, di: number, log?: WorkLog): void {
+  const { mem } = ctx;
   let ax = mem.u16(0x94);
   const n = mem.u8(0x60);
   if (n) ax = Math.floor(ax / n);
@@ -1477,11 +1494,11 @@ function attack(h: Hour, t: number, di: number): void {
   mem.set16(t + 0x0e, (mem.u16(t + 0x0e) + a) & 0xffff);
   const left = mem.u8(t + 0x1a) - a;
   mem.set8(t + 0x1a, left);
-  note(h.log, mem, "battle", t, di, `is struck at ${placeName(mem, di)} (${a} fall)`);
+  note(log, mem, "battle", t, di, `is struck at ${placeName(mem, di)} (${a} fall)`);
   if (left > 0) return;
   mem.set8(t + 0x1a, (random.masked(0x7f) + 0x1e) & 0xff);
-  lose(ctx, t, h.log);
-  if (!battleCount(mem, di).dx) retaken(ctx, map, di, h.log);
+  lose(ctx, t, log);
+  if (!battleCount(mem, di).dx) retaken(ctx, map, di, log);
 }
 
 /**

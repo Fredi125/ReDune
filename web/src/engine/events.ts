@@ -19,6 +19,9 @@ import { DIALOGUE_ENTRIES, type Line, newTalkState, type TalkState } from "./lin
 import type { GameMemory } from "./memory";
 import { type Format, makeCtx, sayFrom, Talk } from "./talk";
 import { sendShipment, type Shipment } from "./emperor";
+import { stopFollowing } from "./emperor";
+import { setScene } from "./sceneQueue";
+import { FINALE, VICTORY_STAGE } from "./scenes";
 import { beginWalk, CHARACTER_COUNT, CHARACTER_SIZE, CHARACTERS, finishWalk } from "./world";
 
 export interface RoomEvent {
@@ -84,6 +87,32 @@ export interface WalkResult {
   shipment?: Shipment | null;
 }
 
+/** @0x4072: into the great room of the Harkonnens' palace (DS:4 = 0x3002): the end of the story (loc_16FC). */
+export function finaleBegins(mem: GameMemory): boolean {
+  if (mem.u16(4) !== 0x3002 || (mem.u16(6) & 0xff) !== 0x80) return false;
+  mem.set8(0x2a, VICTORY_STAGE);
+  setScene(mem, FINALE);
+  return true;
+}
+
+/**
+ * loc_040D5 @0x40D5: as you leave by ornithopter or worm: DS:0x23 = 7, the
+ * first character there with a line for it speaks, and those who only came
+ * along for now (+0x0F: 0x40 | 2) stay behind.
+ */
+export function departure(cf: ConditFile, mem: GameMemory, format?: Format): RoomEvent | null {
+  mem.set8(0x23, 7);
+  const e = roomEvent(cf, mem, format);
+  mem.set8(0x23, 0);
+  const dx = mem.u16(4);
+  const bx = mem.u16(6);
+  for (let k = 0; k < CHARACTER_COUNT; k++) {
+    const si = CHARACTERS + CHARACTER_SIZE * k;
+    if (mem.u16(si) === dx && mem.u16(si + 2) === bx) stopFollowing(mem, mem.u8(si + 0x0e));
+  }
+  return e;
+}
+
 /** A step through an exit, with the characters' say on leaving and arriving. */
 export function tryWalk(cf: ConditFile, mem: GameMemory, dir: Dir, format?: Format): WalkResult | null {
   const room = beginWalk(mem, dir);
@@ -96,6 +125,7 @@ export function tryWalk(cf: ConditFile, mem: GameMemory, dir: Dir, format?: Form
   if (state.answer !== 0xff) return { moved: false, leave, arrive: null };
   finishWalk(mem, room);
   mem.set8(0x1a, 1);
+  if (finaleBegins(mem)) return { moved: true, leave, arrive: null };
   // loc_035AD @0x35C4: the shipment leaves before anyone speaks
   const shipment = sendShipment(makeCtx(cf, mem, format));
   const arrive = roomEvent(cf, mem, format);

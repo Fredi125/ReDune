@@ -6,7 +6,7 @@
  *
  *   1  @0xA1D0  answers yes ([47A5h] = 0xFF)
  *   2  @0xA1D6  answers no ([47A5h] = 0): won't follow, won't stay, won't let you leave
- *   3  @0xA1F7  a scripted scene, by GameStage (loc_01771)          not rebuilt
+ *   3  @0xA1F7  a scripted scene, by GameStage (loc_01771, scenes.ts)
  *   4  @0xA244  asks a question: ACCEPT / REFUSE / ARGUE → DS:0x9F
  *   5  @0xA248  the same, an offer ([476Dh] = 1)
  *   6  @0xA1E8  the conversation ends after this line
@@ -14,16 +14,21 @@
  *   8  @0xA125  the speaker's own: Jessica's powers, Duncan's shipment and
  *               bills, Stilgar's Water of Life, the captain's fortress, the
  *               smuggler's offer (smuggler.ts)
- *   9  @0xA157  the speaker's second: Duncan acts on your answer, Stilgar's attack
- *  10  @0xA25B  a picture for the phrase (spice stocks, the Emperor's demand)  not rebuilt
+ *   9  @0xA157  the speaker's second: Duncan acts on your answer, Stilgar's
+ *               march on the Harkonnens' palace (loc_02D2C)
+ *  10  @0xA25B  they hold up a screen with a number on it (phrasePicture)
  *  11  @0xA219  GameStage + 1 (the first time)
  *  12  @0xA235  the next chapter: GameStage → (GameStage & 0xFC) + 4 (the first time)
- *  13  @0xA28E  the map opens on a location                        not rebuilt
+ *  13  @0xA28E  a window with the map round the place they talk about
  *  14  @0xA1ED  DS:0xC2 + 1 (the first time): the attack on the
  *                Harkonnen palace moves on (DS:0xC2 ≥ 7 is the end, @0x1B5E)
  *  15  @0xA172  Jessica: DS:0xF5 + 1; Duncan: the Emperor's next message
  */
-import type { Ctx, Line } from "./lines";
+import { type Ctx, type Line, setBeforeThufir } from "./lines";
+import type { GameMemory } from "./memory";
+import { runHours, worldFor } from "./travel";
+import { HARKONNEN_PALACE, moveTroop, sendTroop } from "./troopWork";
+import { locations } from "./world";
 import { addMessage, increaseCharisma, scene, setGamePhase, nextStage } from "./story";
 import { locationName } from "../codecs/constants";
 import { duncanDecides, duncanSetup, smugglerOffer } from "./smuggler";
@@ -47,7 +52,6 @@ export const ACTION_NAMES: Record<number, string> = {
   15: "the speaker's third action",
 };
 
-const not = (ctx: Ctx, text: string) => ctx.effects.push({ text, rebuilt: false });
 const did = (ctx: Ctx, text: string) => ctx.effects.push({ text, rebuilt: true });
 
 export function runAction(ctx: Ctx, line: Line, first: boolean): void {
@@ -82,10 +86,11 @@ export function runAction(ctx: Ctx, line: Line, first: boolean): void {
       return ownAction(ctx, id);
     case 9:
       if (id === 3) duncanDecides(ctx, state.offer === 1);
-      else if (id === 5) not(ctx, "the troops converge on the palace for the final attack");
+      else if (id === 5) convergeOnPalace(ctx);
       return;
     case 10:
-      not(ctx, "a picture for this phrase is shown (spice stocks, the Emperor's demand)");
+      // loc_0A25B: they hold up their screen with a number on it (phrasePicture)
+      line.screen = phrasePicture(line) ?? undefined;
       return;
     case 11:
       if (first) nextStage(ctx);
@@ -94,7 +99,8 @@ export function runAction(ctx: Ctx, line: Line, first: boolean): void {
       if (first) setGamePhase(ctx, (mem.u8(0x2a) & 0xfc) + 4);
       return;
     case 13:
-      not(ctx, "the map opens on the location");
+      // loc_0A28E: a window with the map round the place they talk about ([47E6h])
+      line.window = placeTalkedAbout(mem) || undefined;
       return;
     case 14:
       if (!first) return;
@@ -173,7 +179,9 @@ function waterOfLife(ctx: Ctx): void {
   mem.set8(0xd5, 0xff);
   mem.set8(0x23, 0x11);
   did(ctx, "Paul drinks the Water of Life and survives: his powers awaken (DS:0x0A bit 1)");
-  not(ctx, "the vision, and the 3 hours it takes");
+  // @0x2D18: the vision takes 3 hours; then whoever is there speaks (DS:0x23 = 0x11, loc_035AD)
+  runHours(ctx, 3);
+  ctx.state.vision = true;
 }
 
 /** loc_024A3 @0x24A3: Duncan's answer from the Emperor. */
@@ -193,3 +201,81 @@ function duncanNews(ctx: Ctx): void {
   if (ah === 0x0c) mem.set8(0x11bb, mem.u8(0x11bb) + 1);
   addMessage(ctx, (ah << 8) | 0x0b);
 }
+
+/**
+ * loc_0A25B: the screens held up with a line (table DS:0x1984, 10 bytes
+ * each: phrase | 0x800, string, x, y, then the ink and ground). A string of
+ * 0x38 and up isn't printed: its digits are part of the speaker's picture.
+ */
+const PHRASE_SCREENS: Readonly<Record<number, readonly [number, number, number, number, number]>> = (() => {
+  const t: Record<number, readonly [number, number, number, number, number]> = {};
+  for (let n = 0x9f; n <= 0xa3; n++) t[n] = [0x37, 13, 91, 0x38, 0x33];
+  for (let n = 0xc6; n <= 0xcb; n++) t[n] = [0x39, 86, 113, 0x28, 0x2d];
+  t[0xe8] = [0x30, 113, 89, 0x2c, 0x46];
+  t[0xea] = [0x31, 113, 86, 0x2c, 0x46];
+  t[0xeb] = [0x32, 113, 86, 0x2c, 0x46];
+  t[0xf0] = [0x37, 113, 89, 0x2c, 0x46];
+  const duncan = [0x33, 0x34, 0x35, 0x36, 0x33, 0x34, 0x34, 0x35, 0x36, 0x36, 0x35, 0x36];
+  duncan.forEach((s, i) => (t[0xf1 + i] = [s, 113, 89, 0x2c, 0x46]));
+  return t;
+})();
+export interface PhraseScreen {
+  /** the game's string number (COMMAND entry str − 1) */
+  str: number;
+  x: number;
+  y: number;
+  ink: number;
+  ground: number;
+}
+export function phrasePicture(line: Pick<Line, "phrase">): PhraseScreen | null {
+  const e = PHRASE_SCREENS[line.phrase];
+  return e && e[0] < 0x38 ? { str: e[0], x: e[1], y: e[2], ink: e[3], ground: e[4] } : null;
+}
+
+/** The place the names in the talk stand for (DS:0x11ED / 0x11EF, [47E6h]), unless you're there; 0: none. */
+export function placeTalkedAbout(mem: GameMemory): number {
+  const region = mem.u16(0x11ed);
+  const sub = mem.u16(0x11ef) - 0x0c;
+  const l = locations(mem).find((p) => p.region === region && p.subregion === sub);
+  return l && l.ds !== mem.u16(0x114e) ? l.ds : 0;
+}
+
+/**
+ * Stilgar gives the order (loc_02D2C @0x2D2C): DS:0xC2 + 1, and the troops
+ * of locations 3, 4 and 5 ready for it (an army, job 4, with atomics; seven
+ * at most) march on the Harkonnens' palace, 4 steps at once (8 by ornithopter).
+ */
+export function convergeOnPalace(ctx: Ctx): void {
+  const { mem } = ctx;
+  mem.set8(0xc2, mem.u8(0xc2) + 1);
+  const troops = readyForPalace(mem).slice(0, 7);
+  const map = worldFor(mem);
+  for (const t of troops) {
+    if (!map) break;
+    const r = sendTroop(ctx, map, t, HARKONNEN_PALACE);
+    // loc_08308: on their way at once
+    if (r && !r.there) moveTroop(ctx, map, t);
+  }
+  did(ctx, `${troops.length} troop${troops.length === 1 ? "" : "s"} march on the Harkonnens' palace: DS:0xC2 = ${mem.u8(0xc2)}`);
+}
+
+/** loc_01258 + loc_01269 / loc_02D62: the army troops with atomics at locations 3, 4 and 5. */
+export function readyForPalace(mem: GameMemory): number[] {
+  const out: number[] = [];
+  for (const di of [0x138, 0x154, 0x170])
+    for (let id = mem.u8(di + 9), guard = 0; id && guard < 80; guard++) {
+      const t = 0x8aa + 27 * (id - 1);
+      if (!mem.has(t, 27)) break;
+      if (!(mem.u8(t + 0x10) & 0x80) && mem.u8(t + 3) === 4 && mem.u8(t + 0x19) & 4) out.push(t);
+      id = mem.u8(t + 1);
+    }
+  return out;
+}
+
+/** loc_01243: Thufir looks before he speaks: 1000 men of the army with atomics round the palace, and it can begin (DS:0xC2 4 → 5). */
+export function thufirCounts(mem: GameMemory): void {
+  if (mem.u8(0xc2) !== 4) return;
+  const men = readyForPalace(mem).reduce((n, t) => n + mem.u8(t + 0x1a), 0);
+  if (men >= 1000) mem.set8(0xc2, 5);
+}
+setBeforeThufir(thufirCounts);

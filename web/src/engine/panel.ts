@@ -204,6 +204,8 @@ export function compass(mem: GameMemory): Compass {
   const bx = mem.u16(6);
   const dx = mem.u16(4);
   if ((bx & 0xff) !== 0x80 || dx >> 8 === 0x21) return { sprite: 0x23, arrows: [true, true, true, true], centre: false };
+  // loc_0301A: no way out of a battle on foot
+  if (mem.u8(0x2b)) return { sprite: 0x22, arrows: [false, false, false, false], centre: false };
   const rec = roomRecord(mem, dx >> 8, dx & 0xff);
   const shown = (b: number) => b !== 0 && (b < 0x80 || b >= 0xfb);
   const arrows = [1, 2, 3, 4].map((i) => shown(rec?.[i] ?? 0)) as Compass["arrows"];

@@ -29,7 +29,7 @@ import { harvesterAnchor, harvesterPlume, ornyAnchors, PLUME_KEY, vehicleArtOf, 
 import { parkedOrnithopters } from "./vehicles";
 import { questCharKey } from "./villages";
 import type { GameMemory } from "./memory";
-import { fremenLook, inRoom, location, place, roomInfo, roomSeating } from "./world";
+import { fremenLook, inRoom, location, place, roomInfo, roomSeating, troopFace } from "./world";
 
 export type Loader = (name: string) => Promise<Uint8Array | null>;
 
@@ -185,6 +185,25 @@ export function characterLook(mem: GameMemory, id: number): { look: number; dy: 
   return { look, dy };
 }
 
+/**
+ * loc_09123 / loc_091A0: which face of their close-up a character has
+ * (DS:0x47D0, 0: the file has only one) and the shift of its animations
+ * (DS:0xF0 / 2: the captain in chains). A smuggler's by his village's
+ * region, a Fremen's by his troop.
+ */
+export function portraitFace(mem: GameMemory, id: number): { face: number; shift: number } {
+  if (id === 0x0c) return { face: 0, shift: mem.u8(0x10a7) & 0x10 ? 5 : 0 };
+  if (id === 0x0d) {
+    const di = mem.u16(0x114e);
+    return { face: (di && mem.has(di) ? mem.u8(di) >> 1 : 0) + 1, shift: 0 };
+  }
+  if (id < 0x0e) return { face: 0, shift: 0 };
+  if (mem.u8(0x2a) === 0xc8) return { face: 1, shift: 0 };
+  const s = roomSeating(mem);
+  const t = id === 0x0e ? s.chief : s.leaders[Math.max(0, id - 0x0f)];
+  return { face: t !== null && t !== undefined && mem.has(t) ? troopFace(mem.u8(t)) : 1, shift: 0 };
+}
+
 /** Assign the characters drawn here to the section's slots. */
 export function characterSlots(mem: GameMemory, slotCount: number): (number | null)[] {
   const slots: (number | null)[] = Array(slotCount).fill(null);
@@ -210,10 +229,24 @@ export function characterSlots(mem: GameMemory, slotCount: number): (number | nu
   return slots;
 }
 
+/** A scripted scene's cast in the section's slots, as record numbers. */
+function castSlots(mem: GameMemory, count: number, cast: readonly number[]): (number | null)[] {
+  return Array.from({ length: count }, (_, i) => {
+    const id = cast[i] ?? 0xff;
+    if (id === 0xff) return null;
+    for (let r = 0; r < 16; r++) if (mem.u8(0xfd8 + 16 * r + 0x0e) === id) return r;
+    return null;
+  });
+}
+
 /** A figure's character record: the extra troop leaders (16, 17…) are character 15's. */
 export const figureRecord = (owner: number) => (owner >= 16 ? 15 : owner);
 
-export async function renderScene(mem: GameMemory, files: SceneFiles): Promise<Scene | null> {
+/**
+ * `cast`: a scripted scene's (engine/scenes.ts): who stands in the section's
+ * slots, first to last (0xFF nobody), whoever is really there (@0x3D95).
+ */
+export async function renderScene(mem: GameMemory, files: SceneFiles, cast: readonly number[] | null = null): Promise<Scene | null> {
   const p = place(mem);
   const info = roomInfo(mem);
   if (!info) return null;
@@ -296,7 +329,7 @@ export async function renderScene(mem: GameMemory, files: SceneFiles): Promise<S
   section?.commands.forEach((c, order) => {
     if (c.type === "sprite" && c.spriteIndex === 0) slotList.push({ x: c.x, y: c.y, flags: c.flags, order, index: slotList.length });
   });
-  const slots = section ? characterSlots(mem, section.spriteSlots) : [];
+  const slots = !section ? [] : cast ? castSlots(mem, section.spriteSlots, cast) : characterSlots(mem, section.spriteSlots);
   if (backdrop) drawBackdrop(backdrop, put);
   if (tiles) drawBackdrop(tiles, put);
   if (section) {

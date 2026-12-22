@@ -116,3 +116,25 @@ export function tellNews(ctx: Ctx): Told | null {
   mem.set8(0xea, 0xff);
   return { item, inPerson: false, voice, line };
 }
+
+/**
+ * loc_035E9 on the way (by ornithopter or worm): something came up, `reason`
+ * = DS:0x23: 3 a place that wasn't on the map (loc_04101), 4 the Harkonnens'
+ * zone (loc_04182). One of the two with you says it (loc_0366F: DS:0x1152,
+ * the first or, by the running count DS:0, the second), entry 132 again.
+ * null: you're alone, the zone's warning is on the panel's screen instead.
+ */
+export function tripLine(ctx: Ctx, reason: 3 | 4): { voice: number; line: Line | null } | null {
+  const { mem } = ctx;
+  const w = mem.u16(0x1152);
+  if (w === 0xffff) {
+    mem.set8(0x23, 0);
+    return null;
+  }
+  const voice = w >> 8 !== 0xff && !(mem.u16(0) & 0x80) ? w >> 8 : w & 0xff;
+  mem.set8(0x1a, 0);
+  mem.set8(0x23, reason);
+  const line = sayFrom(ctx, voice, NEWS_ENTRY, false);
+  mem.set8(0x23, 0);
+  return { voice, line };
+}

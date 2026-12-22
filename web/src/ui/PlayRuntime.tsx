@@ -13,7 +13,9 @@ import { NEW_LOOK, slotNow, slotOf, stationLook } from "../game/hdStation";
 import { StationBoard, useBox } from "./StationBoard";
 import { keepPlanOpen, planOpen, StationPlan } from "./StationPlan";
 import { useStationHd } from "./useStationHd";
-import { bindWorld, reportText } from "../engine/hourly";
+import { bindWorld, fightAllDay, reportText } from "../engine/hourly";
+import { inBattle, massiveAttack } from "../engine/battle";
+import { clearScene, pendingScene, SceneRun, type SceneShot } from "../engine/scenes";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { loadCondit, conditionExpr, type ConditFile } from "../codecs/condit";
 import { loadTextTable, type TextTable } from "../codecs/text";
@@ -24,20 +26,20 @@ import { createAssetSource } from "../game/assetSource";
 import { loadGameFiles } from "../game/store";
 import { EXTRA_DS, EXTRA_FIRST, GameMemory } from "../engine/memory";
 import { decodeMap } from "../codecs/map";
-import { canTakeOrnithopter, type Flight, WorldMap } from "../engine/travel";
+import { type Bound, canCallWorm, canTakeOrnithopter, type Flight, fly, headingOnly, land, mapPosition, nearestKnown, rideWorm, setCourse, takeOff, WorldMap, ZONE_STEPS } from "../engine/travel";
 import { installPlaces, parsePlaces, PLACES_PATH } from "../engine/places";
 import { roomEvent } from "../engine/events";
 import { makeCtx } from "../engine/talk";
 import { keyOf } from "../game/files";
 import { useProfiles } from "./ProfileContext";
 import { TravelMap } from "./PlayMap";
-import { characters, gameTime, inRoom, location, place, roomInfo } from "../engine/world";
+import { characters, gameTime, inRoom, location, locations, place, roomInfo } from "../engine/world";
 import { ACTION_NAMES, bookPages, conditionHolds, DIALOGUE_ENTRIES, entryPtr, ITEMS, kg, phraseIndex, SMUGGLER, smugglers, Talk, type Effect, type Line } from "../engine/talk";
-import { tryWalk, type RoomEvent } from "../engine/events";
+import { departure, tryWalk, type RoomEvent } from "../engine/events";
 import { closeMessage, messageList, readMessage, shipmentsCanStart, startShipments, type Message, type ReadMessage } from "../engine/emperor";
 import { clearEnd, endCommand, END_MENU, END_REASONS, gameEnd } from "../engine/ending";
-import { newsDue, tellNews } from "../engine/news";
-import { characterLook, figureRecord, OWNER_FIGURE, renderScene, renderView, sceneRgba, SceneFiles, type Scene } from "../engine/scene";
+import { newsDue, tellNews, tripLine } from "../engine/news";
+import { characterLook, emptyRoomAt, figureRecord, OWNER_FIGURE, portraitFace, renderScene, renderView, sceneRgba, SceneFiles, type Scene } from "../engine/scene";
 import { harvesterShown } from "../engine/vehicles";
 import { hdTargetOf, indexPlayHd, placePicturePath, PlayHd, type HdFrame } from "../game/playHd";
 import { drawEventPicture, EVENT_MAX_W, eventFiles, eventHeight, eventPictureFor, eventTint } from "../game/hdEvents";
@@ -117,6 +119,18 @@ import { CloseUps, closeUpImage, drawCloseUp, PlayPanel, speakingMs, talkingFram
 import { type GameScreen, PlayGlobe, useGlobeAssets } from "./PlayGlobe";
 import { downloadBytes, fetchGame, hex, Panel, Tag } from "./shared";
 import { StatusPanel } from "./StatusPanel";
+import { FilmLayer } from "./FilmLayer";
+import { BattleLayer, hourColours, RideLayer, StillLayer } from "./PlayShow";
+import { useShowFiles } from "./showFiles";
+import { type Film, flightFilm, videoFilm } from "../game/films";
+import { castFilm, endFilm, mirrorStill, type ShotArt, shotStill, type Still, visionFilm } from "../game/storyShots";
+import { arrivalVideo, RIDE_VIDEOS } from "../game/videos";
+import { drawPlaceWindow, PLACE_WINDOW } from "../game/rideDraw";
+import { canSeePlan, drawPalacePlan } from "../game/palacePlan";
+import { GameTablat } from "../game/globeRender";
+import { drawMapScreen, drawText, globePalette, SheetArt, SMALL_STEP, viewRgba } from "../game/globeScreen";
+import { mapMarkers, mapViewAt } from "../engine/globe";
+import { showAnimation } from "../codecs/portrait";
 import { infoOptions } from "./MapInfoLayer";
 import { gameStatus } from "../engine/status";
 import { useIncoming, useOpenIn } from "./routing";
@@ -180,12 +194,25 @@ type MenuMode =
   | { kind: "message"; id: number; read: ReadMessage }
   /** news seen from afar (loc_02BD2): the speaker's close-up, a moment */
   | { kind: "news"; id: number }
+  /** a scripted scene (engine/scenes.ts): Continue... / WHAT ? */
+  | { kind: "scene" }
+  /** on the way: whoever is with you has spotted a place (loc_04101) */
+  | { kind: "spotted"; id: number }
+  /** flying into the Harkonnens' zone (loc_04182): a companion's warning, or alone the one on the panel's screen */
+  | { kind: "warning"; id: number | null }
+  /** the mirror (loc_00ED0) */
+  | { kind: "mirror" }
+  /** the palace plan (ui_draw_palace_plan @0x18EE): the panel's middle */
+  | { kind: "plan" }
   /** the end (DS:0x46D9): RESTART GAME / EXIT GAME */
   | { kind: "ended"; reason: number };
 
 /** The idle task's wait before news is told (0x32 ticks) and before the shipments start alone in the desert (1000 ticks): rounded. */
 const NEWS_IDLE_MS = 1500;
 const START_IDLE_MS = 12000;
+
+/** How many times the game's own pace the way goes (a step every 3.8 s there), unless you choose otherwise. */
+const RIDE_PACE = 6;
 
 /** Music and sound settings, kept in this browser. */
 interface AudioPrefs {
@@ -213,6 +240,14 @@ function saveAudioPrefs(a: AudioPrefs) {
 /** A few menu words for when COMMAND isn't loaded. */
 const STR_FALLBACK: Record<number, string> = {
   0x58: "CHANGE DESTINATION",
+  0x9d: "Back to the room",
+  0xa2: "Continue...",
+  0xad: "GO TOWARDS THIS PLACE",
+  0xae: "IGNORE WARNING",
+  0xb3: "SAVE GAME",
+  0xb4: "LOAD GAME",
+  0xba: "RESTART GAME",
+  0xbb: "EXIT GAME",
   0x90: "TALK TO ME",
   0x91: "COME WITH ME",
   0x92: "STAY HERE",
@@ -278,8 +313,20 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
   const [world, setWorld] = useState<{ map: Uint8Array; tablat: Uint8Array } | null | "missing">(null);
   const [placesText, setPlacesText] = useState<string | null>(null);
   const [showMap, setShowMap] = useState(false);
-  /** a place's box on the map: GO THERE FLYING AN ORNI (@0x50DB), the flight map takes off for it */
-  const [flyTo, setFlyTo] = useState<number | null>(null);
+  /** what the flat map is choosing for: TAKE AN ORNITHOPTER or CALL A WORM */
+  const [goBy, setGoBy] = useState<"orni" | "worm">("orni");
+  /** what plays over the picture for a moment (game/films.ts), and what comes after it */
+  const [film, setFilm] = useState<{ film: Film; name: string; then: () => void } | null>(null);
+  /** on the way by ornithopter or worm (ui/PlayShow.tsx RideLayer), and how fast */
+  const [trip, setTrip] = useState<Flight | null>(null);
+  const [pace, setPace] = useState(RIDE_PACE);
+  /** between two of these: a goodbye being said, a film being read, a massive attack */
+  const [waiting, setWaiting] = useState<"" | "leaving" | "film" | "attack">("");
+  /** a scripted scene being played; `shot` null: the line that started it is still up (`first`: who said it) */
+  const [story, setStory] = useState<{ run: SceneRun; shot: SceneShot | null; first: number | null } | null>(null);
+  /** a still picture over the room (the kiss, the mirror) */
+  const [still, setStill] = useState<Still | null>(null);
+  const memNow = useRef<GameMemory | null>(null);
   /** the game's map screen (SEE DUNE MAP) or its globe over the room, and whether the map's box shows (opened from the menu) */
   const [screen, setScreen] = useState<GameScreen>("room");
   const [desertText, setDesertText] = useState<string | null>(null);
@@ -353,10 +400,11 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
   /** what the choice under the pointer takes, or why it can't be made */
   const [choiceWords, setChoiceWords] = useState<string | null>(null);
   const globePanel = useMemo(() => (panelArt ? { icones: panelArt.art.icones, tall: panelArt.tall, small: panelArt.art.small } : null), [panelArt]);
+  const showFiles = useShowFiles(files, fileBytes);
   const globeAssets = useGlobeAssets(sheetFile, fileBytes, globePanel);
   const globeReady = !!globeAssets && !("missing" in globeAssets) ? globeAssets : null;
   /** the close-up of whoever you're talking to (their talking head), over the picture */
-  const [closeUp, setCloseUp] = useState<{ id: number; name: string; file: import("../codecs/sprite").SpriteFile; portrait: import("../codecs/portrait").Portrait } | null>(null);
+  const [closeUp, setCloseUp] = useState<{ id: number; name: string; face: number; shift: number; file: import("../codecs/sprite").SpriteFile; portrait: import("../codecs/portrait").Portrait } | null>(null);
 
   // The map: MAP.HSQ and TABLAT.BIN.
   useEffect(() => {
@@ -449,6 +497,15 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
       .catch(() => {});
   }, []);
 
+  /** Nothing plays any more: another save, or none. */
+  const stopShow = () => {
+    setFilm(null);
+    setTrip(null);
+    setWaiting("");
+    setStory(null);
+    setStill(null);
+    setGoBy("orni");
+  };
   const open = (name: string, bytes: Uint8Array) => {
     try {
       const sav = new DuneSave(bytes);
@@ -467,9 +524,10 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
       setMenuPageNo(0);
       setBookOpen(false);
       clearTimers();
+      stopShow();
       setSun(0);
       setCut(null);
-      setError(place(mem).inside ? "" : onFoot(mem) ? "This save was made out in the desert: walk with the arrow keys." : "This save was made on the way somewhere: the map shows where.");
+      setError(place(mem).inside ? "" : onFoot(mem) ? "This save was made out in the desert: walk with the arrow keys." : "This save was made on the way somewhere: you go on.");
       bump();
     } catch (e) {
       setError("Couldn't read that save: " + e);
@@ -480,6 +538,12 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
   });
 
   const mem = save?.mem ?? null;
+  memNow.current = mem;
+  /** who stands in the room in a scripted scene (null: whoever is there), but the one whose close-up is up */
+  const cast = useMemo(() => {
+    const s = story?.shot;
+    return s?.cast ? s.cast.map((id) => (id === s.who && !s.dissolve && id < 0x0e ? 0xff : id)) : null;
+  }, [story?.shot]);
 
   // The map for this save, with the profile's places on it.
   const travel = useMemo(() => {
@@ -542,7 +606,7 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
           mirror: tile?.mirror,
           hdId: tile?.hdId,
         })
-      : renderScene(mem, files);
+      : renderScene(mem, files, cast);
     job.then((s) => {
       if (!live) return;
       if (harvester) audio.sound(SFX.harvester);
@@ -553,7 +617,7 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
     return () => {
       live = false;
     };
-  }, [mem, rev, files, travel, rules, meeting]);
+  }, [mem, rev, files, travel, rules, meeting, cast]);
   useEffect(() => {
     if (!mem || !sun) return;
     let live = true;
@@ -632,8 +696,8 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
       return;
     }
     let live = true;
-    Promise.all(["PERS.HSQ", "ORNY.HSQ", "MOIS.HSQ"].map((n) => files.sheet(n))).then(
-      ([p, orny, mois]) => live && setHd(new PlayHd(hdIndex, p?.file ?? null, new Map([["ORNY.HSQ", orny?.file ?? null], ["MOIS.HSQ", mois?.file ?? null]]))),
+    Promise.all(["PERS.HSQ", "ORNY.HSQ", "MOIS.HSQ", "ORNYTK.HSQ"].map((n) => files.sheet(n))).then(
+      ([p, orny, mois, tk]) => live && setHd(new PlayHd(hdIndex, p?.file ?? null, new Map([["ORNY.HSQ", orny?.file ?? null], ["MOIS.HSQ", mois?.file ?? null], ["ORNYTK.HSQ", tk?.file ?? null]]))),
     );
     return () => {
       live = false;
@@ -770,7 +834,9 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
       /* the video doesn't decode: straight to the room */
     }
   };
-  const busy = sun > 0 || !!cut || (!!meeting && meeting.stage !== "done") || (!!mem && gameEnd(mem) > 0);
+  /** the screen is taken: a film, a scripted scene, a goodbye, an attack, the way somewhere */
+  const taken = !!film || !!story || !!waiting || !!trip;
+  const busy = taken || sun > 0 || !!cut || (!!meeting && meeting.stage !== "done") || (!!mem && gameEnd(mem) > 0);
 
   const phraseText = (line: Line, numbers?: ReadonlyMap<number, number>) => {
     const t = texts?.phrase[line.part] ?? null;
@@ -789,6 +855,10 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
     if (l) setLog((g) => [...g, t.done ? { ...said(l), note: "the conversation ends" } : said(l)]);
     else if (!t.asking) setLog((g) => [...g, { who: nameOf(t.id), text: "", note: "nothing more to say" }]);
     if (t.done) setTalk(null);
+    if (t.state.vision) {
+      t.state.vision = false;
+      seeVision();
+    }
     bump();
   };
   const startTalk = (id: number) => {
@@ -817,12 +887,15 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
       setTalk(null);
     }
     setScript(id);
+    // the Fremen chief isn't asked along but to work for you, or to rally you (loc_090BD)
+    const chief = follow && id === 0x0e;
+    const asked = chief ? (mem.u8(0x0a) & 0x10 ? cmd(0x96, "RALLY ME") : cmd(0x95, "WORK FOR ME")) : follow ? cmd(0x90, "COME WITH ME") : cmd(0x91, "STAY HERE");
     const r = follow ? t.follow(travel?.map ?? null) : t.stay();
     const who = nameOf(t.id);
-    const result = follow ? (r.yes ? `${who} comes with you` : `${who} stays`) : r.yes ? `${who} stays here` : `${who} keeps following you`;
+    const result = chief ? (r.yes ? "" : `${who} doesn't join you`) : follow ? (r.yes ? `${who} comes with you` : `${who} stays`) : r.yes ? `${who} stays here` : `${who} keeps following you`;
     setLog((g) => [
       ...g,
-      { who: "Paul", text: follow ? cmd(0x90, "COME WITH ME") : cmd(0x91, "STAY HERE"), you: true },
+      { who: "Paul", text: asked, you: true },
       ...(r.line ? [said(r.line)] : []),
       { who, text: "", note: [result, r.note].filter(Boolean).join(" · ") },
     ]);
@@ -972,6 +1045,7 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
     if (!r) return;
     setHover(null);
     tell();
+    if (menu.kind === "plan") setMenu({ kind: "walk" });
     const out: Said[] = [];
     if (r.shipment) {
       out.push({ who: "Duncan", text: "", note: r.shipment.text });
@@ -997,10 +1071,287 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
     bump();
   };
 
+  // --- Films, journeys, scripted scenes, battles (what the original draws in place of the room).
+  /** what the story's pictures are put together from: the room in HD while HD is on */
+  const shotArt = (m: GameMemory): ShotArt => ({
+    mem: m,
+    files,
+    head: (n) => (n ? closeUps.get(n) : Promise.resolve(null)),
+    hd: hdOn && profileHd ? async (sc) => (await profileHd.compose({ ...sc, figures: cast && story ? sc.figures : [] }))?.canvas as CanvasImageSource ?? null : null,
+  });
+  /** Read a film, play it, then go on; without its files straight on. */
+  const play = (name: string, make: () => Promise<Film | null>, then: () => void, sound = 0) => {
+    const m = memNow.current;
+    setWaiting("film");
+    const go = (f: Film | null) => {
+      if (memNow.current !== m) return;
+      setWaiting("");
+      if (!f) return then();
+      if (sound) audio.sound(sound, true);
+      setFilm({ film: f, name, then });
+    };
+    make().then(go, () => go(null));
+  };
+  const filmOver = () => {
+    const f = film;
+    setFilm(null);
+    f?.then();
+  };
+  /** the pictures over a place's view: the old station's own, a new place's, else the profile's */
+  const flightOver = async (m: GameMemory, n: number, landing: boolean): Promise<Film | null> => {
+    const at = emptyRoomAt(m, n, 1, m.u16(2) & 15);
+    const sc = at && (await renderScene(at, files));
+    const { flying, parked } = showFiles;
+    if (!at || !sc || !flying || !parked) return null;
+    const over = !hdOn ? null : stationInView(at) && stationFound(at) ? stationSet : profileHd;
+    return flightFilm({ scene: sc, sietch: at.u16(4) >> 8 < 0x20, landing, flying, parked, hd: over, folder: n >= EXTRA_FIRST ? (at.extraArt[n - EXTRA_FIRST] ?? null) : null });
+  };
+  /** TAKE AN ORNITHOPTER / CALL A WORM (loc_04703): whoever is there says goodbye, you leave (loc_047CE, or VER.HNM), and you're on your way. */
+  const leaveFor = (to: Bound, by: "orni" | "worm") => {
+    if (!mem || !travel || !texts?.cf || taken) return;
+    const m = mem;
+    const cf = texts.cf;
+    const from = place(m).inside ? place(m).location : null;
+    setShowMap(false);
+    setScreen("room");
+    setBookOpen(false);
+    setTalk(null);
+    setMeeting(null);
+    setHover(null);
+    tell();
+    const bye = from !== null ? departure(cf, m, phraseText) : null;
+    setLog(bye ? [said(bye.line, "leave")] : []);
+    const off = () => {
+      setMenu({ kind: "walk" });
+      setMenuPageNo(0);
+      play(
+        by === "worm" ? "worm" : "takeOff",
+        () => (by === "worm" ? videoFilm(showFiles.videos, "VER.HNM", hourColours(m, showFiles.skydn)) : from !== null ? flightOver(m, from, false) : Promise.resolve(null)),
+        () => {
+          const ctx = makeCtx(cf, m, phraseText);
+          const f = by === "worm" ? rideWorm(ctx, travel.map, to) : takeOff(ctx, travel.map, to);
+          setTrip(f);
+          setLog((g) => [...g, { who: "Paul", text: "", you: true, note: `${by === "worm" ? "you ride a worm" : "you take off"}${"ds" in to ? ` for ${to.name}` : ", out over the desert"}`, effects: f.notes.slice() }]);
+          bump();
+        },
+        by === "worm" ? SFX.wormRide : SFX.takeOff,
+      );
+    };
+    if (!bye) return off();
+    setMenu({ kind: "news", id: bye.id });
+    setWaiting("leaving");
+    later(Math.min(5000, 700 + speakingMs(bye.line.text ?? phraseText(bye.line))), () => (setWaiting(""), off()));
+    bump();
+  };
+  /** Over the destination (loc_04FB0): you land, or get off the worm, and walk in. */
+  const arrive = (f: Flight, down = false) => {
+    if (!mem || !travel || !texts?.cf) return;
+    const m = mem;
+    if (!down) land(makeCtx(texts.cf, m, phraseText), travel.map, f);
+    const l = place(m).inside ? location(m, place(m).location) : null;
+    const worm = f.how === "worm";
+    const own = !!l && (stationInView(m) || l.n >= EXTRA_FIRST);
+    const v = l && !own ? arrivalVideo(l.kind) : null;
+    const done = () => (setTrip(null), onLanded(f));
+    if (!l || worm || inBattle(m) || gameEnd(m)) return done();
+    play("arrival", () => (v ? videoFilm(showFiles.videos, RIDE_VIDEOS[v], hourColours(m, showFiles.skydn)) : flightOver(m, l.n, true)), done, SFX.landing);
+  };
+  /** The Harkonnens' zone (loc_04182): the warning, or they have shot you down. */
+  const zoned = (z: "warn" | "shot") => {
+    if (!mem || !texts?.cf) return;
+    if (z === "shot") setLog((g) => [...g, { who: "The ornithopter", text: "", note: "shot down over the Harkonnens' zone" }]);
+    else {
+      const t = tripLine(makeCtx(texts.cf, mem, phraseText), 4);
+      const note = `${ZONE_STEPS - 1} more steps over their zone and they shoot you down`;
+      setLog((g) => [...g, t?.line ? { ...said(t.line), note } : { who: "The ornithopter", text: cmd(0xbe, "Warning: Harkonnen zone"), note }]);
+      setTalk(null);
+      setMenu({ kind: "warning", id: t?.line ? t.voice : null });
+    }
+    bump();
+  };
+  /** loc_04101: a companion has seen a place that wasn't on your map; you go there now. */
+  const spottedOne = () => {
+    if (!mem || !texts?.cf || !trip) return;
+    const t = tripLine(makeCtx(texts.cf, mem, phraseText), 3);
+    const l = trip.spotted[trip.spotted.length - 1];
+    setLog((g) => [...g, ...(t?.line ? [said(t.line)] : []), { who: "Paul", text: "", you: true, note: `${l?.name ?? "a place"} is on your map now, and where you're going` }]);
+    if (t?.line) {
+      setTalk(null);
+      setMenu({ kind: "spotted", id: t.voice });
+    }
+    bump();
+  };
+  /** SKIP TO DESTINATION (loc_04FFB). */
+  const skipAhead = () => {
+    if (!mem || !travel || !texts?.cf || !trip || headingOnly(mem)) return;
+    if (fly(makeCtx(texts.cf, mem, phraseText), travel.map, trip, 4000)) return arrive(trip, true);
+    if (trip.zone === "warn" || trip.zone === "shot") zoned(trip.zone);
+    bump();
+  };
+  /** A new course on the way: a place, or a heading (loc_04944). */
+  const changeCourse = (to: Bound) => {
+    if (!mem) return;
+    setCourse(mem, to);
+    setShowMap(false);
+    setMenu({ kind: "walk" });
+    setLog((g) => [...g, { who: "Paul", text: "", you: true, note: "ds" in to ? `on to ${to.name}` : "on over the desert, that way" }]);
+    bump();
+  };
+  /** On with the scripted scene (loc_01707), a click at a time. */
+  const nextShot = (run: SceneRun) => {
+    if (!mem) return;
+    const m = mem;
+    const hours = run.hours;
+    const shot = run.next();
+    const add: Said[] = [];
+    if (run.hours > hours) add.push({ who: "Paul", text: "", you: true, note: "night falls" });
+    if (run.done) {
+      setStory(null);
+      setStill(null);
+      setMenu({ kind: "walk" });
+      setMenuPageNo(0);
+      if (m.u8(0x2a) === 0xc8) add.push({ who: "The end", text: "", note: "Dune is free, and the story is over. The save is as it is now: you can walk on in it." });
+      setLog((g) => [...g, ...add]);
+      return bump();
+    }
+    if (shot.line) add.push(said(shot.line));
+    setStory({ run, shot, first: null });
+    setMenu({ kind: "scene" });
+    if (add.length) setLog((g) => [...g, ...add]);
+    if (shot.picture === "theEnd") play("theEnd", () => endFilm(shotArt(m)), () => nextShot(run));
+    else if (shot.picture === "cast")
+      play("cast", () => castFilm(shotArt(m), { videos: showFiles.videos, font: panelArt?.tall ?? null, name: (str) => gameCodes(commandRaw(str) ?? new Uint8Array()) }), () => nextShot(run));
+    bump();
+  };
+  // A line or a chapter has started one (loc_01771): the line stays up first, if there is one.
+  const due = mem ? pendingScene(mem) : 0;
+  useEffect(() => {
+    if (!mem || !texts?.cf || !due || taken || busy || gameEnd(mem)) return;
+    clearScene(mem);
+    const run = new SceneRun(makeCtx(texts.cf, mem, phraseText), due);
+    const first = menu.kind === "talk" && screen === "room" && !mapOpen ? menu.id : null;
+    setTalk(null);
+    setShowMap(false);
+    setScreen("room");
+    setBookOpen(false);
+    tell();
+    audio.sound(SFX.scene, true);
+    if (first === null) return nextShot(run);
+    setStory({ run, shot: null, first });
+    setMenu({ kind: "scene" });
+  }); // eslint-disable-line react-hooks/exhaustive-deps
+  // The still pictures of a scene, and the map the prospectors' leader shows (@0x13A0).
+  useEffect(() => {
+    const shot = story?.shot;
+    if (!mem || !shot || film) return;
+    let live = true;
+    const map = shot.voiceOnly && globeReady && travel && world && world !== "missing";
+    if (map) {
+      const view = mapViewAt(mem);
+      const fb = new Uint8Array(320 * ROOM_ROWS);
+      drawMapScreen(fb, globeReady, travel.map.cells, new GameTablat(world.tablat), view, mapMarkers(mem, travel.map, view));
+      setStill({ name: "map", back: null, front: viewRgba(fb, globePalette({ por: panelArt?.por, pers: globeReady.pers, onmap: globeReady.onmap.file.palette })) });
+      return;
+    }
+    if (shot.picture === "room" && !shot.dissolve) {
+      setStill(null);
+      return;
+    }
+    shotStill(shot, shotArt(mem)).then((x) => live && setStill(x), () => live && setStill(null));
+    return () => {
+      live = false;
+    };
+  }, [story?.shot, film]); // eslint-disable-line react-hooks/exhaustive-deps
+  /** The Water of Life (@0x2CF5): what Paul sees, 3 hours long, then whoever is there speaks (DS:0x23 = 0x11). */
+  const seeVision = () => {
+    if (!mem || !texts?.cf) return;
+    const m = mem;
+    const cf = texts.cf;
+    play("vision", () => visionFilm(shotArt(m)), () => {
+      const e = roomEvent(cf, m, phraseText);
+      m.set8(0x23, 0);
+      setLog((g) => [...g, { who: "Paul", text: "", you: true, note: "you see what was, and what may be; three hours have gone by" }, ...(e ? [said(e.line)] : [])]);
+      setTalk(e?.talk ?? null);
+      if (e) {
+        setMenu({ kind: "talk", id: e.id });
+        setScript(e.id);
+      } else setMenu({ kind: "walk" });
+      bump();
+    });
+  };
+  /** MASSIVE ATTACK (loc_07317): a while of it, then how it went. */
+  const attack = () => {
+    if (!mem || !texts?.cf || taken) return;
+    const m = mem;
+    const cf = texts.cf;
+    setWaiting("attack");
+    tell();
+    audio.sound(SFX.attack, true);
+    later(4200, () => {
+      if (memNow.current !== m) return;
+      setWaiting("");
+      const r = massiveAttack(makeCtx(cf, m, phraseText), travel?.map ?? null);
+      if (r) {
+        const losses = [r.theirsLost && `the Harkonnens lose ${r.theirsLost}`, r.yoursLost && `you lose ${r.yoursLost}`].filter(Boolean).join(", ");
+        const words = `${r.text.replace(/^./, (c) => c.toUpperCase())}.${losses ? ` In strength, ${losses}.` : ""}`;
+        setLog((g) => [...g, { who: "The battle", text: words, note: "MASSIVE ATTACK" }]);
+        if (!gameEnd(m)) tell(words);
+      }
+      setMenuPageNo(0);
+      bump();
+    });
+  };
+  /** FIGHT FOR A WHOLE DAY (@0x0FC5): 16 hours, or until it's decided. */
+  const fightOn = () => {
+    if (!mem || !texts?.cf || taken) return;
+    const m = mem;
+    const cf = texts.cf;
+    setWaiting("attack");
+    tell();
+    audio.sound(SFX.attack, true);
+    later(2600, () => {
+      if (memNow.current !== m) return;
+      setWaiting("");
+      const r = fightAllDay(makeCtx(cf, m, phraseText), travel?.map ?? null);
+      const words = `${reportText(r).replace(/^./, (c) => c.toUpperCase())}. ${gameEnd(m) ? "" : inBattle(m) ? "The battle goes on." : "The battle is over."}`.trim();
+      setLog((g) => [...g, { who: "The battle", text: words, note: "FIGHT FOR A WHOLE DAY" }]);
+      if (!gameEnd(m)) tell(words);
+      setMenuPageNo(0);
+      bump();
+    });
+  };
+  const lookAtMirror = () => {
+    if (!mem) return;
+    const m = mem;
+    setTalk(null);
+    mirrorStill(shotArt(m)).then((x) => {
+      if (!x || memNow.current !== m) return;
+      setStill(x);
+      setMenu({ kind: "mirror" });
+      setMenuPageNo(0);
+    });
+  };
+  const leaveMirror = () => {
+    setStill(null);
+    setMenu({ kind: "walk" });
+  };
+  // A save made on the way somewhere goes on from there.
+  useEffect(() => {
+    if (!mem || !travel || trip || film || waiting) return;
+    const how = mem.u8(0x11c9) & 3;
+    if (place(mem).inside || !how || !mem.u16(0x11c5) || gameEnd(mem)) return;
+    setTrip({ steps: 0, path: [mapPosition(mem)], notes: [], arrived: false, from: mem.u16(0x1150), spotted: [], how: how === 2 ? "worm" : "orni", zone: "", danger: 0 });
+  }, [mem, travel, rev, trip, film, waiting]);
+
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (!active || !mem || (e.target as HTMLElement)?.closest?.("input,select,textarea")) return;
-      if (globeShown) return; // the map screen and the globe have their own keys
+      if (globeShown || film) return; // the map screen and the globe have their own keys, a film too (skip)
+      if (story && (e.key === " " || e.key === "Enter")) {
+        e.preventDefault();
+        if (!waiting) nextShot(story.run);
+        return;
+      }
       const d = KEY_DIR[e.key];
       if (d) {
         e.preventDefault();
@@ -1011,7 +1362,8 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
         audio.unlock();
         if (talk) say(talk);
         else if (menu.kind === "talk") startTalk(menu.id);
-      } else if (e.key === "Escape" && (bookOpen || menu.kind !== "walk")) {
+      } else if (e.key === "Escape" && menu.kind === "mirror") leaveMirror();
+      else if (e.key === "Escape" && !story && menu.kind !== "ended" && menu.kind !== "warning" && !waiting && (bookOpen || menu.kind !== "walk")) {
         e.preventDefault();
         if (bookOpen) {
           setBookOpen(false);
@@ -1116,10 +1468,11 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
   const onLanded = (flight: Flight) => {
     if (!mem) return;
     setShowMap(false);
-    audio.sound(SFX.landing, true);
     setMenu({ kind: "walk" });
     setMenuPageNo(0);
-    const l = location(mem, place(mem).location);
+    setGoBy("orni");
+    if (inBattle(mem)) audio.sound(SFX.attack, true);
+    const l = place(mem).inside ? location(mem, place(mem).location) : null;
     const hours = Math.floor(flight.steps / 16);
     // what the hours of the flight did (the hourly update), then the flight's own notes
     const meanwhile = flightReport(flight);
@@ -1128,11 +1481,11 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
         who: "Paul",
         text: "",
         you: true,
-        note: `you land at ${l?.name ?? "?"} (${flight.steps} steps, ${hours} hour${hours === 1 ? "" : "s"})`,
+        note: `you ${flight.how === "worm" ? "get off the worm" : "land"} ${l ? `at ${l.name}` : "in the desert"} (${flight.steps} steps, ${hours} hour${hours === 1 ? "" : "s"})${inBattle(mem) ? ": there's a battle going on" : ""}`,
         effects: meanwhile ? [{ text: meanwhile, rebuilt: true }, ...flight.notes] : flight.notes,
       },
     ];
-    if (texts?.cf) {
+    if (texts?.cf && !gameEnd(mem)) {
       const e = roomEvent(texts.cf, mem, phraseText);
       if (e) {
         out.push(said(e.line, "arrive"));
@@ -1145,7 +1498,7 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
     bump();
   };
   const foot = !!mem && !!p && !p.inside && onFoot(mem);
-  const mapOpen = !!p && (showMap || (!p.inside && !foot));
+  const mapOpen = !!p && (showMap || (!p.inside && !foot && !trip && !film && !waiting));
   /** the game's map screen or globe is up (PlayGlobe draws the screen and its panel) */
   const globeShown = screen !== "room" && !!globeReady && !!travel && !!world && world !== "missing" && !!panelArt;
   // with the original's steps: your map (a save made out there starts it where you stand)
@@ -1270,8 +1623,18 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
   }, [screen, mem, closeUps]);
 
   // --- The screen: the menu under the picture, the close-up while someone talks, the book.
-  const talkId = menu.kind === "talk" || menu.kind === "message" || menu.kind === "news" ? menu.id : null;
-  const talker = talkId !== null && mem && !mapOpen && !bookOpen && !cut && !sun ? talkId : null;
+  const shot = story?.shot ?? null;
+  const talkId =
+    menu.kind === "talk" || menu.kind === "message" || menu.kind === "news" || menu.kind === "spotted" || menu.kind === "warning"
+      ? menu.id
+      : menu.kind === "scene" && story
+        ? shot
+          ? shot.voiceOnly || shot.dissolve || shot.picture !== "room"
+            ? null
+            : shot.who
+          : story.first
+        : null;
+  const talker = talkId !== null && mem && !mapOpen && !bookOpen && !cut && !sun && !film ? talkId : null;
   useEffect(() => {
     if (talker === null || !mem) {
       setCloseUp(null);
@@ -1283,20 +1646,23 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
       return;
     }
     let live = true;
-    closeUps.get(name).then((c) => live && setCloseUp((old) => (c ? (old && old.id === talker && old.name === name ? old : { id: talker, name, ...c }) : null)));
+    const { face, shift } = portraitFace(mem, talker);
+    closeUps.get(name).then((c) => live && setCloseUp((old) => (c ? (old && old.id === talker && old.name === name && old.face === face && old.shift === shift ? old : { id: talker, name, face, shift, ...c }) : null)));
     return () => {
       live = false;
     };
   }, [talker, mem, closeUps, rev]);
   /** the last line the one you're talking to said */
   const spoken = (() => {
-    if (talker === null) return null;
+    if (talker === null || (shot && !shot.line)) return null;
     for (let i = log.length - 1; i >= 0; i--) {
       const l = log[i].line;
-      if (l && l.id === talker && log[i].text) return { i, text: log[i].text };
+      if (l && l.id === talker && log[i].text) return { i, text: log[i].text, line: l };
     }
     return null;
   })();
+  /** words without a face: the prospectors' leader over the map */
+  const voiceOver = shot?.voiceOnly && shot.line ? shot.line.text ?? phraseText(shot.line) : null;
   // the line's voice (engine/voice.ts): PA/PA001I.VOC… from the game's files, silent when they aren't there
   const linePhrase = (l: Line) => {
     const t = texts?.phrase[l.part] ?? null;
@@ -1306,13 +1672,20 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
   // their head moves while the line is up (its animations in turn), then rests;
   // while its voice speaks, as long as the voice and with its lip-sync bytes
   const [mouth, setMouth] = useState(-1);
+  const heldUp = useMemo(() => (closeUp && spoken?.line.screen ? showAnimation(closeUp.portrait, closeUp.face) : null), [closeUp, spoken?.line.screen]); // eslint-disable-line react-hooks/exhaustive-deps
   const voiced = voice && spoken && voice.i === spoken.i && voice.text === spoken.text ? voice.track : null;
   useEffect(() => {
     if (!closeUp || !spoken) {
       setMouth(-1);
       return;
     }
-    const n = talkingFrames(closeUp.portrait).length;
+    const n = headFrames(closeUp).length;
+    if (heldUp) {
+      // loc_0A25B: they hold something up, and keep it there while the line is up
+      setMouth(0);
+      const t = window.setInterval(() => setMouth((f) => Math.min(heldUp.length - 1, f + 1)), 100);
+      return () => window.clearInterval(t);
+    }
     if (voiced) {
       let at: { frame: number; lip: number | null } | null = { frame: -1, lip: null };
       const t = window.setInterval(() => {
@@ -1335,12 +1708,15 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
       setMouth(f);
     }, 100);
     return () => window.clearInterval(t);
-  }, [closeUp, spoken?.i, spoken?.text, voiced]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [closeUp, spoken?.i, spoken?.text, voiced, heldUp]); // eslint-disable-line react-hooks/exhaustive-deps
   const closeUpImg = useMemo<CloseUpImage | null>(() => {
     if (!closeUp) return null;
-    const frames = talkingFrames(closeUp.portrait);
-    return closeUpImage(closeUp, mouth >= 0 ? frames[mouth % frames.length] : null);
-  }, [closeUp, mouth]);
+    if (heldUp && mouth >= 0) return closeUpImage(closeUp, heldUp[Math.min(mouth, heldUp.length - 1)]);
+    const frames = headFrames(closeUp);
+    // (a file of faces has no one at rest: the first frame of the face that's his)
+    return closeUpImage(closeUp, mouth >= 0 ? frames[mouth % frames.length] : closeUp.face || closeUp.shift ? frames[0] : null);
+  }, [closeUp, mouth, heldUp]);
+  const holding = heldUp && mouth >= heldUp.length - 1 ? spoken?.line.screen ?? null : null;
   // Paul's head sinks behind the menu while someone talks and rises after
   // (DS:0xE8, 10 = up; ui_head_animate_up @0x17E6 steps it every 8 ticks)
   const [head, setHead] = useState(HEAD_UP);
@@ -1380,9 +1756,31 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
   }, [bookOpen, bookPic, files]);
   /** ours: the quests and the camp for the map's info layer */
   const mapInfoOpts = useMemo(() => (mem ? infoOptions(mem, events.rules, footMaps.current.done, travel?.map ?? null) : undefined), [mem, rev, events.rules, travel?.map]); // eslint-disable-line react-hooks/exhaustive-deps
-  const screenPal = useMemo(() => panelPalette(showing?.palette ?? scene?.palette ?? new Map(), panelArt?.por ?? null), [showing, scene, panelArt]);
+  // (on the way there's no room: the last one's colours, the sky's of the hour over them)
+  const lastPal = useRef<Map<number, RGB> | null>(null);
+  const seen = showing?.palette ?? scene?.palette ?? null;
+  if (seen) lastPal.current = seen;
+  const hourNow = mem ? mem.u16(2) : 0;
+  const screenPal = useMemo(() => {
+    // (the desert's views bring no colours for the faces: PERS.HSQ's under them)
+    const base = new Map<number, RGB>([...(globeReady?.pers ?? []), ...(seen ?? lastPal.current ?? [])]);
+    const over = seen || !trip || !mem ? null : hourColours(mem, showFiles.skydn);
+    return panelPalette(over ? new Map([...base, ...over]) : base, panelArt?.por ?? null);
+  }, [seen, panelArt, globeReady, trip, hourNow, showFiles.skydn, mem]);
   const overlay = useRef<HTMLCanvasElement>(null);
   /** the end's text (string reason + 0xBA) over the picture */
+  const windowAt = spoken?.line.window ?? 0;
+  const [planArt, setPlanArt] = useState<SheetArt | null>(null);
+  useEffect(() => {
+    if ((!windowAt && menu.kind !== "plan") || planArt) return;
+    let live = true;
+    sheetFile("PALPLAN.HSQ").then((f) => live && f && setPlanArt(new SheetArt(f)));
+    return () => {
+      live = false;
+    };
+  }, [windowAt, planArt, sheetFile, menu.kind]);
+  /** the palace plan is up */
+  const planUp = menu.kind === "plan" && !!planArt && !!mem && !bookOpen && !mapOpen;
   const endText = menu.kind === "ended" ? cmd(endCommand(menu.reason), END_REASONS[menu.reason] ?? "The game is over.") : null;
   useEffect(() => {
     const c = overlay.current;
@@ -1403,21 +1801,45 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
       if (b) drawBubble(questArt!.tile, b.rect, put);
       drawCloseUp(rgba, ROOM_ROWS, closeUpImg);
       if (b) drawBubbleText(questArt!.tall, b, put);
+      if (holding && panelArt?.art.small) {
+        // the number on the screen they hold up
+        const fb = new Uint8Array(320 * ROOM_ROWS);
+        drawText(fb, panelArt.art.small, gameCodes(heldText(holding.str)), holding.x, holding.y, 1, 2, SMALL_STEP);
+        const own = closeUp?.file.palette;
+        fb.forEach((v, i) => v && rgba.set([...(own?.get(v === 1 ? holding.ink : holding.ground) ?? [200, 200, 200]), 255], i * 4));
+      }
+      // loc_0A28E: the map round the place they talk about
+      if (windowAt && planArt && globeReady && travel && world && world !== "missing" && mem)
+        drawPlaceWindow(rgba, planArt, { mem, map: travel.map, tab: new GameTablat(world.tablat), art: globeReady, palette: globePalette({ por: panelArt?.por, pers: globeReady.pers, scene: showing?.palette, onmap: globeReady.onmap.file.palette }), place: windowAt, down: b ? Math.max(0, Math.min(ROOM_ROWS - PLACE_WINDOW.h, b.rect.y + b.rect.h - 5) - PLACE_WINDOW.y) : 0 });
+    } else if (planUp) {
+      drawPalacePlan(planArt!.file, mem!, put);
+    } else if (voiceOver && questArt) {
+      const b = noteBubble(questArt.tall, gameCodes(voiceOver));
+      drawBubble(questArt.tile, b.rect, put);
+      drawBubbleText(questArt.tall, b, put);
     }
     c.getContext("2d")!.putImageData(new ImageData(rgba, 320, ROOM_ROWS), 0, 0);
-  }, [bookOpen, bookPic, closeUpImg, spoken?.text, questArt, screenPal, mapOpen, endText]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [bookOpen, bookPic, closeUpImg, spoken?.text, questArt, screenPal, mapOpen, endText, voiceOver, holding, windowAt, planArt, planUp, globeReady]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Music (loc_0AA96: the situation picks the song) and the room's own sounds.
   const ended = mem ? gameEnd(mem) : 0;
   const music =
     mem && p
-      ? musicFor(mem, { gameOver: ended > 0, map: showMap || screen === "map", globe: screen === "globe", book: bookOpen, visitor: menu.kind === "news" })
+      ? musicFor(mem, { scene: !!story, gameOver: ended > 0, map: showMap || screen === "map", globe: screen === "globe", book: bookOpen, visitor: menu.kind === "news" })
       : null;
 
   // The idle task (loc_02B2A): on the walking menu, once nothing has happened for a
   // moment, the first news item is told; in chapter 0x14, alone out in the desert,
   // the Emperor's shipments start instead (loc_02BA1 → loc_01071).
-  const idle = !!mem && !!texts?.cf && !ended && menu.kind === "walk" && !busy && !mapOpen && !bookOpen && screen === "room";
+  const idle = !!mem && !!texts?.cf && !ended && menu.kind === "walk" && !busy && !mapOpen && !bookOpen && screen === "room" && !inBattle(mem);
+  /** the battle round you, in place of the view from outside (loc_06144) */
+  const battle = !!mem && !!p?.inside && p.room === 1 && inBattle(mem) && !trip && !story && !!showFiles.attack;
+  const riding = !!trip && !!travel && !!texts?.cf;
+  /** the small map on the way (loc_049A0) */
+  const smallMap = useMemo(
+    () => (globeReady && world && world !== "missing" ? { tab: new GameTablat(world.tablat), art: globeReady, palette: globePalette({ por: panelArt?.por, pers: globeReady.pers, onmap: globeReady.onmap.file.palette }) } : null),
+    [globeReady, world, panelArt],
+  );
   useEffect(() => {
     if (!idle || !mem || !texts?.cf) return;
     const cf = texts.cf;
@@ -1459,18 +1881,23 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
   // The end (DS:0x46D9): its text (string reason + 0xBA), then RESTART GAME / EXIT GAME.
   useEffect(() => {
     if (!ended || menu.kind === "ended") return;
+    if (film || waiting) return;
     setTalk(null);
     setMeeting(null);
     setShowMap(false);
     setScreen("room");
     setBookOpen(false);
+    setStory(null);
+    setStill(null);
     setMenu({ kind: "ended", reason: ended });
     setLog((g) => [...g, { who: "The end", text: cmd(endCommand(ended), END_REASONS[ended] ?? "The game is over."), note: "game over (DS:0x46D9)" }]);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [ended, menu.kind]);
+  }, [ended, menu.kind, film, waiting]);
   useEffect(() => {
-    if (music) audio.situation(music.song, music.soft);
-  }, [audio, music?.situation, music?.song, music?.soft]); // eslint-disable-line react-hooks/exhaustive-deps
+    // the cast has the stillsuits' song (loc_0167C)
+    if (film?.name === "cast") audio.situation(3, true);
+    else if (music) audio.situation(music.song, music.soft);
+  }, [audio, music?.situation, music?.song, music?.soft, film?.name]); // eslint-disable-line react-hooks/exhaustive-deps
   const drips = !!mem && !!p?.inside && dripsHere(mem) && !mapOpen;
   useEffect(() => {
     if (!drips || !active) return;
@@ -1539,11 +1966,13 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
   /** EXIT GAME: the save is closed */
   const exitGame = () => {
     clearTimers();
+    stopShow();
     if (mem) clearEnd(mem);
     setSave(null);
     setTalk(null);
     setLog([]);
     setMenu({ kind: "walk" });
+    setScreen("room");
     setError("");
   };
   const setMusicMode = (m: MusicMode) => {
@@ -1561,7 +1990,27 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
         } else setShowMap((m) => !m);
         return;
       case "orni":
+        setGoBy("orni");
         setShowMap(true);
+        return;
+      case "worm": {
+        const w = mem ? canCallWorm(mem) : null;
+        if (!w?.ok) return note(w?.why ?? "not now");
+        setGoBy("worm");
+        setShowMap(true);
+        return;
+      }
+      case "attack":
+        attack();
+        return;
+      case "fight":
+        fightOn();
+        return;
+      case "mirror":
+        lookAtMirror();
+        return;
+      case "quit":
+        exitGame();
         return;
       case "waitEvening":
       case "waitMorning":
@@ -1592,9 +2041,10 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
       case "talk":
         if (talkId !== null) talkTo(talkId);
         return;
+      case "work": // WORK FOR ME / RALLY ME (0x95C1): the chief's answer, and his troop
       case "follow":
       case "stay":
-        if (talkId !== null) ask(talkId, e.cmd === "follow");
+        if (talkId !== null) ask(talkId, e.cmd !== "stay");
         return;
       case "what":
         if (talkId !== null) again(talkId);
@@ -1621,31 +2071,54 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
         setMenu({ kind: "messages", seen: e.cmd === "oldMessages" });
         return;
       case "skip":
-      case "back":
-      case "nearest":
+        skipAhead();
+        return;
+      case "back": {
+        // @0x50A5: to the place you left
+        const l = mem ? locations(mem).find((x) => x.ds === mem.u16(0x1150)) : null;
+        if (l) changeCourse(l);
+        return;
+      }
+      case "nearest": {
+        // @0x50C4: to the closest place on your map (loc_05344)
+        if (!mem) return;
+        const at = mapPosition(mem);
+        const l = locations(mem).find((x) => x.ds === nearestKnown(mem, at.lon, at.lat));
+        if (l) changeCourse(l);
+        return;
+      }
       case "destination":
+        setGoBy(trip?.how === "worm" ? "worm" : "orni");
         setShowMap(true);
-        note(`${strText(e).toLowerCase()}: on the map`);
         return;
       default:
-        note(`${strText(e).toLowerCase()}: not rebuilt yet (▶ play the save in the original game for it)`);
+        note(`${strText(e).toLowerCase()}: not here`);
     }
   };
   /** What the map screen and the globe leave to us. */
   const onGlobeCommand = (e: MenuEntry) => {
     if (e.cmd === "orni") {
       setScreen("room");
+      setGoBy("orni");
       setShowMap(true);
-    } else if (e.cmd === "flyThere" && e.place) {
+    } else if ((e.cmd === "flyThere" || e.cmd === "wormThere") && e.place && mem) {
       // loc_0186B out of the map, then off from the first room (loc_04703)
+      const to = locations(mem).find((l) => l.ds === e.place);
+      const by = e.cmd === "wormThere" ? "worm" : "orni";
+      const ok = by === "worm" ? canCallWorm(mem) : canTakeOrnithopter(mem);
       setScreen("room");
-      setShowMap(true);
-      setFlyTo(e.place);
+      if (!ok.ok) note(ok.why ?? "not now");
+      else if (to) leaveFor(to, by);
     } else if (e.cmd === "save" && save) {
       downloadBytes(save.name, save.sav.serialize());
       note(`save game: ${save.name} downloaded (the original game loads it)`);
     } else if (e.cmd === "load") picker.current?.click();
     else runEntry(e);
+  };
+  /** a game string with its numbers filled in (what's on a screen someone holds up) */
+  const heldText = (str: number) => {
+    const raw = commandRaw(str);
+    return raw ? formatString(raw, mem, { command: texts?.command, phrase: texts?.phrase[1] ?? null }) : "";
   };
   const commandRaw = (str: number) => texts?.command?.entries[str - 1]?.raw ?? null;
   const meetingItems = (m: Encounter): MenuItem[] => {
@@ -1678,8 +2151,27 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
         ]
     : menu.kind === "message"
       ? [strItem({ str: 0xd9, cmd: "talk" }, () => viewed(menu.read)), strItem({ str: 0x95, cmd: "what" }, () => sayAgain(menu.read))]
-    : menu.kind === "news"
+    : menu.kind === "news" || waiting || film
       ? []
+    : menu.kind === "scene" && story
+      ? [
+          strItem({ str: 0xa2, cmd: "talk" }, () => nextShot(story.run)),
+          ...(spoken || voiceOver ? [strItem({ str: 0x95, cmd: "what" }, () => (spoken ? setLog((g) => [...g, { ...log[spoken.i], note: "again" }]) : note("nothing said")))] : []),
+        ]
+    : menu.kind === "spotted"
+      ? [strItem({ str: 0xad, cmd: "talk" }, () => setMenu({ kind: "walk" })), strItem({ str: 0x95, cmd: "what" }, () => again(menu.id))]
+    : menu.kind === "warning"
+      ? [strItem({ str: 0x58, cmd: "destination" }, () => runEntry({ str: 0x58, cmd: "destination" })), strItem({ str: 0xae, cmd: "done" }, () => setMenu({ kind: "walk" })), ...(menu.id !== null ? [strItem({ str: 0x95, cmd: "what" as const }, () => again(menu.id!))] : [])]
+    : menu.kind === "plan"
+      ? [strItem({ str: 0xa1, cmd: "done" }, () => setMenu({ kind: "walk" }))]
+    : menu.kind === "mirror"
+      ? [
+          strItem({ str: 0xba, cmd: "talk" }, restart),
+          strItem({ str: 0xb4, cmd: "load" }, () => picker.current?.click()),
+          strItem({ str: 0xb3, cmd: "save" }, () => onGlobeCommand({ str: 0xb3, cmd: "save" })),
+          strItem({ str: 0xbb, cmd: "quit" }, exitGame),
+          strItem({ str: 0x9d, cmd: "done" }, leaveMirror),
+        ]
     : meeting && meeting.stage !== "done"
       ? pageItems(meetingItems(meeting))
       : talk?.asking
@@ -1706,6 +2198,7 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
       : null;
   const onPanelHit = (h: PanelHit) => {
     if (!mem) return;
+    if (taken && h.kind !== "face") return;
     if (h.kind === "arrow") {
       if (!mapOpen) go(DIRS[h.dir]);
     } else if (h.kind === "face") {
@@ -1715,8 +2208,17 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
       setBookOpen((b) => !b);
       audio.sound(SFX.page);
     } else if (h.kind === "globe") {
-      note("the globe isn't rebuilt yet (SEE DUNE MAP again closes the map)");
-    } else if (h.kind === "centre") note("the palace plan isn't rebuilt yet");
+      if (globeReady && travel) {
+        setShowMap(false);
+        setBookOpen(false);
+        setScreen("globe");
+      }
+    } else if (h.kind === "centre" && canSeePlan(mem) && !busy) {
+      if (menu.kind === "plan") return setMenu({ kind: "walk" });
+      setTalk(null);
+      setBookOpen(false);
+      setMenu({ kind: "plan" });
+    }
   };
   /** what's under the pointer, in a strip of the bubble at the top left of the picture */
   const pointed = (text: string, testid?: string) => {
@@ -1807,16 +2309,22 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
                   <span className="muted">{atStation && ROOM_NAMES[p.room] ? ROOM_NAMES[p.room] : `room ${p.room}`}</span>
                 </>
               ) : (
-                <b>{flyingTo ? `On the way to ${flyingTo.name}` : "In the desert"}</b>
+                <b>{trip && mem.u8(0x11cb) ? "On the way over the desert" : flyingTo ? `On the way to ${flyingTo.name}` : "In the desert"}</b>
               )}
               {time && <span className="muted">day {time.day}, hour {time.hour}</span>}
               <span className="muted" title={`GameStage ${hex(stage)}`}>{stageName}</span>
               <span className="grow" />
-              {p.inside && travel && (
+              {trip && (
+                <label className="row small" style={{ gap: 4 }} title={`How fast the way goes: ${pace}× the original, where a step takes 3.8 seconds (SKIP TO DESTINATION in the menu: at once)`}>
+                  ⏩ {pace}×
+                  <input type="range" min={1} max={40} value={pace} style={{ width: 80 }} data-testid="play-pace" onChange={(e) => setPace(+e.target.value)} />
+                </label>
+              )}
+              {p.inside && travel && !taken && (
                 <button
                   className={"btn small" + (showMap ? " primary" : "")}
                   data-testid="play-flat-map"
-                  onClick={(e) => (e.currentTarget.blur(), setScreen("room"), setShowMap((m) => !m))}
+                  onClick={(e) => (e.currentTarget.blur(), setScreen("room"), setGoBy("orni"), setShowMap((m) => !m))}
                   title="Our flat map of Dune: take-off and flying, and the profile's new places (📍). SEE DUNE MAP in the menu opens the game's own map screen."
                 >
                   🗺 {showMap ? "close the flat map" : "flat map"}
@@ -1901,15 +2409,12 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
                     mem={mem}
                     map={travel.map}
                     rev={rev}
-                    ctx={() => makeCtx(texts.cf!, mem, phraseText)}
                     cmd={cmd}
                     problems={travel.problems}
-                    onChange={bump}
-                    onLanded={onLanded}
-                    onTakeOff={() => audio.sound(SFX.takeOff)}
-                    takeOffTo={flyTo}
-                    onTakeOffTo={() => setFlyTo(null)}
-                    onClose={p.inside ? () => setShowMap(false) : undefined}
+                    by={goBy}
+                    trip={trip}
+                    onGo={(to) => (trip ? changeCourse(to) : leaveFor(to, goBy))}
+                    onClose={p.inside || foot || trip ? () => setShowMap(false) : undefined}
                     places={packPlaces}
                     savePlaces={savePlaces}
                     files={files}
@@ -1963,6 +2468,30 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
                   {pointed(overSpot.name, "station-spot-name")}
                 </>
               )}
+              {battle && !mapOpen && <BattleLayer sheet={showFiles.attack!} kind={p.kind} hard={waiting === "attack"} />}
+              {riding && (
+                <RideLayer
+                  mem={mem}
+                  map={travel!.map}
+                  flight={trip!}
+                  ctx={() => makeCtx(texts!.cf!, mem, phraseText)}
+                  files={showFiles}
+                  small={ended ? null : smallMap}
+                  tall={panelArt?.tall ?? null}
+                  pace={pace}
+                  paused={menu.kind !== "walk" || !!film || !!waiting || ended > 0 || !active}
+                  view={menu.kind === "warning" && menu.id === null ? "warning" : talker !== null ? "cabin" : "out"}
+                  warning={gameCodes(commandRaw(0xbf) ?? new Uint8Array())}
+                  onStep={bump}
+                  onArrive={() => arrive(trip!)}
+                  onZone={zoned}
+                  onSpotted={spottedOne}
+                />
+              )}
+              {still && <StillLayer still={still} />}
+              {story && !film && (
+                <div style={{ position: "absolute", inset: 0, cursor: "pointer" }} data-testid="play-scene" data-scene={story.run.name} data-at={story.run.progress.at} title="Click to go on" onClick={() => !waiting && nextShot(story.run)} />
+              )}
               <canvas
                 ref={overlay}
                 width={320}
@@ -1970,17 +2499,18 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
                 data-testid="walk-overlay"
                 data-closeup={closeUp ? closeUp.name : ""}
                 data-book={bookOpen ? "open" : ""}
-                style={{ position: "absolute", inset: 0, width: "100%", height: "100%", imageRendering: "pixelated", pointerEvents: "none", display: (closeUpImg || (bookOpen && bookPic) || endText) && !cut ? "block" : "none" }}
+                style={{ position: "absolute", inset: 0, width: "100%", height: "100%", imageRendering: "pixelated", pointerEvents: "none", display: (closeUpImg || (bookOpen && bookPic) || endText || voiceOver || planUp) && !cut ? "block" : "none" }}
               />
-              {questArt && !bookOpen && !closeUpImg && !endText && !cut && (
+              {questArt && !bookOpen && !closeUpImg && !endText && !voiceOver && !planUp && !cut && (
                 <BubbleLayer key={told.key} art={questArt} palette={screenPal} lines={told.lines} most={linesOver(meeting?.figures)} info={choiceWords} rows={ROOM_ROWS} active={active} onShown={setSpeaking} />
               )}
-              {mem && atStation && place(mem).inside && !speaking && !bookOpen && !closeUpImg && !cut && !endText && (
+              {mem && atStation && place(mem).inside && !taken && !battle && !speaking && !bookOpen && !closeUpImg && !cut && !endText && (
                 <>
                   {!stationBoardOpen && <StationPlan mem={mem} rev={rev} open={plan} onOpen={(v) => (setPlan(v), keepPlanOpen(v))} under={underPlan} />}
                   <StationBoard mem={mem} rev={rev} rules={events.rules.station} font={questArt?.small ?? null} palette={screenPal} view={pictureBox} open={stationBoardOpen} onOpen={setStationBoardOpen} />
                 </>
               )}
+              {film && <FilmLayer key={film.name} film={film.film} name={film.name} onDone={filmOver} />}
               {sun > 0 && sunScene?.missing.includes(SUN_PICTURE) && (
                 <div style={{ position: "absolute", inset: 0, background: "rgba(255, 244, 214, 0.75)", display: "grid", placeItems: "center", fontSize: 48 }} title="QSUN.HSQ isn't in your game files">
                   ☀
@@ -2002,8 +2532,8 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
                   items={menuItems}
                   onHit={onPanelHit}
                   onWords={setChoiceWords}
-                  room={mapOpen ? undefined : roomUnder}
-                  disabled={sun > 0 || !!cut}
+                  room={mapOpen || taken || battle || still ? undefined : roomUnder}
+                  disabled={sun > 0 || !!cut || !!film || !!waiting}
                   top={mapOpen ? PANEL_TOP : PANEL_HEAD_TOP}
                 />
               </div>
@@ -2216,7 +2746,9 @@ function hdLine(scene: Scene, on: boolean, frame: HdFrame | null, busy: boolean,
   return name ? `HD: no picture for this ${scene.sheet ? "room" : "view"} in the profile (it would be ${name})` : "HD: this picture can't be replaced";
 }
 
-const ENTRY_ROLE: Record<number, string> = { 4: " (walk in / leave)", 5: " (come with me)", 6: " (stay here)" };
+const ENTRY_ROLE: Record<number, string> = { 4: " (walk in / leave)", 5: " (come with me)", 6: " (stay here)", 7: " (a scene)" };
+/** The frames a close-up talks with: its face, the captain in chains. */
+const headFrames = (c: { portrait: import("../codecs/portrait").Portrait; face: number; shift: number }) => talkingFrames(c.portrait, c.face, c.shift);
 
 /** The book (CS:0xAA in the save): a page for each line that adds one, under its chapter. */
 function BookPanel(props: { mem: GameMemory; rev: number; cmd: (i: number, fallback: string) => string; text: (l: Line) => string }) {
@@ -2352,7 +2884,7 @@ function ScriptPanel(props: { id: number; mem: GameMemory; cf: ConditFile; name:
       </div>
       <div className="small muted" style={{ marginTop: 6 }}>
         Talking says the first line of entries {id * 8}–{id * 8 + 3} not said yet whose condition holds. Entry {id * 8 + 4} is said when you walk in or try to
-        leave, {id * 8 + 5} answers "come with me", {id * 8 + 6} "stay here"; the game uses {id * 8 + 7} elsewhere (not rebuilt yet).
+        leave, {id * 8 + 5} answers "come with me", {id * 8 + 6} "stay here", and {id * 8 + 7} are the lines of the story's scenes.
       </div>
     </Panel>
   );

@@ -51,12 +51,12 @@ function finish(ctx: Ctx, line: Line): void {
   }
 }
 
-/** Say the first line of entry `entry` with mask 0x20 (loc_09F8B), or null. */
-export function sayFrom(ctx: Ctx, id: number, entry: number, greeting: boolean): Line | null {
+/** Say the first line of entry `entry` with mask 0x20 (loc_09F8B; 0x80 in a scripted scene: each line once), or null. */
+export function sayFrom(ctx: Ctx, id: number, entry: number, greeting: boolean, mask = 0x20): Line | null {
   if (entry >= DIALOGUE_ENTRIES) return null;
   const start = entryPtr(ctx.mem, entry);
   if (start === 0xff) return null;
-  const r = scanLines(ctx, id, start, 0x20);
+  const r = scanLines(ctx, id, start, mask);
   if (r.found === null) return null;
   const line = sayLine(ctx, id, entry, start, r.found, greeting);
   finish(ctx, line);
@@ -238,7 +238,7 @@ function hireTroop(ctx: Ctx, map: WorldMap | null): string {
 }
 
 /** loc_01E01 @0x1E01 (carry = true). */
-function chaniCures(mem: GameMemory, si: number): boolean {
+export function chaniCures(mem: GameMemory, si: number): boolean {
   if (mem.u8(0x2a) !== 0x5d || mem.u8(si + 0x0e) !== 7) return false;
   const bx = mem.u16(si + 2);
   if ((bx & 0xff) !== 0x80) return false;
