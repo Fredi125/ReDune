@@ -78,7 +78,7 @@ import type { RGB } from "../codecs/sprite";
 import type { CardArt } from "../game/mapCard";
 import { BUBBLE_TILE, linesOver } from "../game/bubble";
 import { PanelArt, panelPaletteOf } from "../game/panelRender";
-import { BubbleLabel, itemWords, type QuestArt, type QuestItem, QuestScreen } from "./QuestScreen";
+import { BubbleLabel, itemWords, labelSize, type QuestArt, type QuestItem, QuestScreen } from "./QuestScreen";
 import { dncharFonts } from "../codecs/font";
 import { loadSpriteFile } from "../codecs/sprite";
 import { globePalette, SheetArt } from "../game/globeScreen";
@@ -87,7 +87,8 @@ import { MAP_VIEW } from "../game/globeRender";
 import { parsePlaces, PLACES_PATH, type PackPlace } from "../engine/places";
 import { HOME_KEY, SLOT } from "../engine/spareSlot";
 import { SpareLive, type SpareView } from "../game/spareLive";
-import { ROOM_NAMES, stationDo, stationSeen, stationVisit, TALKERS, type StationChoice, type StationVisit } from "../engine/station";
+import { bumped, shutText } from "../engine/stationGates";
+import { choiceLine, ROOM_NAMES, stationDo, stationSeen, stationVisit, TALKERS, type StationChoice, type StationVisit } from "../engine/station";
 import { keepFind, type StationWorld } from "../engine/robot";
 import { leadsOn, spotAt, stationSpots, type StationSpot, wayWords } from "../engine/stationSpots";
 import { eventSpots, type MeetingSpot, meetingSpotAt, squareSpots } from "../engine/meetingSpots";
@@ -197,10 +198,11 @@ function Quest(props: Omit<Parameters<typeof QuestScreen>[0], "art" | "palette">
 }
 /** A few words over the running game, at the top left of its picture, in a strip of its bubble (else plain); with `onClick` a button. */
 const noteScale = (view: { w: number }) => Math.max(1, (view.w / 320) * 0.75);
+const NOTE_W = 250;
 function Note(props: { art: QuestArt | null; palette: Map<number, RGB> | null; view: { x: number; y: number; w: number }; text: string; testid: string; title?: string; onClick?: () => void }) {
   const { art, palette, view, text, testid, title, onClick } = props;
   const style = { position: "absolute", left: view.x + 8, top: view.y + 8, zIndex: 4 } as const;
-  if (art && palette) return <BubbleLabel art={art} palette={palette} text={text} scale={noteScale(view)} width={250} style={style} testid={testid} title={title} onClick={onClick} />;
+  if (art && palette) return <BubbleLabel art={art} palette={palette} text={text} scale={noteScale(view)} width={NOTE_W} style={style} testid={testid} title={title} onClick={onClick} />;
   return (
     <div className="game-camp-note" data-testid={testid} style={style} title={title} onClick={onClick}>
       {text}
@@ -208,9 +210,9 @@ function Note(props: { art: QuestArt | null; palette: Map<number, RGB> | null; v
   );
 }
 
-/** Right under a one-line Note. */
-function underNote(art: QuestArt | null, view: { x: number; y: number; w: number }) {
-  const h = art ? (art.small.height + 6) * noteScale(view) : 24;
+/** Right under a Note with these words. */
+function underNote(art: QuestArt | null, view: { x: number; y: number; w: number }, text: string) {
+  const h = art ? labelSize(art.small, text, NOTE_W).h * noteScale(view) : 24;
   return { left: view.x + 8, top: Math.round(view.y + 8 + h + 5) };
 }
 
@@ -771,7 +773,7 @@ export function GameLive(props: {
         if (stop) return;
         setSpare((was) => (spareKey(was) === spareKey(sv) ? was : sv));
       }
-      const key = `${mem.u16(4)}:${mem.u16(6)}:${steps}:${screen.flag}:${screen.lon}:${screen.lat}:${screen.picked}:${screen.leader}:${screen.box}`;
+      const key = `${mem.u16(4)}:${mem.u16(6)}:${mem.u8(0x0d)}:${steps}:${screen.flag}:${screen.lon}:${screen.lat}:${screen.picked}:${screen.leader}:${screen.box}`;
       const now = performance.now();
       if (key !== shownKey || now - shownAt >= POLL_MS) {
         shownKey = key;
@@ -1160,6 +1162,9 @@ export function GameLive(props: {
 
   // The old station: its room's page over the paused game, else the button that opens it again.
   const lookAt = stationHere && !stationPage && !meeting ? props.view?.() ?? null : null;
+  // (…and what's in the way when Paul has just walked into a shut door)
+  const shutHere = snap && stationHere && bumped(snap.mem, stationHere.room) ? shutText(snap.mem, stationHere.room) : "";
+  const lookText = stationHere ? `${shutHere ? `${shutHere} ` : ""}Look round ${stationHere.name}` : "";
   const stationBox = props.overlayHost
     ? stationPage
       ? createPortal(
@@ -1170,7 +1175,7 @@ export function GameLive(props: {
             view={() => props.view?.() ?? null}
             lines={stationPage.lines}
             items={[
-              ...stationPage.visit.choices.map((c) => ({ id: c.id, text: c.action, info: c.info, blocked: c.blocked, run: () => void chooseStation(c) })),
+              ...stationPage.visit.choices.map((c) => ({ id: c.id, text: choiceLine(c), info: c.info, blocked: c.blocked, run: () => void chooseStation(c) })),
               { id: "close", text: "LEAVE IT", run: closeStation },
             ]}
             spots={stationPage.looks.map((s) => ({
@@ -1191,7 +1196,7 @@ export function GameLive(props: {
               palette={questPal}
               view={lookAt}
               testid="game-station-look"
-              text={`Look round ${stationHere.name}`}
+              text={lookText}
               title={`See what's in ${stationHere.name} (the game pauses; not in the original)`}
               onClick={() => void openStation()}
             />,
@@ -1336,7 +1341,7 @@ export function GameLive(props: {
   const inStation = !!mem && !!props.overlayHost && !!stationHere && !stationPage && !meeting && !onMapScreen;
   const planBox =
     inStation && !boardOpen
-      ? createPortal(<StationPlan mem={mem!} rev={snap!.rev} open={plan} onOpen={(v) => (setPlan(v), keepPlanOpen(v))} at={lookAt ? underNote(questArt?.art ?? null, lookAt) : undefined} />, props.overlayHost!)
+      ? createPortal(<StationPlan mem={mem!} rev={snap!.rev} open={plan} onOpen={(v) => (setPlan(v), keepPlanOpen(v))} at={lookAt ? underNote(questArt?.art ?? null, lookAt, lookText) : undefined} />, props.overlayHost!)
       : null;
   // …and its status board: a strip on the room's floor, the whole board on a click
   const boardAt = inStation ? props.view?.() ?? null : null;

@@ -50,14 +50,22 @@ const ROOM_SPOTS: Partial<Record<number, Make>> = {
   [ROOM.gate]: (s) => [
     { id: "far", name: "the doorway at the far end", areas: [[158, 173, 64, 96]], way: "up", look: "A steel door with no handle and no keyhole. The lamp over it is dead: it wants power." },
     { id: "left", name: "the way between the ribs on the left", areas: [[98, 131, 42, 101]], way: "left", look: "" },
-    { id: "right", name: "the way between the ribs on the right", areas: [[196, 232, 42, 101]], way: "right", look: "" },
+    {
+      id: "right",
+      name: s.hall ? "the way between the ribs on the right" : "the sand between the ribs on the right",
+      areas: [[196, 232, 42, 101]],
+      way: "right",
+      menu: s.hall ? undefined : ["digHall", "callTroop"],
+      look: s.hall ? "" : "It goes up to the roof, and it's packed as hard as a wall. When you put your ear to it you can hear how much there is behind it.",
+    },
+    s.hall && { id: "tools", name: "the shovels and the baskets", areas: [[68, 108, 72, 110]], look: "They've left them where the last one put them down. There are three shovels for thirty people. The rest did it with their hands, and nobody thought that was worth mentioning." },
     { id: "plate", name: s.machine === 1 ? "the open plate" : "the round plate", areas: s.machine === 1 ? [[250, 289, 62, 104]] : [[270, 289, 66, 104]], act: "plate", look: "" },
     {
       id: "wallplate",
       name: "the fallen wall plate",
       areas: [[3, 99, 83, 116]],
       act: s.satchel ? undefined : "lift",
-      look: "The wall plate lies where you let it fall. There's nothing under it now but sand.",
+      look: `The wall plate lies where you let it fall. There's nothing under it now but ${s.hall ? "the floor" : "sand"}.`,
     },
     {
       id: "ribs",
@@ -66,7 +74,7 @@ const ROOM_SPOTS: Partial<Record<number, Make>> = {
         [66, 96, 14, 104],
         [232, 254, 14, 104],
       ],
-      look: "They lean in over you, one after the other. Nobody builds like that. It was round once, and the dune has been sitting on it.",
+      look: `They lean in over you, one after the other. Nobody builds like that. It was round once, and the dune has been sitting on it.${s.hall ? " Up to your knee the iron is almost bright: that's how long the sand has kept the air off it." : ""}`,
     },
   ],
   [ROOM.gallery]: (s) => [
@@ -75,7 +83,7 @@ const ROOM_SPOTS: Partial<Record<number, Make>> = {
       name: "the dark end of the gallery",
       areas: [[146, 176, 78, 98]],
       way: "up",
-      look: "Something no longer than a finger hangs in the dark down there. It hunts what moves.",
+      look: s.seeker ? "Bars as thick as your arm, from the floor to the roof. The lamp over them is dead: it takes more than what runs the lamps upstairs." : "Something no longer than a finger hangs in the dark down there. It hunts what moves.",
     },
     {
       id: "vault",
@@ -118,7 +126,7 @@ const ROOM_SPOTS: Partial<Record<number, Make>> = {
     },
     { id: "plate4", name: "the third plate on the right", areas: [[205, 213, 74, 98]], look: s.machine === 0 ? "Colder than the ones before it. The further down, the colder they get." : PLATE_LOOK(s) },
   ],
-  [ROOM.shaft]: (s) => [
+  [ROOM.shaft]: (s): (StationSpot | false)[] => [
     {
       id: "stairs",
       name: "the stairs down",
@@ -130,6 +138,17 @@ const ROOM_SPOTS: Partial<Record<number, Make>> = {
       act: s.stairs ? undefined : "stairs",
       look: "",
     },
+    !s.guns &&
+      s.main && {
+        id: "guns",
+        name: "one of the two guns",
+        areas: [
+          [231, 256, 45, 66],
+          [294, 318, 47, 76],
+        ],
+        menu: ["guns", "callTroop"],
+        look: "Its one red eye goes over you and past you, and back down into the pit. It hasn't been built to look at people.",
+      },
     { id: "cables", name: "the cables", areas: [[155, 166, 0, 117]], look: "As thick as your arm, and tight as strings. Put your hand on one and you can feel that it's carrying something. Now and then, whatever it is turns a little." },
     {
       id: "openings",

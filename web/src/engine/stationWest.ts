@@ -85,11 +85,13 @@ import {
   W_CALL,
   W_CRAWLER,
   W_DUG,
+  W_HALL,
   W_KEY,
   W_LAMP,
   W_LINE,
   W_MAKERS,
   W_REST,
+  W_TOWER,
 } from "./stationLayout";
 import type { StationRules } from "./stationRules";
 import type { StationChoice } from "./station";
@@ -244,6 +246,8 @@ const LENS = FINDS.find((f) => f.id === "lens")!;
 const has1 = (mem: GameMemory, f: Find) => found(mem, f.n);
 /** The plan from the records office is in your hands: the rooms you've seen can be drawn (ui/StationPlan). */
 export const hasPlan = (mem: GameMemory) => has1(mem, PLAN);
+/** The rooms of the wing something was taken from, and those the mouse has left (for a save from before the gates: stationGates.ts). */
+export const roomsFoundIn = (mem: GameMemory): number[] => FINDS.filter((f) => has1(mem, f)).map((f) => f.room);
 export const tagsFound = (mem: GameMemory) => TAGS.filter((t) => has1(mem, t)).length;
 export const fusesFound = (mem: GameMemory) => FUSES.filter((t) => has1(mem, t)).length;
 
@@ -315,8 +319,11 @@ interface Page {
 }
 const PAGES: Record<number, Page> = {
   [ROOM.corridor]: {
-    first: () => "This is where the station goes on. From outside you saw how far its wall runs to the west: all of that lies behind this corridor. Iron ribs, iron plates, a drift of sand along one side that somebody swept there, a very long time ago and neatly. The quarters are at its left end. A stair goes up in the far wall, into the dark, and behind you another goes down to where a little daylight comes from.",
-    again: (m) => `The west corridor${lit(m) ? ", lamps burning along it as far as the quarters" : ", as dark as the rest"}. The quarters are to the left, the gate hall to the right. Up it goes to where they lived, down to the passage behind the front wall.`,
+    first: (m) =>
+      hasWest(m, W_HALL)
+        ? "This is where the station goes on. From outside you saw how far its wall runs to the west: all of that lies behind this corridor. Iron ribs, iron plates, and a floor with a line on the wall above it to show how deep the sand was. The quarters are at its left end. A stair goes up in the far wall, into the dark, and behind you another goes down to where a little daylight comes from."
+        : "This is where the station goes on. From outside you saw how far its wall runs to the west: all of that lies behind this corridor, and the desert got there first. It has come down the stair in the far wall like a river, and up the one behind you, and what's left is a path along the front, as wide as a man, to the quarters at the left end. The stairs are there, under it. You can see the top two steps.",
+    again: (m) => !hasWest(m, W_HALL) ? "The west corridor, and the sand in it. Only the path to the quarters is free, on the left; the hall is to the right." : `The west corridor${lit(m) ? ", lamps burning along it as far as the quarters" : ", as dark as the rest"}. The quarters are to the left, the gate hall to the right. Up it goes to where they lived, down to the passage behind the front wall.`,
   },
   [ROOM.mess]: {
     first: () => "Long tables under a low iron roof, and benches for thirty. Twenty-one places have been cleared and wiped. Nine are still laid: plate, cup, spoon, and the plates have rusted to the table. A doorway in the far wall leads on, and a passage goes off to the left.",
@@ -335,8 +342,9 @@ const PAGES: Record<number, Page> = {
     again: () => "The wash house. The shirts stir as you go past, and settle again.",
   },
   [ROOM.crossing]: {
-    first: () => "Four ways meet under an iron lantern with nothing in it. Each of them looks like the one you came by. Somebody has scratched marks into the ribs.",
-    again: (m) => `The crossing under the lantern: up to the lockers, down to the records, left to a tower, right to where they ate.${lit(m) ? " The lantern swings a little, though there's no wind in here." : ""}`,
+    first: (m) =>
+      `Four ways meet under an iron lantern with nothing in it. Each of them looks like the one you came by. Somebody has scratched marks into the ribs.${hasWest(m, W_TOWER) ? "" : " One of them doesn't look like the others any more: across the way on the left there are lockers and crates and half a door, piled up to a man's chest, and behind them burns a small hard light that never came out of this station. “Not one step closer,” somebody calls. You know that accent. It's from Giedi Prime."}`,
+    again: (m) => !hasWest(m, W_TOWER) ? "The crossing under the lantern: up to the lockers, down to the records, right to where they ate. On the left the Harkonnens sit behind their barricade, in front of the tower. There's a gun in the slot, and it follows you as far as it can." : `The crossing under the lantern: up to the lockers, down to the records, left to a tower, right to where they ate.${lit(m) ? " The lantern swings a little, though there's no wind in here." : ""}`,
   },
   [ROOM.lockers]: {
     first: () => "Thirty lockers, and beside the way down a board with thirty hooks. Twenty-one brass tags hang on it in three straight rows. Nine hooks are empty.",
@@ -347,7 +355,7 @@ const PAGES: Record<number, Page> = {
     again: () => "The records office. It rustles. You tell yourself it's you.",
   },
   [ROOM.tower]: {
-    first: (m) => `The passage comes out at the foot of a round tower: the near one, the one that looks over the wall. An iron stair winds up along it, and another goes down into the cool. By the stair stands a steel cabinet with its door hanging open. ${lit(m) ? "It hums." : "“WEST LINE”, it says, and there are three sockets in it for fuses as thick as your thumb, all three empty."} On the left ${lit(m) ? "a steel door stands open under a green lamp." : "there's a steel door with no handle and a dead lamp over it, like the one in the gate hall."}`,
+    first: (m) => `The passage comes out at the foot of a round tower: the near one, the one that looks over the wall. The Harkonnens' blankets are still on the stair, and a pot with something in it. An iron stair winds up along it, and another goes down into the cool. By the stair stands a steel cabinet with its door hanging open. ${lit(m) ? "It hums." : "“WEST LINE”, it says, and there are three sockets in it for fuses as thick as your thumb, all three empty."} On the left ${lit(m) ? "a steel door stands open under a green lamp." : "there's a steel door with no handle and a dead lamp over it, like the one in the gate hall."}`,
     again: (m) => (lit(m) ? "The foot of the near tower. The cabinet hums, and the steel door on the left stands open. Up is the signal room, down are the tanks." : `The foot of the near tower. The cabinet wants three fuses${fusesFound(m) ? ` (you have ${fusesFound(m)})` : ""}, and the steel door on the left wants the cabinet.`),
   },
   [ROOM.signal]: {

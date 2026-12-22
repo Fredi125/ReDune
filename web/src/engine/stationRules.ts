@@ -54,6 +54,23 @@ export interface StationRules {
   robot: RobotRules;
   west: WestRules;
   rooms: RoomRules;
+  gates: GateRules;
+}
+/** What a troop's training decides (stationGates.ts): fighters for the near tower and the shaft's guns, people who know plants for the storm masts, the garden's beds and the vault's mist. */
+export interface GateRules {
+  /** the army skill from which it can't go wrong (0: it never does) */
+  tower: number;
+  guns: number;
+  /** …the ecology skill */
+  masts: number;
+  beds: number;
+  air: number;
+  /** how often it works with hardly any skill (%) */
+  least: number;
+  /** a failure: the troop's men lost (%), from..to, the motivation every troop there loses, and the days until they try again */
+  lost: [number, number];
+  morale: number;
+  rest: number;
 }
 /** The wing's rooms put back into use (stationUse.ts): what they do for each of your troops at the station. */
 export interface RoomRules {
@@ -139,6 +156,7 @@ export const DEFAULT_STATION: StationRules = {
   robot: { search: [3, 4], fortress: [4, 5], water: 2, trips: 5, breaks: { lasers: [2, 4], ornithopters: [1, 2], harvesters: [1, 2] }, seen: 20, grudge: 5, seeds: 10 },
   west: { sick: [10, 20], signal: 4, voice: [3, 6], makers: [15, 25], lamp: [10, 25], nights: 4 },
   rooms: { spice: 200, mess: 4, sick: 5, full: 200, drill: 3, school: 3, charts: 3, top: 63, word: 2, meal: [5, 10], meals: 2, sort: 3, seeds: 2 },
+  gates: { tower: 32, guns: 48, masts: 32, beds: 48, air: 63, least: 25, lost: [10, 20], morale: 8, rest: 1 },
 };
 export const copyStation = (r: StationRules): StationRules => ({
   ...r,
@@ -157,6 +175,7 @@ export const copyStation = (r: StationRules): StationRules => ({
   robot: { ...r.robot, search: [...r.robot.search], fortress: [...r.robot.fortress], breaks: { lasers: [...r.robot.breaks.lasers], ornithopters: [...r.robot.breaks.ornithopters], harvesters: [...r.robot.breaks.harvesters] } },
   west: { ...r.west, sick: [...r.west.sick], voice: [...r.west.voice], makers: [...r.west.makers], lamp: [...r.west.lamp] },
   rooms: { ...r.rooms, meal: [...r.rooms.meal] },
+  gates: { ...r.gates, lost: [...r.gates.lost] },
 });
 
 /** WORLD/EVENTS.JSON `station`: the settings that are right; the wrong ones are reported and keep their default. */
@@ -268,6 +287,22 @@ export function readStation(v: unknown, problems: string[]): StationRules {
           if (int(v, lo, hi)) t[k as keyof typeof most] = v as number;
           else problems.push(`station.rooms.${k} should be a whole number from ${lo} to ${hi}`);
         } else problems.push(`station.rooms: unknown setting "${k}"`);
+      }
+  }
+  if (o.gates !== undefined) {
+    const x = o.gates as Record<string, unknown> | null;
+    const t = r.gates;
+    if (!x || typeof x !== "object" || Array.isArray(x)) problems.push("station.gates should be an object");
+    else
+      for (const [k, v] of Object.entries(x)) {
+        if (k === "lost") {
+          if (Array.isArray(v) && v.length === 2 && int(v[0], 0, 100) && int(v[1], v[0] as number, 100)) t.lost = [v[0] as number, v[1] as number];
+          else problems.push("station.gates.lost should be [from, to], whole numbers up to 100");
+        } else if (k in t) {
+          const hi = k === "rest" ? 1000 : k === "least" || k === "morale" ? 100 : 95;
+          if (int(v, 0, hi)) t[k as Exclude<keyof GateRules, "lost">] = v as number;
+          else problems.push(`station.gates.${k} should be a whole number from 0 to ${hi}`);
+        } else problems.push(`station.gates: unknown setting "${k}"`);
       }
   }
   if (o.press !== undefined) {

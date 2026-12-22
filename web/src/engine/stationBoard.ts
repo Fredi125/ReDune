@@ -11,7 +11,8 @@
 import type { GameMemory } from "./memory";
 import { robotState } from "./robot";
 import { roomPage, ROOM_NAMES, stationRoom, stationState, watered } from "./station";
-import { crewMen, wait } from "./stationHelp";
+import { type Trail, trailHere, trails } from "./stationGates";
+import { crew, crewMen, wait } from "./stationHelp";
 import {
   ASK_AT,
   GALLERY_AT,
@@ -27,6 +28,7 @@ import {
   SIGNAL_AT,
   SORT_AT,
   STATION_ROOMS,
+  TRY_AT,
   W_CALL,
   W_KEY,
   W_MAKERS,
@@ -70,19 +72,24 @@ export interface StationBoard {
   parts: { part: BoardPart; name: string; rooms: BoardRoom[] }[];
   /** what can be used now */
   ready: number;
-  /** your people here, and the rooms you've been in */
+  /** what comes next on each way through the station you've seen the start of, and the one to show first (stationGates.ts) */
+  trails: Trail[];
+  next: Trail | null;
+  /** your people here, the best of them at fighting and with plants (their troop's skill, 0–95; 0: nobody), and the rooms you've been in */
   men: number;
+  army: number;
+  ecology: number;
   known: number;
   rooms: number;
 }
 
 const PARTS: { part: BoardPart; name: string; rooms: number[] }[] = [
-  { part: "upper", name: "Upper level", rooms: [ROOM.hangar, ROOM.cistern, ROOM.weather, ROOM.garden, ROOM.gallery, ROOM.vault] },
+  { part: "upper", name: "Upper level", rooms: [ROOM.gate, ROOM.hangar, ROOM.cistern, ROOM.weather, ROOM.garden, ROOM.gallery, ROOM.vault] },
   { part: "deep", name: "Below", rooms: [ROOM.shaft, ROOM.wormHall, ROOM.machine, ROOM.robot] },
   {
     part: "west",
     name: "West wing",
-    rooms: [ROOM.mess, ROOM.kitchen, ROOM.tower, ROOM.signal, ROOM.lockers, ROOM.records, ROOM.infirmary, ROOM.drying, ROOM.crawler, ROOM.tanks, ROOM.sanded, ROOM.farTower, ROOM.lamp],
+    rooms: [ROOM.mess, ROOM.kitchen, ROOM.crossing, ROOM.tower, ROOM.signal, ROOM.lockers, ROOM.records, ROOM.infirmary, ROOM.drying, ROOM.crawler, ROOM.tanks, ROOM.sanded, ROOM.farTower, ROOM.lamp],
   },
 ];
 /** Rooms no lamp was ever put in, or none that still works. */
@@ -123,8 +130,19 @@ export function stationBoard(mem: GameMemory, rules: StationRules): StationBoard
     return days ? it(id, name, "wait", short(days), all[0]?.blocked ?? "") : it(id, name, "off", not, all[0]?.blocked ?? all[0]?.info ?? "");
   };
 
+  /** a gate a troop tries: how often it would work */
+  const attempt = (id: string, name: string, room: number, not: string): BoardItem => {
+    const c = choice(room, id);
+    const i = by(id, name, room, id, not, wait(mem, TRY_AT));
+    return i.lamp === "ready" && c?.odds !== undefined ? { ...i, state: `${c.odds} %` } : i;
+  };
+
   const items = (room: number): BoardItem[] => {
     switch (room) {
+      case ROOM.gate:
+        return s.hall ? [] : [by("sand", "Sand", room, "digHall", "up to the roof", 0, "can be dug out")];
+      case ROOM.crossing:
+        return s.tower ? [] : [attempt("takeTower", "Barricade", room, "Harkonnens")];
       case ROOM.hangar:
         return [
           s.power ? it("generator", "Generator", "on", "running", "light on the upper level, and current for the pump, the masts and the workshop") : by("generator", "Generator", room, ["harvester", "orni"], "dead", 0, "wants a cell"),
@@ -144,18 +162,20 @@ export function stationBoard(mem: GameMemory, rules: StationRules): StationBoard
       case ROOM.weather: {
         const dead = s.machine === 3;
         return [
-          dead ? it("masts", "Storm masts", "gone", "dead", "what leaned on the storms was the machine") : by("masts", "Storm masts", room, ["storm", "sands"], "nothing to do", wait(mem, WEATHER_AT)),
-          choice(room, "shutter") ? it("shutter", "Shutter", "ready", "down", "there's warm light along its edge") : it("shutter", "Shutter", "on", "up", "the garden is behind it"),
+          dead ? it("masts", "Storm masts", "gone", "dead", "what leaned on the storms was the machine") : !s.masts ? attempt("masts", "Storm masts", room, "all say storm") : by("masts", "Storm masts", room, ["storm", "sands"], "nothing to do", wait(mem, WEATHER_AT)),
+          choice(room, "shutter") ? by("shutter", "Shutter", room, "shutter", "storm-locked", 0, "can be raised") : it("shutter", "Shutter", "on", "up", "the garden is behind it"),
         ];
       }
       case ROOM.garden: {
         const n = watered(mem);
         if (s.bloom) return [by("garden", "Seedlings", room, "seeds", "nowhere to go", wait(mem, SEEDS_AT))];
+        if (!s.beds && !n) return [attempt("beds", "Beds", room, "salt and roots")];
         return [it("garden", "Beds", "off", n ? `watered ${n} of ${rules.waterings}` : "dry", "they want water: the second pipe in the cistern comes up here")];
       }
       case ROOM.gallery: {
         const jam = wait(mem, GALLERY_AT);
         return [
+          ...(s.seeker && !s.main && !s.stairs ? [it("gate", "Gate at its end", "off", "no current", "it wants the main line, and that's coupled in the hangar")] : []),
           s.seeker ? it("seeker", "Hunter-seeker", "gone", "dealt with", "nothing hangs in the air here any more") : it("seeker", "Hunter-seeker", jam ? "wait" : "off", jam ? "seeker awake" : "guarded", jam ? "it goes back to its slot by tomorrow" : "it guards the way down"),
           ...(!s.seeker
             ? []
@@ -171,8 +191,10 @@ export function stationBoard(mem: GameMemory, rules: StationRules): StationBoard
         ];
       }
       case ROOM.vault:
+        if (!s.air && s.vault !== "emptied") return [attempt("air", "Mist", room, "knee-deep")];
         return [s.vault === "emptied" ? it("crates", "Crates", "gone", "two left", "nobody will lift them: the wire is tight") : it("crates", "Crates", "ready", "one is yours", "seed cases, weirding modules or atomics")];
       case ROOM.shaft:
+        if (!s.guns) return [attempt("guns", "Two guns", room, "awake")];
         return [s.stairs ? it("stairs", "Stairs", "on", "climbed", "the way down to the worm hall") : { ...by("stairs", "Stairs", room, "stairs", "too steep", 0, "to be climbed"), ...(choice(room, "stairs")?.blocked ? {} : { about: "The only way further down" }) }];
       case ROOM.wormHall:
         return [
@@ -237,9 +259,12 @@ export function stationBoard(mem: GameMemory, rules: StationRules): StationBoard
     // (the sanded passage's sand is the buried one's too: whichever side you've seen)
     rooms: rooms
       .filter((r) => walked(mem, r) || (r === ROOM.sanded && walked(mem, ROOM.buried)))
-      .map((room): BoardRoom => ({ room, name: NAMES[room] ?? cap(noArticle(ROOM_NAMES[room])), lit: roomLit(mem, room), items: items(room) })),
+      .map((room): BoardRoom => ({ room, name: NAMES[room] ?? cap(noArticle(ROOM_NAMES[room])), lit: roomLit(mem, room), items: items(room) }))
+      .filter((r) => r.items.length > 0),
   })).filter((p) => p.rooms.length);
   const item = (room: number, id: string) => parts.flatMap((p) => p.rooms).find((r) => r.room === room)?.items.find((i) => i.id === id);
+  const all = trails(mem, rules, (room, ...ids) => ids.some((id) => choice(room, id)?.blocked === null));
+  const best = (skill: number) => Math.max(0, ...crew(mem).map((t) => mem.u8(t + 0x16 + skill)));
   const known = Array.from({ length: STATION_ROOMS - 1 }, (_, i) => i + 2).filter((r) => walked(mem, r));
   return {
     here,
@@ -250,7 +275,11 @@ export function stationBoard(mem: GameMemory, rules: StationRules): StationBoard
     ],
     parts,
     ready: parts.reduce((n, p) => n + p.rooms.reduce((k, r) => k + r.items.filter((i) => i.lamp === "ready").length, 0), 0),
+    trails: all,
+    next: trailHere(all, here),
     men: crewMen(mem),
+    army: best(1),
+    ecology: best(2),
     known: known.length,
     rooms: STATION_ROOMS - 1,
   };

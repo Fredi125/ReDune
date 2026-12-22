@@ -84,10 +84,10 @@ export const CHANI = 0x07;
 export const HARAH = 0x08;
 
 export const COMPANION_HELP: Record<number, string> = {
-  [GURNEY]: "a patrol fight: your Fremen fight one army level better",
-  [STILGAR]: "a patrol fight one level better too; half as many stray Fremen again join; at a spice blow the worm comes half as often; a troop the Reverend Mothers raise after the Water of Life: a quarter more men; in the old station's shaft he climbs the stairs without maker hooks",
+  [GURNEY]: "a patrol fight: your Fremen fight one army level better; in the old station your fighters manage it 10 % more often",
+  [STILGAR]: "a patrol fight one level better too; half as many stray Fremen again join; at a spice blow the worm comes half as often; a troop the Reverend Mothers raise after the Water of Life: a quarter more men; in the old station your fighters manage it 10 % more often, and in its shaft he climbs the stairs without maker hooks",
   [THUFIR]: "stealing laser guns: the sentries see you half as often; he tells a deserter's lie",
-  [CHANI]: "the Reverend Mothers' test: she strikes out one wrong answer; a sick child in a village needs half the water; under the old station she climbs the stairs and knows the blue water",
+  [CHANI]: "the Reverend Mothers' test: she strikes out one wrong answer; a sick child in a village needs half the water; in the old station your planters manage it 10 % more often, and under it she climbs the stairs and knows the blue water",
   [HARAH]: "a cistern: half as much water again",
 };
 

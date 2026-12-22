@@ -46,7 +46,10 @@ export const THINGS: Partial<Record<number, Make>> = {
     s.power && thing("worklist", "the blackboard", [124, 178, 55, 80], "", { act: "worklist" }),
   ],
   [ROOM.corridor]: (s) => [
-    way("up", "the stair up", [138, 183, 40, 109]),
+    s.hall
+      ? way("up", "the stair up", [138, 183, 40, 109])
+      : way("up", "the stair under the sand", [138, 187, 28, 60], "Two steps, and a hand's breadth of dark over them. Cold air comes out of it. There's a lot of station up there.", { menu: ["digHall", "callTroop"] }),
+    !s.hall && thing("sand", "the sand", [[20, 300, 88, 131]], "It came down the stair like a river, and it's been lying here so long that it has ripples on it. There's a path along the front of it, one man wide. Somebody walked it every day.", { menu: ["digHall", "callTroop"] }),
     way("left", "the left end of the corridor", [0, 13, 28, 112]),
     way("right", "the right end of the corridor", [303, 320, 28, 112]),
     thing(
@@ -69,7 +72,7 @@ export const THINGS: Partial<Record<number, Make>> = {
     ),
     thing("lamp", "the lamp", [118, 131, 46, 61], s.west ? ASH : DEAD_LAMP),
     thing("box", "the junction box", [201, 220, 70, 100], s.west ? "It ticks, very quietly, about once a breath." : "The cable comes in from the gate hall and goes on to the west. It's cold. Nothing is coming down it."),
-    thing("vent", "the vent by the floor", [87, 107, 96, 106], "The air that comes out of it is cooler than the air in here, and it smells of metal that has never seen any rust."),
+    s.hall && thing("vent", "the vent by the floor", [87, 107, 96, 106], "The air that comes out of it is cooler than the air in here, and it smells of metal that has never seen any rust."),
   ],
   [ROOM.cistern]: (s) => [
     way("up", "the stair up", [142, 170, 48, 82]),
@@ -116,14 +119,15 @@ export const THINGS: Partial<Record<number, Make>> = {
   [ROOM.weather]: (s) => [
     way("left", "the hatch to the hangar", [5, 44, 58, 110]),
     way("right", "the iron shutter", [[284, 320, 34, 119]], "Warm light comes from under it.", { act: "shutter" }),
+    s.masts && s.machine !== 3 && thing("lamp", "the green lamp", [[290, 304, 16, 34]], "No storm, it says. It hasn't been able to say that since before there were Fremen."),
     thing(
       "console",
       "the dials and levers",
       [[104, 274, 62, 101]],
       s.machine === 3 ? "Every needle lies on its pin. The levers move, and nothing else does." : "Wind, heat, dew, and a row of levers that no weather station has any use for. They've been pulled so often that the brass is worn to the shape of a hand.",
-      { menu: ["storm", "sands"] },
+      { menu: s.masts ? ["storm", "sands"] : ["masts", "callTroop", "storm", "sands"] },
     ),
-    thing("windows", "the windows", [[134, 240, 25, 62]], s.machine === 3 ? "The masts stand still out there. It's only a view now." : "The masts are out there, a whole row of them. They're turning, and there isn't any wind."),
+    thing("windows", "the windows", [[134, 240, 25, 62]], s.machine === 3 ? "The masts stand still out there. It's only a view now." : s.masts ? "The masts are out there, a whole row of them. They're turning, and there isn't any wind." : "Brown, from edge to edge. You take it for a storm. Then you see that it's only the glass.", { menu: s.masts ? undefined : ["masts", "callTroop"] }),
     thing(
       "charts",
       "the charts",
@@ -156,9 +160,10 @@ export const THINGS: Partial<Record<number, Make>> = {
         [156, 193, 70, 107],
         [185, 220, 80, 108],
       ],
-      s.vault === "emptied" ? "Two are left, and nobody will ever lift them." : "Three crates. One of them has a leaf pressed into the lid, and the other two the mark of the Tueks. You may lift one of them.",
+      s.vault === "emptied" ? "Two are left, and nobody will ever lift them." : !s.air ? "They stand up out of the mist like rocks out of milk. You could be there in six steps. You'd be asleep in four." : "Three crates. One of them has a leaf pressed into the lid, and the other two the mark of the Tueks. You may lift one of them.",
       { menu: ["bulbs", "weirding", "atomics"] },
     ),
+    !s.air && s.vault !== "emptied" && thing("mist", "the mist", [[0, 320, 112, 150]], "You hold your hand in it. It's cold, and after a while you notice that you've stopped thinking about your hand.", { menu: ["air", "callTroop"] }),
     thing("plinth", "the plinth", [[118, 234, 104, 123]], "It's one piece with the floor. Cut into the rim is a line of dots, and one bigger than the others: twelve small, one large."),
     thing("lamp", "the lamp", [[158, 192, 16, 46]], "The only lamp in here that has never gone out. You follow its cable with your eyes. It goes up through the roof, and it isn't the generator's."),
     thing(
@@ -178,7 +183,7 @@ export const THINGS: Partial<Record<number, Make>> = {
       "shoot",
       s.bloom ? "the white flowers" : "the green shoot",
       s.bloom ? [[268, 318, 108, 132]] : [[282, 300, 108, 123]],
-      s.bloom ? "They came up where the shoot was. It's still there in the middle of them, a little taller than the rest." : s.growing ? "It has seven leaves now, and it isn't alone any more." : "Two leaves, no longer than your fingernail. Everything else in here has been dead for centuries, and nobody told it.",
+      s.bloom ? "They came up where the shoot was. It's still there in the middle of them, a little taller than the rest." : s.growing ? "It has seven leaves now, and it isn't alone any more." : s.beds ? "Two leaves, no longer than your fingernail, and round them somebody has laid a ring of stones, the way they do for a well." : "Two leaves, no longer than your fingernail. Everything else in here has been dead for centuries, and nobody told it.",
       { menu: s.bloom ? ["seeds"] : undefined },
     ),
     thing(
@@ -188,13 +193,13 @@ export const THINGS: Partial<Record<number, Make>> = {
         [38, 120, 68, 112],
         [246, 320, 92, 142],
       ],
-      s.bloom ? "You put your hand into the earth, and it comes out black. There are people who've lived their whole lives on Arrakis and never seen that." : s.growing ? "Hundreds of small green hairs, in rows. They came up in rows: somebody sowed these, and never saw them." : "Grey soil, and dead wood as light as paper. It's not sand, though. They brought it here from another world, in sacks.",
-      { menu: s.bloom ? ["seeds"] : undefined },
+      s.bloom ? "You put your hand into the earth, and it comes out black. There are people who've lived their whole lives on Arrakis and never seen that." : s.growing ? "Hundreds of small green hairs, in rows. They came up in rows: somebody sowed these, and never saw them." : s.beds ? "Dark, and combed as straight as cloth. You could put your finger on the place where every seed will go." : "Grey soil with a crust of salt on it, and dead wood as hard as wire. It's not sand, though. They brought it here from another world, in sacks.",
+      { menu: s.bloom ? ["seeds"] : ["beds", "callTroop"] },
     ),
-    thing("basin", s.bloom ? "the pool" : "the basin", [[102, 276, 78, 103]], s.bloom ? "Lilies. On Arrakis. You look at them for a while, and then you look round to see whether anybody saw your face." : s.growing ? "There's a hand's breadth of water in it, and the sky is in the water." : "Dry, and cracked like the floor of a sea. It was one, for a few dozen fish."),
+    thing("basin", s.bloom ? "the pool" : "the basin", [[102, 276, 78, 103]], s.bloom ? "Lilies. On Arrakis. You look at them for a while, and then you look round to see whether anybody saw your face." : s.growing ? "There's a hand's breadth of water in it, and the sky is in the water." : s.beds ? "Swept, down to the stone. They found four fish hooks in the sand, and passed them round, and nobody could say what they were for." : "Dry, and cracked like the floor of a sea. It was one, for a few dozen fish."),
     thing("pillar", "the pillar with the pipe", [[160, 202, 0, 92]], s.bloom || s.growing ? "The water climbs up it from the cistern. Put your ear to the pipe and it sounds like somebody talking in the next room." : "The second pipe comes up here from the cistern, and it's as dry as the rest."),
     thing("dome", "the glass roof", [[62, 300, 0, 46]], s.bloom ? "It's raining. It takes you a moment to understand that: the glass is wet on the inside, and it's raining." : "The dune lies on it with its whole weight. The sand has scoured the glass so blind that the light comes through like honey."),
-    s.bloom ? thing("fall", "the waterfall", [[230, 278, 36, 90]], "They built that for no reason at all, except to hear it.") : thing("terraces", "the terraces", [[206, 316, 34, 82]], s.growing ? "A thin thread of water finds its way down from step to step, and wherever it has been there's a line of green." : "Steps, for plants to climb. The sand has gone up them instead."),
+    s.bloom ? thing("fall", "the waterfall", [[230, 278, 36, 90]], "They built that for no reason at all, except to hear it.") : thing("terraces", "the terraces", [[206, 316, 34, 82]], s.growing ? "A thin thread of water finds its way down from step to step, and wherever it has been there's a line of green." : s.beds ? "Steps, for plants to climb. There are strings along every one of them now." : "Steps, for plants to climb. The sand has gone up them instead."),
   ],
   // ---- under the worm hall ----
   [ROOM.machine]: (s) =>
@@ -417,7 +422,11 @@ export const THINGS: Partial<Record<number, Make>> = {
     thing("tubs", "the troughs", [[100, 230, 83, 105]], "They washed in here, and let the water run away down a hole in the floor. The Fremen who hear of it won't believe you, and then they won't sleep."),
   ],
   [ROOM.crossing]: (s) => [
-    way("left", "the way to the left", [0, 48, 42, 110]),
+    s.tower
+      ? way("left", "the way to the left", [0, 48, 42, 110])
+      : way("left", "the barricade", [0, 68, 48, 114], "Lockers, crates, half of a door. It's good work, for people in a hurry. The gun in the slot follows you.", { menu: ["takeTower", "callTroop"] }),
+    !s.tower && thing("light", "the light behind it", [30, 68, 66, 88], "Hard and white, and it doesn't flicker. They brought that with them. It's the only new thing in the whole station.", { menu: ["takeTower", "callTroop"] }),
+    !s.tower && thing("shots", "the burnt places on the wall", [218, 248, 66, 98], "Three of them, at the height of a man's chest. They're not old. Whoever they were meant for bent down at the right moment, or didn't."),
     way("up", "the way ahead", [128, 192, 56, 108]),
     way("right", "the way to the right", [272, 320, 42, 110]),
     thing("lantern", "the lantern", [[150, 170, 28, 56]], s.west ? "Empty. It still swings a little, and there's still no wind." : "There's something in the glass. You'd have to see it to get it out.", { act: "find-lantern" }),

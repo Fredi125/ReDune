@@ -4,6 +4,8 @@ import { CHARACTER_NAMES, EQUIPMENT_FLAGS, GAME_STAGES, NEVER_FOUND, SIETCH_STAT
 import type { Troop } from "../codecs/save";
 import { downloadBytes, hex, LoadBar, NumberField, Panel, Tag } from "./shared";
 import { GameMemory } from "../engine/memory";
+import { SLOT } from "../engine/spareSlot";
+import { hasStation, startStationOver } from "../engine/station";
 import { location } from "../engine/world";
 import { revealPlace, storyPlace } from "../engine/story";
 import { useIncoming, useOpenIn } from "./routing";
@@ -305,6 +307,16 @@ export function SaveEditor() {
                               </div>
                             );
                           })()}
+                        {sietchSel + 1 === SLOT && hasStation(new GameMemory(sav.data)) && (
+                          <div className="col" style={{ gap: 2 }}>
+                            <button className="btn" onClick={() => edit((sv) => startStationOver(new GameMemory(sv.data)))} data-testid="save-station-over">
+                              Start the old station over
+                            </button>
+                            <span className="small muted">
+                              Sand in the hall, no power, nothing found: as nobody has touched it yet. Its place on the map, the troops there and their equipment stay.
+                            </span>
+                          </div>
+                        )}
                         <div className="row">
                           <NumberField label="Spice amt" value={s.spice_amount} max={255} onChange={(v) => edit((sv) => sv.setSietchField(sietchSel, "spice_amount", v))} style={{ width: 100 }} />
                           <NumberField label="Density" value={s.spice_density} max={255} onChange={(v) => edit((sv) => sv.setSietchField(sietchSel, "spice_density", v))} style={{ width: 100 }} />

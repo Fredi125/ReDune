@@ -2,7 +2,8 @@
  * The old station's floor plan as you know it (engine/stationLayout.ts
  * `stationPlan`), once the plan from the records office is in your hands: the
  * rooms you've been in (brighter with their lamps on), the ways you've seen
- * and not taken, the shut doors.
+ * and not taken, the shut doors, each with a small sign for what it wants
+ * (game/gateIcons.ts) and in words under the pointer.
  * Over the game's picture in both tabs, folded away with a click. What's
  * behind it can still be pointed at and clicked (`under`): the plan passes
  * it on, and fades while there's something there.
@@ -11,7 +12,9 @@ import { useMemo } from "react";
 import type { GameMemory } from "../engine/memory";
 import { hasPlan, ROOM_NAMES, stationRoom } from "../engine/station";
 import { roomLit } from "../engine/stationBoard";
+import { type GateKind, shutWays } from "../engine/stationGates";
 import { isDeepRoom, STATION_PLAN, stationPlan } from "../engine/stationLayout";
+import { cssColour, SIGN_SIZE, signColour, signPixels } from "../game/gateIcons";
 
 /** A room's size, and from one to the next. */
 const W = 20;
@@ -64,21 +67,15 @@ export function StationPlan(props: { mem: GameMemory; rev: unknown; open: boolea
         under?.click(e);
       }}
     >
-      <svg width={w} height={h} viewBox={`0 0 ${w} ${h}`} style={{ display: "block", maxWidth: "100%" }}>
-        {plan.ways.map((way) => {
+      <svg width={w} height={h} viewBox={`0 0 ${w} ${h}`} style={{ display: "block", maxWidth: "100%", overflow: "visible" }}>
+        {plan.ways.filter((way) => !way.shut).map((way) => {
           const [ax, ay] = STATION_PLAN[way.from];
           const [bx, by] = STATION_PLAN[way.to];
           const a = at(ax, ay);
           const [sx, sy] = [Math.sign(bx - ax), Math.sign(by - ay)];
-          // from the edge of one room to the edge of the other; a shut door only a bar at the edge
+          // from the edge of one room to the edge of the other
           const p = { x: a.x + (sx * W) / 2, y: a.y + (sy * H) / 2 };
           const q = { x: a.x + sx * (DX - W / 2), y: a.y + sy * (DY - H / 2) };
-          if (way.shut)
-            return (
-              <line key={`${way.from}-${way.to}`} data-testid={`plan-door-${way.from}-${way.to}`} x1={p.x + sx * 2 - sy * 4} y1={p.y + sy * 2 - sx * 4} x2={p.x + sx * 2 + sy * 4} y2={p.y + sy * 2 + sx * 4} stroke="#d2603a" strokeWidth={2}>
-                <title>a shut door</title>
-              </line>
-            );
           return (
             <g key={`${way.from}-${way.to}`}>
               <line x1={p.x} y1={p.y} x2={q.x} y2={q.y} stroke="#b08a4a" strokeWidth={3} />
@@ -112,6 +109,14 @@ export function StationPlan(props: { mem: GameMemory; rev: unknown; open: boolea
             </g>
           );
         })}
+        {/* the shut doors last, over the rooms' edges */}
+        {plan.ways.filter((way) => way.shut).map((way) => {
+          const [ax, ay] = STATION_PLAN[way.from];
+          const [bx, by] = STATION_PLAN[way.to];
+          const a = at(ax, ay);
+          const shut = shutWays(mem, way.from).find((s) => s.to === way.to) ?? null;
+          return <PlanDoor key={`${way.from}-${way.to}`} id={`${way.from}-${way.to}`} x={a.x + (Math.sign(bx - ax) * DX) / 2} y={a.y + (Math.sign(by - ay) * DY) / 2} shut={shut} />;
+        })}
       </svg>
       <div className="station-plan-foot">
         <span data-testid="station-plan-here">{name(here)}</span>
@@ -127,6 +132,19 @@ export function StationPlan(props: { mem: GameMemory; rev: unknown; open: boolea
         </button>
       </div>
     </div>
+  );
+}
+
+/** A shut door, half way between its two rooms: the sign of what it wants on a small plate. */
+function PlanDoor({ id, x, y, shut }: { id: string; x: number; y: number; shut: { kind: GateKind; why: string } | null }) {
+  const c = shut ? cssColour(signColour(shut.kind)) : "#d2603a";
+  const [px, py] = [Math.round(x - SIGN_SIZE / 2), Math.round(y - SIGN_SIZE / 2)];
+  return (
+    <g data-testid={`plan-door-${id}`} data-kind={shut?.kind ?? ""}>
+      <title>{shut ? `shut: ${shut.why}` : "a shut door"}</title>
+      <rect x={px - 1.5} y={py - 1.5} width={SIGN_SIZE + 3} height={SIGN_SIZE + 3} rx={1.5} fill="#160d06" stroke="#d2603a" strokeWidth={1} />
+      {shut && signPixels(shut.kind).map(([i, j]) => <rect key={`${i},${j}`} x={px + i} y={py + j} width={1.05} height={1.05} fill={c} />)}
+    </g>
   );
 }
 

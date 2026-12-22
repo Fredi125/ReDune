@@ -287,20 +287,22 @@ export function QuestScreen(props: {
 }
 
 /** A few words in a strip of the bubble, `scale` screen pixels for one of the game's. With `onClick` a button. */
+/** The lines of a label's words, and its size in the game's pixels. */
+export function labelSize(font: GameFont, text: string, most = 300): { lines: number[][]; w: number; h: number } {
+  const words = bubbleCodes(text).reduce<number[][]>((a, c) => (c === 0x20 ? a.push([]) : a[a.length - 1].push(c), a), [[]]);
+  const out: number[][] = [];
+  for (const word of words) {
+    const l = out[out.length - 1];
+    if (l && textWidth(font, [...l, 0x20, ...word]) <= most - 8) l.push(0x20, ...word);
+    else out.push([...word]);
+  }
+  return { lines: out, w: Math.max(...out.map((l) => textWidth(font, l))) + 8, h: out.length * (font.height + 1) + 5 };
+}
+
 export function BubbleLabel(props: { art: QuestArt; palette: Map<number, RGB>; text: string; scale: number; width?: number; style?: React.CSSProperties; onClick?: () => void; testid?: string; title?: string }) {
   const { art, palette, text, scale } = props;
   const ref = useRef<HTMLCanvasElement>(null);
-  const most = props.width ?? 300;
-  const { lines, w, h } = useMemo(() => {
-    const words = bubbleCodes(text).reduce<number[][]>((a, c) => (c === 0x20 ? a.push([]) : a[a.length - 1].push(c), a), [[]]);
-    const out: number[][] = [];
-    for (const word of words) {
-      const l = out[out.length - 1];
-      if (l && textWidth(art.small, [...l, 0x20, ...word]) <= most - 8) l.push(0x20, ...word);
-      else out.push([...word]);
-    }
-    return { lines: out, w: Math.max(...out.map((l) => textWidth(art.small, l))) + 8, h: out.length * (art.small.height + 1) + 5 };
-  }, [art, text, most]);
+  const { lines, w, h } = useMemo(() => labelSize(art.small, text, props.width), [art, text, props.width]);
   useEffect(() => {
     if (!ref.current) return;
     paint(ref.current, palette, (put) => {

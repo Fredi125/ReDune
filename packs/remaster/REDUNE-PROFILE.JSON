@@ -407,6 +407,11 @@
       "updated": "2026-12-22T03:36:18.809Z"
     },
     {
+      "path": "HD/STATION/CONTROLON.JPG",
+      "from": "rooms",
+      "updated": "2026-12-22T22:26:00.000Z"
+    },
+    {
       "path": "HD/STATION/CORRIDOR.PNG",
       "from": "rooms",
       "updated": "2026-12-22T03:48:57.107Z"
@@ -415,6 +420,11 @@
       "path": "HD/STATION/CORRIDORON.PNG",
       "from": "rooms",
       "updated": "2026-12-22T05:42:04.000Z"
+    },
+    {
+      "path": "HD/STATION/CORRIDORSAND.JPG",
+      "from": "rooms",
+      "updated": "2026-12-22T22:26:00.000Z"
     },
     {
       "path": "HD/STATION/CRAWLER.JPG",
@@ -440,6 +450,11 @@
       "path": "HD/STATION/CROSSING.JPG",
       "from": "rooms",
       "updated": "2026-12-22T05:56:14.000Z"
+    },
+    {
+      "path": "HD/STATION/CROSSINGHELD.JPG",
+      "from": "rooms",
+      "updated": "2026-12-22T22:26:00.000Z"
     },
     {
       "path": "HD/STATION/CROSSINGON.JPG",
@@ -514,6 +529,11 @@
       "updated": "2026-12-22T04:08:22.590Z"
     },
     {
+      "path": "HD/STATION/GARDENTENDED.JPG",
+      "from": "rooms",
+      "updated": "2026-12-22T22:26:00.000Z"
+    },
+    {
       "path": "HD/STATION/GATE.JSON",
       "updated": "2026-12-21T22:20:13.335Z"
     },
@@ -522,14 +542,19 @@
       "updated": "2026-12-21T22:20:13.335Z"
     },
     {
+      "path": "HD/STATION/GATECLEAR.JPG",
+      "from": "rooms",
+      "updated": "2026-12-22T22:26:00.000Z"
+    },
+    {
       "path": "HD/STATION/GATEON.JPG",
       "from": "rooms",
-      "updated": "2026-12-22T05:56:14.000Z"
+      "updated": "2026-12-22T22:26:00.000Z"
     },
     {
       "path": "HD/STATION/GATEOPEN.JPG",
       "from": "rooms",
-      "updated": "2026-12-22T05:56:14.000Z"
+      "updated": "2026-12-22T22:26:00.000Z"
     },
     {
       "path": "HD/STATION/GLASS.JPG",
@@ -744,6 +769,11 @@
       "updated": "2026-12-21T22:20:13.335Z"
     },
     {
+      "path": "HD/STATION/SHAFTGUNS.JPG",
+      "from": "rooms",
+      "updated": "2026-12-22T22:26:00.000Z"
+    },
+    {
       "path": "HD/STATION/SHAFTON.JPG",
       "from": "rooms",
       "updated": "2026-12-22T05:56:14.000Z"
@@ -817,6 +847,11 @@
       "path": "HD/STATION/VAULT.PNG",
       "from": "rooms",
       "updated": "2026-12-22T04:41:43.945Z"
+    },
+    {
+      "path": "HD/STATION/VAULTSLEEP.JPG",
+      "from": "rooms",
+      "updated": "2026-12-22T22:26:00.000Z"
     },
     {
       "path": "HD/STATION/WALLWAY.JPG",

@@ -5,7 +5,8 @@
  * put them, talk to them with the game's own dialogue table, conditions and
  * phrases, and save back in the game's own format.
  */
-import { ensureStation, ROOM_NAMES, roomsWork, stationDo, stationFound, stationInView, stationRumour, stationSeen, stationVisit, stationWalked, TALKERS, type StationChoice, type StationVisit } from "../engine/station";
+import { isGateChoice, shutWays } from "../engine/stationGates";
+import { choiceLine, ensureStation, ROOM_NAMES, roomsWork, stationDo, stationFound, stationInView, stationRoom, stationRumour, stationSeen, stationVisit, stationWalked, TALKERS, type StationChoice, type StationVisit } from "../engine/station";
 import { gatewayFrom, leadsOn, spotAt, stationSpots, type StationSpot } from "../engine/stationSpots";
 import { eventSpots, type MeetingSpot, meetingSpotAt, squareSpots } from "../engine/meetingSpots";
 import { keepFind, type StationWorld } from "../engine/robot";
@@ -1158,6 +1159,19 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
     const way = roomInfo(mem)?.ways[d];
     if (way?.kind === "outside") {
       if (travel) desertStep(stepOut(ctx(), travel.map, way.exit, walkRef.current, rules), true);
+      return;
+    }
+    // a shut door of the old station: what's in the way, and what the room has for it
+    const at = stationRoom(mem);
+    const shut = at === null ? null : shutWays(mem, at).find((w) => w.way === d);
+    if (shut) {
+      const v = stationVisit(mem, events.rules.station, events.rules.charisma, stationWorld());
+      const words = `${shut.why.replace(/^./, (c) => c.toUpperCase())}.`;
+      setTalk(null);
+      setLog([{ who: `The way ${d}`, text: words }]);
+      tell(words);
+      setMenu(v?.choices.some((c) => isGateChoice(c.id)) ? { kind: "station" } : { kind: "walk" });
+      setMenuPageNo(0);
       return;
     }
     const r = tryWalk(texts.cf, mem, d, phraseText, (slot) => keepLog(slot));
@@ -2412,11 +2426,11 @@ export function PlayRuntime({ active = true }: { active?: boolean }) {
         : menu.kind === "talk"
           ? talkMenu(mem, menu.id).map((e) => strItem(e, () => runEntry(e)))
           : menu.kind === "station" && station
-            ? pageItems([...station.choices.map((c) => textItem(c.action, () => stationChoice(c), !!c.blocked, itemWords({ ...c, text: c.action }))), textItem("LEAVE IT", () => setMenu({ kind: "walk" }))])
+            ? pageItems([...station.choices.map((c) => textItem(choiceLine(c), () => stationChoice(c), !!c.blocked, itemWords({ ...c, text: c.action }))), textItem("LEAVE IT", () => setMenu({ kind: "walk" }))])
           : menu.kind === "mixer"
             ? MIXER_MENU.map((e) => strItem(e, () => runEntry(e)))
             : station
-              ? pageItems([textItem("LOOK ROUND", lookRound), ...walkMenu(mem, { freeOrnithopters: can?.ok ? 1 : 0 }).map((e) => strItem(e, () => runEntry(e)))])
+              ? pageItems([textItem("LOOK ROUND", lookRound), ...station.choices.filter((c) => isGateChoice(c.id) && c.id !== "callTroop").map((c) => textItem(choiceLine(c), () => stationChoice(c), !!c.blocked, itemWords({ ...c, text: c.action }))), ...walkMenu(mem, { freeOrnithopters: can?.ok ? 1 : 0 }).map((e) => strItem(e, () => runEntry(e)))])
               : menuPage(walkMenu(mem, { freeOrnithopters: can?.ok ? 1 : 0 }), menuPageNo).lines.map((e) => strItem(e, () => runEntry(e)));
   const panelView =
     mem && p

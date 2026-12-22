@@ -1007,16 +1007,17 @@ version 5 the rooms sat in the saved bytes, and sixteen filled them.)
 
 | Offset | Size | What |
 |---|---|---|
-| 0xBC06 | 3 | "RS", version 6 |
+| 0xBC06 | 3 | "RS", version 7 |
 | 0xBC09 | 6 | rooms whose page was read (a bit each, room 1's first) |
 | 0xBC0F | 8 | the west wing's tiny finds (a bit each, `FINDS` in `stationWest.ts`) |
-| 0xBC17 | 2 | the west wing: 1 the west line, 2 the sand dug through, 4 the far tower's key, 8 Wen laid to rest, 0x10 the lamp lit, 0x20 the old call off, 0x40 the little makers released, 0x80 the crawler dug out |
+| 0xBC17 | 2 | the west wing: 1 the west line, 2 the sand dug through, 4 the far tower's key, 8 Wen laid to rest, 0x10 the lamp lit, 0x20 the old call off, 0x40 the little makers released, 0x80 the crawler dug out; and what people opened (the gates below): 0x100 the hall, 0x200 the near tower, 0x400 the shaft's guns, 0x800 the storm masts, 0x1000 the garden's beds, 0x2000 the vault's mist |
 | 0xBC19 | 1 | how far the mouse is on its way |
 | 0xBC1A | 4 | hours when the signal room and the lamp are ready again |
 | 0xBC1E | 6 | rooms you've set foot in (a bit each): the plan |
 | 0xBC24 | 1 | rooms in use again: 1 the stove, 2 the mess hall, 4 the infirmary, 8 the drill floor, 0x10 the seed school, 0x20 the chart room, 0x40 medicines picked, 0x80 the papers being sorted |
 | 0xBC25 | 6 | the day the rooms' good was counted up to (+ 1), and the hours when Paul can sit down with them again and the papers are sorted |
-| 0xBC2B | 46 | free |
+| 0xBC2B | 2 | the hour your people will have another go after a try that went wrong |
+| 0xBC2D | 44 | free |
 | 0xBC59 | 1 | flags: 1 power, 2 seeker gone, 4 crates, 8 logbook, 0x10 vault open, 0x20 shutter, 0x40 ornithopter mended, 0x80 garden in flower |
 | 0xBC5A | 2 | free (the rooms read, until version 5) |
 | 0xBC5C | 1 | two bits each: the vault's sign; what was taken from it; the worm's teeth (1 taken, 2 laid to rest); the machine (1 used, 2 sealed, 3 broken) |
@@ -1031,6 +1032,13 @@ Older saves are brought up to date as they're opened, in either tab,
 wherever Paul is (`update`), and what was done stays done: version 1 had
 nine rooms, version 2 twelve, versions 3 to 5 sixteen, with the gate hall as
 room 2, 4 and 3. Whoever stood in a room whose number changed is still in it.
+Version 6 had hardly a door shut: what somebody has *done* there stays done,
+and the gates it takes to have done it are open (`gatesFromPast`: anything
+done or taken digs the hall out, something from behind the near tower takes
+the tower, the stairs or the teeth silence the guns, …); rooms Paul only
+walked through open none. Every shut door is shut from one side only, so
+nobody is locked in. To try the gates on a station that has been explored:
+Save editor → Sietches → Celimyn-Tuek → **Start the old station over** (`startStationOver`).
 
 So everything done there goes with the save, and loading an older one brings
 the older station back. In plain DOSBox, without our tool, DS:0x1402 is the
@@ -1055,8 +1063,8 @@ EXE's and the rooms are a sietch's caves; nothing else changes.
                                   43 Den                       42 Buttress
 ```
 
-(═ shut at first; from the dark passage a chute drops into the crawler bay,
-one way.)
+(═ shut by something of the wing's own; the other shut doors are below. From
+the dark passage a chute drops into the crawler bay, one way.)
 
 **Three rooms have the numbers they have**, because the game does something of
 its own in every sietch room of that number:
@@ -1091,7 +1099,8 @@ sietch, or told of by people met in the desert (`stationRumour`, once). On
 foot only with a pack's longer walks (WORLD/DESERT.JSON): the original's
 steps never leave the place you came from. Its store is empty at first.
 
-* **Gate hall.** The steel door ahead opens once the generator runs. LOOK
+* **Gate hall.** Full of sand until a troop digs it out (the gates, below).
+  The steel door ahead opens once the generator runs. LOOK
   AT THE PLATE (what it's like says what became of the machine); under the
   fallen wall plate a satchel: 1–2 bulbs and a warning, once.
 * **The west corridor** leads from the gate hall to the quarters, and up and
@@ -1216,10 +1225,61 @@ DOSBox) are made up for, three at most. EVENTS.JSON `station.rooms`: `spice`,
 `meals`, `sort`, `seeds`. The board in the quarters lists the rooms that are
 left, the map's card those in use.
 
+**The gates** (`engine/stationGates.ts`). Paul finds the door, the hall, the
+corridor and the quarters; the other 40 rooms want something first, and
+nearly always people.
+
+| What's shut | What it wants | The choice |
+|---|---|---|
+| the hall's way right and the corridor's two stairs: the hangar, the cistern, the near half of the west wing | sand: a troop, `crew` (30) men in all | DIG OUT THE HALL |
+| the gallery, the weather room | power: the generator (hangar) | A HARVESTER'S / ORNITHOPTER'S CELL |
+| the gate at the gallery's end, and everything below it | the main line (hangar), once the hunter-seeker is gone | COUPLE THE MAIN LINE |
+| the near tower, and the far half of the wing behind it | fighters: the crew of a Harkonnen ornithopter holds it | TAKE THE TOWER (army, sure at 32) |
+| the shaft's stairs | fighters: the main line has woken two old guns, pointing down | SILENCE THE GUNS (army, 48) |
+| the storm shutter, LEAN ON A STORM, READ THE SANDS | people who know plants and weather: every needle says storm | SET THE MASTS (ecology, 32) |
+| the garden's water | the beds are salt and dead roots | WORK THE BEDS (ecology, 48) |
+| the vault's crates | a mist that keeps the seeds asleep, and whoever breathes it | DRAW OFF THE MIST (ecology, 63) |
+
+The last five are **tried** (`gateTry`), by the troop there with at least
+`crew` men that's best at it. How often it works is in the menu ("SET THE
+MASTS  59 %"), and who goes, with what, and what it costs if it goes wrong
+in the bubble while the pointer is on it: `least` (25) % with next to no skill
+up to 100 % at the gate's own skill (+0x17 army, +0x18 ecology; a troop with
+none at all can't try), + 5 for krys knives, 10 for laser guns, 15 for
+weirding modules, 10 each for Gurney and Stilgar with Paul; for plants + 10
+for bulbs and 10 for Chani. **A failure** costs that troop 10–20 % of its men
+(never the last one) and every troop there 8 motivation (`motivationDown`,
+the game's own, with its floor of 4), and nobody tries anything again that
+day. A success teaches them (+ 2 skill); the tower also leaves 1–2 laser guns
+in the station's store and the guns 2.
+
+SEND FOR DIGGERS / FIGHTERS / PLANTERS (`troopFor`): when nobody there can do
+it, or somebody better could come, the best trained troop Paul can reach
+(for digging the closest) is sent with the game's own order (loc_084A6,
+`sendTroop`), with its odds and the hours it needs in the bubble; nobody who's
+fighting, spying or prospecting.
+
+What's shut says so (`shutWays`: sand, power, fighters, plants or something
+to find, and in words). Walking into it: in the Play tab the bubble says
+what's in the way and the menu opens on what to do about it; in the original
+a shut door leads back into its own room, which leaves DS:0x0B = DS:0x0D, and
+the note over the picture says it. On the plan each shut door has the sign of
+what it wants (`game/gateIcons.ts`). **What comes next** (`trails`): the way
+down, the garden, the vault and the west wing, each one step at a time and
+only once you've seen its start; the board lists them, the strip shows the one
+of the room you're in (in the west wing the wing's, else the way down).
+
+EVENTS.JSON `station.gates`: `tower`, `guns`, `masts`, `beds`, `air` (the
+skill that makes it sure; 0 = always), `least`, `lost` [from, to] %, `morale`,
+`rest` (days). Checked with `test/stationGates.test.ts`, in the Play tab at
+every gate and in the Game tab with a stand-in for the original (a troop sent
+for, the hall dug out and the game's room table with it, the tower lost once
+and taken the day after).
+
 **The status board** (`engine/stationBoard.ts`, `game/boardRender.ts`,
 `ui/StationBoard.tsx`; both tabs, over the room and never in the way of the
 compass). A strip at the bottom right shows the power lines, how many things
-are ready anywhere, and the instruments of the room you're in; ▾ folds it to
+are ready anywhere, the instruments of the room you're in and what comes next; ▾ folds it to
 its first line (remembered in the browser). A click on it opens the whole
 board: the upper level, the levels below and the west wing, a line per
 instrument with its lamp (dark = off or in need of something, amber = waiting
@@ -1309,6 +1369,7 @@ Paul isn't inside. The numbers, WORLD/EVENTS.JSON `station`:
     "water": [20, 35], "pump": 3, "jam": 2, "vault": { "atomics": 1, "weirding": 3, "bulbs": 10 },
     "storm": [15, 30], "weather": 4, "waterings": 3, "bulbs": [4, 6], "seeds": 4,
     "satchel": [1, 2], "climb": 79, "teeth": [3, 5], "blue": [20, 40], "victory": [40, 60], "ask": 5, "asks": 3, "morale": 15,
+    "gates": { "tower": 32, "guns": 48, "masts": 32, "beds": 48, "air": 63, "least": 25, "lost": [10, 20], "morale": 8, "rest": 1 },
     "crew": 30, "flood": [30, 50], "field": 30, "feed": 2, "worm": 25, "work": 2,
     "press": { "harvester": 400, "ornithopter": 1000, "laser": 400, "weirding": 800 },
     "robot": { "search": [3, 4], "fortress": [4, 5], "water": 2, "trips": 5, "seen": 20, "grudge": 5, "seeds": 10,
@@ -1323,12 +1384,16 @@ DS0–DS4), so its pictures go over those, in a set of files of their own
 nobody painted takes a room of the profile with its shape, drained and
 rusted. All twelve caves of a sietch are taken, so a room that looks
 different later keeps its section byte and gets another file
-(`StationLook`): GATEON, QUARTERSON, CISTERNON and HANGARON once the
+(`StationLook`): GATECLEAR (the hall dug out), CORRIDORSAND, CROSSINGHELD,
+SHAFTGUNS and VAULTSLEEP (until somebody has opened them), CONTROLON (the
+storm masts set) and GARDENTENDED (the beds worked), which only show when
+they're painted; GATEON, QUARTERSON, CISTERNON and HANGARON once the
 generator runs; GALLERYON, SHAFTON, WORMHALLON, GLASSON, GLOBEON and
 MOULDSON once the main line is coupled; GATEOPEN and GALLERYOPEN once the
 machine was used, MACHINEBROKEN, ROBOTAWAKE, ROBOTGONE (the workshop while
 the robot is out). Until they're painted they're
-made from the room's own picture (`pictureFor`): its lamps are lit
+made from the room's own picture (`pictureFor`; GATEON and GATEOPEN from
+GATECLEAR's if there is one): its lamps are lit
 (`lightPixels`: each has a place, a reach and a colour; what's near gets
 brighter in that colour, the corners stay dark), and `openPlate` draws the
 hatch open. From 1 to 4 steps away there's a picture each (STEP1–STEP4; NEAR

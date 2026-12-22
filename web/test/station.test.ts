@@ -55,7 +55,7 @@ import { keepFind, robotState, squaresTo, type StationWorld } from "../src/engin
 import { type QuestLog as QuestLogType, parseSpotKey, QuestLog, spotShown } from "../src/engine/footMap";
 import { footMapNow, spotsNow } from "../src/engine/encounters";
 import { FootMaps } from "../src/engine/footMap";
-import { isDeepRoom, isWestRoom, opensLater, roomsNextTo, STATION_NEW_ROOMS, STATION_PLAN, STATION_ROOMS, STATION_ROOMS_DS, STATION_ROOMS_FREE, stationPlan, stationRoomRecord, stationRoomTable } from "../src/engine/stationLayout";
+import { isDeepRoom, isWestRoom, opensLater, F2_MAIN, raise2, raiseWest, roomsNextTo, STATION_NEW_ROOMS, STATION_PLAN, STATION_ROOMS, STATION_ROOMS_DS, STATION_ROOMS_FREE, stationPlan, stationRoomRecord, stationRoomTable, W_AIR, W_BEDS, W_GUNS, W_HALL, W_MASTS, W_TOWER } from "../src/engine/stationLayout";
 import { trainable } from "../src/engine/council";
 import { loadSpriteFile } from "../src/codecs/sprite";
 import { mapMarkers, type MapMarker } from "../src/engine/globe";
@@ -138,6 +138,8 @@ const read = (f: string) => new Uint8Array(readFileSync(f));
 console.log("The old testing station (Celimyn-Tuek):");
 
 const R = DEFAULT_STATION;
+/** what people open: open here (test/stationGates.test.ts is about opening it) */
+const GATES = W_HALL | W_TOWER | W_GUNS | W_MASTS | W_BEDS | W_AIR;
 const deeds = DEFAULT_EVENTS.charisma;
 /** always the same draw */
 const rng = (v: number) => ({ rand: () => v });
@@ -241,6 +243,7 @@ if (!existsSync(stilgar) || !["MAP.HSQ", "TABLAT.BIN", "CONDIT.HSQ"].every((f) =
     const ctx = makeCtx(condit, mem, () => "");
     enterAt(ctx, m, mem.u16(l.ds + 2), (mem.u16(l.ds + 4) << 16) >> 16);
     // nobody follows: their lines would hold the walk up
+    raiseWest(mem, GATES);
     return { mem, map: m };
   };
   const go = (mem: GameMemory, ...dirs: Dir[]) => {
@@ -353,7 +356,7 @@ if (!existsSync(stilgar) || !["MAP.HSQ", "TABLAT.BIN", "CONDIT.HSQ"].every((f) =
     // the weather room and the garden
     ok("the weather room is up the stairs from the hangar, its shutter down", go(mem, "down", "right", "right") === ROOM.weather && go(mem, "right") === ROOM.weather);
     act(mem, "shutter");
-    ok("the shutter up, the garden is on the right", go(mem, "right") === ROOM.garden && roomInfo(mem)!.sectionByte === 0x76 && /0 of 3/.test(visit(mem).text));
+    ok("the shutter up, the garden is on the right", go(mem, "right") === ROOM.garden && roomInfo(mem)!.sectionByte === 0x76 && /second pipe down in the cistern/.test(visit(mem).text));
     walkTo(mem, ROOM.cistern);
     const g0 = mem.u8(0x29);
     const grows = [stationState(mem)!];
@@ -407,7 +410,8 @@ if (!existsSync(stilgar) || !["MAP.HSQ", "TABLAT.BIN", "CONDIT.HSQ"].every((f) =
 
   // ---- down the shaft ------------------------------------------------------
   /** the station opened as far as the gallery (the seeker gone), Paul in the gallery */
-  const deep = () => {
+  /** the generator running, the seeker gone and, with `main`, the main line coupled: the way to the shaft */
+  const deep = (main = true) => {
     const { mem, map } = inside(1);
     for (const l of locations(mem)) if (l.kind < 0x20 && l.n !== SLOT) mem.set8(l.ds + 0x14, 9);
     // nobody with him, before the Water of Life, unless a check says so
@@ -417,6 +421,7 @@ if (!existsSync(stilgar) || !["MAP.HSQ", "TABLAT.BIN", "CONDIT.HSQ"].every((f) =
     act(mem, "harvester");
     go(mem, "left", "up");
     act(mem, "still");
+    if (main) raise2(mem, F2_MAIN);
     return { mem, map };
   };
   /** a character comes along (flag 0x40), or stays */
@@ -470,7 +475,7 @@ if (!existsSync(stilgar) || !["MAP.HSQ", "TABLAT.BIN", "CONDIT.HSQ"].every((f) =
         walkTo(mem, ROOM.cistern) === ROOM.cistern && /again in 2 days/.test(choice(mem, "pump")!.blocked ?? "") && /all the water/.test(choice(mem, "garden")!.blocked ?? "") === false,
       stationStatus(mem, R) ?? "",
     );
-    ok("…the vault it had emptied stays shut, and the way on leads to the shaft", walkTo(mem, ROOM.gallery) === ROOM.gallery && go(mem, "right") === ROOM.gallery && !choice(mem, "mouse") && !visit(mem).first && go(mem, "up") === ROOM.shaft && visit(mem).first);
+    ok("…the vault it had emptied stays shut, and the way on leads to the shaft, once the main line is coupled", walkTo(mem, ROOM.gallery) === ROOM.gallery && go(mem, "right") === ROOM.gallery && !choice(mem, "mouse") && !visit(mem).first && go(mem, "up") === ROOM.gallery && (raise2(mem, F2_MAIN), go(mem, "up")) === ROOM.shaft && visit(mem).first);
     // the second station's: twelve rooms, its state a byte or word each
     const second = (mem: GameMemory) => {
       ensureStation(mem, R, rng(1));
@@ -555,7 +560,7 @@ if (!existsSync(stilgar) || !["MAP.HSQ", "TABLAT.BIN", "CONDIT.HSQ"].every((f) =
 
   {
     const { mem } = deep();
-    ok("the hatch over the hangar opens with the power, the gallery goes on down once the seeker's gone", go(mem, "up") === ROOM.shaft && go(mem, "down") === ROOM.gallery && go(mem, "down", "right", "right") === ROOM.weather && go(mem, "left") === ROOM.hangar);
+    ok("the hatch over the hangar opens with the power, the gallery goes on down once the seeker's gone and the main line is on", go(mem, "up") === ROOM.shaft && go(mem, "down") === ROOM.gallery && go(mem, "down", "right", "right") === ROOM.weather && go(mem, "left") === ROOM.hangar);
     go(mem, "left");
     const plate = act(mem, "plate");
     const b0 = sum(mem, 0x1a);
@@ -604,10 +609,13 @@ if (!existsSync(stilgar) || !["MAP.HSQ", "TABLAT.BIN", "CONDIT.HSQ"].every((f) =
     const at0 = reach(now, ROOM.gate);
     ok("with everything open every room can be reached", reach(open, ROOM.outside).size === STATION_ROOMS);
     ok("wherever you get to, with every door shut or open, you get out again", [...at0].every((n) => reach(now, n).has(ROOM.outside)) && all.every((n) => reach(open, n).has(ROOM.outside)));
-    ok("at first the near half of the wing is open, dark: the steel door, the sand, the far tower's gate keep the rest", all.filter((n) => isWestRoom(n) && at0.has(n)).length === 17 && [ROOM.darkPassage, ROOM.lock, ROOM.lamp, ROOM.crawler, ROOM.stores].every((n) => !at0.has(n)), `${all.filter((n) => isWestRoom(n) && at0.has(n)).length} of 27 rooms`);
+    ok("the hall dug out and the tower taken, the near half of the wing is open, dark: the steel door, the sand, the far tower's gate keep the rest", all.filter((n) => isWestRoom(n) && at0.has(n)).length === 17 && [ROOM.darkPassage, ROOM.lock, ROOM.lamp, ROOM.crawler, ROOM.stores].every((n) => !at0.has(n)), `${all.filter((n) => isWestRoom(n) && at0.has(n)).length} of 27 rooms`);
+    const untouched = inside().mem;
+    untouched.set16(STATION_DS + 17, 0);
+    const shutNow = (n: number) => stationRoomRecord(untouched, n)!;
     ok(
       "the doors drawn dashed on the Rooms tab's plan are the ones a new station has shut",
-      all.every((n) => open(n).slice(1).every((to, i) => to < 1 || to > STATION_ROOMS || opensLater(n, to) === (now(n)[i + 1] !== to || (open(to).includes(n, 1) && now(to)[1 + ((i + 2) % 4)] !== n)))) && all.some((n) => roomsNextTo(n).some((to) => opensLater(n, to))),
+      all.every((n) => open(n).slice(1).every((to, i) => to < 1 || to > STATION_ROOMS || opensLater(n, to) === (shutNow(n)[i + 1] !== to || (open(to).includes(n, 1) && shutNow(to)[1 + ((i + 2) % 4)] !== n)))) && all.some((n) => roomsNextTo(n).some((to) => opensLater(n, to))),
     );
     ok("it's a labyrinth: ways round, dead ends, and one way that only goes down", (() => {
       const west = all.filter(isWestRoom);
@@ -661,7 +669,7 @@ if (!existsSync(stilgar) || !["MAP.HSQ", "TABLAT.BIN", "CONDIT.HSQ"].every((f) =
   }
   {
     // the second shift
-    const mem = wing((m) => (POWER(m), m.set16(STATION_DS + 17, 1)));
+    const mem = wing((m) => (POWER(m), m.set16(STATION_DS + 17, GATES | 1)));
     walkTo(mem, ROOM.farTower);
     const shut = go(mem, "up") === ROOM.farTower;
     walkTo(mem, ROOM.lockers);
@@ -737,7 +745,7 @@ if (!existsSync(stilgar) || !["MAP.HSQ", "TABLAT.BIN", "CONDIT.HSQ"].every((f) =
   }
   {
     // the tiny finds: each once, and it says what it was
-    const mem = wing((m) => (POWER(m), m.set16(STATION_DS + 17, 0xff), m.set8(STATION_DS + 19, MOUSE_WAY.length)));
+    const mem = wing((m) => (POWER(m), m.set16(STATION_DS + 17, GATES | 0xff), m.set8(STATION_DS + 19, MOUSE_WAY.length)));
     for (const l of near(mem)) mem.set8(l.ds + 0x1b, 0);
     let n = 0;
     const wrong: string[] = [];
@@ -792,7 +800,7 @@ if (!existsSync(stilgar) || !["MAP.HSQ", "TABLAT.BIN", "CONDIT.HSQ"].every((f) =
     walkTo(mem, ROOM.mess);
     const dead = why(mem, "places");
     const before = visit(mem).text;
-    mem.set16(STATION_DS + 17, 1 | 8);
+    mem.set16(STATION_DS + 17, GATES | 1 | 8);
     const cold = why(mem, "places");
     walkTo(mem, ROOM.kitchen);
     const alone = why(mem, "stove");
@@ -884,7 +892,7 @@ if (!existsSync(stilgar) || !["MAP.HSQ", "TABLAT.BIN", "CONDIT.HSQ"].every((f) =
     );
     ok("the map's card says what's in use", /in use: mess hall, infirmary, drill floor and seed school, the papers sorted in 3 days/.test(status), status);
     walkTo(mem, ROOM.quarters);
-    const listed = wing((m) => (POWER(m), m.set16(STATION_DS + 17, 1)));
+    const listed = wing((m) => (POWER(m), m.set16(STATION_DS + 17, GATES | 1)));
     walkTo(listed, ROOM.quarters);
     ok("the board in the quarters lists what could be lived in, until all of it is", /We could live here/.test(act(listed, "worklist")) && /mess hall, the infirmary/.test(act(listed, "worklist")) && !/We could live here/.test(act(mem, "worklist")));
     // nobody there: the rooms are empty, and say so
@@ -915,7 +923,7 @@ if (!existsSync(stilgar) || !["MAP.HSQ", "TABLAT.BIN", "CONDIT.HSQ"].every((f) =
   }
   {
     // work for a troop, and the tanks
-    const mem = wing((m) => (POWER(m), m.set16(STATION_DS + 17, 1)));
+    const mem = wing((m) => (POWER(m), m.set16(STATION_DS + 17, GATES | 1)));
     const from = locations(mem).find((l) => l.n !== SLOT && l.kind < 0x20 && trainable(mem, l)[0] === 0x8aa + 27 * (mem.u8(l.ds + 9) - 1))!;
     const id = mem.u8(from.ds + 9);
     const t = 0x8aa + 27 * (id - 1);
@@ -1024,7 +1032,7 @@ if (!existsSync(stilgar) || !["MAP.HSQ", "TABLAT.BIN", "CONDIT.HSQ"].every((f) =
 
   {
     // the station's work: a troop of yours there, and what it brought
-    const { mem } = deep();
+    const { mem } = deep(false);
     // (a troop moved there as the game does it: out of its sietch's list, into the station's, what it carries counted in the store)
     const from = locations(mem).find((l) => l.n !== SLOT && l.kind < 0x20 && trainable(mem, l)[0] === 0x8aa + 27 * (mem.u8(l.ds + 9) - 1))!;
     const id = mem.u8(from.ds + 9);
@@ -1122,7 +1130,7 @@ if (!existsSync(stilgar) || !["MAP.HSQ", "TABLAT.BIN", "CONDIT.HSQ"].every((f) =
 
   {
     // sent there with the game's own MOVE TROOP, and what it does there by the game's own hours
-    const { mem, map } = deep();
+    const { mem, map } = deep(false);
     act((go(mem, "down"), mem), "plate");
     const ctx = makeCtx(condit, mem, () => "");
     bindWorld(mem, map);
@@ -1315,6 +1323,7 @@ if (!existsSync(stilgar) || !["MAP.HSQ", "TABLAT.BIN", "CONDIT.HSQ"].every((f) =
     {
       // at home it does the men's work
       const { mem } = awake();
+      mem.set8(STATION_DS + 100, mem.u8(STATION_DS + 100) & ~F2_MAIN); // (a main line somebody cut again)
       mem.set8(SLOT_DS + 0x14, 1);
       mem.set8(SLOT_DS + 0x15, 1);
       go(mem, "left", "left", "down", "down", "down", "right");

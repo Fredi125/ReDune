@@ -75,6 +75,13 @@ export type StationSlot =
   | "MOULDS"
   | "ROBOT"
   | "GATEOPEN"
+  | "GATECLEAR"
+  | "CORRIDORSAND"
+  | "CROSSINGHELD"
+  | "SHAFTGUNS"
+  | "CONTROLON"
+  | "VAULTSLEEP"
+  | "GARDENTENDED"
   | "GALLERYOPEN"
   | "MACHINEBROKEN"
   | "ROBOTAWAKE"
@@ -114,6 +121,13 @@ export interface StationLook {
   crawler?: boolean;
   /** the garden has had its first water and isn't in flower yet */
   growing?: boolean;
+  /** what people opened (engine/stationGates.ts): the hall and the corridor's stairs dug out, the near tower taken, the shaft's guns gone, the storm masts set, the garden's beds worked, the vault's mist drawn off */
+  clear?: boolean;
+  tower?: boolean;
+  guns?: boolean;
+  masts?: boolean;
+  beds?: boolean;
+  air?: boolean;
   /** the rooms of the wing that are in use again (engine/stationUse.ts U_*), and whether a troop of yours is there: its people stand in them */
   used?: number;
   people?: boolean;
@@ -133,16 +147,26 @@ export const stationLook = (mem: GameMemory): Required<StationLook> => {
     dug: !!s?.dug,
     crawler: !!s?.crawler,
     growing: !!s?.growing,
+    clear: !!s?.hall,
+    tower: !!s?.tower,
+    guns: !!s?.guns,
+    masts: !!s?.masts,
+    beds: !!s?.beds,
+    air: !!s?.air,
     used: s?.used ?? 0,
     people: !!s?.people,
     room: stationRoom(mem) ?? 1,
   };
 };
 /** Two looks are the same when this is. */
-export const lookKey = (l: StationLook): string => [l.machine, l.robot ?? false, !!l.power, !!l.main, !!l.west, l.lamp ?? "wen", !!l.dug, !!l.crawler, !!l.growing, l.used ?? 0, !!l.used && !!l.people, l.room ?? 1].join();
+export const lookKey = (l: StationLook): string => [l.machine, l.robot ?? false, !!l.power, !!l.main, !!l.west, l.lamp ?? "wen", !!l.dug, !!l.crawler, !!l.growing, [l.clear, l.tower, l.guns, l.masts, l.beds, l.air].map((v) => (v ? 1 : 0)).join(""), l.used ?? 0, !!l.used && !!l.people, l.room ?? 1].join();
 
-/** When a room's later look is what you see. */
-export type StationWhen = { machine: 1 | 3 } | { robot: true | "away" } | { power: true } | { main: true } | { west: true } | { lamp: "rest" | "lit" } | { dug: true } | { crawler: true } | { growing: true } | { inUse: number };
+/**
+ * When a room's later look is what you see. A few of them are how you find it,
+ * until somebody has opened the way: `sanded`, `held`, `armed` (the main line
+ * has woken the guns), `asleep`.
+ */
+export type StationWhen = { machine: 1 | 3 } | { robot: true | "away" } | { power: true } | { main: true } | { west: true } | { lamp: "rest" | "lit" } | { dug: true } | { crawler: true } | { growing: true } | { inUse: number } | { clear: true } | { sanded: true } | { held: true } | { armed: true } | { asleep: true } | { masts: true } | { tended: true };
 
 /** A lamp: where it is, how far its light reaches (room pixels), how much brighter it makes what's next to it, its colour, and how big it is itself (0: only its light). */
 export type Lamp = readonly [x: number, y: number, reach: number, power: number, colour: keyof typeof LIGHT, size: number];
@@ -182,6 +206,8 @@ export interface StationSlotInfo {
   like?: { slot: StationSlot; flip: boolean; colour: number; light: number; tint: [number, number, number] };
   /** nothing in it that isn't in the picture it takes: painting it can wait */
   spare?: boolean;
+  /** the look it's made from until it's painted, when there's a picture of that one (else the room's own) */
+  base?: StationSlot;
   /** a later look that can't be made: the room stays as it was until it's painted */
   onlyPainted?: boolean;
   /** the same room, seen instead of that slot when the machine is in that state, once the robot is awake or out, or with the power or the main line on */
@@ -477,6 +503,7 @@ export const STATION_SLOTS: StationSlotInfo[] = [
     about: "the same hall, with one change: the round plate low on the right stands open like a hatch, and there's only blackness behind it",
     ways: STAYS,
     later: { of: "GATE", machine: 1 },
+    base: "GATECLEAR",
     powered: true,
     opens: { plate: [270, 289, 66, 104], lid: -1 },
   },
@@ -527,6 +554,80 @@ export const STATION_SLOTS: StationSlotInfo[] = [
     ways: STAYS,
     later: { of: "ROBOT", robot: "away" },
   },
+  // as you find it, and once people have been at work (engine/stationGates.ts)
+  {
+    slot: "CORRIDORSAND",
+    name: "West corridor, full of sand",
+    room: ROOM.corridor,
+    views: null,
+    section: section(ROOM.corridor),
+    where: "the corridor as you find it, until a troop has dug the hall out",
+    about: "the same corridor choked with sand: the desert has come down the stair in the far wall and filled its doorway almost to the top, and spreads out from it in a long smooth fan over the floor and along the foot of the wall, half way up the iron ribs; a narrow path stays free along the front of the picture, from the left edge to the right edge",
+    ways: STAYS,
+    later: { of: "CORRIDOR", sanded: true },
+    onlyPainted: true,
+  },
+  {
+    slot: "CROSSINGHELD",
+    name: "Crossing, the way to the tower held",
+    room: ROOM.crossing,
+    views: null,
+    section: section(ROOM.crossing),
+    where: "the crossing until your fighters have taken the near tower",
+    about: "the same crossing with the opening on the left edge blocked by a barricade as high as a man's chest: iron lockers on their sides, dented black metal crates, sandbags and a bent steel door, with one narrow slot in the middle, the muzzle of a gun in it, and a small hard blue-white field lamp behind it that throws its light across the floor; a few scorch marks on the wall opposite",
+    ways: STAYS,
+    later: { of: "CROSSING", held: true },
+    onlyPainted: true,
+  },
+  {
+    slot: "SHAFTGUNS",
+    name: "Shaft, the guns awake",
+    room: ROOM.shaft,
+    views: null,
+    section: section(ROOM.shaft),
+    where: "the shaft with the main line on, until your fighters have silenced the guns",
+    about: "the same shaft with its lamps lit and two old automatic guns awake on the rim, one on each side of the top of the stairs: squat drums of dark brass and iron on three short legs, each with one long thin barrel and a small red glowing eye, both pointing down into the pit and along the stairs, never at the viewer",
+    ways: STAYS,
+    later: { of: "SHAFT", armed: true },
+    base: "SHAFTON",
+    onlyPainted: true,
+  },
+  {
+    slot: "CONTROLON",
+    name: "Weather room, working",
+    room: ROOM.weather,
+    views: null,
+    section: section(ROOM.weather),
+    where: "the weather room once the storm masts are set, until the machine is broken",
+    about: "the same weather room with its instruments working again: the round dials glow from inside with soft amber light, their needles at different angles, small green and amber lamps burn along the switches, the dust is wiped off; in the windows the sky is clear, with a row of slim iron masts outside, and one small green lamp burns over the closed shutter on the right",
+    ways: STAYS,
+    later: { of: "CONTROL", masts: true },
+    onlyPainted: true,
+  },
+  {
+    slot: "VAULTSLEEP",
+    name: "Seed vault, the mist in it",
+    room: ROOM.vault,
+    views: null,
+    section: section(ROOM.vault),
+    where: "the vault until people who know plants have drawn the mist off",
+    about: "the same vault with a heavy pale blue-green mist lying on the floor from wall to wall, knee-high and flat on top like water, flowing over the rim of the plinth and hanging in threads from the drawers, with frost on the cables and the drawers' rims; the three crates stand up out of it",
+    ways: STAYS,
+    later: { of: "VAULT", asleep: true },
+    onlyPainted: true,
+  },
+  {
+    slot: "GARDENTENDED",
+    name: "Garden, the beds worked",
+    room: ROOM.garden,
+    views: null,
+    section: section(ROOM.garden),
+    where: "the garden once people who know plants have worked its beds, until its first water",
+    about: "the same garden with every dead root and stump gone from the beds and the sand carried off the floor and the terraces: dark dry soil in clean raked furrows, small wooden stakes with strings along the rows, the basin swept clean, and the one green shoot at the lower right still there with a ring of small stones round it; nothing else grows yet",
+    ways: STAYS,
+    later: { of: "GARDEN", tended: true },
+    onlyPainted: true,
+  },
   // with the generator running
   {
     slot: "GATEON",
@@ -535,9 +636,10 @@ export const STATION_SLOTS: StationSlotInfo[] = [
     views: null,
     section: section(ROOM.gate),
     where: "the gate hall once the generator runs",
-    about: "the same hall with the station's power on again: a small green lamp glows over the open doorway in the middle of the far wall, dim yellow work lamps in wire cages burn high on the iron ribs, a few of them dead, and their light lies in pools on the sand and catches the rust",
+    about: "the same hall with the station's power on again: a small green lamp glows over the open doorway in the middle of the far wall, dim yellow work lamps in wire cages burn high on the iron ribs, a few of them dead, and their light lies in warm pools on the bare iron floor and catches the rust: by then the sand has been dug out, so there's none left on the floor",
     ways: STAYS,
     later: { of: "GATE", power: true },
+    base: "GATECLEAR",
     lamps: {
       ambient: 1.12,
       lamps: [
@@ -550,6 +652,18 @@ export const STATION_SLOTS: StationSlotInfo[] = [
         [196, 54, 20, 2, "warm", 0.8],
       ],
     },
+  },
+  {
+    slot: "GATECLEAR",
+    name: "Gate hall, dug out",
+    room: ROOM.gate,
+    views: null,
+    section: section(ROOM.gate),
+    where: "the gate hall once a troop has dug it out, until the generator runs",
+    about: "the same hall after a troop has dug all the sand out of it: a floor of big riveted iron deck plates, dark and worn smooth down the middle, running away to the narrow doorway in the far wall; the bases of the ribs stand free on it, with paler metal up to knee height where the sand had covered them; the dark gaps between the ribs on the left and on the right are open down to the floor; the fallen wall plate lies on the bare floor where it lay, and beside it a few wooden shovels lean on the rib with a stack of empty baskets",
+    ways: STAYS,
+    later: { of: "GATE", clear: true },
+    onlyPainted: true,
   },
   {
     slot: "QUARTERSON",
@@ -768,13 +882,28 @@ const isNow = ({ later }: StationSlotInfo, look: StationLook): boolean => {
   if ("robot" in later) return (look.robot ?? false) === later.robot;
   if ("lamp" in later) return (look.lamp ?? "wen") === later.lamp;
   if ("inUse" in later) return ((look.used ?? 0) & later.inUse) !== 0;
-  return Object.keys(later).every((k) => k === "of" || !!look[k as "power" | "main" | "west" | "dug" | "crawler" | "growing"]);
+  if ("sanded" in later) return !look.clear;
+  if ("held" in later) return !look.tower;
+  if ("armed" in later) return !!look.main && !look.guns;
+  if ("asleep" in later) return !look.air;
+  // (what leaned on the storms was the machine: with it broken the dials are dead again)
+  if ("masts" in later) return !!look.masts && look.machine !== 3;
+  if ("tended" in later) return !!look.beds;
+  return Object.keys(later).every((k) => k === "of" || !!look[k as "power" | "main" | "west" | "dug" | "crawler" | "growing" | "clear"]);
 };
 /** The look a card or a test needs to see that slot. */
 export const lookFor = (s: StationSlotInfo): StationLook => {
-  const look: StationLook = { machine: 0, room: s.room };
+  // (everything open, but for the hall itself as you find it)
+  const look: StationLook = { machine: 0, room: s.room, clear: s.slot !== "GATE", tower: true, guns: true, air: true };
   if (!s.later) return look;
   const { of: _of, ...when } = s.later;
+  if ("sanded" in when) return { ...look, clear: false };
+  if ("clear" in when) return look;
+  if ("held" in when) return { ...look, power: true, tower: false };
+  if ("armed" in when) return { ...look, power: true, main: true, guns: false };
+  if ("asleep" in when) return { ...look, power: true, air: false };
+  if ("masts" in when) return { ...look, power: true, masts: true };
+  if ("tended" in when) return { ...look, power: true, masts: true, beds: true };
   if ("inUse" in when) return { ...look, power: true, west: true, crawler: s.room === ROOM.crawler, used: when.inUse, people: true };
   return { ...look, ...("robot" in when || "west" in when || "dug" in when || "crawler" in when ? {} : { power: true }), ...("lamp" in when ? { west: true } : {}), ...when };
 };
@@ -892,7 +1021,7 @@ export function pictureFor<F extends { path: string }>(files: readonly F[], slot
   }
   if (!s.later) return asIs ?? likeOf(s, false) ?? roomOf(s);
   const base = stationSlot(s.later.of)!;
-  const before = stationPicture(files, base.slot);
+  const before = (s.base && stationPicture(files, s.base)) ?? stationPicture(files, base.slot);
   if (s.onlyPainted) return asIs;
   if (s.lamps) {
     if (asIs) return asIs;

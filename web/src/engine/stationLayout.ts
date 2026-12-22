@@ -22,8 +22,8 @@ export const STATION_ROOMS_DS = 0x2306;
 export const STATION_ROOMS_FREE = 0x100;
 /** The sietch kind it takes (+8 of its record): no place of the game has 0x11–0x1F. */
 export const STATION_KIND = 0x1f;
-/** What the third byte says: 1 = the first station's nine rooms, 2 = twelve, 3 = sixteen, with the gate hall as room 2, 4 = with the gate hall as room 4, 5 = as room 3, 6 = with the west wing (station.ts brings such saves up to date). */
-export const STATION_VERSION = 6;
+/** What the third byte says: 1 = the first station's nine rooms, 2 = twelve, 3 = sixteen, with the gate hall as room 2, 4 = with the gate hall as room 4, 5 = as room 3, 6 = with the west wing, 7 = with most of it shut off until people open it (stationGates.ts; station.ts brings such saves up to date). */
+export const STATION_VERSION = 7;
 
 /** Its figure on the map screens (game/stationFigure.ts): how big, and where the place's point is in it (the sietch's is 27×14, centred). */
 export const STATION_FIGURE = { w: 27, h: 17, dx: 13, dy: 10 } as const;
@@ -111,6 +111,10 @@ export const isWestRoom = (room: number) => room === ROOM.corridor || (room >= R
  *                                 far cell            cell
  *
  * (═ shut until something is done; ┊ only down)
+ *
+ * As you find it only 1, 17, 3 and 2 are open: sand fills the way to the
+ * hangar and the corridor's stairs. `DOORS` has everything that shuts a way,
+ * stationGates.ts who opens it.
  *
  * Three rooms have to have the numbers they have, because the game does
  * something of its own in every room of that number (kind < 0x20):
@@ -247,7 +251,8 @@ export const USED = 30;
 export const USED_DAY = 31; // word
 export const MEAL_AT = 33; // word
 export const SORT_AT = 35; // word
-// (37–82: free. From here on it's where versions 4 and 5 had it.)
+export const TRY_AT = 37; // word: after a failed try your people will have another go (stationGates.ts)
+// (39–82: free. From here on it's where versions 4 and 5 had it.)
 export const STATE = 83;
 export const FLAGS = STATE; // F_*
 /** Versions 4 and 5: the rooms seen, one word. */
@@ -296,6 +301,13 @@ export const W_LAMP = 0x10; // the lamp burns
 export const W_CALL = 0x20; // the old call was switched off
 export const W_MAKERS = 0x40; // the little makers went down the pipe
 export const W_CRAWLER = 0x80; // the crawler was dug out
+// what people opened (stationGates.ts)
+export const W_HALL = 0x100; // the gate hall and the corridor's stairs are dug out
+export const W_TOWER = 0x200; // the Harkonnens are out of the near tower
+export const W_GUNS = 0x400; // the two guns in the shaft are gone
+export const W_MASTS = 0x800; // the storm masts are set right
+export const W_BEDS = 0x1000; // the garden's beds are ready for water
+export const W_AIR = 0x2000; // what kept the vault's seeds asleep is drawn off
 
 // the machine: 0 = nobody asked it anything yet
 export const M_USED = 1;
@@ -329,22 +341,28 @@ export const setFound = (mem: GameMemory, find: number) => setBit(mem, FOUND, fi
 const versionAt = (mem: GameMemory) => (mem.has(STATION_DS, STATION_SIZE) && mem.u8(STATION_DS) === 0x52 && mem.u8(STATION_DS + 1) === 0x53 ? mem.u8(STATION_DS + 2) : 0);
 /** The station with all its rooms. */
 export const isStationRooms = (mem: GameMemory) => versionAt(mem) === STATION_VERSION;
-/** …as an older station left them (1: nine rooms, 2: twelve, 3–5: sixteen, under other numbers), or 0. */
-export const oldStation = (mem: GameMemory): 0 | 1 | 2 | 3 | 4 | 5 => {
+/** …as an older station left them (1: nine rooms, 2: twelve, 3–5: sixteen, under other numbers, 6: all of them, with hardly anything shut), or 0. */
+export const oldStation = (mem: GameMemory): 0 | 1 | 2 | 3 | 4 | 5 | 6 => {
   const v = versionAt(mem);
-  return v >= 1 && v <= 5 ? (v as 1 | 2 | 3 | 4 | 5) : 0;
+  return v >= 1 && v <= 6 ? (v as 1 | 2 | 3 | 4 | 5 | 6) : 0;
 };
 
 /** A door: the room and the way it's in (1 up, 2 right, 3 down, 4 left), and whether what was done has opened it. */
 const DOORS: readonly { room: number; way: 1 | 2 | 3 | 4; open: (mem: GameMemory) => boolean }[] = [
+  // (sand: the way to the right, and the corridor's two stairs)
+  { room: ROOM.gate, way: 2, open: (m) => hasWest(m, W_HALL) },
+  { room: ROOM.corridor, way: 1, open: (m) => hasWest(m, W_HALL) },
+  { room: ROOM.corridor, way: 3, open: (m) => hasWest(m, W_HALL) },
   { room: ROOM.gate, way: 1, open: (m) => has(m, F_POWER) },
   { room: ROOM.hangar, way: 2, open: (m) => has(m, F_POWER) },
   { room: ROOM.weather, way: 2, open: (m) => has(m, F_SHUTTER) },
-  { room: ROOM.gallery, way: 1, open: (m) => has(m, F_SEEKER) },
+  // the gate at its far end hangs on the main line (whoever has climbed the stairs has been through it)
+  { room: ROOM.gallery, way: 1, open: (m) => has(m, F_SEEKER) && has2(m, F2_MAIN | F2_STAIRS) },
   // the vault shuts for good behind you once a crate is lifted
   { room: ROOM.gallery, way: 2, open: (m) => has(m, F_DIAL) && !picked(m, TAKEN) },
   { room: ROOM.shaft, way: 1, open: (m) => has2(m, F2_STAIRS) },
   { room: ROOM.wormHall, way: 1, open: (m) => picked(m, TEETH) > 0 && picked(m, MACHINE) !== M_SEALED },
+  { room: ROOM.crossing, way: 4, open: (m) => hasWest(m, W_TOWER) },
   { room: ROOM.tower, way: 4, open: (m) => hasWest(m, W_LINE) },
   { room: ROOM.sanded, way: 4, open: (m) => hasWest(m, W_DUG) },
   { room: ROOM.buried, way: 2, open: (m) => hasWest(m, W_DUG) },
@@ -391,6 +409,8 @@ export interface PlanWay {
   from: number;
   to: number;
   shut: boolean;
+  /** the way out of `from` it is */
+  way: 1 | 2 | 3 | 4;
   /** it only goes from `from` to `to` */
   oneWay: boolean;
 }
@@ -411,7 +431,7 @@ export function stationPlan(mem: GameMemory): { rooms: PlanRoom[]; ways: PlanWay
       const shut = now[way] !== to;
       // (what's behind a door that has never opened isn't known: only that there's a door)
       if (!shut) put(to, false);
-      ways.push({ from: room, to, shut, oneWay: !STATION_NEW_ROOMS[to - 1].slice(1).includes(room) });
+      ways.push({ from: room, to, shut, way: way as PlanWay["way"], oneWay: !STATION_NEW_ROOMS[to - 1].slice(1).includes(room) });
     });
   }
   return { rooms: [...rooms.values()], ways };

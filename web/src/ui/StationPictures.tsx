@@ -55,6 +55,11 @@ const OUTSIDE: StationLook = { machine: 0, room: 1 };
 const GROUPS: { name: string; about: string; has: (s: StationSlotInfo) => boolean }[] = [
   { name: "As you find it", about: "Outside, the gate hall and what's right of it (the garden in its three looks: dead, beginning to grow, in flower), and the way down.", has: (s) => (!s.later || "growing" in s.later) && !isWestRoom(s.room) },
   {
+    name: "Shut, and opened",
+    about: "What the station looks like before and after your people have been at work: the sand dug out, the near tower taken, the guns in the shaft, the storm masts, the vault's mist, the garden's beds. Optional: until you paint one, the room looks as it does in its own picture.",
+    has: (s) => !!s.later && ["clear", "sanded", "held", "armed", "asleep", "masts", "tended"].some((k) => k in s.later!),
+  },
+  {
     name: "The west wing",
     about: "The corridor to the quarters, the passages others are made from, and the big rooms: the ones worth painting first.",
     has: (s) => !s.later && isWestRoom(s.room) && !s.spare,
@@ -87,7 +92,7 @@ const GROUPS: { name: string; about: string; has: (s: StationSlotInfo) => boolea
   {
     name: "Later",
     about: "After something was done there: the machine used or broken, the robot awake or out, the lamp mended, the sand dug away. Optional: until you paint one, it's made from the picture you have of the room, or the room stays as it was.",
-    has: (s) => !!s.later && !("power" in s.later || "main" in s.later || "west" in s.later || "inUse" in s.later || "growing" in s.later),
+    has: (s) => !!s.later && !("power" in s.later || "main" in s.later || "west" in s.later || "inUse" in s.later || "growing" in s.later || ["clear", "sanded", "held", "armed", "asleep", "masts", "tended"].some((k) => k in s.later!)),
   },
 ];
 
@@ -157,7 +162,7 @@ export function StationPictures(props: { source: AssetSource }) {
     // (in use again: the room without the crawler, or with its lamps on, if there's a picture of it)
     const lit = s.lived ? [s.lived.from, `${s.later!.of}ON` as StationSlot].filter((x) => x && picOf(x)).map((x) => stationSlot(x!)!)[0] : s.later && s.powered ? STATION_SLOTS.find((o) => o.lamps && o.later!.of === s.later!.of && picOf(o.slot)) : null;
     const other = s.later
-      ? (lit ?? (picOf(s.later.of) ? stationSlot(s.later.of) : null))
+      ? (lit ?? (s.base && picOf(s.base) ? stationSlot(s.base) : null) ?? (picOf(s.later.of) ? stationSlot(s.later.of) : null))
       : s.views
         ? STATION_SLOTS.find((o) => o.views && o.slot !== slot && picOf(o.slot))
         : null;

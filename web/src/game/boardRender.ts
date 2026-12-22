@@ -6,12 +6,17 @@
  *
  * Two pictures: the **strip** (the station's lines, and the instruments of
  * the room you're in) and the whole **board** (every instrument you've seen,
- * in three columns, one for each part of the station). A lamp says how each
+ * in three columns, one for each part of the station; under the middle one
+ * what comes next on each way through it, with a small sign for what that wants:
+ * gateIcons.ts). A lamp says how each
  * one is doing, by its colour and by its shape: ○ something is missing,
  * ◐ it needs days, ● ready, ● on, × gone for good.
  */
 import { drawGameText, type GameFont, gameCodes, textWidth } from "../codecs/font";
 import type { BoardItem, BoardLamp, StationBoard } from "../engine/stationBoard";
+import type { Trail } from "../engine/stationGates";
+import { ROOM_NAMES } from "../engine/station";
+import { SIGN_SIZE, signColour, type SignKind, signName, signPixels } from "./gateIcons";
 import { DIRECT } from "./mapCard";
 
 /** A palette index, or a colour of our own (`DIRECT` | RGB). */
@@ -48,8 +53,19 @@ export function drawLamp(l: BoardLamp, x: number, y: number, put: BoardPut): voi
     }
 }
 
+/** Room for a sign before its words. */
+export const SIGN_W = SIGN_SIZE + 3;
+const capital = (s: string) => s.replace(/^./, (c) => c.toUpperCase());
+
+/** A sign, its upper left corner at (x, y). */
+export function drawSign(k: SignKind, x: number, y: number, put: BoardPut): void {
+  for (const [i, j] of signPixels(k)) put(x + i, y + j, rgb(signColour(k)));
+}
+
 export interface BoardLine {
-  kind: "part" | "room" | "item";
+  kind: "part" | "room" | "item" | "next";
+  /** what comes next on a way through the station, after its sign */
+  trail?: Trail;
   x: number;
   y: number;
   w: number;
@@ -76,6 +92,8 @@ const PAD = 6;
 const GAP = 8;
 export const boardStep = (f: GameFont) => f.height + 2;
 
+/** A trail in words, for the foot of the board. */
+const trailAbout = (t: Trail) => `${t.name}, ${t.done} of ${t.of} steps: ${t.next.replace(/[.?]$/, "")} (${ROOM_NAMES[t.room]}). ${signName(t.kind).replace(/^./, (c) => c.toUpperCase())}${t.ready && t.kind !== "go" ? ", and it can be done now" : ""}.`;
 const about = (i: BoardItem) => `${i.name}, ${i.state}${i.about ? `: ${i.about.replace(/^./, (c) => c.toLowerCase())}` : ""}.`;
 
 /** Where everything goes on the whole board. */
@@ -85,6 +103,7 @@ export function layoutBoard(b: StationBoard, f: GameFont): BoardPicture {
   const lines: BoardLine[] = [];
   const top = PAD + step + 4;
   let most = 0;
+  let deep = top;
   b.parts.forEach(({ part, name, rooms }) => {
     const col = part === "upper" ? 0 : part === "deep" ? 1 : 2;
     const x = PAD + col * (colW + GAP);
@@ -110,7 +129,20 @@ export function layoutBoard(b: StationBoard, f: GameFont): BoardPicture {
       }
     }
     most = Math.max(most, y);
+    if (part === "deep") deep = y + step;
   });
+  // what comes next, under what's below: there's the most room
+  if (b.trails.length) {
+    const x = PAD + colW + GAP;
+    let y = deep;
+    lines.push({ kind: "part", x, y, w: colW, text: "What comes next", state: "", about: "", id: "next" });
+    y += step + 2;
+    for (const t of b.trails) {
+      lines.push({ kind: "next", x, y, w: colW, text: capital(t.next), state: "", trail: t, about: trailAbout(t), id: `next-${t.id}` });
+      y += step;
+    }
+    most = Math.max(most, y);
+  }
   most = Math.max(most, top + 6 * step);
   const rows = 2;
   return { w: BOARD_W, h: most + 4 + rows * step + PAD - 2, lines, foot: { x: PAD, y: most + 4, w: BOARD_W - 2 * PAD, rows } };
@@ -151,6 +183,12 @@ function line(f: GameFont, l: BoardLine, lit: boolean, put: BoardPut): void {
   if (lit || l.here) for (let y = l.y - 1; y < l.y - 1 + boardStep(f); y++) for (let x = l.x - 2; x < l.x + l.w + 1; x++) put(x, y, BAND);
   const mid = l.y + (f.height >> 1);
   let x = l.x;
+  if (l.trail) {
+    // its sign, and what's next (bright when it can be done now)
+    drawSign(l.trail.kind, x, mid - (SIGN_SIZE >> 1), put);
+    text(f, fit(f, l.text, l.w - SIGN_W), x + SIGN_W, l.y, l.trail.ready ? BRIGHT : INK, put);
+    return;
+  }
   if (l.lamp) {
     drawLamp(l.lamp, x + 2, mid, put);
     x += 8;
@@ -173,7 +211,7 @@ export function drawBoard(b: StationBoard, p: BoardPicture, f: GameFont, hover: 
     drawLamp(i.lamp, x + 2, PAD - 1 + (f.height >> 1), put);
     x = text(f, i.name, x + 8, PAD - 1, INK, put) + 10;
   }
-  const right = `${b.men ? `${b.men} men here, ` : ""}${b.known} of ${b.rooms} rooms seen`;
+  const right = `${b.known} of ${b.rooms} rooms seen`;
   text(f, right, p.w - PAD - width(f, right), PAD - 1, DIM, put);
   for (const l of p.lines) line(f, l, hover?.id === l.id, put);
   if (!p.foot) return;
@@ -186,9 +224,15 @@ export function drawBoard(b: StationBoard, p: BoardPicture, f: GameFont, hover: 
       drawLamp(l, lx + 2, fy + (f.height >> 1), put);
       lx = text(f, LAMP_WORDS[l], lx + 8, fy, DIM, put) + 12;
     }
-    text(f, "Point at something to read about it. Click to put the board away.", fx, fy + boardStep(f), DIM, put);
+    text(f, "Point at a line to read about it.", fx, fy + boardStep(f), DIM, put);
+    // your people there, and what the best trained of them know
+    const who = menHere(b);
+    text(f, who, p.w - PAD - width(f, who), fy + boardStep(f), b.men ? INK : DIM, put);
   }
 }
+
+/** "120 men here: army 20, ecology 12" */
+export const menHere = (b: StationBoard) => (b.men ? `${b.men} men here: army ${b.army}, ecology ${b.ecology}` : "None of your men here");
 
 export const STRIP_W = 172;
 /** The strip: the station's lines, the instruments of the room you're in, and how many others are ready. `short`: the first line only. */
@@ -197,7 +241,11 @@ export function layoutStrip(b: StationBoard, f: GameFont, short: boolean): Board
   const room = b.parts.flatMap((p) => p.rooms).find((r) => r.room === b.here);
   const items = short ? [] : (room?.items ?? []);
   const lines: BoardLine[] = items.map((i, n) => ({ kind: "item", x: PAD, y: PAD - 1 + step * (n + 1) + 2, w: STRIP_W - 2 * PAD, text: i.name, state: i.state, lamp: i.lamp, about: about(i), id: `${b.here}-${i.id}` }));
-  return { w: STRIP_W, h: PAD - 1 + step * (items.length + 1) + (items.length ? 2 : 0) + PAD - 3, lines, foot: null };
+  // under them what comes next: here, or on the way in or down
+  const t = short ? null : b.next;
+  if (t) lines.push({ kind: "next", x: PAD, y: PAD - 1 + step * (items.length + 1) + 2 + (items.length ? 2 : 0), w: STRIP_W - 2 * PAD, text: capital(t.next), state: "", trail: t, about: trailAbout(t), id: "next" });
+  const rows = items.length + (t ? 1 : 0);
+  return { w: STRIP_W, h: PAD - 1 + step * (rows + 1) + (rows ? 2 : 0) + (t && items.length ? 2 : 0) + PAD - 3, lines, foot: null };
 }
 export function drawStrip(b: StationBoard, p: BoardPicture, f: GameFont, put: BoardPut): void {
   frame(p.w, p.h, put);

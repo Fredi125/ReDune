@@ -48,6 +48,7 @@ dune1992-re/
 │   ├── src/ui/             ← Game, Sprites, Rooms, Map, Font, Text, Audio, Music, Video, Story, Play, SaveEditor, ConditStudio, Archive
 │   ├── src/game/           ← Game tab: DOSBox boot (emulators pkg), WebGL filters, audio, input, file loading, live memory link
 │   ├── src/engine/         ← the game's logic rebuilt (Play tab): memory, world (walk), events (leave/arrive), talk, lines, actions, story (chapters, book), smuggler (shop, bills), travel (map, flying), places (new places from packs), desert (on foot), troops, encounters (desert meetings), villages (village squares: market day, a sick child), station + robot (the old testing station), panel (menus, compass, dial), globe (map screen, globe, results), density (SEE SPICE DENSITY), mapTroops (troops on the map), troopTalk (FIND PROSPECTORS, troop contacts), troopOrders (occupation, equipment, moving troops), hourly + troopWork (the hourly update), emperor (shipments, messages), raids, news, ending, battle, epidemic, scenes (scripted scenes, finale), music (songs, sounds), random, scene, text
+│   ├── test/stationGates.test.ts ← what shuts the old station off: sand, power, fighters, planters; odds, losses, a troop sent for
 │   ├── test/stationBoard.test.ts ← the old station's status board: what's on it at every stage
 │   ├── test/spots.test.ts  ← things to click in the station's, the meetings' and the villages' pictures
 │   ├── test/transitions.test.ts ← HD pictures through every screen effect, the ornithopter's flight
@@ -700,14 +701,14 @@ python3 tools/condit_decompiler.py samples/CONDIT.HSQ --chains
   points at 44 room records of ours in 256 unused zero bytes of the EXE's
   data, DS:0x2306..0x2405 (room for 51). They're worked out from what was
   done there, which alone is saved, in the spare bytes DS:0xBC06..0xBC6D
-  ("RS", version 6; `update` brings versions 1–5 up to date). ⚠ Room 2 must
+  ("RS", version 7; `update` brings versions 1–6 up to date). ⚠ Room 2 must
   be the quarters, room 3 the corridor they open to and room 4 the cistern:
   the game seats troops in room 2 and their leader stops you before any room
   above 3 (DIALOGUE entry 124), and in a sietch's room 4 it runs water rings
   and a drip (`room_frame_task` @0xC0B6). Twelve caves serve all 44: a room
   and those next to it always have different ones, so the room you're in says
   whose HD picture a cave gets (`roomsAround`, `game/stationSet.ts`). Found from chapter 0x48 (from the air, or told of by people met
-  in the desert). Doors open as you work them out (`DOORS`): generator
+  in the desert). **Gates** (Dec 2026, `engine/stationGates.ts`): at first only the hall, corridor and quarters; a troop of 30 digs out the sand (hangar, cistern, near half of the west wing), the generator opens gallery and weather room, the **main line** the way below; fighters take the near tower from Harkonnens and silence the shaft's two guns; people with ecology training set the storm masts, work the garden's beds, draw the mist off the vault. Those five are tries with odds in the menu (`gateTry`: 25 % … sure by the troop's skill, + arms / bulbs / Gurney, Stilgar, Chani; a failure costs 10–20 % of its men, 8 motivation for every troop there and the day; EVENTS.JSON `station.gates`); SEND FOR … uses the game's own MOVE TROOP order. `shutWays` (why a door is shut: bubble, Game tab note at DS:0x0B = DS:0x0D, signs on the plan) and `trails` (what comes next: strip and board). Save editor → Celimyn-Tuek → Start the old station over. Doors open as you work them out (`DOORS`): generator
   (a harvester's or ornithopter's cell) → long gallery (hunter-seeker;
   right the vault: a sign from the logbook's riddle, one of three crates)
   and hangar → weather room (storm over a fortress / prospecting, every 4
@@ -762,7 +763,7 @@ python3 tools/condit_decompiler.py samples/CONDIT.HSQ --chains
   Game tab puts it into the running original (`game/stationLive.ts`,
   nothing written when DS:0x1402 isn't 0x134C or ours; checked with a
   stand-in EXE, not the real game yet). The Remaster pack has every room and
-  later look painted (92 looks; no readable writing in them: the user wants it
+  later look painted (99 looks; no readable writing in them: the user wants it
   old and strange). **On the map screens** it has a
   figure of its own instead of a sietch's cliff (`game/stationFigure.ts`,
   27×17 in ONMAP's colours, dimmed out of reach): a marker in the Play tab,

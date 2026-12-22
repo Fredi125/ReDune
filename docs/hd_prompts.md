@@ -458,6 +458,13 @@ metal down there is the same.
 | Workshop | `HD/STATION/ROBOT.PNG` | the botanists' benches and lamps, a robot sitting against the far wall without an arm, its eye and its heart |
 | Gate hall, quarters, cistern, hangar, the power on | `HD/STATION/GATEON.PNG`, `QUARTERSON`, `CISTERNON`, `HANGARON` | optional: the same picture with its lamps lit (a green one over the gate hall's far doorway, a dark slate with worn marks on the back wall of the quarters, the press in the hangar) |
 | Gallery, shaft, worm hall, glass hall, globe, moulds, lit | `HD/STATION/GALLERYON.PNG`, `SHAFTON`, `WORMHALLON`, `GLASSON`, `GLOBEON`, `MOULDSON` | optional: the same picture once the main line is coupled |
+| Gate hall, dug out | `HD/STATION/GATECLEAR.PNG` | the same hall without its sand: a floor of big riveted plates, pale metal up to the knee on the ribs, shovels and baskets by the fallen plate. The lit and the open one (GATEON, GATEOPEN) have no sand either |
+| West corridor, full of sand | `HD/STATION/CORRIDORSAND.PNG` | the corridor as you find it: sand down the stair and over the floor, a path along the front |
+| Crossing, the way to the tower held | `HD/STATION/CROSSINGHELD.PNG` | a barricade in the left opening, a gun in its slot, a hard white light behind it, burnt places on the wall |
+| Shaft, the guns awake | `HD/STATION/SHAFTGUNS.PNG` | the lit shaft with two old guns on the rim beside the stairs, pointing down |
+| Weather room, working | `HD/STATION/CONTROLON.PNG` | the dials lit, a clear sky and the masts in the windows, a green lamp over the shutter |
+| Seed vault, the mist in it | `HD/STATION/VAULTSLEEP.PNG` | pale mist to the knee from wall to wall, frost on the drawers, the crates standing out of it |
+| Garden, the beds worked | `HD/STATION/GARDENTENDED.PNG` | dark raked beds with stakes and strings, a ring of stones round the shoot, nothing else growing |
 | Workshop, the robot awake | `HD/STATION/ROBOTAWAKE.PNG` | optional: the workshop's picture with the robot on its feet |
 | Workshop, the robot out | `HD/STATION/ROBOTGONE.PNG` | optional: the workshop's picture without the robot, a clean patch in the dust where it sat; until it's painted, a borrowed room (never the picture with the robot in it) |
 | Gate hall, the plate open | `HD/STATION/GATEOPEN.PNG` | optional: the gate hall's picture with the round plate open |
