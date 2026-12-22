@@ -23,6 +23,7 @@
  *   frame with the view cleared to 0 and to 0x80, and the pixels that come
  *   out the same in both are the box's (`composeOverlay`).
  */
+import { figureAt, STATION_FIGURES } from "./stationFigure";
 import type { RGB, Sprite } from "../codecs/sprite";
 import { type MapMarker, type MapView, placeMarkers, youMarker } from "../engine/globe";
 import type { MapProjection } from "../engine/mapTroops";
@@ -317,6 +318,11 @@ export class WideMap {
   /** The places and you (`markers`), `marker` times their size. */
   drawMarkers(rgba: Uint8ClampedArray, markers: MapMarker[], art: { onmap: SheetArt; icones: SheetArt }, pal: Map<number, RGB>): void {
     for (const mk of markers) {
+      if (mk.sheet === "STATION") {
+        const f = figureAt(s16(mk.x), s16(mk.y));
+        blitScaled(rgba, WIDE_W, STATION_FIGURES[mk.sprite & 1], f.x * this.m, f.y * this.m, this.m, pal, this.clip);
+        continue;
+      }
       const sp = (mk.sheet === "ONMAP" ? art.onmap : art.icones).sprite(mk.sprite);
       if (!sp) continue;
       const x = s16(mk.x);

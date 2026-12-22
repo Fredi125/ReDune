@@ -19,6 +19,7 @@
  * (loc_0BC64 → loc_0BD25); EXIT GLOBE opens the map where you are. SEE
  * RESULTS (loc_0B96B) shows who holds Dune (loc_0BED7, loc_0C02E).
  */
+import { isStationPlace } from "./stationLayout";
 import type { GameMemory } from "./memory";
 import { canTakeOrnithopter, currentRecord, mapPosition, MAX_LAT, type WorldMap } from "./travel";
 import { locations, type LocationRec } from "./world";
@@ -109,6 +110,10 @@ export function contactDistance(mem: GameMemory, map: WorldMap, l: LocationRec):
   return Math.max(dLon, dLat);
 }
 
+/** ONMAP's sietch, in Paul's reach and out of it. */
+export const ONMAP_SIETCH = 0x7a;
+export const ONMAP_SIETCH_FAR = 0x7f;
+
 /** calc_SAL_index @0x5E4F: 0 sietch, 1 palace, 2 village, 3 fortress, 4 the rest. */
 export function placeClass(kind: number): number {
   if (kind < 0x20) return 0;
@@ -119,8 +124,8 @@ export function placeClass(kind: number): number {
 }
 
 export interface MapMarker {
-  /** ONMAP.HSQ (green cells, places) or ICONES.HSQ (you) */
-  sheet: "ONMAP" | "ICONES";
+  /** ONMAP.HSQ (green cells, places), ICONES.HSQ (you) or ours (the old testing station: game/stationFigure.ts, 0 in reach, 1 out of it) */
+  sheet: "ONMAP" | "ICONES" | "STATION";
   sprite: number;
   x: number;
   y: number;
@@ -203,10 +208,11 @@ export function placeMarkers(
     if (l.status & 0x80) continue;
     const { x, y } = pos(mem.u16(l.ds + 2), mem.u16(l.ds + 4));
     if (!inside(x, y)) continue;
-    let sprite = 0x7a + placeClass(l.kind);
+    let sprite = ONMAP_SIETCH + placeClass(l.kind);
     const far = l.kind < 0x20 && contactDistance(mem, map, l) > reach;
     if (far) sprite += 5;
-    out.push({ sheet: "ONMAP", sprite, x, y, centred: true, place: l, outOfReach: far });
+    if (isStationPlace(mem, l)) out.push({ sheet: "STATION", sprite: far ? 1 : 0, x, y, centred: true, place: l, outOfReach: far });
+    else out.push({ sheet: "ONMAP", sprite, x, y, centred: true, place: l, outOfReach: far });
   }
   return out;
 }

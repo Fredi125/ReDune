@@ -58,7 +58,7 @@ import { assetSourceOver } from "../game/assetSource";
 import { DosAudio } from "../game/audio";
 import { clearGameFiles, deleteGameFile, loadGameFiles, putGameFiles, saveGameFiles } from "../game/store";
 import { isWorldFile, MANIFEST, ORIGINAL, profileOverrides } from "../game/profiles";
-import { GameLive } from "./GameLive";
+import { type FramePatch, GameLive } from "./GameLive";
 
 type RunState = "idle" | "booting" | "running" | "paused";
 
@@ -293,6 +293,10 @@ export function GameStudio(props: { active?: boolean }) {
     charAtlas: null,
     clean: null,
   });
+  /** what goes into the game's frames before they're shown (GameLive: the station's figure on the map) */
+  const patchRef = useRef<FramePatch | null>(null);
+  const patched = useRef<Uint8Array | null>(null);
+  const [patchRev, setPatchRev] = useState(0);
   const lastFrame = useRef<{ w: number; h: number; rgb: Uint8Array | null; rgba: Uint8Array | null } | null>(null);
   const folderInput = useRef<HTMLInputElement>(null);
   const filesInput = useRef<HTMLInputElement>(null);
@@ -682,6 +686,21 @@ export function GameStudio(props: { active?: boolean }) {
 
   // ---- run control ------------------------------------------------------
   /** The HD picture for this frame, if it shows a room that has one. */
+  /** Show a frame of the game, with what we put into it (a copy: the emulator may reuse its buffer). */
+  const showFrame = (r: GameRenderer, f: { w: number; h: number; rgb: Uint8Array | null; rgba: Uint8Array | null }) => {
+    let { rgb, rgba } = f;
+    const src = rgba ?? rgb;
+    const patch = patchRef.current;
+    if (patch && src && f.w === ROOM_W && f.h === SCREEN_H) {
+      if (patched.current?.length !== src.length) patched.current = new Uint8Array(src.length);
+      patched.current.set(src);
+      if (patch(patched.current, src, rgba ? 4 : 3)) {
+        if (rgba) rgba = patched.current;
+        else rgb = patched.current;
+      }
+    }
+    r.pushFrame(f.w, f.h, rgb, rgba, hdOverlayFor(src, f.rgba ? 4 : 3, f.w, f.h));
+  };
   const hdOverlayFor = (frame: Uint8Array | null, stride: number, w: number, h: number): FrameOverlay | null => {
     const hd = hdRef.current;
     if (!hd.on || !hd.rooms.length || !frame || w !== ROOM_W || h !== SCREEN_H) {
@@ -821,8 +840,8 @@ export function GameStudio(props: { active?: boolean }) {
     const f = lastFrame.current;
     const r = rendererRef.current;
     if (!f || !r || runRef.current === "idle") return;
-    r.pushFrame(f.w, f.h, f.rgb, f.rgba, hdOverlayFor(f.rgba ?? f.rgb, f.rgba ? 4 : 3, f.w, f.h));
-  }, [hdRooms, stationRooms, stationNow.inView, stationNow.deep, settings.hd]); // eslint-disable-line react-hooks/exhaustive-deps
+    showFrame(r, f);
+  }, [hdRooms, stationRooms, stationNow.inView, stationNow.deep, settings.hd, patchRev]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const start = async () => {
     if (!check.ready || run !== "idle" || argsError) return;
@@ -870,7 +889,7 @@ export function GameStudio(props: { active?: boolean }) {
         const w = ci.width();
         const h = ci.height();
         lastFrame.current = { w, h, rgb, rgba };
-        r.pushFrame(w, h, rgb, rgba, hdOverlayFor(rgba ?? rgb, rgba ? 4 : 3, w, h));
+        showFrame(r, { w, h, rgb, rgba });
       });
       ci.events().onSoundPush((s) => audioRef.current?.push(s));
       ci.events().onExit(() => {
@@ -1256,6 +1275,11 @@ export function GameStudio(props: { active?: boolean }) {
           overlayHost={stageRef.current}
           onMeeting={setMeetingOpen}
           onStation={setStationNow}
+          onFramePatch={(p) => {
+            if (p === patchRef.current) return;
+            patchRef.current = p;
+            setPatchRev((n) => n + 1);
+          }}
           hdOn={settings.hd}
           view={() => {
             const r = rendererRef.current;

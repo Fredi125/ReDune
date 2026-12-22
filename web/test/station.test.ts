@@ -49,6 +49,12 @@ import {
 } from "../src/engine/station";
 import { DEEP_FROM, STATION_NEW_ROOMS } from "../src/engine/stationLayout";
 import { trainable } from "../src/engine/council";
+import { loadSpriteFile } from "../src/codecs/sprite";
+import { mapMarkers, type MapMarker } from "../src/engine/globe";
+import { STATION_FIGURE } from "../src/engine/stationLayout";
+import { GameTablat, MAP_VIEW } from "../src/game/globeRender";
+import { drawMapScreen, globePalette, SheetArt } from "../src/game/globeScreen";
+import { putStationFigure } from "../src/game/stationFigure";
 import { bindWorld, passHours } from "../src/engine/hourly";
 import { applyJob, sendTroop } from "../src/engine/troopWork";
 import { makeCtx } from "../src/engine/talk";
@@ -855,6 +861,91 @@ if (!existsSync(stilgar) || !["MAP.HSQ", "TABLAT.BIN", "CONDIT.HSQ"].every((f) =
     quiet.set8(0x2a, 0xc8);
     ok("rumours off: only from the air or on foot", stationRumour(quiet, off) === "" && !stationFound(quiet));
   }
+}
+
+// ---- its figure on the map screens (game/stationFigure.ts) ----------------
+{
+  const gd = (n: string) => read(join(GD, n));
+  const onmapFile = loadSpriteFile(gd("ONMAP.HSQ"));
+  const onmap = new SheetArt(onmapFile);
+  const pal = globePalette({ por: loadSpriteFile(gd("POR.HSQ")).palette, onmap: onmapFile.palette });
+  const art = { onmap, icones: new SheetArt(loadSpriteFile(gd("ICONES.HSQ"))) } as Parameters<typeof drawMapScreen>[1];
+  const tab = new GameTablat(gd("TABLAT.BIN"));
+  const mem = new GameMemory(new DuneSave(read(join(ROOT, "Stilgar.SAV"))).data);
+  const map = new WorldMap(decodeMap(gd("MAP.HSQ")), gd("TABLAT.BIN"));
+  map.mark(mem);
+  ensureStation(mem, R, rng(1));
+  const l = location(mem, SLOT)!;
+  mem.set8(l.ds + 0x0a, mem.u8(l.ds + 0x0a) & 0x7f);
+  const view = { lon: mem.u16(l.ds + 2), lat: ((mem.u16(l.ds + 4) << 16) >> 16) };
+  const W = 320;
+  const shown = (m: GameMemory, reach = 0xffff, v = view): { rgb: Uint8Array; markers: MapMarker[] } => {
+    m.set16(0x1176, reach);
+    const markers = mapMarkers(m, map, v);
+    const fb = new Uint8Array(W * 152);
+    drawMapScreen(fb, art, map.cells, tab, v, markers);
+    const rgb = new Uint8Array(W * 200 * 3);
+    // (the screen has 6-bit colours, blown up as DOSBox does)
+    fb.forEach((c, i) => (pal.get(c) ?? [0, 0, 0]).forEach((x, k) => { const six = Math.round((x * 63) / 255); rgb[i * 3 + k] = (six << 2) | (six >> 4); }));
+    return { rgb, markers };
+  };
+  const mine = shown(mem);
+  const mark = mine.markers.find((x) => x.place?.n === SLOT)!;
+  ok("on the map it has a figure of its own, not the sietch's", mark?.sheet === "STATION" && mark.sprite === 0 && mine.markers.filter((x) => x.sheet === "STATION").length === 1 && shown(mem, 0).markers.find((x) => x.place?.n === SLOT)!.sprite === 1);
+  const sietch = mem.clone();
+  ensureStation(sietch, { ...R, on: false }, rng(1));
+  const s0 = sietch.u8(l.ds + 8);
+  if (s0 === STATION_KIND) sietch.set8(l.ds + 8, 5);
+  const theirs = shown(sietch);
+  ok("(without the station it's a sietch)", theirs.markers.find((x) => x.place?.n === SLOT)?.sheet === "ONMAP");
+  const figArt = { sprite: (i: number) => onmap.sprite(i), pal };
+  const at = { x: (mark.x << 16) >> 16, y: (mark.y << 16) >> 16 };
+  const others = theirs.markers.filter((x) => x.place && x.place.n !== SLOT).map((x) => ({ x: (x.x << 16) >> 16, y: (x.y << 16) >> 16 }));
+  const patch = (frame: Uint8Array, a = at, o = others) => {
+    const out = frame.slice();
+    const r = putStationFigure(out, frame, 3, figArt, a, MAP_VIEW, o);
+    return { out, r };
+  };
+  const differ = (a: Uint8Array, b: Uint8Array, tol = 5) => {
+    let n = 0;
+    for (let i = 0; i < W * 152; i++) if ([0, 1, 2].some((k) => Math.abs(a[i * 3 + k] - b[i * 3 + k]) > tol)) n++;
+    return n;
+  };
+  const full = patch(theirs.rgb);
+  const [wrong, area] = [differ(full.out, mine.rgb), STATION_FIGURE.w * STATION_FIGURE.h];
+  ok("the original's sietch in a frame becomes the station's figure, as the Play tab draws it (but for the sand where the sietch stuck out)", !!full.r && !full.r.far && differ(theirs.rgb, mine.rgb) > area * 0.6 && wrong < 60, `${wrong} pixels of sand differ, ${differ(theirs.rgb, mine.rgb)} without`);
+  const farAway = patch(shown(sietch, 0).rgb);
+  ok("…out of Paul's reach the darker one", farAway.r?.far === true && differ(farAway.out, shown(mem, 0).rgb) < 60);
+  // a fade: every colour half as bright
+  const dim = theirs.rgb.map((v) => v >> 1);
+  const faded = patch(dim);
+  ok("while the screen fades it fades with it", !!faded.r && differ(faded.out, mine.rgb.map((v) => v >> 1), 8) < 60, `${differ(faded.out, mine.rgb.map((v) => v >> 1), 8)}`);
+  // the pointer over it, and a box over its right half
+  const under = theirs.rgb.slice();
+  const paint = (x0: number, y0: number, x1: number, y1: number, c: number[]) => { for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) c.forEach((v, k) => (under[(y * W + x) * 3 + k] = v)); };
+  paint(at.x + 3, at.y - 20, at.x + 40, at.y + 20, [200, 120, 20]);
+  const half = patch(under);
+  let touched = 0;
+  for (let y = at.y - 20; y < at.y + 20; y++) for (let x = at.x + 3; x < at.x + 40; x++) if (half.out[(y * W + x) * 3] !== 200) touched++;
+  ok("a box or the pointer over it stays over it", !!half.r && touched === 0 && differ(half.out, under) > 100, `${touched} pixels of the box touched`);
+  // you, standing at it (ICONES 0x4C, as the game draws you there): around the marker nothing of the sietch is left
+  {
+    const you = (m: GameMemory) => { m.set16(4, (m.u8(l.ds + 8) << 8) | 1); m.set16(6, (SLOT << 8) | 0x80); return m; };
+    const [a, b] = [shown(you(sietch.clone())), shown(you(mem.clone()))];
+    const p = patch(a.rgb);
+    ok("with you standing there too, nothing of the sietch is left round your marker", !!p.r && a.markers.some((x) => x.sheet === "ICONES") && differ(a.rgb, b.rgb) > 150 && differ(p.out, b.rgb) < 25, `${differ(p.out, b.rgb)} pixels differ, ${differ(a.rgb, b.rgb)} without`);
+  }
+  // the map scrolled since its place was read; another place's sietch isn't taken for it; nothing there
+  const moved = patch(theirs.rgb, { x: at.x + 8, y: at.y - 4 }, others.map((o) => ({ x: o.x + 8, y: o.y - 4 })));
+  ok("a few steps behind a scrolling map it still finds it", moved.r?.x === at.x && moved.r.y === at.y);
+  const empty = theirs.rgb.slice();
+  empty.fill(0);
+  ok("no sietch there: nothing is drawn", patch(empty).r === null && patch(theirs.rgb, { x: at.x, y: at.y + 60 }, others).r === null);
+  const t0 = performance.now();
+  for (let i = 0; i < 20; i++) patch(theirs.rgb);
+  const t1 = performance.now();
+  for (let i = 0; i < 5; i++) patch(empty);
+  ok("quick enough for every frame", (t1 - t0) / 20 < 4 && (performance.now() - t1) / 5 < 25, `${((t1 - t0) / 20).toFixed(2)} ms, ${((performance.now() - t1) / 5).toFixed(2)} ms when it has to look for it`);
 }
 
 // ---- its pictures (game/hdStation.ts) -------------------------------------

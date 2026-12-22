@@ -29,6 +29,7 @@
  * three). The leader answers each in his box. What isn't rebuilt goes to
  * the Play tab, which says so.
  */
+import { STATION_FIGURE } from "../engine/stationLayout";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { RGB, SpriteFile } from "../codecs/sprite";
 import { hsqDecompress } from "../codecs/compression";
@@ -1129,7 +1130,7 @@ export function PlayGlobe(props: PlayGlobeProps) {
   };
   const placeAt = (x: number, y: number) => {
     const p = mapPoint(x, y);
-    return markerAt(wideMap ? wideMarkers : markers, p.x, p.y, (m) => (m.sheet === "ONMAP" ? assets.onmap : assets.icones).size(m.sprite))?.place ?? null;
+    return markerAt(wideMap ? wideMarkers : markers, p.x, p.y, (m) => (m.sheet === "STATION" ? STATION_FIGURE : (m.sheet === "ONMAP" ? assets.onmap : assets.icones).size(m.sprite)))?.place ?? null;
   };
   /** Ours: what a troop's figure is (its occupation, COMMAND 0x24 + job, and how many). */
   const troopAt = (x: number, y: number): string | null => {

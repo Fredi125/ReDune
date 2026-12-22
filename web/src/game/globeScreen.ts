@@ -24,6 +24,7 @@
  * how many ticks of the game's 200.299 Hz timer to wait before the next
  * picture, so the UI can run them at the game's pace.
  */
+import { figureAt, STATION_FIGURES } from "./stationFigure";
 import { decodeSprite, type RGB, type Sprite, type SpriteFile } from "../codecs/sprite";
 import type { GameFont } from "../codecs/font";
 import { blitSprite } from "./roomRender";
@@ -218,6 +219,11 @@ export function drawMapFrame(fb: Uint8Array): void {
 
 function drawMarkers(fb: Uint8Array, art: MapArt, markers: MapMarker[], clip: Rect): void {
   for (const m of markers) {
+    if (m.sheet === "STATION") {
+      const { x, y } = figureAt(s16(m.x), s16(m.y));
+      blit(fb, STATION_FIGURES[m.sprite & 1], x, y, clip);
+      continue;
+    }
     const sheet = m.sheet === "ONMAP" ? art.onmap : art.icones;
     const s = sheet.sprite(m.sprite);
     if (!s) continue;

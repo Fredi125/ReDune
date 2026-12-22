@@ -15,6 +15,9 @@ export const STATION_ROOMS = 16;
 /** What the third byte says: 1 = the first station's nine rooms, 2 = twelve, 3 = sixteen, with the gate hall as room 2 (station.ts brings such saves up to date), 4 = as it is now. */
 export const STATION_VERSION = 4;
 
+/** Its figure on the map screens (game/stationFigure.ts): how big, and where the place's point is in it (the sietch's is 27×14, centred). */
+export const STATION_FIGURE = { w: 27, h: 17, dx: 13, dy: 10 } as const;
+
 /** The garden's section byte once it's in bloom. */
 export const BLOOM_SECTION = 0x7c;
 /** From this room on (the shaft) you're below the station. */
@@ -86,3 +89,6 @@ export function stationRoomRecord(mem: GameMemory, room: number): Uint8Array | n
   const at = STATION_DS + 3 + (room - 1) * 5;
   return Uint8Array.from({ length: 5 }, (_, i) => mem.u8(at + i));
 }
+
+/** A place on the map is the station (`l`: its record's address and kind). */
+export const isStationPlace = (mem: GameMemory, l: { ds: number; kind: number }) => l.kind === STATION_KIND && isStationRooms(mem);

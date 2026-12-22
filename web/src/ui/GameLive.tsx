@@ -58,7 +58,7 @@ import { indexPlayHd, PlayHd } from "../game/playHd";
 import { type CampLook, campLook, drawCamp } from "../game/campDraw";
 import type { GameMemory } from "../engine/memory";
 import { WorldMap } from "../engine/travel";
-import { gameTime, location, place } from "../engine/world";
+import { gameTime, location, locations, place } from "../engine/world";
 import { createAssetSource } from "../game/assetSource";
 import { browserQuestLog } from "../game/questStore";
 import { OWNER_FIGURE, renderView, sceneRgba, SceneFiles } from "../engine/scene";
@@ -83,16 +83,20 @@ import { globePalette, SheetArt } from "../game/globeScreen";
 import { mapScreenPos } from "../engine/globe";
 import { MAP_VIEW } from "../game/globeRender";
 import { parsePlaces, PLACES_PATH, type PackPlace } from "../engine/places";
-import { HOME_KEY } from "../engine/spareSlot";
+import { HOME_KEY, SLOT } from "../engine/spareSlot";
 import { SpareLive, type SpareView } from "../game/spareLive";
 import { ROOM_NAMES, stationDo, stationSeen, stationVisit, TALKERS, type StationChoice, type StationVisit } from "../engine/station";
 import { leadsOn, spotAt, stationSpots, type StationSpot } from "../engine/stationSpots";
 import { slotNow } from "../game/hdStation";
+import { putStationFigure } from "../game/stationFigure";
 import { keepStation, STATION_RANGE, type StationLiveView, tellOfStation } from "../game/stationLive";
 import { gameStatus } from "../engine/status";
 import { EventsEditor } from "./PlayDesert";
 import { useProfiles } from "./ProfileContext";
 import { fetchGame, hex } from "./shared";
+
+/** Changes a frame of the game before it's shown: `out` is a copy of `frame` (320×200, `stride` bytes a pixel). Whether it changed anything. */
+export type FramePatch = (out: Uint8Array, frame: Uint8Array, stride: number) => boolean;
 
 /** DS:0x4735: the steps since you left a place (not saved; @0x3F49). */
 const STEPS_DS = 0x4735;
@@ -302,6 +306,8 @@ export function GameLive(props: {
   onMeeting: (open: boolean) => void;
   /** the old station: on your map (its pictures are worth loading), and what you see now (they're used) */
   onStation?: (s: { found: boolean; inView: boolean; machine: 0 | 1 | 2 | 3; robot: boolean; power: boolean; main: boolean; deep: boolean }) => void;
+  /** what goes into each frame of the game before it's shown (the station's figure on the map screen; `out` is a copy of `frame`), or null */
+  onFramePatch?: (patch: FramePatch | null) => void;
   /** HD pictures are on (the meetings' own pictures are shown then) */
   hdOn?: boolean;
   /** where the game's picture is in the overlay host (CSS pixels) and the frame's height, for the meeting's picture */
@@ -988,6 +994,26 @@ export function GameLive(props: {
       host.removeEventListener("pointerleave", leave);
     };
   }, [props.overlayHost, onMapScreen]);
+
+  // the old station's own figure instead of the sietch the game draws for it: put into its frames
+  const stationFigure = useMemo<FramePatch | null>(() => {
+    const sc = snap?.screen;
+    if (!onMapScreen || !sc || !map || !cardArt || !snap || !stationFoundNow) return null;
+    const at = (l: { ds: number }) => {
+      const q = mapScreenPos(map, { lon: sc.lon, lat: sc.lat }, snap.mem.u16(l.ds + 2), s16(snap.mem.u16(l.ds + 4)));
+      return { x: s16(q.x), y: s16(q.y) };
+    };
+    const places = locations(snap.mem).filter((l) => !(l.status & 0x80));
+    const here = places.find((l) => l.n === SLOT);
+    if (!here) return null;
+    const p = at(here);
+    if (p.x < -20 || p.x > 340 || p.y < -20 || p.y > 180) return null;
+    const others = places.filter((l) => l.n !== SLOT).map(at);
+    const art = { sprite: (i: number) => cardArt.onmap.sprite(i), pal: cardArt.pal };
+    return (out, frame, stride) => !!putStationFigure(out, frame, stride, art, p, MAP_VIEW, others);
+  }, [onMapScreen, snap?.screen?.lon, snap?.screen?.lat, map, cardArt, stationFoundNow]); // eslint-disable-line react-hooks/exhaustive-deps
+  const onFramePatch = props.onFramePatch;
+  useEffect(() => onFramePatch?.(stationFigure), [stationFigure]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // the moving sietch's places on the game's map screen: marks (the game draws only the one in the record, and only when the map opens)
   const spareMarks = useMemo(() => {
