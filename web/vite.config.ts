@@ -1,6 +1,7 @@
 import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
 import { createReadStream, existsSync, mkdirSync, readdirSync, readFileSync, rmdirSync, statSync, unlinkSync, writeFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
 import { resolve, basename, dirname, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { PACK_MANIFEST, PACK_MAX_DEPTH, PACK_NAME_RE, planPackSave } from "./src/game/packFiles";
@@ -218,8 +219,38 @@ function serveEmulators() {
   };
 }
 
+// Which ReDune this is, for a problem report (src/game/problemReport.ts):
+// redune-build.json, from git. Asked again each time under `vite dev`, so it's
+// right after a git pull without a restart.
+const BUILD_FILE = "redune-build.json";
+function buildInfo(): Record<string, unknown> | null {
+  const git = (...args: string[]) => execFileSync("git", args, { cwd: here, encoding: "utf8", timeout: 5000, stdio: ["ignore", "pipe", "ignore"] }).trim();
+  try {
+    const [commit, date] = git("log", "-1", "--format=%h|%cI").split("|");
+    return { commit, date, branch: git("rev-parse", "--abbrev-ref", "HEAD"), changed: git("status", "--porcelain", "--untracked-files=no", "--", ".").split("\n").filter(Boolean).length };
+  } catch {
+    return null; // not from a git clone
+  }
+}
+function serveBuildInfo() {
+  return {
+    name: "redune-build-info",
+    configureServer(server: { middlewares: { use: (fn: (req: any, res: any, next: () => void) => void) => void } }) {
+      server.middlewares.use((req, res, next) => {
+        if (!(req.url || "").split("?")[0].endsWith(`/${BUILD_FILE}`)) return next();
+        const info = buildInfo();
+        json(res, info ? 200 : 404, info);
+      });
+    },
+    generateBundle(this: { emitFile: (f: { type: "asset"; fileName: string; source: string }) => void }) {
+      const info = buildInfo();
+      if (info) this.emitFile({ type: "asset", fileName: BUILD_FILE, source: JSON.stringify(info) });
+    },
+  };
+}
+
 // Relative base so the built app can be served from any sub-path.
 export default defineConfig({
   base: "./",
-  plugins: [react(), serveGamedata(), servePacks(), serveEmulators()],
+  plugins: [react(), serveGamedata(), servePacks(), serveEmulators(), serveBuildInfo()],
 });

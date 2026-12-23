@@ -59,6 +59,12 @@ import { DosAudio } from "../game/audio";
 import { clearGameFiles, deleteGameFile, loadGameFiles, putGameFiles, saveGameFiles } from "../game/store";
 import { isWorldFile, MANIFEST, ORIGINAL, profileOverrides } from "../game/profiles";
 import { type FramePatch, GameLive } from "./GameLive";
+import { FrameTrail } from "../game/frameTrail";
+import { gameLog, watchErrors } from "../game/gameLog";
+import { type LiveSave, readLiveSave } from "../game/liveSave";
+import { type BuildInfo, describeSaves, localStamp, newestSaves, ourStorage, packReport, type ProblemReport as Report, REPORT_FORMAT, REPORT_VERSION, reportName } from "../game/problemReport";
+import { ProblemReport, type ReportMoment, type ReportWords } from "./ProblemReport";
+import { framePng, stageShot } from "./stageShot";
 
 type RunState = "idle" | "booting" | "running" | "paused";
 
@@ -104,6 +110,13 @@ function readLocal<T>(key: string, fallback: T): T {
     return fallback;
   }
 }
+const storageOf = (): Storage | null => {
+  try {
+    return localStorage;
+  } catch {
+    return null;
+  }
+};
 function writeLocal(key: string, value: unknown) {
   try {
     localStorage.setItem(key, JSON.stringify(value));
@@ -116,6 +129,8 @@ const NO_ROOMS: HdRoomsLoaded["rooms"] = [];
 /** The key that switches HD pictures on and off while playing (the one left of 1). */
 const HD_KEY = "Backquote";
 const HD_KEY_LABEL = "`";
+/** The key that reports a problem while playing. */
+const REPORT_KEY = "F8";
 const isSave = (p: string) => /\.SAV$/i.test(p) && !p.includes("/");
 const baseName = (p: string) => p.replace(/\\/g, "/").split("/").pop() || p;
 
@@ -199,6 +214,23 @@ function FullscreenIcon() {
   );
 }
 
+/** What's kept when a report is begun, besides what the box shows. */
+interface Kept extends ReportMoment {
+  at: Date;
+  frame: Promise<Uint8Array | null>;
+  live: Promise<{ save: LiveSave | null; why: string }>;
+  tell: Record<string, unknown> | null;
+  hd: Record<string, unknown>;
+  run: RunState;
+  /** the game went on until then: it goes on again afterwards */
+  resume: boolean;
+}
+/** Which ReDune this is (vite.config.ts, from git); null when it can't say. */
+const buildInfo = (): Promise<BuildInfo | null> =>
+  fetch("redune-build.json", { cache: "no-store" })
+    .then((r) => (r.ok && (r.headers.get("content-type") || "").includes("json") ? (r.json() as Promise<BuildInfo>) : null))
+    .catch(() => null);
+
 export function GameStudio(props: { active?: boolean }) {
   const active = props.active ?? true;
   const openIn = useOpenIn();
@@ -254,6 +286,11 @@ export function GameStudio(props: { active?: boolean }) {
   const patched = useRef<Uint8Array | null>(null);
   const [patchRev, setPatchRev] = useState(0);
   const lastFrame = useRef<{ w: number; h: number; rgb: Uint8Array | null; rgba: Uint8Array | null } | null>(null);
+  // For a problem report (game/problemReport.ts): the last frames, what the live link knows, the report being written.
+  const trail = useRef<FrameTrail | null>(null);
+  const tellRef = useRef<(() => Record<string, unknown>) | null>(null);
+  const [report, setReport] = useState<Kept | null>(null);
+  useEffect(() => watchErrors(), []);
   const folderInput = useRef<HTMLInputElement>(null);
   const filesInput = useRef<HTMLInputElement>(null);
   const zipInput = useRef<HTMLInputElement>(null);
@@ -653,6 +690,7 @@ export function GameStudio(props: { active?: boolean }) {
       }
     }
     const { overlay, old } = hd.push(src, f.rgba ? 4 : 3, f.w, f.h, performance.now());
+    trail.current?.add(src, f.rgba ? 4 : 3, f.w, f.h, performance.now(), `${overlay?.key ?? ""}${old ? "+old" : ""}`);
     r.pushFrame(f.w, f.h, rgb, rgba, overlay, old);
     // The game sends a frame only when its screen changes: once none has come
     // for a moment, what's left of the picture before goes, and a room that
@@ -689,6 +727,8 @@ export function GameStudio(props: { active?: boolean }) {
     audioRef.current = audio;
     setRun("booting");
     setStatus("");
+    trail.current = new FrameTrail();
+    gameLog.note(`started (${args}, ${settings.cycles} cycles, ${profile ? `profile “${profile.name}”` : "original game"})`);
     try {
       const conf = buildDosboxConf({ args, cycles: settings.cycles, rate: 44100 });
       // HD pictures are drawn by the browser, not the game, and WORLD/ files are
@@ -734,6 +774,7 @@ export function GameStudio(props: { active?: boolean }) {
         setLink(null);
         setMeetingOpen(false);
         setRun("idle");
+        gameLog.note("the emulator ended");
       });
       const freq = ci.soundFrequency();
       if (freq && freq !== audio.ctx.sampleRate) {
@@ -752,6 +793,7 @@ export function GameStudio(props: { active?: boolean }) {
       setRun("idle");
       setProgress("");
       setStatus(`The emulator didn't start: ${e instanceof Error ? e.message : e}`);
+      gameLog.note(`the emulator didn't start: ${e instanceof Error ? e.message : e}`, true);
     }
   };
 
@@ -794,10 +836,14 @@ export function GameStudio(props: { active?: boolean }) {
         for (const f of changed) next.set(keyOf(f.path), f);
         filesRef.current = next;
         addFiles(changed);
+        gameLog.note(`saved: ${changed.map((f) => f.path).join(", ")}`);
       }
       return changed.map((f) => f.path);
     } catch (e) {
-      if (ciRef.current === ci) setStatus(`Couldn't read saves from the emulator: ${e instanceof Error ? e.message : e}`);
+      if (ciRef.current === ci) {
+        setStatus(`Couldn't read saves from the emulator: ${e instanceof Error ? e.message : e}`);
+        gameLog.note(`couldn't read the saves: ${e instanceof Error ? e.message : e}`, true);
+      }
       return [];
     }
   };
@@ -826,6 +872,7 @@ export function GameStudio(props: { active?: boolean }) {
   const stop = async () => {
     const ci = ciRef.current;
     if (!ci) return;
+    gameLog.note("stopped by the player");
     const n = (await syncSaves()).length;
     for (const k of keysDown.current) ci.sendKeyEvent(k, false);
     keysDown.current.clear();
@@ -920,6 +967,93 @@ export function GameStudio(props: { active?: boolean }) {
     r.canvas.toBlob((b) => b && b.arrayBuffer().then((ab) => downloadBytes(`dune-${stamp}-${settings.filter}.png`, new Uint8Array(ab))));
   };
 
+  // ---- a problem report --------------------------------------------------
+  /** Keep this moment (the screen, the last frames, the memory) and ask what went wrong. */
+  const beginReport = () => {
+    const stage = stageRef.current;
+    const r = rendererRef.current;
+    if (!stage || !r || report) return;
+    const live = runRef.current === "running";
+    // the screen first, before anything on it changes
+    r.draw();
+    const f = lastFrame.current;
+    const px = f?.rgba ?? f?.rgb;
+    const on = runRef.current !== "idle";
+    const kept: Kept = {
+      t: performance.now(),
+      at: new Date(),
+      trail: trail.current?.copy() ?? { w: ROOM_W, h: SCREEN_H, shots: [], data: [] },
+      screen: stageShot(stage, r.canvas).catch(() => null),
+      frame: on && f && px ? framePng(px.slice(), f.w, f.h).catch(() => null) : Promise.resolve(null),
+      tell: tellRef.current?.() ?? null,
+      hd: {
+        on: settings.hd,
+        shown: r.overlayKey || "the game's own picture",
+        "station's pictures": stationNow.inView,
+        look: stationNow.found ? stationNow.look : undefined,
+        rooms: hdList.map((x) => ({ id: x.id, key: x.key, path: x.path })),
+        problems: hdRooms?.problems.length ? hdRooms.problems : undefined,
+      },
+      live: Promise.resolve({ save: null, why: "" }),
+      run: runRef.current,
+      resume: live,
+    };
+    if (live) pauseGame();
+    kept.live = (async () => {
+      if (!on) return { save: null, why: "the game wasn't running" };
+      if (!link) return { save: null, why: "no live link to the game" };
+      const last = newestSaves(filesRef.current.values())[0];
+      const save = await readLiveSave(link, last ? new Uint8Array(await last.blob.arrayBuffer()) : null);
+      return { save, why: save ? "" : `the game's memory couldn't be read (${link.reason || "it's gone"})` };
+    })().catch((e) => ({ save: null, why: `the game's memory couldn't be read: ${e instanceof Error ? e.message : e}` }));
+    setReport(kept);
+  };
+  const endReport = () => {
+    const was = report;
+    setReport(null);
+    if (was?.resume && ciRef.current) resumeGame();
+    else stageRef.current?.focus();
+  };
+  const saveReport = async (kept: Kept, words: ReportWords): Promise<{ name: string; size: number }> => {
+    if (kept.run !== "idle") await syncSaves();
+    const [screen, frame, live, build] = await Promise.all([kept.screen, kept.frame, kept.live, buildInfo()]);
+    const saves = newestSaves(filesRef.current.values());
+    const gl = rendererRef.current?.graphics();
+    const kinds = [...filesRef.current.keys()];
+    const full: Report = {
+      format: REPORT_FORMAT,
+      version: REPORT_VERSION,
+      at: kept.at.toISOString(),
+      local: localStamp(kept.at),
+      clock: kept.t,
+      text: words.text,
+      moment: words.moment,
+      build,
+      browser: { agent: navigator.userAgent, graphics: gl ?? "no WebGL2", screen: `${screen ? "" : "(no picture) "}${window.innerWidth}×${window.innerHeight} at ${window.devicePixelRatio}`, full: !!document.fullscreenElement },
+      game: {
+        state: kept.run,
+        exe: exeInfo ? (exeInfo.version ?? `unknown (sha256 ${exeInfo.hash})`) : "none",
+        arguments: args,
+        files: `${kinds.length}${filesRef.current.has("DUNE.DAT") ? `, DUNE.DAT ${filesRef.current.get("DUNE.DAT")!.blob.size} bytes` : ", no DUNE.DAT"}${kinds.some(isVoicePath) ? ", voices" : ""}`,
+        size: lastFrame.current ? `${lastFrame.current.w}×${lastFrame.current.h}` : undefined,
+        status: status || undefined,
+      },
+      settings: { ...settings },
+      profile: profile ? { name: profile.name, files: profile.files.map((x) => ({ path: x.path, size: x.blob.size })) } : null,
+      hd: kept.hd,
+      live: kept.tell,
+      now: live.save ? { map: live.save.map, book: live.save.book } : null,
+      saves: await describeSaves(saves),
+      storage: ourStorage(storageOf()),
+      log: gameLog.lines(),
+      missing: [...(screen ? [] : ["SCREEN.PNG: the browser wouldn't make it"]), ...(live.save ? [] : [`NOW.SAV: ${live.why}`]), ...(kept.trail.shots.length ? [] : ["FRAMES.BIN: no frame of the game yet"]), ...(build ? [] : ["which ReDune it is"])],
+    };
+    const zip = await packReport(full, { screen, game: frame, trail: kept.trail, live: live.save, saves, profile: profile?.files ?? [] });
+    const name = reportName(full);
+    downloadBytes(name, new Uint8Array(await zip.arrayBuffer()));
+    return { name, size: zip.size };
+  };
+
   // Pause while another tab is open (the game keeps its state).
   const runRef = useRef(run);
   runRef.current = run;
@@ -941,6 +1075,11 @@ export function GameStudio(props: { active?: boolean }) {
     if (e.code === HD_KEY) {
       e.preventDefault();
       if (pressed && !e.repeat) toggleHd();
+      return;
+    }
+    if (e.code === REPORT_KEY) {
+      e.preventDefault();
+      if (pressed && !e.repeat) beginReport();
       return;
     }
     const ci = ciRef.current;
@@ -1027,6 +1166,14 @@ export function GameStudio(props: { active?: boolean }) {
               🚶 Continue in Play tab
             </button>
             <ScreenshotMenu disabled={run === "idle"} onShot={screenshot} />
+            <button
+              className="btn"
+              data-testid="game-report"
+              onClick={beginReport}
+              title={`Something went wrong? Keep this moment (the screen, the last seconds, the game's state) in a file you can send to whoever is fixing it (key ${REPORT_KEY} while playing)`}
+            >
+              🐞 Report a problem
+            </button>
             <button className="btn game-fullscreen" data-testid="game-fullscreen" onClick={fullscreen} title="Play full screen (Esc to leave)">
               <FullscreenIcon /> Full screen
             </button>
@@ -1081,7 +1228,7 @@ export function GameStudio(props: { active?: boolean }) {
             </div>
           )}
           {run === "booting" && <div className="game-overlay muted">{progress || "Starting…"}</div>}
-          {run === "paused" && !meetingOpen && (
+          {run === "paused" && !meetingOpen && !report && (
             <div className="game-overlay">
               <button className="btn primary big" onClick={togglePause}>
                 ▶ Resume
@@ -1102,6 +1249,13 @@ export function GameStudio(props: { active?: boolean }) {
               {settings.hd ? "HD on" : "HD off"}
             </button>
           )}
+          {/* (full screen has no buttons above the game) */}
+          {run !== "idle" && !report && (
+            <button className="game-report-fs" data-testid="game-report-fs" onClick={(e) => (e.stopPropagation(), beginReport())} title={`Report a problem (key ${REPORT_KEY})`}>
+              🐞
+            </button>
+          )}
+          {report && <ProblemReport moment={report} onSave={(w) => saveReport(report, w)} onClose={endReport} />}
         </div>
 
         <GameLive
@@ -1124,6 +1278,7 @@ export function GameStudio(props: { active?: boolean }) {
             return r ? { ...r.view, frameH: r.frameH || 200 } : null;
           }}
           frame={() => lastFrame.current}
+          tell={tellRef}
         />
         <div className="small muted" style={{ marginTop: 6 }} data-testid="game-play-note">
           The desert mini-map and the meetings in the desert work here, read from the game's memory (Live, above). New

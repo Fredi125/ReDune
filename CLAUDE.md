@@ -52,6 +52,8 @@ dune1992-re/
 │   ├── test/stationCrews.test.ts ← who stays at the old station for good after a job, and what they're worth
 │   ├── test/stationBoard.test.ts ← the old station's status board: what's on it at every stage
 │   ├── test/spots.test.ts  ← things to click in the station's, the meetings' and the villages' pictures
+│   ├── tools/report.ts     ← opens a problem report from the Game tab: `npm run report -- <zip>`
+│   ├── test/problemReport.test.ts ← problem reports: frames, live save, the file, the tool
 │   ├── test/transitions.test.ts ← HD pictures through every screen effect, the ornithopter's flight
 │   ├── test/lateGame.test.ts, playShow.test.ts ← scenes, worms, battles, the end; the films, videos and pictures
 │   ├── test/screenPlay.test.ts ← screen effects (checksums of maps equal to the driver's), the book, logs, narrator, vision, the end
@@ -62,6 +64,7 @@ dune1992-re/
 │   ├── adlib_driver.md     ← DN* sound drivers + OPL2 register map (from DNADL disasm)
 │   ├── vga_overlays.md     ← DN386/DNVGA VGA render drivers (blit ABI, globe-fill, palette cycle)
 │   ├── hd_asset_overrides.md ← REQUIREMENT: browser game must accept HD image swaps (IDs, layers, packs)
+│   ├── problem_reports.md  ← what's in a redune-report-*.zip and how to open one
 │   ├── engine.md           ← the rebuilt walk & talk logic: what's ported (with addresses), what isn't
 │   └── file_formats.md     ← Game resource formats (HSQ, SAL, HNM, etc.)
 └── samples/            ← Example data files (not game files)
@@ -789,6 +792,16 @@ python3 tools/condit_decompiler.py samples/CONDIT.HSQ --chains
   layout and they move. A spy among the deserters can be told by looking.
   `test/spots.test.ts` walks every room at 18 stages: each choice has its
   thing, each way its place, nothing hidden, everything says something.
+- [x] **Problem reports** (Dec 2026, docs/problem_reports.md): Game tab → 🐞
+  Report a problem (F8) keeps the moment and saves a `.zip` on the player's
+  computer (nothing is sent): the screen with our overlays (`ui/stageShot.ts`),
+  the game's last 20 s of frames with what we showed (`game/frameTrail.ts`), its
+  memory as a real save (`game/liveSave.ts`: map from DS:0xDCFE, book from the
+  code segment DS − 0xF4B), saves, settings, the log (`game/gameLog.ts`; note
+  things worth knowing there). **When the user sends a `redune-report-*.zip`:**
+  `cd web && npm run report -- <zip>` prints it, writes its files and a sheet of
+  frames, and replays the frames through the HD matcher as it is now. Checked
+  with the stand-in EXE, not the real game yet.
 - [ ] **The robot's third ending, "Hand it over"** (user, Dec 2026: wait, it
   might break lots of game mechanics): the machine gets its pattern back and
   the ninety-nine moulds close. Needs a design with the user before it's

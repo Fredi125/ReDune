@@ -293,6 +293,20 @@ tr.clickable:hover { background: #ffffff08; cursor: pointer; }
 .game-hd-toggle.on { color: var(--green); border-color: var(--green); }
 .game-stage:hover .game-hd-toggle, .game-hd-toggle:focus-visible { opacity: 1; }
 
+/* a problem report over the game */
+.game-report-fs { display: none; position: absolute; top: 8px; right: 74px; z-index: 3; padding: 2px 8px; border-radius: 999px; font: 600 11px/1.6 inherit; cursor: pointer; background: #000000aa; border: 1px solid var(--border-hi); opacity: .45; }
+.game-stage:fullscreen .game-report-fs { display: block; }
+.game-stage:hover .game-report-fs, .game-report-fs:focus-visible { opacity: 1; }
+.game-report { position: absolute; inset: 0; z-index: 30; display: flex; padding: 12px; background: #000000c4; overflow: auto; cursor: default; }
+.game-report-box { margin: auto; width: min(100%, 860px); display: flex; flex-direction: column; gap: 10px; padding: 14px; background: var(--panel); border: 1px solid var(--border-hi); border-radius: 8px; }
+.game-report-cols { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 12px; }
+.game-report-shot { aspect-ratio: 4 / 3; background: #000; border: 1px solid var(--border); border-radius: 4px; display: flex; align-items: center; justify-content: center; overflow: hidden; }
+.game-report-shot canvas { width: 100%; height: 100%; image-rendering: pixelated; }
+.game-report-shot img { width: 100%; height: 100%; object-fit: contain; }
+.game-report textarea { width: 100%; box-sizing: border-box; resize: vertical; font: inherit; line-height: 1.5; padding: 8px; color: var(--text); background: var(--bg); border: 1px solid var(--border-hi); border-radius: 4px; }
+.game-report ul { margin: 4px 0; padding-left: 18px; }
+.game-report input[type="range"] { width: 100%; accent-color: var(--amber); }
+
 /* Rooms tab: place picker */
 .places-wrap { display: flex; flex-direction: column; gap: 6px; }
 .places { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 8px; }

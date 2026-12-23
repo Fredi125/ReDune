@@ -468,6 +468,14 @@ export class GameRenderer {
     if (!this.raf) this.raf = requestAnimationFrame(() => this.flush());
   }
 
+  /** Which graphics card draws it, as far as the browser says; null without WebGL2. */
+  graphics(): string | null {
+    const gl = this.gl;
+    if (!gl) return null;
+    const x = gl.getExtension("WEBGL_debug_renderer_info");
+    return String(gl.getParameter(x ? x.UNMASKED_RENDERER_WEBGL : gl.RENDERER));
+  }
+
   /** Redraw now (after a filter/size change). */
   redraw() {
     if (!this.raf) this.raf = requestAnimationFrame(() => this.flush());

@@ -238,6 +238,27 @@ export function crc32(data: Uint8Array): number {
 
 /** Minimal zip writer (stored entries, UTF-8 names): enough for sharing profiles. */
 export function writeZip(entries: { path: string; data: Uint8Array }[]): Blob {
+  return zipOf(entries.map((e) => ({ path: e.path, body: e.data, crc: crc32(e.data), size: e.data.length, method: 0 })));
+}
+
+/** The same with every entry packed (deflate, where the browser can and it helps). */
+export async function writeZipPacked(entries: { path: string; data: Uint8Array }[]): Promise<Blob> {
+  const parts = await Promise.all(
+    entries.map(async (e) => {
+      const plain = { path: e.path, body: e.data, crc: crc32(e.data), size: e.data.length, method: 0 };
+      if (typeof CompressionStream === "undefined" || e.data.length < 64) return plain;
+      try {
+        const packed = new Uint8Array(await new Response(new Blob([e.data as Uint8Array<ArrayBuffer>]).stream().pipeThrough(new CompressionStream("deflate-raw"))).arrayBuffer());
+        return packed.length < e.data.length ? { ...plain, body: packed, method: 8 } : plain;
+      } catch {
+        return plain;
+      }
+    }),
+  );
+  return zipOf(parts);
+}
+
+function zipOf(entries: { path: string; body: Uint8Array; crc: number; size: number; method: number }[]): Blob {
   const enc = new TextEncoder();
   const parts: BlobPart[] = [];
   const central: BlobPart[] = [];
@@ -245,28 +266,29 @@ export function writeZip(entries: { path: string; data: Uint8Array }[]): Blob {
   let cdSize = 0;
   for (const e of entries) {
     const name = enc.encode(e.path);
-    const crc = crc32(e.data);
     const lh = new DataView(new ArrayBuffer(30));
     lh.setUint32(0, 0x04034b50, true);
     lh.setUint16(4, 20, true);
     lh.setUint16(6, 0x0800, true); // UTF-8 names
-    lh.setUint32(14, crc, true);
-    lh.setUint32(18, e.data.length, true);
-    lh.setUint32(22, e.data.length, true);
+    lh.setUint16(8, e.method, true);
+    lh.setUint32(14, e.crc, true);
+    lh.setUint32(18, e.body.length, true);
+    lh.setUint32(22, e.size, true);
     lh.setUint16(26, name.length, true);
     const ch = new DataView(new ArrayBuffer(46));
     ch.setUint32(0, 0x02014b50, true);
     ch.setUint16(4, 20, true);
     ch.setUint16(6, 20, true);
     ch.setUint16(8, 0x0800, true);
-    ch.setUint32(16, crc, true);
-    ch.setUint32(20, e.data.length, true);
-    ch.setUint32(24, e.data.length, true);
+    ch.setUint16(10, e.method, true);
+    ch.setUint32(16, e.crc, true);
+    ch.setUint32(20, e.body.length, true);
+    ch.setUint32(24, e.size, true);
     ch.setUint16(28, name.length, true);
     ch.setUint32(42, off, true);
-    parts.push(lh.buffer, name, e.data as Uint8Array<ArrayBuffer>);
+    parts.push(lh.buffer, name, e.body as Uint8Array<ArrayBuffer>);
     central.push(ch.buffer, name);
-    off += 30 + name.length + e.data.length;
+    off += 30 + name.length + e.body.length;
     cdSize += 46 + name.length;
   }
   const eocd = new DataView(new ArrayBuffer(22));

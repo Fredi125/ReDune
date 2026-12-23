@@ -25,3 +25,6 @@ web/dist/
 # Bulk asset-export output (tools/extract_all.py) — derived game data, never committed
 extracted/
 *.ppm
+
+# problem reports from the Game tab, and where they are opened (they hold saves and the game's memory)
+redune-report-*

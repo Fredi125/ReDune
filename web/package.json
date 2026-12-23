@@ -9,7 +9,8 @@
     "build": "vite build",
     "typecheck": "tsc --noEmit",
     "preview": "vite preview",
-    "test": "tsx test/codecs.test.ts && tsx test/voice.test.ts && tsx test/roomTroops.test.ts && tsx test/mapWide.test.ts && tsx test/placeBox.test.ts && tsx test/troopBox.test.ts && tsx test/hiddenPlaces.test.ts && tsx test/spareSlot.test.ts && tsx test/station.test.ts && tsx test/stationGates.test.ts && tsx test/stationCrews.test.ts && tsx test/stationBoard.test.ts && tsx test/spots.test.ts && tsx test/bubble.test.ts && tsx test/transitions.test.ts && tsx test/lateGame.test.ts && tsx test/playShow.test.ts && tsx test/screenPlay.test.ts"
+    "report": "tsx tools/report.ts",
+    "test": "tsx test/codecs.test.ts && tsx test/voice.test.ts && tsx test/roomTroops.test.ts && tsx test/mapWide.test.ts && tsx test/placeBox.test.ts && tsx test/troopBox.test.ts && tsx test/hiddenPlaces.test.ts && tsx test/spareSlot.test.ts && tsx test/station.test.ts && tsx test/stationGates.test.ts && tsx test/stationCrews.test.ts && tsx test/stationBoard.test.ts && tsx test/spots.test.ts && tsx test/bubble.test.ts && tsx test/transitions.test.ts && tsx test/lateGame.test.ts && tsx test/playShow.test.ts && tsx test/screenPlay.test.ts && tsx test/problemReport.test.ts"
   },
   "dependencies": {
     "emulators": "8.5.3",

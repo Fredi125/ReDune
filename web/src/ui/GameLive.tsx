@@ -96,6 +96,7 @@ import { lookKey, NEW_LOOK, slotNow, type StationLook } from "../game/hdStation"
 import { putStationFigure } from "../game/stationFigure";
 import { keepStation, openDoors, STATION_RANGES, type StationLiveView, tellOfStation, workRooms } from "../game/stationLive";
 import { gameStatus } from "../engine/status";
+import { gameLog } from "../game/gameLog";
 import { EventsEditor } from "./PlayDesert";
 import { useProfiles } from "./ProfileContext";
 import { fetchGame, hex } from "./shared";
@@ -309,6 +310,22 @@ function CampLayer(props: {
   return <canvas ref={ref} data-testid="game-camp" data-stage={props.look.stage} style={{ ...props.style, imageRendering: props.smooth ? "auto" : "pixelated" }} />;
 }
 
+/** Where you are, in a line, for the log of a problem report. */
+function whereWords(mem: GameMemory, steps: number, stationRoom: string | null, onMap: boolean): string {
+  const p = place(mem);
+  const t = gameTime(mem);
+  const at = p.inside
+    ? `${location(mem, p.location)?.name ?? `location ${p.location}`}, ${stationRoom ?? `room ${p.room}`}`
+    : mem.u8(0x11c9) & 3
+      ? "flying"
+      : onFoot(mem)
+        ? `on foot in the desert, ${steps} steps`
+        : `outside (location ${p.location})`;
+  return `${onMap ? "the map, " : ""}${at}; day ${t.day}, hour ${t.hour}, chapter ${hex(mem.u8(0x2a), 2)}`;
+}
+/** A meeting's choices as they stand. */
+const meetingItemWords = (m: Meeting) => [...(m.choices ?? []).map((c) => `${c.action}${c.blocked ? ` (not now: ${c.blocked})` : ""}`), ...(m.orni ? [m.orni.action] : [])];
+
 export function GameLive(props: {
   link: MemLink | null;
   /** the emulator is on (running or paused) */
@@ -331,6 +348,8 @@ export function GameLive(props: {
   view?: () => { x: number; y: number; w: number; h: number; frameH: number } | null;
   /** the game's last frame (320×200, RGBA or RGB): the trail's clue takes its colours from the sand there */
   frame?: () => { w: number; h: number; rgb: Uint8Array | null; rgba: Uint8Array | null } | null;
+  /** set to what tells a problem report where you are and what's open */
+  tell?: { current: (() => Record<string, unknown>) | null };
 }) {
   const { link, on } = props;
   const profiles = useProfiles();
@@ -907,6 +926,7 @@ export function GameLive(props: {
   const chooseStation = async (c: StationChoice) => {
     const page = stationPage;
     if (!page || !link || c.blocked) return;
+    gameLog.note(`station: chose ${c.action}`);
     const got = await link.snapshot();
     const now = got ? stationVisit(got.mem, rulesRef.current.station, rulesRef.current.charisma, stationWorld()) : null;
     if (!got || !now?.choices.some((x) => x.id === c.id && !x.blocked)) {
@@ -927,6 +947,7 @@ export function GameLive(props: {
   const choose = async (what: "water" | "ornis" | "accept" | "refuse" | "walk" | "close" | FindChoice["id"]) => {
     const m = meeting;
     if (!m) return;
+    gameLog.note(`meeting: chose ${what}`);
     const rules = events.rules;
     if (what === "close") {
       setMeeting(null);
@@ -1083,6 +1104,39 @@ export function GameLive(props: {
     const n = f.rgba ? 4 : 3;
     return panelPaletteOf(questArt.art.panel, (x, y) => [px[(y * 320 + x) * n], px[(y * 320 + x) * n + 1], px[(y * 320 + x) * n + 2]], questArt.por);
   }, [questArt, !!meeting, !!stationPage, stationHere?.room, camp?.key, spotNote, questHour]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // for a problem report: where you are, what's open, and what was said as it came
+  const whereNow = snap?.mem && linked ? whereWords(snap.mem, snap.steps, stationHere?.name ?? null, onMapScreen) : "";
+  useEffect(() => gameLog.state("where", whereNow), [whereNow]);
+  const linkWords = !on ? "" : !link ? (why ? `none: ${why}` : "") : status.kind === "linked" ? `data segment ${hex(status.ds, 4)}` : status.kind === "looking" ? `looking (${status.reason})` : "";
+  useEffect(() => gameLog.state("live link", linkWords), [linkWords]);
+  const said = meeting?.lines[meeting.lines.length - 1] ?? stationPage?.lines[stationPage.lines.length - 1] ?? "";
+  useEffect(() => {
+    if (said) gameLog.note(`${meeting ? "meeting" : "station"}: ${said}`);
+  }, [said]); // eslint-disable-line react-hooks/exhaustive-deps
+  if (props.tell)
+    props.tell.current = () => {
+      const m = snap?.mem;
+      const fm = foot.current;
+      const page = meeting
+        ? { meeting: meeting.e.kind, stage: meeting.e.stage, lines: meeting.lines, choices: meetingItemWords(meeting) }
+        : stationPage
+          ? { station: stationPage.visit.name, lines: stationPage.lines, choices: stationPage.visit.choices.map((c) => `${choiceLine(c)}${c.blocked ? ` (not now: ${c.blocked})` : ""}`) }
+          : null;
+      return {
+        link: linkWords || "none",
+        where: whereNow || "not known",
+        ...(m ? { time: `DS:2 = ${hex(m.u16(2), 4)}`, place: `DS:4 = ${hex(m.u16(4), 4)}, DS:6 = ${hex(m.u16(6), 4)}, rooms ${m.u8(0x0d)} → ${m.u8(0x0b)}` } : {}),
+        mapScreen: snap?.screen && onMapScreen ? snap.screen : undefined,
+        station: station ? { on: station.on, found: station.found, inView: station.inView, off: station.off, room: stationHere?.room, look: station.look } : undefined,
+        onFoot: fm ? { trail: trail?.key, camp: camp?.key, square: tile?.key, note: spotNote, met: fm.met, atSpot: fm.atSpot, atVillage: fm.atVillage } : undefined,
+        movingSietch: spare ? { hosted: spare.hosted?.name, off: spare.off, note: spare.note } : undefined,
+        ready: { map: !!map, cardArt: !!cardArt, questArt: !!questArt, rules: rulesReady.current },
+        problems: events.problems.length ? events.problems : undefined,
+        open: { plan, board: boardOpen, hud, hudTab, status: statusOn },
+        page,
+      };
+    };
 
   if (!link && !on) return null;
   const mem = snap?.mem ?? null;
