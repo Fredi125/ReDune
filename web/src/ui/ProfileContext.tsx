@@ -23,19 +23,11 @@ import {
   type ImportedProfile,
   type Profile,
 } from "../game/profiles";
-import { deleteProfile, loadProfiles, putProfile } from "../game/store";
+import { activeProfileId, deleteProfile, loadProfiles, putProfile } from "../game/store";
 import { downloadBytes } from "./shared";
 
 export const PROFILE_KEY = "redune.game.profile";
 
-function readActive(): string {
-  try {
-    const v = localStorage.getItem(PROFILE_KEY);
-    return v ? (JSON.parse(v).id as string) || ORIGINAL : ORIGINAL;
-  } catch {
-    return ORIGINAL;
-  }
-}
 function writeActive(id: string) {
   try {
     localStorage.setItem(PROFILE_KEY, JSON.stringify({ id }));
@@ -81,7 +73,7 @@ export function useProfiles(): ProfileApi {
 
 export function ProfileProvider(props: { children: ReactNode }) {
   const [profiles, setProfiles] = useState<Profile[]>([]);
-  const [activeId, setActiveId] = useState<string>(readActive);
+  const [activeId, setActiveId] = useState<string>(activeProfileId);
   const [rev, setRev] = useState(0);
   const [note, setNote] = useState("");
   const [locked, setLocked] = useState<string | null>(null);
@@ -129,7 +121,7 @@ export function ProfileProvider(props: { children: ReactNode }) {
     // Another browser tab switched profiles: follow it.
     const onStorage = (e: StorageEvent) => {
       if (e.key === PROFILE_KEY) {
-        const id = readActive();
+        const id = activeProfileId();
         if (id !== activeRef.current) {
           activeRef.current = id;
           setActiveId(id);

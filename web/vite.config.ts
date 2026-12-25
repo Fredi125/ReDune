@@ -195,7 +195,7 @@ function emulatorFile(name: string): Buffer {
   return name === "wdosbox.js" ? Buffer.concat([bytes, Buffer.from("\n;\n"), readFileSync(MEM_LINK)]) : bytes;
 }
 
-function serveEmulators() {
+export function serveEmulators() {
   return {
     name: "redune-emulators",
     configureServer(server: { middlewares: { use: (fn: (req: any, res: any, next: () => void) => void) => void } }) {
@@ -223,7 +223,7 @@ function serveEmulators() {
 // redune-build.json, from git. Asked again each time under `vite dev`, so it's
 // right after a git pull without a restart.
 const BUILD_FILE = "redune-build.json";
-function buildInfo(): Record<string, unknown> | null {
+export function buildInfo(): Record<string, unknown> | null {
   const git = (...args: string[]) => execFileSync("git", args, { cwd: here, encoding: "utf8", timeout: 5000, stdio: ["ignore", "pipe", "ignore"] }).trim();
   try {
     const [commit, date] = git("log", "-1", "--format=%h|%cI").split("|");

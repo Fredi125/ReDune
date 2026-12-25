@@ -28,3 +28,7 @@ extracted/
 
 # problem reports from the Game tab, and where they are opened (they hold saves and the game's memory)
 redune-report-*
+
+# player package (tools/package.ts): what it makes, and the copy inside the launcher
+web/release/
+web/launcher/site/

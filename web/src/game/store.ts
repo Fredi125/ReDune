@@ -6,7 +6,7 @@
  */
 import type { GameFile, GameFileSet } from "./files";
 import { keyOf, modifiedOf } from "./files";
-import type { Profile } from "./profiles";
+import { ORIGINAL, type Profile } from "./profiles";
 
 const DB = "redune-game";
 const FILES = "files";
@@ -120,7 +120,26 @@ export async function clearGameFiles(): Promise<void> {
 
 // ---- profiles --------------------------------------------------------------
 
+/** The player package's own profile (src/player/): the only one there is, never stored. */
+let bundled: Profile | null = null;
+export const setBundledProfile = (p: Profile | null) => {
+  bundled = p;
+};
+
+const PROFILE_KEY = "redune.game.profile";
+/** The profile in use (localStorage; `ORIGINAL` = none). */
+export function activeProfileId(): string {
+  if (bundled) return bundled.id;
+  try {
+    const v = localStorage.getItem(PROFILE_KEY);
+    return v ? (JSON.parse(v).id as string) || ORIGINAL : ORIGINAL;
+  } catch {
+    return ORIGINAL;
+  }
+}
+
 export async function loadProfiles(): Promise<Profile[]> {
+  if (bundled) return [bundled];
   try {
     const rows = (await tx<Profile[]>(PROFILES, "readonly", (s) => s.getAll())) || [];
     return rows.sort((a, b) => a.created - b.created);
@@ -130,6 +149,7 @@ export async function loadProfiles(): Promise<Profile[]> {
 }
 
 export async function putProfile(p: Profile): Promise<boolean> {
+  if (bundled) return true;
   askPersist();
   try {
     await tx(PROFILES, "readwrite", (s) => {

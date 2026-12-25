@@ -52,6 +52,7 @@ dune1992-re/
 │   ├── test/stationCrews.test.ts ← who stays at the old station for good after a job, and what they're worth
 │   ├── test/stationBoard.test.ts ← the old station's status board: what's on it at every stage
 │   ├── test/spots.test.ts  ← things to click in the station's, the meetings' and the villages' pictures
+│   ├── tools/package.ts    ← makes the player package; launcher/ = its program (Go), src/player/ = its page
 │   ├── tools/report.ts     ← opens a problem report from the Game tab: `npm run report -- <zip>`
 │   ├── test/problemReport.test.ts ← problem reports: frames, live save, the file, the tool
 │   ├── test/transitions.test.ts ← HD pictures through every screen effect, the ornithopter's flight
@@ -64,6 +65,7 @@ dune1992-re/
 │   ├── adlib_driver.md     ← DN* sound drivers + OPL2 register map (from DNADL disasm)
 │   ├── vga_overlays.md     ← DN386/DNVGA VGA render drivers (blit ABI, globe-fill, palette cycle)
 │   ├── hd_asset_overrides.md ← REQUIREMENT: browser game must accept HD image swaps (IDs, layers, packs)
+│   ├── player_package.md   ← `npm run package`: one program for a tester (game page + Remaster pictures)
 │   ├── problem_reports.md  ← what's in a redune-report-*.zip and how to open one
 │   ├── engine.md           ← the rebuilt walk & talk logic: what's ported (with addresses), what isn't
 │   └── file_formats.md     ← Game resource formats (HSQ, SAL, HNM, etc.)
@@ -802,6 +804,17 @@ python3 tools/condit_decompiler.py samples/CONDIT.HSQ --chains
   `cd web && npm run report -- <zip>` prints it, writes its files and a sheet of
   frames, and replays the frames through the HD matcher as it is now. Checked
   with the stand-in EXE, not the real game yet.
+- [x] **The player package** (Dec 2026, docs/player_package.md): `npm run
+  package` → `web/release/ReDune-Remaster-<date>-windows.zip`, one program
+  (`web/launcher/main.go`, everything embedded) for a tester: the Game tab
+  alone (`GameStudio player`, `src/player/`), the pack as WebP (414 → 68 MB),
+  their own Dune chosen once or found next to it. Never Dune's own files in it
+  (`shrinkPack` refuses them). The live part's files come from the Game tab now
+  (`source` prop of GameLive: it used to look once, before a new player had
+  chosen any). Checked with the stand-in EXE on Linux and under Wine; not on a
+  real Windows or Mac yet.
+- The old station stays **without raids** until it's well tested (user, Dec
+  2026): don't add features to it unasked.
 - [ ] **The robot's third ending, "Hand it over"** (user, Dec 2026: wait, it
   might break lots of game mechanics): the machine gets its pattern back and
   the ninety-nine moulds close. Needs a design with the user before it's

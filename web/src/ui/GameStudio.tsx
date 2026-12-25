@@ -11,7 +11,7 @@
  */
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { CommandInterface } from "emulators";
-import { Panel, Tag, downloadBytes } from "./shared";
+import { Panel, Tag, downloadBytes, fetchGame } from "./shared";
 import { useRepoPacks } from "./repoPacks";
 import { SaveToPack } from "./SaveToPack";
 import { useIncoming, useOpenIn } from "./routing";
@@ -54,7 +54,7 @@ import { hdPictures, loadHdRooms, type HdRoomsLoaded } from "../game/hdRooms";
 import { lookKey, NEW_LOOK, type StationLook } from "../game/hdStation";
 import { StationSet } from "../game/stationSet";
 import { skyName } from "../game/hdSky";
-import { assetSourceOver } from "../game/assetSource";
+import { assetSourceOver, createAssetSource } from "../game/assetSource";
 import { DosAudio } from "../game/audio";
 import { clearGameFiles, deleteGameFile, loadGameFiles, putGameFiles, saveGameFiles } from "../game/store";
 import { isWorldFile, MANIFEST, ORIGINAL, profileOverrides } from "../game/profiles";
@@ -63,6 +63,7 @@ import { FrameTrail } from "../game/frameTrail";
 import { gameLog, watchErrors } from "../game/gameLog";
 import { type LiveSave, readLiveSave } from "../game/liveSave";
 import { type BuildInfo, describeSaves, localStamp, newestSaves, ourStorage, packReport, type ProblemReport as Report, REPORT_FORMAT, REPORT_VERSION, reportName } from "../game/problemReport";
+import { PlayerStart } from "../player/PlayerStart";
 import { ProblemReport, type ReportMoment, type ReportWords } from "./ProblemReport";
 import { framePng, stageShot } from "./stageShot";
 
@@ -231,8 +232,15 @@ const buildInfo = (): Promise<BuildInfo | null> =>
     .then((r) => (r.ok && (r.headers.get("content-type") || "").includes("json") ? (r.json() as Promise<BuildInfo>) : null))
     .catch(() => null);
 
-export function GameStudio(props: { active?: boolean }) {
+/** The player package (src/player/): the game alone, with one built-in profile and nothing of the studio. */
+export interface PlayerSetup {
+  /** the player's Dune, when it's next to the program (tools/launcher) */
+  local: { name: string; size: number; modified?: number; url: string }[];
+}
+
+export function GameStudio(props: { active?: boolean; player?: PlayerSetup }) {
   const active = props.active ?? true;
+  const player = props.player;
   const openIn = useOpenIn();
   const [files, setFiles] = useState<GameFileSet>(new Map());
   // Profiles are shared with the profile bar at the top of the app.
@@ -244,7 +252,7 @@ export function GameStudio(props: { active?: boolean }) {
   const [nameDraft, setNameDraft] = useState("");
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [packSave, setPackSave] = useState(false);
-  const repoPacks = useRepoPacks();
+  const repoPacks = useRepoPacks(!player);
   // On unless the player turned it off: the files only ever live in this browser.
   const [remember, setRemember] = useState<boolean>(() => readLocal(REMEMBER_KEY, { on: true }).on);
   const [profileFilesOpen, setProfileFilesOpen] = useState<boolean>(() => readLocal(PROFILE_FILES_KEY, { open: false }).open);
@@ -323,16 +331,22 @@ export function GameStudio(props: { active?: boolean }) {
         .join("|"),
     [files],
   );
+  // (the live part needs the map, the fonts…: also from files picked just now)
+  const liveSource = useMemo(() => createAssetSource(player ? undefined : fetchGame, () => filesRef.current), [baseSig]); // eslint-disable-line react-hooks/exhaustive-deps
+  const [hdBusy, setHdBusy] = useState(false);
   useEffect(() => {
     if (!hdFiles.length) {
       setHdRooms(null);
       return;
     }
     let live = true;
+    setHdBusy(true);
     const source = assetSourceOver(() => ({ profile: overrides, profileName: profile?.name || "", base: filesRef.current }));
-    loadHdRooms(hdFiles, source).then((r) => {
-      if (live) setHdRooms(r);
-    });
+    loadHdRooms(hdFiles, source)
+      .then((r) => {
+        if (live) setHdRooms(r);
+      })
+      .finally(() => live && setHdBusy(false));
     return () => {
       live = false;
     };
@@ -387,13 +401,13 @@ export function GameStudio(props: { active?: boolean }) {
 
   // ---- file loading -------------------------------------------------------
   useEffect(() => {
-    if (!remember) return;
-    loadGameFiles().then((set) => {
+    (remember ? loadGameFiles() : Promise.resolve(null)).then((set) => {
       if (set && set.size) {
         // Anything added meanwhile (e.g. a save sent from the Save editor) wins.
         setFiles((prev) => new Map([...set, ...prev]));
-        setStatus(`Loaded ${set.size} game files saved on this device.`);
+        setStatus(player ? "" : `Loaded ${set.size} game files saved on this device.`);
       }
+      if (player?.local.length && !(set && checkGameFiles(set).ready)) void loadLocal(player.local);
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -413,6 +427,7 @@ export function GameStudio(props: { active?: boolean }) {
 
   // Under `npm run dev` the repo's gamedata/ is served at game/; offer it.
   useEffect(() => {
+    if (player) return;
     fetch("game/__index.json")
       .then((r) => (r.ok && (r.headers.get("content-type") || "").includes("json") ? r.json() : null))
       .then((list: { name: string; size: number }[] | null) => {
@@ -440,6 +455,25 @@ export function GameStudio(props: { active?: boolean }) {
       await addEntries(out, "gamedata/");
     } catch (e) {
       setStatus(`Couldn't load gamedata/: ${e instanceof Error ? e.message : e}`);
+      setBusy(false);
+    }
+  };
+
+  /** The player's Dune next to the program: no need to ask for it. */
+  const loadLocal = async (local: PlayerSetup["local"]) => {
+    setBusy(true);
+    try {
+      const out: GameFile[] = [];
+      for (const f of local) {
+        setStatus(`Found your Dune next to ReDune: reading ${f.name} (${formatSize(f.size)})…`);
+        const r = await fetch(f.url);
+        if (!r.ok) throw new Error(`${f.name}: HTTP ${r.status}`);
+        out.push({ path: f.name, blob: await r.blob(), modified: f.modified });
+      }
+      await addEntries(out, "Found your Dune next to ReDune");
+    } catch (e) {
+      setStatus(`Found your Dune next to ReDune, but couldn't read it (${e instanceof Error ? e.message : e}). Choose its folder instead.`);
+    } finally {
       setBusy(false);
     }
   };
@@ -522,6 +556,9 @@ export function GameStudio(props: { active?: boolean }) {
       });
   };
 
+  /** (a player isn't told about extracted files) */
+  const missing = (join: string, list = check.missing) => list.map((m) => (player ? m.replace(/ \(or .*$/, "") : m)).join(join);
+
   const addEntries = async (entries: GameFile[], from: string) => {
     if (!entries.length) return;
     setBusy(true);
@@ -563,7 +600,7 @@ export function GameStudio(props: { active?: boolean }) {
       const c = checkGameFiles(new Map([...next, ...overrides]));
       setStatus(
         `${from}: ${set.size} file${set.size === 1 ? "" : "s"}.` +
-          (c.ready ? " Ready to play." : ` Still missing: ${c.missing.join(", ")}.`),
+          (c.ready ? " Ready to play." : ` Still missing: ${missing(", ", c.missing)}.`),
       );
     } catch (e) {
       setStatus(`Couldn't read the files: ${e instanceof Error ? e.message : e}`);
@@ -718,8 +755,10 @@ export function GameStudio(props: { active?: boolean }) {
     showFrame(r, f);
   }, [hdRooms, stationRooms, stationNow.inView, settings.hd, patchRev]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  // The player package starts once its pictures are ready: the first room is a new one too.
+  const waiting = !!player && hdBusy && settings.hd;
   const start = async () => {
-    if (!check.ready || run !== "idle" || argsError) return;
+    if (!check.ready || run !== "idle" || argsError || waiting) return;
     // Create the audio context inside the click so browsers allow sound.
     const audio = new DosAudio(44100);
     audio.setVolume(settings.volume);
@@ -1127,9 +1166,11 @@ export function GameStudio(props: { active?: boolean }) {
         accent="var(--green)"
         right={
           <div className="row">
-            <span className="small muted" title="The profile the game starts with (see Profile below)">
-              {profile ? <Tag color="var(--purple)">{profile.name}</Tag> : <Tag color="var(--dim)">original game</Tag>}
-            </span>
+            {!player && (
+              <span className="small muted" title="The profile the game starts with (see Profile below)">
+                {profile ? <Tag color="var(--purple)">{profile.name}</Tag> : <Tag color="var(--dim)">original game</Tag>}
+              </span>
+            )}
             {hdList.length > 0 && (
               <button
                 className={"btn hd-switch" + (settings.hd ? " on" : "")}
@@ -1144,7 +1185,7 @@ export function GameStudio(props: { active?: boolean }) {
               </button>
             )}
             {run === "idle" || run === "booting" ? (
-              <button className="btn primary" disabled={!check.ready || run === "booting" || !!argsError} onClick={start}>
+              <button className="btn primary" disabled={!check.ready || run === "booting" || !!argsError || waiting} onClick={start}>
                 {run === "booting" ? "Starting…" : "▶ Start Dune"}
               </button>
             ) : (
@@ -1157,14 +1198,14 @@ export function GameStudio(props: { active?: boolean }) {
                 </button>
               </>
             )}
-            <button
+            {!player && <button
               className="btn"
               data-testid="game-to-play"
               onClick={continueInPlay}
               title="Open your latest save in the Play tab, the rebuilt game, which has the desert mini-map, the meetings in the desert and new places (save in the game first: Others… → SAVE GAME). The game here is paused."
             >
               🚶 Continue in Play tab
-            </button>
+            </button>}
             <ScreenshotMenu disabled={run === "idle"} onShot={screenshot} />
             <button
               className="btn"
@@ -1188,6 +1229,16 @@ export function GameStudio(props: { active?: boolean }) {
           onKeyUp={(e) => onKey(e, false)}
           onFocus={() => setFocused(true)}
           onBlur={releaseKeys}
+          onDragOver={player && ((e) => (e.preventDefault(), setOver(true)))}
+          onDragLeave={player && (() => setOver(false))}
+          onDrop={
+            player &&
+            ((e) => {
+              e.preventDefault();
+              setOver(false);
+              if (run === "idle") fromDataTransfer(e.dataTransfer).then((list) => addEntries(list, "Dropped"));
+            })
+          }
         >
           <canvas
             ref={canvasRef}
@@ -1212,9 +1263,19 @@ export function GameStudio(props: { active?: boolean }) {
           {run === "idle" && (
             <div className="game-overlay">
               {check.ready ? (
-                <button className="btn primary big" disabled={!!argsError} onClick={start}>
-                  ▶ Start Dune
+                <button className="btn primary big" disabled={!!argsError || waiting} onClick={start}>
+                  {waiting ? "Getting the pictures ready…" : "▶ Start Dune"}
                 </button>
+              ) : player ? (
+                <PlayerStart
+                  busy={busy}
+                  over={over}
+                  status={status}
+                  exe={!!check.exe}
+                  data={!!check.mode}
+                  onFolder={() => folderInput.current?.click()}
+                  onFiles={() => filesInput.current?.click()}
+                />
               ) : (
                 <div className="col" style={{ alignItems: "center", textAlign: "center" }}>
                   <button className="btn primary big" onClick={() => folderInput.current?.click()}>
@@ -1279,14 +1340,17 @@ export function GameStudio(props: { active?: boolean }) {
           }}
           frame={() => lastFrame.current}
           tell={tellRef}
+          quiet={!!player}
+          source={liveSource}
         />
-        <div className="small muted" style={{ marginTop: 6 }} data-testid="game-play-note">
+        {!player && <div className="small muted" style={{ marginTop: 6 }} data-testid="game-play-note">
           The desert mini-map and the meetings in the desert work here, read from the game's memory (Live, above). New
           places are only in the <b>Play tab</b> (the rebuilt game): save in the game (Others… → SAVE GAME), then{" "}
           <b>🚶 Continue in Play tab</b>.
-        </div>
+        </div>}
         <div className="row small muted" style={{ marginTop: 8 }}>
-          {run !== "idle" && (
+          {player && check.ready && status && <span>{status}</span>}
+          {!player && run !== "idle" && (
             <>
               <span>
                 {stats.w}×{stats.h}
@@ -1361,7 +1425,7 @@ export function GameStudio(props: { active?: boolean }) {
           <label className="field">
             <span className="small muted">Sound</span>
             <select value={settings.sound} disabled={run !== "idle"} onChange={(e) => update({ sound: e.target.value })}>
-              {SOUND_PRESETS.map((p) => (
+              {SOUND_PRESETS.filter((p) => !player || p.id !== "custom").map((p) => (
                 <option key={p.id} value={p.id}>
                   {p.label}
                 </option>
@@ -1385,21 +1449,21 @@ export function GameStudio(props: { active?: boolean }) {
             title="Rooms with an HD picture in the active profile show it; characters, the cursor and the menu stay drawn by the game"
           >
             <input type="checkbox" checked={settings.hd} onChange={(e) => update({ hd: e.target.checked })} />
-            HD pictures{hdFiles.length ? ` (${hdList.length} in this profile)` : profile ? " (none in this profile)" : " (none: “Original game” has no changes)"}
+            HD pictures{player ? "" : hdFiles.length ? ` (${hdList.length} in this profile)` : profile ? " (none in this profile)" : " (none: “Original game” has no changes)"}
           </label>
         </div>
 
-        <div className="small muted" style={{ marginTop: 10, lineHeight: 1.6 }}>
+        {!player && <div className="small muted" style={{ marginTop: 10, lineHeight: 1.6 }}>
           The mouse moves the game's own cursor; left and right click work as on a PC. Click the picture once so the
           keyboard goes to the game. The game runs in DOSBox (WebAssembly, from the GPL-2.0 js-dos project), exactly as
           it shipped. HD room pictures added from the Rooms tab (🖼 HD picture…) replace a room's walls, floor and
           furniture on screen, while characters, the cursor and the menu stay drawn by the game; see{" "}
           <code>docs/hd_asset_overrides.md</code>.
-        </div>
+        </div>}
       </Panel>
 
-      <div id="game-profile" />
-      <Panel
+      {!player && <div id="game-profile" />}
+      {!player && <Panel
         title="Profile"
         accent="var(--purple)"
         right={
@@ -1603,15 +1667,15 @@ export function GameStudio(props: { active?: boolean }) {
             {profileNote}
           </div>
         )}
-      </Panel>
+      </Panel>}
 
       <Panel
-        title="Your game files"
+        title={player ? "Your Dune and your saves" : "Your game files"}
         right={
           check.ready ? (
             <Tag color="var(--green)">ready</Tag>
           ) : (
-            <Tag color="var(--red)">{merged.size ? `missing ${check.missing.join(" + ")}` : "no files yet"}</Tag>
+            <Tag color="var(--red)">{files.size || (merged.size && !player) ? `missing ${missing(" + ")}` : player ? "not chosen yet" : "no files yet"}</Tag>
           )
         }
       >
@@ -1681,8 +1745,8 @@ export function GameStudio(props: { active?: boolean }) {
             }}
           />
           <span className="small muted">
-            or drop your Dune folder here. You need <code>DNCDPRG.EXE</code> (CD version) plus either{" "}
-            <code>DUNE.DAT</code> or the files extracted from it. Nothing is uploaded.
+            {player ? "or drop your Dune folder on the picture above. You need" : "or drop your Dune folder here. You need"} <code>DNCDPRG.EXE</code> (CD version) plus{player ? "" : " either"}{" "}
+            <code>DUNE.DAT</code>{player ? "" : " or the files extracted from it"}. Nothing is uploaded.
           </span>
         </div>
 
@@ -1710,20 +1774,20 @@ export function GameStudio(props: { active?: boolean }) {
                   <td style={{ textAlign: "right", whiteSpace: "nowrap" }}>
                     {isSave(k) && (
                       <>
-                        <button
+                        {!player && <button
                           className="btn"
                           title="Open this save in the Save editor"
                           onClick={() => f.blob.arrayBuffer().then((ab) => openIn("save", f.path, new Uint8Array(ab)))}
                         >
                           ⚔ edit
-                        </button>{" "}
-                        <button
+                        </button>}{" "}
+                        {!player && <button
                           className="btn"
                           title="Walk around and talk in this save with the rebuilt game logic (Play tab)"
                           onClick={() => f.blob.arrayBuffer().then((ab) => openIn("play", f.path, new Uint8Array(ab)))}
                         >
                           🚶
-                        </button>{" "}
+                        </button>}{" "}
                         <button className="btn" title="Download" onClick={() => f.blob.arrayBuffer().then((ab) => downloadBytes(f.path, new Uint8Array(ab)))}>
                           ⤓
                         </button>{" "}
@@ -1737,7 +1801,7 @@ export function GameStudio(props: { active?: boolean }) {
                   </td>
                 </tr>
               ))}
-              {otherCount > 0 && (
+              {otherCount > 0 && !player && (
                 <tr>
                   <td className="muted small" colSpan={5}>
                     + {otherCount.toLocaleString()} other file{otherCount === 1 ? "" : "s"}
@@ -1749,7 +1813,7 @@ export function GameStudio(props: { active?: boolean }) {
           </table>
         )}
 
-        {baseCheck.mode && (
+        {baseCheck.mode && !player && (
           <div className="row small" style={{ marginTop: 8 }}>
             {baseCheck.mode === "archive" ? (
               <>
@@ -1789,13 +1853,13 @@ export function GameStudio(props: { active?: boolean }) {
             {remember && files.size > 0 && <span className="muted">({formatSize(keptSize)} kept)</span>}
           </label>
           <span className="grow" />
-          {status && <span className="small muted">{status}</span>}
+          {status && !player && <span className="small muted">{status}</span>}
         </div>
-        <div className="small muted" style={{ marginTop: 6 }}>
+        {!player && <div className="small muted" style={{ marginTop: 6 }}>
           Your own files are never changed. To change the game, edit a file in any Studio tab and press “▶ Use in game”
           (or drop an edited file here): it goes into your profile above, and DUNE.DAT is never rebuilt. To play an edited
           save: “▶ Play this save” in the <b>Save editor</b>.
-        </div>
+        </div>}
       </Panel>
     </div>
   );

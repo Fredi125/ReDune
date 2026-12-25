@@ -36,8 +36,9 @@ export async function refreshRepoPacks(): Promise<void> {
   subs.forEach((f) => f());
 }
 
-export function useRepoPacks(): State {
-  if (!started) {
+/** (`ask` false: there is no dev server to ask, src/player/) */
+export function useRepoPacks(ask = true): State {
+  if (ask && !started) {
     started = true;
     void refreshRepoPacks();
   }

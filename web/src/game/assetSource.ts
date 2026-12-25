@@ -12,23 +12,12 @@
 import { DAT_HEADER_SIZE, parseDat } from "../codecs/dat";
 import { keyOf, type GameFileSet } from "./files";
 import { ORIGINAL, profileOverrides } from "./profiles";
-import { loadGameFiles, loadProfiles } from "./store";
+import { activeProfileId, loadGameFiles, loadProfiles } from "./store";
 
 export interface FoundAsset {
   bytes: Uint8Array;
   /** where it came from, for the UI */
   source: string;
-}
-
-const PROFILE_KEY = "redune.game.profile";
-
-function activeProfileId(): string {
-  try {
-    const v = localStorage.getItem(PROFILE_KEY);
-    return v ? (JSON.parse(v).id as string) || ORIGINAL : ORIGINAL;
-  } catch {
-    return ORIGINAL;
-  }
 }
 
 const bytesOf = async (b: Blob) => new Uint8Array(await b.arrayBuffer());
@@ -39,9 +28,10 @@ export interface AssetSource {
 
 /**
  * A source that reads the stores once and remembers them (make a new one when
- * the files may have changed, e.g. each time a tab opens).
+ * the files may have changed, e.g. each time a tab opens). `files`: the game's
+ * files as the caller has them now, instead of the ones kept in the browser.
  */
-export function createAssetSource(fallback?: (name: string) => Promise<Uint8Array | null>): AssetSource {
+export function createAssetSource(fallback?: (name: string) => Promise<Uint8Array | null>, files?: () => GameFileSet): AssetSource {
   return assetSourceOver(async () => {
     const id = activeProfileId();
     let profile: GameFileSet = new Map();
@@ -53,7 +43,7 @@ export function createAssetSource(fallback?: (name: string) => Promise<Uint8Arra
         profileName = p.name;
       }
     }
-    const base = await loadGameFiles().catch(() => null);
+    const base = files ? files() : await loadGameFiles().catch(() => null);
     return { profile, profileName, base };
   }, fallback);
 }

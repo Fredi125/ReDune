@@ -59,7 +59,7 @@ import { type CampLook, campLook, drawCamp } from "../game/campDraw";
 import type { GameMemory } from "../engine/memory";
 import { WorldMap } from "../engine/travel";
 import { gameTime, location, locations, place } from "../engine/world";
-import { createAssetSource } from "../game/assetSource";
+import type { AssetSource } from "../game/assetSource";
 import { browserQuestLog } from "../game/questStore";
 import { OWNER_FIGURE, renderView, sceneRgba, SceneFiles } from "../engine/scene";
 import { drawEventPicture, EVENT_MAX_W, eventFiles, eventHeight, eventPictureFor, eventScene, eventTint } from "../game/hdEvents";
@@ -99,7 +99,7 @@ import { gameStatus } from "../engine/status";
 import { gameLog } from "../game/gameLog";
 import { EventsEditor } from "./PlayDesert";
 import { useProfiles } from "./ProfileContext";
-import { fetchGame, hex } from "./shared";
+import { hex } from "./shared";
 
 /** Changes a frame of the game before it's shown: `out` is a copy of `frame` (320×200, `stride` bytes a pixel). Whether it changed anything. */
 export type FramePatch = (out: Uint8Array, frame: Uint8Array, stride: number) => boolean;
@@ -350,6 +350,10 @@ export function GameLive(props: {
   frame?: () => { w: number; h: number; rgb: Uint8Array | null; rgba: Uint8Array | null } | null;
   /** set to what tells a problem report where you are and what's open */
   tell?: { current: (() => Record<string, unknown>) | null };
+  /** the game's files and the profile's: a new one when the files change */
+  source: AssetSource;
+  /** only what goes over the game: no panel under it (the player package, src/player/) */
+  quiet?: boolean;
 }) {
   const { link, on } = props;
   const profiles = useProfiles();
@@ -481,8 +485,8 @@ export function GameLive(props: {
   const [statusOn, setStatusOnState] = useState(() => remembered(HUD_STATUS_KEY, "off") === "on");
   const setStatusOn = (on: boolean) => (setStatusOnState(on), remember(HUD_STATUS_KEY, on ? "on" : "off"));
 
-  // The world map, from the same files the other tabs use.
-  const source = useMemo(() => createAssetSource(fetchGame), []);
+  // The world map, from the same files the game runs on.
+  const { source } = props;
   const [map, setMap] = useState<WorldMap | null>(null);
   // MAP2.HSQ: the spice field under a place the moving sietch brings (engine/spareSlot.ts)
   const [map2, setMap2] = useState<Uint8Array | null>(null);
@@ -1485,7 +1489,7 @@ export function GameLive(props: {
       : null;
 
   return (
-    <div className="panel small" style={{ marginTop: 8 }} data-testid="game-live">
+    <div className="panel small" style={{ marginTop: 8, display: props.quiet ? "none" : undefined }} data-testid="game-live">
       {overlay}
       {stationBox}
       {planBox}
