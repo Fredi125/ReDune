@@ -138,8 +138,8 @@ START
 
 ${start[target === "mac-intel" ? "mac" : target]}
 3. The game's window opens. Choose the folder your Dune is in, once, then
-   press "Start Dune". If the browser asks about "uploading" the folder, say
-   yes: nothing leaves your computer.
+   press "Start Dune". The browser asks whether the page may view the folder:
+   say yes. Only Dune's own files are read, and nothing leaves your computer.
 
 Quicker still: put ReDune in the same folder as DNCDPRG.EXE and DUNE.DAT, and
 it finds them by itself.

@@ -811,7 +811,8 @@ python3 tools/condit_decompiler.py samples/CONDIT.HSQ --chains
   their own Dune chosen once or found next to it. Never Dune's own files in it
   (`shrinkPack` refuses them). The live part's files come from the Game tab now
   (`source` prop of GameLive: it used to look once, before a new player had
-  chosen any). Checked with the stand-in EXE on Linux and under Wine; not on a
+  chosen any). A folder is only viewed, and only Dune's own files are read from it
+  (`game/folder.ts` `findGame`; the user's had thousands of others). Checked with the stand-in EXE on Linux and under Wine; not on a
   real Windows or Mac yet.
 - The old station stays **without raids** until it's well tested (user, Dec
   2026): don't add features to it unasked.

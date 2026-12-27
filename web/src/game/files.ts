@@ -300,43 +300,23 @@ function zipOf(entries: { path: string; body: Uint8Array; crc: number; size: num
   return new Blob([...parts, ...central, eocd.buffer], { type: "application/zip" });
 }
 
-/** Files from <input type=file webkitdirectory> / multiple picks. */
-export function fromFileList(list: FileList | File[]): GameFile[] {
-  return [...list].map((f) => ({ path: (f as File & { webkitRelativePath?: string }).webkitRelativePath || f.name, blob: f, modified: f.lastModified || undefined }));
+/**
+ * Another copy of the game takes the place of the one kept here, but not of the
+ * saves made with it: those stay, unless the new files have a later one.
+ */
+export function keepSaves(next: GameFileSet, had: GameFileSet): GameFileSet {
+  const out = new Map(next);
+  for (const [k, f] of had) {
+    if (!/^[^/]+\.SAV$/.test(k)) continue;
+    const other = next.get(k);
+    if (!other || (modifiedOf(f) ?? 0) > (modifiedOf(other) ?? 0)) out.set(k, f);
+  }
+  return out;
 }
 
-/** Files from a drag-and-drop, walking dropped folders. */
-export async function fromDataTransfer(dt: DataTransfer): Promise<GameFile[]> {
-  type Entry = {
-    isFile: boolean;
-    isDirectory: boolean;
-    name: string;
-    fullPath: string;
-    file?: (ok: (f: File) => void, err: (e: unknown) => void) => void;
-    createReader?: () => { readEntries: (ok: (es: Entry[]) => void, err: (e: unknown) => void) => void };
-  };
-  const roots: Entry[] = [];
-  for (const item of [...dt.items]) {
-    const e = (item as DataTransferItem & { webkitGetAsEntry?: () => Entry | null }).webkitGetAsEntry?.();
-    if (e) roots.push(e);
-  }
-  if (!roots.length) return fromFileList(dt.files);
-  const out: GameFile[] = [];
-  const walk = async (e: Entry): Promise<void> => {
-    if (e.isFile && e.file) {
-      const f = await new Promise<File>((ok, err) => e.file!(ok, err));
-      out.push({ path: e.fullPath.replace(/^\//, ""), blob: f, modified: f.lastModified || undefined });
-    } else if (e.isDirectory && e.createReader) {
-      const reader = e.createReader();
-      for (;;) {
-        const batch = await new Promise<Entry[]>((ok, err) => reader.readEntries(ok, err));
-        if (!batch.length) break;
-        for (const c of batch) await walk(c);
-      }
-    }
-  };
-  for (const r of roots) await walk(r);
-  return out;
+/** Files picked one by one (a folder: game/folder.ts). */
+export function fromFileList(list: FileList | File[]): GameFile[] {
+  return [...list].map((f) => ({ path: (f as File & { webkitRelativePath?: string }).webkitRelativePath || f.name, blob: f, modified: f.lastModified || undefined }));
 }
 
 export function formatSize(n: number): string {

@@ -12,7 +12,9 @@ import { fileURLToPath } from "node:url";
 import sharp from "sharp";
 
 import { createAssetSource } from "../src/game/assetSource";
-import { type GameFileSet, readZip } from "../src/game/files";
+import { collectGameFiles, checkGameFiles, type GameFileSet, keepSaves, readZip } from "../src/game/files";
+import { findGame, type Folder, folderOf } from "../src/game/folder";
+import { DAT_RESOURCES } from "../src/game/resources";
 import { hdMime } from "../src/game/hdOverlay";
 import { importProfileEntries, MANIFEST, newProfile, ORIGINAL } from "../src/game/profiles";
 import { activeProfileId, loadProfiles, putProfile, setBundledProfile } from "../src/game/store";
@@ -89,6 +91,43 @@ console.log("The .zip and what's said in it:");
     texts.every(([, s]) => s.includes("DNCDPRG.EXE") && s.includes("DUNE.DAT") && s.includes("F8") && /START\r?\n\r?\n1\. /.test(s) && !/profile|gamedata|github|npm|studio/i.test(s)),
   );
   ok("Windows' line ends for Windows", !/[^\r]\n/.test(texts.find(([t]) => t === "windows")![1]) && !texts.find(([t]) => t === "mac")![1].includes("\r"));
+}
+
+console.log("Dune in a folder with thousands of other files:");
+{
+  let read = 0;
+  // a folder as a tree of names: a string is a file (its text), an object a folder
+  type Tree = { [name: string]: string | Tree };
+  const folder = (name: string, t: Tree): Folder => ({
+    name,
+    list: async () => ({
+      files: Object.entries(t).flatMap(([n, v]) => (typeof v === "string" ? [{ name: n, file: () => (read++, new File([v], n, { lastModified: 5 })) }] : [])),
+      folders: Object.entries(t).flatMap(([n, v]) => (typeof v === "string" ? [] : [folder(n, v)])),
+    }),
+  });
+  const many = (n: number, ext: string): Tree => Object.fromEntries(Array.from({ length: n }, (_, i) => [`X${i}.${ext}`, "x"]));
+  const names = async (t: Tree, lean = false) => (await findGame(folder("top", t), lean))?.map((f) => f.path).sort().join(" ") ?? null;
+  const dune: Tree = { "DNCDPRG.EXE": "exe", "Dune.dat": "dat", "DUNE37S1.SAV": "save", "DUNECD.BAT": "bat", "POR.HSQ": "por", ...many(3000, "PNG"), PA: { "PA190I.VOC": "voice", "notes.txt": "x" }, extracted: many(2000, "HSQ") };
+  const lean = await names(dune, true);
+  ok("the package takes the game, its data and the saves, and reads nothing else", lean === "DNCDPRG.EXE DUNE37S1.SAV Dune.dat" && read === 3, `${read} files read of 5007`);
+  ok("the studio also takes the loose files the game would use, voices in their folder", (await names(dune)) === "DNCDPRG.EXE DUNE37S1.SAV DUNECD.BAT Dune.dat PA/PA190I.VOC POR.HSQ");
+  ok("the folder above it will do, past folders that can't have it", (await names({ node_modules: { "DNCDPRG.EXE": "no", "DUNE.DAT": "no" }, Games: { ...many(500, "TXT"), Dune: dune } }, true)) === lean);
+  ok("the game on the disk, its data on the CD: one from each", (await names({ C: { "DNCDPRG.EXE": "exe", "DUNE37S2.SAV": "s" }, D: { "DUNE.DAT": "dat", "README.TXT": "x" } }, true)) === "DNCDPRG.EXE DUNE.DAT DUNE37S2.SAV");
+  const out = Object.fromEntries([...new Set(DAT_RESOURCES)].map((n) => [n, "x"]));
+  const loose = (await findGame(folder("top", { game: { "DNCDPRG.EXE": "exe", ...out, ...many(900, "WAV") }, other: { "DUNE.DAT": "dat" } }), true))!;
+  ok("taken out of DUNE.DAT: all of it, from the one folder", loose.length === Object.keys(out).length + 1 && checkGameFiles(collectGameFiles(loose)).mode === "loose");
+  ok("only one of the two: that one; neither: it says so", (await names({ "DUNE.DAT": "dat" }, true)) === "DUNE.DAT" && (await names(many(50, "TXT"), true)) === null);
+  // a folder that can't be read, and the old box's list
+  const locked: Folder = { name: "top", list: async () => ({ files: [], folders: [{ name: "locked", list: () => Promise.reject(new Error("no")) }, folder("Dune", dune)] }) };
+  ok("a folder that can't be read is passed over", (await findGame(locked, true))?.length === 3);
+  const box = ["Dune/DNCDPRG.EXE", "Dune/DUNE.DAT", "Dune/art/a.png"].map((p) => Object.defineProperty(new File(["x"], p.split("/").pop()!), "webkitRelativePath", { value: p }));
+  ok("the same from the old folder box (Firefox, Safari)", (await findGame(folderOf(box), true))?.map((f) => f.path).join(" ") === "DNCDPRG.EXE DUNE.DAT");
+
+  const at = (path: string, text: string, modified: number) => ({ path, blob: new Blob([text]), modified });
+  const set = (...l: ReturnType<typeof at>[]): GameFileSet => new Map(l.map((f) => [f.path, f]));
+  const kept = keepSaves(set(at("DUNE.DAT", "new", 9), at("DUNE37S1.SAV", "older", 3), at("DUNE37S2.SAV", "later", 8)), set(at("DUNE.DAT", "old", 1), at("DUNE37S1.SAV", "played", 7), at("DUNE37S2.SAV", "old", 2), at("DUNE37S3.SAV", "mine", 4)));
+  const said = await Promise.all([...kept.entries()].map(async ([k, f]) => `${k} ${await f.blob.text()}`));
+  ok("choosing the folder again keeps the saves made since", said.join(", ") === "DUNE.DAT new, DUNE37S1.SAV played, DUNE37S2.SAV later, DUNE37S3.SAV mine", said.join(", "));
 }
 
 console.log("One built-in profile, and the game's files:");

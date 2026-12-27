@@ -32,10 +32,10 @@ import {
   collectGameFiles,
   exeVersion,
   formatSize,
-  fromDataTransfer,
   hideDatEntries,
   isGameResource,
   fromFileList,
+  keepSaves,
   keyOf,
   readZip,
   sha256Hex,
@@ -44,6 +44,7 @@ import {
   type GameFile,
   type GameFileSet,
 } from "../game/files";
+import { canPickFolder, dropped, findGame, type Folder, folderOf, pickFolder } from "../game/folder";
 import { bootDos, findFiles } from "../game/emulator";
 import { catchWorkers, type MemLink } from "../game/memLink";
 import { isVoicePath } from "../game/resources";
@@ -587,10 +588,10 @@ export function GameStudio(props: { active?: boolean; player?: PlayerSetup }) {
         if (!set.size) return;
       }
       if (fresh.exe && fresh.mode) {
-        next = set; // a whole install (EXE + DUNE.DAT or extracted files): replace
-        setFiles(set);
+        next = keepSaves(set, filesRef.current); // a whole install (EXE + DUNE.DAT or extracted files): replace
+        setFiles(next);
         if (remember)
-          saveGameFiles(set).then((ok) => {
+          saveGameFiles(next).then((ok) => {
             if (!ok) setStatus("This browser couldn't keep the files for next time (storage full or private mode).");
           });
       } else {
@@ -606,6 +607,31 @@ export function GameStudio(props: { active?: boolean; player?: PlayerSetup }) {
       setStatus(`Couldn't read the files: ${e instanceof Error ? e.message : e}`);
     } finally {
       setBusy(false);
+    }
+  };
+
+  /** Dune's own files out of a folder that may hold thousands of others. */
+  const addFolder = async (folder: Folder) => {
+    setBusy(true);
+    setStatus("Looking for Dune in that folder…");
+    try {
+      const found = await findGame(folder, !!player);
+      if (found) await addEntries(found, folder.name ? `“${folder.name}”` : "Folder");
+      else setStatus("Neither DNCDPRG.EXE nor DUNE.DAT is in that folder. Choose the one they're in.");
+    } catch (e) {
+      setStatus(`Couldn't read the folder: ${e instanceof Error ? e.message : e}`);
+    } finally {
+      setBusy(false);
+    }
+  };
+  /** Ask for the folder; the old box only where the browser has nothing better. */
+  const chooseFolder = async () => {
+    if (!canPickFolder()) return folderInput.current?.click();
+    try {
+      const folder = await pickFolder();
+      if (folder) await addFolder(folder);
+    } catch {
+      folderInput.current?.click();
     }
   };
 
@@ -1236,7 +1262,7 @@ export function GameStudio(props: { active?: boolean; player?: PlayerSetup }) {
             ((e) => {
               e.preventDefault();
               setOver(false);
-              if (run === "idle") fromDataTransfer(e.dataTransfer).then((list) => addEntries(list, "Dropped"));
+              if (run === "idle") dropped(e.dataTransfer, !!player).then((list) => addEntries(list, "Dropped"));
             })
           }
         >
@@ -1273,12 +1299,12 @@ export function GameStudio(props: { active?: boolean; player?: PlayerSetup }) {
                   status={status}
                   exe={!!check.exe}
                   data={!!check.mode}
-                  onFolder={() => folderInput.current?.click()}
+                  onFolder={() => void chooseFolder()}
                   onFiles={() => filesInput.current?.click()}
                 />
               ) : (
                 <div className="col" style={{ alignItems: "center", textAlign: "center" }}>
-                  <button className="btn primary big" onClick={() => folderInput.current?.click()}>
+                  <button className="btn primary big" onClick={() => void chooseFolder()}>
                     📁 Choose your Dune folder
                   </button>
                   <span className="muted small">
@@ -1691,10 +1717,10 @@ export function GameStudio(props: { active?: boolean; player?: PlayerSetup }) {
             e.preventDefault();
             e.stopPropagation();
             setOver(false);
-            fromDataTransfer(e.dataTransfer).then((list) => addEntries(list, "Dropped"));
+            dropped(e.dataTransfer, !!player).then((list) => addEntries(list, "Dropped"));
           }}
         >
-          <button className="btn primary" disabled={busy} onClick={() => folderInput.current?.click()}>
+          <button className="btn primary" disabled={busy} onClick={() => void chooseFolder()}>
             Choose game folder…
           </button>
           <button className="btn" disabled={busy} onClick={() => filesInput.current?.click()}>
@@ -1720,7 +1746,7 @@ export function GameStudio(props: { active?: boolean; player?: PlayerSetup }) {
             style={{ display: "none" }}
             {...({ webkitdirectory: "", directory: "" } as Record<string, string>)}
             onChange={(e) => {
-              if (e.target.files) addEntries(fromFileList(e.target.files), "Folder");
+              if (e.target.files?.length) void addFolder(folderOf([...e.target.files]));
               e.target.value = "";
             }}
           />

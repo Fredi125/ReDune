@@ -42,6 +42,14 @@ built-in profile (`setBundledProfile` in `game/store.ts`), read from one file,
 `pictures.bin` (a stored .zip), and never copied into the browser's storage.
 Start waits until the pictures are read, so the first room is a new one too.
 
+**The folder** (`game/folder.ts`, the studio's Game tab too): Edge and Chrome
+ask whether the page may *view* it (`showDirectoryPicker`); the old folder box,
+which asks to "upload" every file in it, is only for browsers without that.
+`findGame` looks for `DNCDPRG.EXE` and `DUNE.DAT` in it, up to four folders
+down (they may be in two different ones), and reads only the game's own files:
+in the package the two and the saves, in the studio also loose game files and
+voices. Choosing the folder again keeps the saves made since (`keepSaves`).
+
 **The pictures** are WebP at quality 88 at their full size, see-through parts
 exact: 414 MB become 68 MB. `packs/remaster` itself isn't changed.
 

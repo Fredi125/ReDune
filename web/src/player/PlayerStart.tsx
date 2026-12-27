@@ -1,3 +1,5 @@
+import { canPickFolder } from "../game/folder";
+
 /**
  * The player package's first screen, over the (empty) game picture: ask for the
  * player's own Dune, and say what's still missing.
@@ -28,7 +30,8 @@ export function PlayerStart(props: { busy: boolean; over: boolean; status: strin
         </button>
       </div>
       <p className="small muted">
-        Or drop the folder here. Your browser may call this “uploading”: nothing leaves this computer, and you're only asked once.
+        {canPickFolder() ? "The browser asks whether this page may view the folder: say yes." : "The browser may call this “uploading” the folder: say yes."} Only Dune's own files are read, nothing
+        leaves this computer, and you're only asked once. Or drop the folder here.
       </p>
       {props.status && (
         <p className="small" data-testid="player-status">
